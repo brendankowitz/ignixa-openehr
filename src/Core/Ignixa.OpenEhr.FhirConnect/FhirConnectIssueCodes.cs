@@ -137,7 +137,7 @@ public static class FhirConnectIssueCodes
     /// <summary>An ELEMENT has a null flavour instead of a value, and its target has no place for a data-absent reason.</summary>
     public const string NullFlavour = "null-flavour";
 
-    /// <summary>A mapping was skipped for one occurrence: its slot does not hold the slotted model's archetype, or openFHIR's fhirCondition type guard excludes the target.</summary>
+    /// <summary>A mapping was skipped for one occurrence: its slot does not hold the slotted model's archetype, or openFHIR's fhirCondition type guard excludes the target; or no mapped party could be converted for a construction-context party field, so the caller's value (or none) is used.</summary>
     public const string MappingSkipped = "mapping-skipped";
 
     /// <summary>

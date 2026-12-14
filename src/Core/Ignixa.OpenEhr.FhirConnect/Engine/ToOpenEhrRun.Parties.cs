@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Reading;
+using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.FhirConnect.Engine;
@@ -20,6 +21,10 @@ internal sealed partial class ToOpenEhrRun
 
     private static readonly string[] PartyResources = ["Practitioner", "PractitionerRole", "Organization"];
 
+    // Per party field: the first attempt that staged nothing (its mapping and source position), and whether any staged.
+    private readonly Dictionary<ManagedContextField, (SourceReadOrigin Origin, string FhirPath)> _partyMisses = [];
+    private readonly HashSet<ManagedContextField> _partiesStaged = [];
+
     /// <summary>
     /// A party for a construction-context field (design section 2, D4): the match must be a FHIR Reference that resolves
     /// within the source (<see cref="FhirSource.Resolve"/>, so with the same identity, type, cycle and limit rules) to a
@@ -29,48 +34,81 @@ internal sealed partial class ToOpenEhrRun
     /// no id), not the reference as spelled (D5). The write carries the resolved entry as its source identity, so the plan
     /// compares parties by what the resolver found: two spellings of one entry merge, and two entries that share a
     /// <c>{type}/{id}</c> (at different REST bases) are different parties, so the second is <c>openehr-conflict</c> and the
-    /// first is kept. Nothing is looked up and nothing of the resource (a name, an
-    /// identifier) is copied, so no name is invented. It is staged like any construction-context value: a mapped party
-    /// wins over the caller's, an identical one merges, and a different one at the same field is
-    /// <c>openehr-conflict</c> (the first is kept). Anything else is reported, positioned and value-free, and stages
-    /// nothing, so the caller's value stays (a composer always has one; a facility only if the caller gives one).
+    /// first is kept. Nothing is looked up and nothing of the resource (a name, an identifier) is copied, so no name is
+    /// invented. It is staged like any construction-context value: a mapped party wins over the caller's. Anything else is
+    /// reported, positioned and value-free, and stages nothing, so the caller's value stays (a composer always has one; a
+    /// facility only if the caller gives one); that fallback is itself reported once per field
+    /// (<see cref="ReportPartyFallbacks"/>).
     /// </summary>
     private void WriteParty(OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
+    {
+        var field = target.Managed!.Value;
+        if (TryWriteParty(target, match, frame, origin))
+        {
+            _partiesStaged.Add(field);
+        }
+        else
+        {
+            _partyMisses.TryAdd(field, (origin, _source.DiagnosticPath(match.Element)));
+        }
+    }
+
+    /// <summary>
+    /// Reports, once per party field, that no mapped party was staged although a mapping tried (an unresolved, ineligible
+    /// or refused reference, each also reported where it arose), so the composition keeps the caller's value or, for a
+    /// facility the caller does not give, has none: the fallback is never silent. Positioned at the first such attempt
+    /// (its mapping and FHIR path) and value-free; <c>mapping-skipped</c>, <c>Unmapped</c>.
+    /// </summary>
+    private void ReportPartyFallbacks(ConstructionContext caller)
+    {
+        foreach (var (field, (origin, fhirPath)) in _partyMisses.Where(miss => !_partiesStaged.Contains(miss.Key)).OrderBy(miss => miss.Key))
+        {
+            var (path, message) = field == ManagedContextField.Composer
+                ? ("/composer", "no mapped party could be converted for the composer, so the caller's construction-context composer is kept")
+                : ("/context/health_care_facility", caller.HealthCareFacility is null
+                    ? "no mapped party could be converted for the health care facility, and the caller gives none, so the composition has no facility"
+                    : "no mapped party could be converted for the health care facility, so the caller's construction-context facility is kept");
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, message, fhirPath, Fidelity.Unmapped, origin with { OpenEhrPath = path });
+        }
+    }
+
+    // Stages the party of one match; false when nothing was staged (every reason is reported where it arises).
+    private bool TryWriteParty(OpenEhrTarget target, SourceMatch match, InboundFrame frame, SourceReadOrigin origin)
     {
         if (match.Element.Element.InstanceType != "Reference")
         {
             Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "a party is converted only from a FHIR Reference resolved within the source, so nothing is mapped", match.Element, Fidelity.Unmapped);
-            return;
+            return false;
         }
 
         // The Reference is consumed whether or not it resolves: a failure is reported as unresolved-reference.
         Consume(match.Element);
         if (_source.Resolve(match.Element, null, match.Trail, origin) is not { } party)
         {
-            return;
+            return false;
         }
 
         if (!PartyResources.Contains(party.ResourceType, StringComparer.Ordinal))
         {
             Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Practitioner, PractitionerRole or Organization, so no party is mapped", match.Element, Fidelity.Unmapped);
-            return;
+            return false;
         }
 
         if (!party.IsEntry)
         {
             Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Bundle entry, which has no identity outside the source, so no party is mapped", match.Element, Fidelity.Unmapped);
-            return;
+            return false;
         }
 
         if (Withheld(party.Element, origin) || (party.Id is { } id ? $"{party.ResourceType}/{id}" : party.FullUrl) is not { } identity)
         {
-            return;
+            return false;
         }
 
         var value = new PartyIdentified
         {
             ExternalRef = new PartyRef { Namespace = PartyNamespace, Type = PartyType, Id = new GenericId { Value = identity, Scheme = PartyScheme } },
         };
-        Stage(origin, frame.Scope, new OpenEhrWrite(target, value) { SourceIdentity = party }, SourceOf(match.Element));
+        return Stage(origin, frame.Scope, new OpenEhrWrite(target, value) { SourceIdentity = party }, SourceOf(match.Element));
     }
 }

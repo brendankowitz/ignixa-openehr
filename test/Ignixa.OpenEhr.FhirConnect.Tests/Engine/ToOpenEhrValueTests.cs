@@ -147,7 +147,7 @@ public class ToOpenEhrValueTests
         var result = RunLeaf("$resource.performer", "$composition/composer", extra: ""","performer":[{"display":"SECRET-name"}]""");
 
         InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
-        LeafIssues(result).ShouldHaveSingleItem().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
+        LeafIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnresolvedReference, FhirConnectIssueCodes.MappingSkipped]);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 

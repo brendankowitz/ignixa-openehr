@@ -93,7 +93,16 @@ public class ToOpenEhrPartyTests
         composition.Composer.ShouldBeOfType<PartySelf>();
         composition.Context!.HealthCareFacility.ShouldBeNull();
         var issues = PartyIssues(result);
-        issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnresolvedReference, FhirConnectIssueCodes.UnresolvedReference], InboundHarness.Describe(result));
+        issues.Where(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference).Count().ShouldBe(2, InboundHarness.Describe(result));
+
+        // The fallback is reported too, once per field, at the first attempt: the composer keeps the caller's value, and
+        // the facility, which the caller does not give, is absent.
+        issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).Select(issue => (issue.MappingName, issue.OpenEhrPath, issue.Message)).ShouldBe(
+        [
+            ("composer", "/composer", "no mapped party could be converted for the composer, so the caller's construction-context composer is kept"),
+            ("facility", "/context/health_care_facility", "no mapped party could be converted for the health care facility, and the caller gives none, so the composition has no facility"),
+        ], ignoreOrder: true);
+        issues.Length.ShouldBe(4, InboundHarness.Describe(result));
         issues.ShouldAllBe(issue => issue.FhirPath == "Bundle.entry[0].resource.performer[0]" && issue.Severity == FhirConnectIssueSeverity.Warning);
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
@@ -105,8 +114,7 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"display":"SECRET-name"}"""));
 
         InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
-        PartyIssues(result).ShouldNotBeEmpty();
-        PartyIssues(result).ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference);
+        PartyIssues(result).Select(issue => issue.Code).Distinct().ShouldBe([FhirConnectIssueCodes.UnresolvedReference, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true);
         InboundHarness.ShouldNotDisclose(result, "SECRET");
     }
 
@@ -120,7 +128,8 @@ public class ToOpenEhrPartyTests
         var composition = InboundHarness.Value(result);
         composition.Composer.ShouldBeOfType<PartySelf>();
         composition.Context!.HealthCareFacility.ShouldBeNull();
-        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct], InboundHarness.Describe(result));
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe(
+            [FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
     }
 
     [Fact]
@@ -129,7 +138,17 @@ public class ToOpenEhrPartyTests
         var result = Run(Bundle("""{"reference":"#org"}""", string.Empty, observationExtra: ""","contained":[{"resourceType":"Organization","id":"org"}]"""));
 
         InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
-        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct], InboundHarness.Describe(result));
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe(
+            [FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.UnsupportedConstruct, FhirConnectIssueCodes.MappingSkipped, FhirConnectIssueCodes.MappingSkipped], ignoreOrder: true, InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAnUnresolvedPerformerFollowedByOneThatResolves_WhenConverted_ThenTheMappedPartyIsUsedAndNoFallbackIsReported()
+    {
+        var result = Run(Bundle("""{"reference":"Organization/missing"},{"reference":"Organization/lab"}"""));
+
+        ShouldReferTo(InboundHarness.Value(result).Composer, LabId);
+        PartyIssues(result).Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.UnresolvedReference, FhirConnectIssueCodes.UnresolvedReference], InboundHarness.Describe(result));
     }
 
     [Fact]
@@ -223,13 +242,18 @@ public class ToOpenEhrPartyTests
     }
 
     [Fact]
-    public void GivenACallerFacility_WhenThePerformerDoesNotResolve_ThenTheCallersFacilityStays()
+    public void GivenACallerFacility_WhenThePerformerDoesNotResolve_ThenTheCallersFacilityStaysAndTheFallbackIsReported()
     {
         var caller = new PartyIdentified { Name = "Caller clinic" };
 
         var result = Run(Bundle("""{"reference":"Organization/missing"}"""), InboundHarness.Context(InboundTemplate.TemplateId) with { HealthCareFacility = caller });
 
         InboundHarness.Value(result).Context!.HealthCareFacility.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Caller clinic");
+        var fallback = PartyIssues(result).Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped && issue.OpenEhrPath == "/context/health_care_facility")
+            .ShouldHaveSingleItem(InboundHarness.Describe(result));
+        fallback.Message.ShouldBe("no mapped party could be converted for the health care facility, so the caller's construction-context facility is kept");
+        fallback.FhirPath.ShouldBe("Bundle.entry[0].resource.performer[0]");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
     }
 
     [Fact]

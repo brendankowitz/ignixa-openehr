@@ -97,6 +97,7 @@ internal sealed partial class ToOpenEhrRun
             return null;
         }
 
+        ReportPartyFallbacks(caller);
         ReportCoverage();
         return _plan.Build(caller, _cancellationToken);
     }
