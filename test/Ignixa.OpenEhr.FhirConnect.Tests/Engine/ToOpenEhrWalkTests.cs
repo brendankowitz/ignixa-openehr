@@ -3,7 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect.Reading;
 using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.FhirConnect.Tests.Engine.InboundTemplate;
 
@@ -334,7 +336,30 @@ public class ToOpenEhrWalkTests
     [Fact]
     public void GivenSlotsNestedPastMaxDepth_WhenConverted_ThenTheFirstFramePastItIsSkippedOnce()
     {
-        // Each level re-enters the analyte model one extension deeper: a new source occurrence, so it is not a cycle.
+        var result = InboundHarness.Run(NestedPastMaxDepth(), Template, NestedSource(string.Empty));
+
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldHaveSingleItem().Message.ShouldContain("MaxDepth (8)");
+        InboundHarness.Value(result);
+    }
+
+    [Fact]
+    public void GivenAFloodOfIssues_WhenSlotsNestPastMaxDepth_ThenTheLimitIssueTakesTheReservedLimitSlot()
+    {
+        // The limit slot is kept for the first Limit issue, whatever its code: here a mapping-skipped frame past MaxDepth.
+        var flood = string.Concat(Enumerable.Range(0, 300).Select(i => string.Create(CultureInfo.InvariantCulture, $",\"x{i}\":1")));
+
+        var result = InboundHarness.Run(NestedPastMaxDepth(), Template, NestedSource(flood));
+
+        result.Issues.Count.ShouldBeLessThanOrEqualTo(SourceLimits.MaxIssues);
+        result.Issues.ShouldContain(issue => issue.Message == "more issues were found than are listed; the fidelity still counts them", InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldHaveSingleItem(InboundHarness.Describe(result)).ShouldSatisfyAllConditions(
+            issue => issue.Category.ShouldBe(FhirConnectIssueCategory.Limit),
+            issue => issue.Message.ShouldContain("MaxDepth (8)"));
+    }
+
+    // Each level re-enters the analyte model one extension deeper: a new source occurrence, so it is not a cycle.
+    private static FhirConnectRepository NestedPastMaxDepth()
+    {
         var repository = FhirConnectRepository.Load(
             [
                 EngineHarness.MapModel("start", ObservationArchetype, "Observation", """
@@ -351,16 +376,18 @@ public class ToOpenEhrWalkTests
             ],
             new FhirConnectLoadOptions { MaxDepth = 8 });
         repository.HasFatal.ShouldBeFalse(string.Join("\n", repository.Issues));
+        return repository.Repository;
+    }
+
+    private static string NestedSource(string members)
+    {
         var nested = """{"url":"http://example.org/leaf","valueString":"x"}""";
         for (var i = 0; i < 12; i++)
         {
             nested = $$"""{"url":"http://example.org/level","extension":[{{nested}}]}""";
         }
 
-        var result = InboundHarness.Run(repository.Repository, Template, $$"""{"resourceType":"Observation","status":"final","code":{"text":"bp"},"extension":[{{nested}}]}""");
-
-        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).ShouldHaveSingleItem().Message.ShouldContain("MaxDepth (8)");
-        InboundHarness.Value(result);
+        return $$"""{"resourceType":"Observation","status":"final","code":{"text":"bp"},"extension":[{{nested}}]{{members}}}""";
     }
 
     [Fact]
