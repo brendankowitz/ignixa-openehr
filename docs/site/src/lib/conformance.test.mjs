@@ -828,8 +828,32 @@ describe('referenceHref', () => {
     assert.equal(referenceHref('docs/adr#index', { isTracked: TRACKED }), `${TREE}docs/adr#index`);
   });
 
+  it('links a tracked path that contains whitespace, encoding it per segment', () => {
+    const tracked = trackedPaths('vendor/openehr-cnf-templates/valid_templates/minimal/Minimal action.oet', 'docs/my folder/x.md');
+    assert.equal(
+      referenceHref('vendor/openehr-cnf-templates/valid_templates/minimal/Minimal action.oet', { isTracked: tracked }),
+      `${BLOB}vendor/openehr-cnf-templates/valid_templates/minimal/Minimal%20action.oet`,
+    );
+    assert.equal(referenceHref('docs/my folder', { isTracked: tracked }), `${TREE}docs/my%20folder`);
+    assert.equal(referenceHref('docs/my folder/x.md#top', { isTracked: tracked }), `${BLOB}docs/my%20folder/x.md#top`);
+  });
+
+  it('gives no link for a path with whitespace that git does not track', () => {
+    assert.equal(referenceHref('docs/Minimal action.oet', { isTracked: TRACKED }), null);
+  });
+
+  // Git can track a name with a control character (anything but NUL and `/` on POSIX), so no character class is a
+  // reason to show a path as text: only what git tracks decides.
+  it('links a tracked path that contains a control character, encoded', () => {
+    assert.equal(referenceHref('docs/a\tb.md', { isTracked: trackedPaths('docs/a\tb.md') }), `${BLOB}docs/a%09b.md`);
+  });
+
+  it('encodes whitespace in a #anchor so the href holds no raw whitespace', () => {
+    assert.equal(referenceHref('docs/adr/x.md#a b', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md#a%20b`);
+  });
+
   it('gives no link for a path git does not track, or for prose', () => {
-    for (const reference of ['foo.md', 'docs/missing.md', 'docs/adr/x.md/', 'docs/adr/X.md', 'TBD', 'ADR 2612, Appendix B', '/abs/x.md', '../x.md', 'docs/../README.md', 'docs\\x.md', 'C:/x.md', 'docs/x.md?q=1', 'docs/x.md#a b']) {
+    for (const reference of ['foo.md', 'docs/missing.md', 'docs/adr/x.md/', 'docs/adr/X.md', 'TBD', 'ADR 2612, Appendix B', '/abs/x.md', '../x.md', 'docs/../README.md', 'docs\\x.md', 'C:/x.md', 'docs/x.md?q=1']) {
       assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
@@ -874,6 +898,19 @@ describe('evidenceHref', () => {
 
   it('percent-encodes a # or ? in a tracked file name', () => {
     assert.equal(evidenceHref('test/a b/#c?.json', { isTracked: trackedPaths('test/a b/#c?.json') }), `${BLOB}test/a%20b/%23c%3F.json`);
+  });
+
+  it('looks up the whole evidence path, any # included, never just the part before it', () => {
+    const asked = [];
+    const isTracked = (path) => (asked.push(path), path === 'test/a#b.json' ? 'file' : undefined);
+    assert.equal(evidenceHref('test/a#b.json', { isTracked }), `${BLOB}test/a%23b.json`);
+    assert.deepEqual(asked, ['test/a#b.json']);
+    // Were it cut at the #, `test/a` would be looked up; a tracked `test/a` must not make an untracked evidence file link.
+    assert.equal(evidenceHref('test/a#b.json', { isTracked: trackedPaths('test/a') }), null);
+  });
+
+  it('links a tracked evidence file with whitespace in its path, encoded', () => {
+    assert.equal(evidenceHref('test/a b.json', { isTracked: trackedPaths('test/a b.json') }), `${BLOB}test/a%20b.json`);
   });
 
   it('shows a lone surrogate path as text, without throwing', () => {

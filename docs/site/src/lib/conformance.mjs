@@ -284,25 +284,30 @@ function readEvidence(value, where) {
  */
 export const evidenceHref = (path, { isTracked }) => repoHref(path, isTracked);
 
-// Characters that make a reference prose rather than a link: whitespace and control characters.
-const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
+// A URL reference must be the whole link: whitespace or a control character means a URL followed by a note, or a URL
+// the parser would silently repair. Not applied to a repository path, which git alone decides.
+const NOT_IN_URL = /[\s\x00-\x1f\x7f]/;
+const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f]/g;
 
 /**
  * Where a named exception's reference links to, or null when it is shown as text. named_exceptions.py accepts any
  * non-blank reference; only two shapes become links:
  * - a repository path, decided by git and not by its shape: the part before any `#anchor` names a tracked file (GitHub
- *   blob) or a tracked directory (GitHub tree), each segment percent-encoded and the `#anchor` kept. A bare word such
- *   as `TBD` therefore stays text, and `README.md` links because it is tracked;
- * - an http(s) URL with a host and no userinfo (not even an empty one), as the URL parser serializes it.
- * The whole reference must be the link: anything with whitespace, such as a URL followed by a note, is text.
+ *   blob) or a tracked directory (GitHub tree), each segment percent-encoded and the `#anchor` kept, with any
+ *   whitespace or control character in it encoded. A bare word such as `TBD` therefore stays text, `README.md` links
+ *   because it is tracked, and so does a tracked name with spaces. Control characters are not excluded either: git can
+ *   track such names, so only what git tracks decides;
+ * - an http(s) URL with a host and no userinfo (not even an empty one), as the URL parser serializes it. The whole
+ *   reference must be the URL: anything with whitespace, such as a URL followed by a note, is text.
  * @param {string} reference a validated, non-blank reference
  * @param {{ isTracked: (path: string) => 'file' | 'directory' | undefined }} tracking what git tracks, per repository-relative path
  * @returns {string | null}
  */
 export function referenceHref(reference, { isTracked }) {
   // A lone surrogate cannot be percent-encoded, and the URL parser would silently replace it, so the text is shown as is.
-  if (NOT_IN_LINK.test(reference) || !reference.isWellFormed()) return null;
+  if (!reference.isWellFormed()) return null;
   if (/^https?:\/\//i.test(reference)) {
+    if (NOT_IN_URL.test(reference)) return null;
     const authority = reference.slice(reference.indexOf('//') + 2).split(/[/?#]/, 1)[0];
     if (authority === '' || authority.includes('@') || reference.includes('\\') || !URL.canParse(reference)) return null;
     const url = new URL(reference);
@@ -311,7 +316,7 @@ export function referenceHref(reference, { isTracked }) {
   const anchorAt = reference.indexOf('#');
   const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
   const href = repoHref(path, isTracked);
-  return href === null || anchorAt === -1 ? href : `${href}${reference.slice(anchorAt)}`;
+  return href === null || anchorAt === -1 ? href : `${href}${reference.slice(anchorAt).replace(NOT_IN_FRAGMENT, encodeURIComponent)}`;
 }
 
 function readAdaptation(value, where) {
