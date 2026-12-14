@@ -349,6 +349,21 @@ public class ToOpenEhrPartyTests
     }
 
     [Fact]
+    public void GivenSoManyUnresolvedPerformersThatTheIssueListOverflows_WhenConverted_ThenBothFallbackNoticesAreStillListed()
+    {
+        // 130 performers, each unresolved for both the composer and the facility: 260 ordinary issues fill the list first.
+        var performers = string.Join(",", Enumerable.Range(0, 130).Select(i => $$"""{"reference":"Organization/missing{{i}}"}"""));
+
+        var result = Run(Bundle(performers));
+
+        InboundHarness.Value(result).Composer.ShouldBeOfType<PartySelf>();
+        result.Issues.Count.ShouldBeLessThanOrEqualTo(FhirConnect.Reading.SourceLimits.MaxIssues);
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.InputLimit && issue.MappingName == null);
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.MappingSkipped).Select(issue => issue.OpenEhrPath)
+            .ShouldBe(["/composer", "/context/health_care_facility"], ignoreOrder: true, InboundHarness.Describe(result));
+    }
+
+    [Fact]
     public void GivenAPerformerPartyWithAnUncarriedSecurityLabel_WhenConverted_ThenThePartyIsWithheldAndTheCallersComposerStays()
     {
         const string labelled = """

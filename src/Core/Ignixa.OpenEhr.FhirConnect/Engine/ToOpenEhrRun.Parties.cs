@@ -70,7 +70,9 @@ internal sealed partial class ToOpenEhrRun
     /// or refused reference, or a selector whose read failed or skipped an unresolved reference on the way, each also
     /// reported where it arose), so the composition keeps the caller's value or, for a
     /// facility the caller does not give, has none: the fallback is never silent. Positioned at the first such attempt
-    /// (its mapping and FHIR path) and value-free; <c>mapping-skipped</c>, <c>Unmapped</c>.
+    /// (its mapping and FHIR path) and value-free; <c>mapping-skipped</c>, <c>Unmapped</c>. These at most two notices are
+    /// priority issues (<see cref="SourceDiagnostics.AddPriority"/>): however many issues came first, they are listed
+    /// within the cap, so the result always says which caller values were kept.
     /// </summary>
     private void ReportPartyFallbacks(ConstructionContext caller)
     {
@@ -81,7 +83,7 @@ internal sealed partial class ToOpenEhrRun
                 : ("/context/health_care_facility", caller.HealthCareFacility is null
                     ? "no mapped party could be converted for the health care facility, and the caller gives none, so the composition has no facility"
                     : "no mapped party could be converted for the health care facility, so the caller's construction-context facility is kept");
-            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, message, fhirPath, Fidelity.Unmapped, origin with { OpenEhrPath = path });
+            Diagnostics.AddPriority(FhirConnectIssueCodes.MappingSkipped, message, fhirPath, Fidelity.Unmapped, origin with { OpenEhrPath = path });
         }
     }
 

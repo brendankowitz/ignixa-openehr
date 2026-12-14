@@ -17,18 +17,26 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// are full, so a flood of earlier issues never hides why the source or a read was refused. The fidelity still counts
 /// every issue, listed or not. The first fatal issue is always listed without exceeding the cap: once the list is full
 /// it takes the place of the last ordinary issue, which the summary then counts, and later fatal issues are counted by
-/// the summary only.
+/// the summary only. A few priority notices (<see cref="AddPriority"/>, at most <see cref="MaxPriority"/> per conversion)
+/// are listed the same way: once the list is full each takes the place of the last ordinary issue. Neither a fatal nor a
+/// priority issue, nor the summary or the limit slot, is ever displaced.
 /// </summary>
 /// <remarks>Owned by one conversion; not thread-safe.</remarks>
 internal sealed class SourceDiagnostics
 {
+    /// <summary>The most priority notices one conversion lists ahead of ordinary issues (the two party fallbacks).</summary>
+    public const int MaxPriority = 2;
+
     private const string TruncatedMessage = "more issues were found than are listed; the fidelity still counts them";
 
     private readonly List<FhirConnectIssue> _issues = [];
+
+    // Parallel to _issues: whether the issue may never be displaced (fatal, priority, the summary, the limit slot).
+    private readonly List<bool> _pinned = [];
     private bool _truncated;
     private bool _limitReserveUsed;
     private bool _fatalListed;
-    private int _ordinary;
+    private int _priorityListed;
 
     public IReadOnlyList<FhirConnectIssue> Issues => _issues;
 
@@ -57,10 +65,64 @@ internal sealed class SourceDiagnostics
     public void Add(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null,
         string? openEhrPath = null, ConversionIssue? dataTypeIssue = null)
     {
+        var issue = Record(severity, code, message, fhirPath, fidelity, origin, openEhrPath, dataTypeIssue);
+        var fatal = severity == FhirConnectIssueSeverity.Fatal;
+        if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
+        {
+            Append(issue, pinned: fatal);
+            _fatalListed |= fatal;
+        }
+        else if (fatal && !_fatalListed)
+        {
+            // Every slot is taken: the first fatal issue replaces the last ordinary one (never a fatal or priority one),
+            // and the summary counts the issue it replaced.
+            _fatalListed = true;
+            Displace(issue);
+        }
+        else if (!fatal && !_limitReserveUsed && code is FhirConnectIssueCodes.InputLimit or FhirConnectIssueCodes.MappingLimit)
+        {
+            _limitReserveUsed = true;
+            Append(issue, pinned: true);
+        }
+        else
+        {
+            Summarize();
+        }
+    }
+
+    /// <summary>
+    /// Records a warning that must stay visible however many issues came first (a caller value the composition kept in
+    /// place of a mapped one). The first <see cref="MaxPriority"/> are always listed within the cap: when the list is full,
+    /// each takes the place of the last ordinary issue, which the summary then counts. Later ones are ordinary issues.
+    /// </summary>
+    public void AddPriority(string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin = null, string? openEhrPath = null)
+    {
+        if (_priorityListed >= MaxPriority)
+        {
+            Add(FhirConnectIssueSeverity.Warning, code, message, fhirPath, fidelity, origin, openEhrPath);
+            return;
+        }
+
+        _priorityListed++;
+        var issue = Record(FhirConnectIssueSeverity.Warning, code, message, fhirPath, fidelity, origin, openEhrPath, null);
+        if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
+        {
+            Append(issue, pinned: true);
+        }
+        else
+        {
+            Displace(issue);
+        }
+    }
+
+    // Counts the issue in the fidelity and builds it.
+    private FhirConnectIssue Record(FhirConnectIssueSeverity severity, string code, string message, string? fhirPath, Fidelity fidelity, SourceReadOrigin? origin,
+        string? openEhrPath, ConversionIssue? dataTypeIssue)
+    {
         HasFatal |= severity == FhirConnectIssueSeverity.Fatal;
         fidelity = severity == FhirConnectIssueSeverity.Fatal ? Fidelity.Unmapped : fidelity;
         Fidelity = (Fidelity)Math.Max((int)Fidelity, (int)(fidelity == Fidelity.Lossless ? Fidelity.Lossy : fidelity));
-        var issue = new FhirConnectIssue(
+        return new FhirConnectIssue(
             severity,
             code,
             message,
@@ -72,30 +134,27 @@ internal sealed class SourceDiagnostics
             OpenEhrPath: openEhrPath ?? origin?.OpenEhrPath,
             MappingName: origin?.MappingName,
             DataTypeIssue: dataTypeIssue);
-        var fatal = severity == FhirConnectIssueSeverity.Fatal;
-        if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
+    }
+
+    private void Append(FhirConnectIssue issue, bool pinned)
+    {
+        _issues.Add(issue);
+        _pinned.Add(pinned);
+    }
+
+    // Lists a pinned issue in the place of the last ordinary one, which the summary counts from now on. The list keeps its
+    // length, so the cap holds. With no ordinary issue left (not reachable with the bounded fatal and priority issues), the
+    // issue is only counted.
+    private void Displace(FhirConnectIssue issue)
+    {
+        var index = _pinned.LastIndexOf(false);
+        if (index >= 0)
         {
-            _issues.Add(issue);
-            _ordinary = _issues.Count;
-            _fatalListed |= fatal;
+            _issues[index] = issue;
+            _pinned[index] = true;
         }
-        else if (fatal && !_fatalListed)
-        {
-            // Every slot is taken: the first fatal issue replaces the last ordinary one (never a fatal one, since none
-            // is listed yet), and the summary counts the issue it replaced.
-            _fatalListed = true;
-            _issues[_ordinary - 1] = issue;
-            Summarize();
-        }
-        else if (!fatal && !_limitReserveUsed && code is FhirConnectIssueCodes.InputLimit or FhirConnectIssueCodes.MappingLimit)
-        {
-            _limitReserveUsed = true;
-            _issues.Add(issue);
-        }
-        else
-        {
-            Summarize();
-        }
+
+        Summarize();
     }
 
     private void Summarize()
@@ -103,7 +162,7 @@ internal sealed class SourceDiagnostics
         if (!_truncated)
         {
             _truncated = true;
-            _issues.Add(new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty));
+            Append(new FhirConnectIssue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.InputLimit, TruncatedMessage, string.Empty, 0, 0, string.Empty), pinned: true);
         }
     }
 }
