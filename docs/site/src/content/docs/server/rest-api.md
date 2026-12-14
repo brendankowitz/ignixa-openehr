@@ -161,31 +161,16 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   as `ETag`. Deleting a version that is not the latest is 409 with the latest as `ETag`; deleting a deleted composition
   is 400.
 - **`POST /contribution`** takes the spec's `NewContribution` (an optional `uid`, `versions` and `audit`) and commits it
-  all or nothing. At most `OpenEhr:Api:MaxContributionVersions` versions (500 by default). Each version's
-  `commit_audit.change_type` decides its operation and is required. A uid already used in the tenant or a stale
-  `preceding_version_uid` is 409 without an `ETag`, as is a contribution that writes a COMPOSITION to an EHR that is not
-  modifiable; one that writes only the EHR_STATUS is allowed, since `is_modifiable` does not govern the EHR_STATUS. A
-  request error is 400, and so is a content error (a version's content breaks an RM rule or its template): not 422,
-  which the spec's `contribution_create` does not list. A content error keeps the message
-  `The request content is not acceptable openEHR content.`, so it can be told from a request error
-  (`The request is not valid.`). A request with both is a request error: its `errors` combine the errors detected
-  while planning the commit, request errors first and then content errors, within the
-  [error-item limits](/ignixa-openehr/server/errors/#error-items) (the first 100 items and 64 KiB of their text), so
-  request errors can crowd out every content error. Only the errors found while planning are combined; planning reads
-  nothing from the store and does not include the template check, which runs only when planning found no error. After
-  that, the answer is one of these, alone and never merged into a planning 400: template findings (400; the check
-  skips an update whose preceding version has the last version number); a missing EHR or target versioned object
-  (404); a delete whose supplied preceding version is the latest and is already a deletion, a version whose content
-  and preceding version differ in kind, or an update or delete whose supplied preceding version is the actual latest
-  and has the last version number (400); a contribution `uid` already used, a `preceding_version_uid` that does not
-  match the latest (even one whose version number never existed, and for a delete even when the latest is already a
-  deletion), an EHR that is not modifiable, a created versioned object's uid already used, or an
-  EHR_STATUS subject already linked to another EHR (409). If the commit fails and the contribution `uid` has meanwhile
-  been used by a concurrent commit, the answer is that duplicate `uid` (409) instead of the commit's failure. Planning
-  errors and template findings about one version are prefixed with its `versions[i]`, and the contribution audit's
-  errors with `audit:`. Other errors have no prefix: the error for a nil contribution `uid`, the errors the commit
-  reports, and the fixed template finding at `/` that ends the check for the whole command once its finding,
-  finding-text or template limits are reached. `signature` and non-empty `attestations` are refused (400).
+  all or nothing. At most `OpenEhr:Api:MaxContributionVersions` versions (500 by default); more is 400. Each version's
+  `commit_audit.change_type` decides its operation and is required (400 when absent). The spec's `contribution_create`
+  lists 201, 400, 404 and 409. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and
+  an EHR that is not modifiable are 409 without an `ETag`. A request error is 400, and so is a content error (a
+  version's content breaks an RM rule or its template): not 422, which `contribution_create` does not list. A content
+  error keeps the message `The request content is not acceptable openEHR content.`, so it can be told from a request
+  error (`The request is not valid.`), and each of its errors is prefixed with its `versions[i]`. `errors` is bounded
+  as on every endpoint (the [error-item limits](/ignixa-openehr/server/errors/#error-items)). A version's `signature`
+  and non-empty `attestations` are refused (400). The
+  [Api reference, Contributions](/ignixa-openehr/reference/api/#contributions) has the detail.
 - **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
   `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
   included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
