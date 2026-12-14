@@ -89,8 +89,7 @@ internal sealed partial class ToOpenEhrRun
     {
         if (mapping.Manual.Count != 0 || mapping.Reference is not null || mapping.SlotArchetype is not null || mapping.SlotContext is not null
             || mapping.With.Value is not null || mapping.Type == MappingType.None
-            || target.Kind != OpenEhrTargetKind.Occurrence || !target.OwnerType!.Logical.Conforms("ELEMENT")
-            || ValueHolder(mapping.With.Fhir) is not { } holderPath)
+            || ValueHolder(mapping.With.Fhir) is not { } holderPath || ValueElement(target, origin) is not { } element)
         {
             return;
         }
@@ -100,7 +99,7 @@ internal sealed partial class ToOpenEhrRun
             || ReadForDispatch(DataAbsentReasonMember, frame with { FhirRoot = holder.Element, Trail = holder.Trail }, origin, out _) is not [var reason]
             || !_source.TrySpend(1, mapping.With.Fhir, origin)
             || !Holds(mapping.FhirCondition, reason, frame, frame.FhirRoot, origin)
-            || ArchetypePathOf(target, "null_flavour") is not { } path
+            || ArchetypePathOf(element, "null_flavour") is not { } path
             || _plan.Resolve(path, origin with { OpenEhrPath = path.Text }) is not { } leaf
             || _source.ValueOf(reason.Element, origin) is not { } value)
         {
@@ -114,13 +113,28 @@ internal sealed partial class ToOpenEhrRun
             return;
         }
 
-        var scope = Drive(mapping, target, frame.Scope, ReadIdentity(origin, mapping.With.Fhir, frame), 0, origin);
+        var scope = Drive(mapping, element, frame.Scope, ReadIdentity(origin, mapping.With.Fhir, frame), 0, origin);
         if (!ReferenceEquals(scope, frame.Scope))
         {
             _frameSources[scope.Identity] = SourceOf(reason.Element);
         }
 
         Stage(origin, scope, Converted(leaf, converted, reason.Element), SourceOf(reason.Element));
+    }
+
+    // The ELEMENT whose value a target denotes: the ELEMENT itself, or its explicit `value` member (the same write spelled
+    // `…/items[atNNNN]/value`). Null for any other target, so no other leaf takes a data-absent reason.
+    private OpenEhrTarget? ValueElement(OpenEhrTarget target, SourceReadOrigin origin)
+    {
+        if (target.Kind == OpenEhrTargetKind.Occurrence)
+        {
+            return target.OwnerType!.Logical.Conforms("ELEMENT") ? target : null;
+        }
+
+        return target.Kind == OpenEhrTargetKind.Leaf && target.LeafAttribute?.Name == "value" && target.OwnerType?.Logical.Conforms("ELEMENT") == true
+            && Prefix(target.Path, target.Path.Segments.Length - 1) is { } owner
+            ? _plan.Resolve(owner, origin with { OpenEhrPath = owner.Text })
+            : null;
     }
 
     // The FHIRPath of the element holding the value[x] a path ending in `value` selects: empty for the current focus,
