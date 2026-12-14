@@ -36,6 +36,9 @@ internal sealed class SourceRejections
     /// <summary>Gets whether admission dropped nothing.</summary>
     public bool IsEmpty => _count == 0 && !Overflowed;
 
+    /// <summary>Gets how many positions admission has dropped so far, up to the first past the cap, so a caller can tell whether a step dropped any.</summary>
+    public int Retained => _count;
+
     /// <summary>
     /// Retains that the element <paramref name="member"/> of <paramref name="holder"/> was dropped. Returns false the one
     /// time the table overflows, so the caller reports that the source as a whole is incomplete.

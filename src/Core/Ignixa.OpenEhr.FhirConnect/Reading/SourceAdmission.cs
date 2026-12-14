@@ -276,9 +276,18 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         var elementPath = SourcePath.Child(path, element.Name);
         if (R4Schema.IsPrimitive(type))
         {
-            return element.IsCollection
+            // A primitive whose _ sibling lost a member (an extension that may qualify it) is not the value supplied:
+            // the primitive itself is retained as dropped, so a read of it is not used either.
+            var retained = Rejections.Retained;
+            var admitted = element.IsCollection
                 ? AdmitPrimitives(type, key, value, sibling, elementPath, snapshot, frame)
                 : AdmitPrimitive(type, key, value, sibling, elementPath, snapshot, frame);
+            if (admitted && sibling is not null && Rejections.Retained != retained)
+            {
+                Retain(frame, snapshot, element.Name, elementPath);
+            }
+
+            return admitted;
         }
 
         if (sibling is not null || value is null)

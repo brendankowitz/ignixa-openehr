@@ -41,6 +41,29 @@ public class ToOpenEhrRejectedReadTests
     }
 
     [Theory]
+    [InlineData("\"_status\":{\"extension\":\"x\"},", """{ targetRoot: "$resource", targetAttribute: "status", operator: "one of", criteria: "final" }""")]
+    [InlineData("\"_status\":{\"foo\":1},", """{ targetRoot: "$resource", targetAttribute: "status", operator: "one of", criteria: "final" }""")]
+    [InlineData("\"_status\":{\"extension\":[{\"url\":\"urn:x\",\"valueFoo\":1}]},", """{ targetRoot: "$resource", targetAttribute: "status", operator: "not empty" }""")]
+    public void GivenAPrimitiveWhoseSiblingLostAMember_WhenAConditionReadsThePrimitive_ThenItFailsClosed(string sibling, string condition)
+    {
+        // R11c (g): the sibling's extensions may qualify the primitive, so the primitive is not the value supplied.
+        var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80).Replace("\"status\":\"final\"", sibling + "\"status\":\"final\"", StringComparison.Ordinal);
+
+        ShouldFailClosed(Run(condition, json), "Observation.status");
+    }
+
+    [Fact]
+    public void GivenAPrimitiveWithAWholeSibling_WhenAConditionReadsThePrimitive_ThenItHolds()
+    {
+        var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80).Replace("\"status\":\"final\"", "\"_status\":{\"id\":\"s\"},\"status\":\"final\"", StringComparison.Ordinal);
+
+        var result = Run("""{ targetRoot: "$resource", targetAttribute: "status", operator: "one of", criteria: "final" }""", json);
+
+        Comments(result).ShouldBe(["bp"], InboundHarness.Describe(result));
+        result.Issues.ShouldNotContain(issue => issue.MappingName == "comment", InboundHarness.Describe(result));
+    }
+
+    [Theory]
     [InlineData("", true)]
     [InlineData(""","issued":"2024-03-01T10:00:00+01:00" """, false)]
     public void GivenAnAbsentOrValidElement_WhenAnEmptyConditionReadsIt_ThenPresenceDecidesWithoutAnIssue(string data, bool holds)
