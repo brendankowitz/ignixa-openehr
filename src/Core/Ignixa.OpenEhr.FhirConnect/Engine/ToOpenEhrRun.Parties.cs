@@ -88,6 +88,12 @@ internal sealed partial class ToOpenEhrRun
             return false;
         }
 
+        // Protection first: a withheld target is not classified, so no diagnostic tells what kind of resource it is.
+        if (Withheld(party.Element, origin))
+        {
+            return false;
+        }
+
         if (!PartyResources.Contains(party.ResourceType, StringComparer.Ordinal))
         {
             Report(origin, FhirConnectIssueCodes.UnsupportedConstruct, "the reference names a resource that is not a Practitioner, PractitionerRole or Organization, so no party is mapped", match.Element, Fidelity.Unmapped);
@@ -100,7 +106,7 @@ internal sealed partial class ToOpenEhrRun
             return false;
         }
 
-        if (Withheld(party.Element, origin) || (party.Id is { } id ? $"{party.ResourceType}/{id}" : party.FullUrl) is not { } identity)
+        if ((party.Id is { } id ? $"{party.ResourceType}/{id}" : party.FullUrl) is not { } identity)
         {
             return false;
         }

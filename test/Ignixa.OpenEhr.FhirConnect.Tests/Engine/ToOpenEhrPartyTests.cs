@@ -257,6 +257,25 @@ public class ToOpenEhrPartyTests
     }
 
     [Fact]
+    public void GivenAProtectedPerformerThatIsNotAParty_WhenConverted_ThenItIsWithheldBeforeItsTypeIsJudged()
+    {
+        // The label is checked right after resolution: no diagnostic says the protected target is not a party type.
+        const string labelled = """
+            ,{"fullUrl":"http://example.org/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p",
+              "meta":{"security":[{"system":"http://terminology.hl7.org/CodeSystem/v3-Confidentiality","code":"R"}]}}}
+            """;
+
+        var result = Run(Bundle("""{"reference":"Patient/p"}""", labelled));
+
+        var composition = InboundHarness.Value(result);
+        composition.Composer.ShouldBeOfType<PartySelf>();
+        composition.Context!.HealthCareFacility.ShouldBeNull();
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.ResourceWithheld && issue.FhirPath == "Bundle.entry[1].resource", InboundHarness.Describe(result));
+        PartyIssues(result).ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.UnsupportedConstruct, InboundHarness.Describe(result));
+        PartyIssues(result).ShouldAllBe(issue => !issue.Message.Contains("Practitioner", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GivenAPerformerPartyWithAnUncarriedSecurityLabel_WhenConverted_ThenThePartyIsWithheldAndTheCallersComposerStays()
     {
         const string labelled = """
