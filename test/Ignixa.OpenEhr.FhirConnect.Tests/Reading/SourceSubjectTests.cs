@@ -889,19 +889,25 @@ public class SourceSubjectTests
     }
 
     [Theory]
-    [InlineData(false, "Patient/p")]
-    [InlineData(false, "http://x.example/fhir/Patient/p")]
-    [InlineData(true, "Patient/p")]
-    [InlineData(true, "http://x.example/fhir/Patient/p")]
-    public void GivenFailedFullUrlClaimsInDifferentBundles_WhenRead_ThenTheyAreNotOneSubject(bool notRead, string literal)
+    [InlineData("ambiguous", "Patient/p")]
+    [InlineData("ambiguous", "http://x.example/fhir/Patient/p")]
+    [InlineData("not-read", "Patient/p")]
+    [InlineData("not-read", "http://x.example/fhir/Patient/p")]
+    [InlineData("identity-unknown", "http://x.example/fhir/Patient/p")]
+    public void GivenFailedFullUrlClaimsInDifferentBundles_WhenRead_ThenTheyAreNotOneSubject(string failure, string literal)
     {
         string Nested(string mrn)
         {
-            var meta = notRead ? """ "meta":{"versionId":5},""" : string.Empty;
+            var meta = failure == "not-read" ? """ "meta":{"versionId":5},""" : string.Empty;
             var patient = $$$$"""
                 {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p",{{{{meta}}}}"identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}}
                 """;
-            var patients = notRead ? patient : patient + "," + patient;
+            var patients = failure switch
+            {
+                "ambiguous" => patient + "," + patient,
+                "identity-unknown" => patient + """,{"resource":{"resourceType":"Basic","id":5}}""",
+                _ => patient,
+            };
             return $$$$"""
                 {"resource":{"resourceType":"Bundle","type":"collection","entry":[{{{{patients}}}},
                   {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","subject":{"reference":"{{{{literal}}}}"}}}]}}

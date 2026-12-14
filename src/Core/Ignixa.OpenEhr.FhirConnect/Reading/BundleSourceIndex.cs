@@ -119,10 +119,10 @@ internal sealed partial class BundleSourceIndex
     {
         if (_identityUnknown)
         {
-            // Neither the in-base nor the no-base index can answer. A relative identity is evidence only in this
-            // Bundle and origin base, not a global URI shared with another Bundle that failed the same lookup.
-            var scoped = !UriIdentity.HasScheme(text) && RelativeType(ReferenceIdentity.WithoutHistory(text)) is not null
-                ? originBase + text : null;
+            // Neither index can answer. A fullUrl spelling is still only a claim in this Bundle; a relative
+            // spelling may also depend on its origin base. Neither establishes identity across failed lookups.
+            var scoped = UriIdentity.HasScheme(text) ? text
+                : RelativeType(ReferenceIdentity.WithoutHistory(text)) is not null ? originBase + text : null;
             return ReferenceLookup.Fail(ReferenceFailure.IdentityUnknown, scoped);
         }
 
