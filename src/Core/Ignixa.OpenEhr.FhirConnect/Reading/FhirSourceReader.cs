@@ -98,7 +98,7 @@ internal static class FhirSourceReader
 
         if (node is not JsonObject json)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, node is null ? NotJsonMessage : SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
+            diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, node is null ? NotJsonMessage : SourceAdmission.NotAResourceMessage, SourcePath.Unknown);
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
@@ -122,7 +122,7 @@ internal static class FhirSourceReader
             return false;
         }
 
-        diagnostics.Add(FhirConnectIssueSeverity.Error, category, code, message!, SourcePath.Unknown, Fidelity.Unmapped);
+        diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, category, code, message!, SourcePath.Unknown);
         return true;
     }
 
@@ -148,7 +148,7 @@ internal static class FhirSourceReader
 
         if (((IMutableJsonNode)source).MutableNode is not { } json)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
+            diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown);
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
@@ -166,15 +166,15 @@ internal static class FhirSourceReader
         cancellationToken.ThrowIfCancellationRequested();
         if (SourceAdmission.ResourceTypeOf(json) is not { } rootType)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown, Fidelity.Unmapped);
+            diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, SourceAdmission.NotAResourceMessage, SourcePath.Unknown);
             return FhirSource.Empty(diagnostics, cancellationToken);
         }
 
         var bareType = rootType == "Bundle" ? null : rootType;
         var admission = new SourceAdmission(diagnostics, bareType, cancellationToken);
         var root = admission.AdmitRoot(json, bareType is null ? "Bundle" : SourcePath.BareEntry, bareType ?? "Bundle");
-        // A root admission refused (its identity, metadata or contained resources have no R4 JSON form, reported) is
-        // refused as a whole, a bare resource as much as a Bundle: nothing of it may be walked.
+        // A root admission refused (its identity, metadata or contained resources have no R4 JSON form, reported as the
+        // source's refusal) is refused as a whole, a bare resource as much as a Bundle: nothing of it may be walked.
         if (admission.Exceeded || root is null)
         {
             return FhirSource.Empty(diagnostics, cancellationToken);
@@ -197,13 +197,13 @@ internal static class FhirSourceReader
         {
             case SubjectCheck.Several:
                 // D4: one conversion reads one person's data. No subject is chosen and no subset is read.
-                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,
-                    SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
+                diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,
+                    SourcePath.ForDiagnostics("Bundle.entry", bareType));
                 return FhirSource.Empty(diagnostics, cancellationToken);
             case SubjectCheck.TooMuchWork:
-                diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
+                diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
                     $"the subjects of the source cannot be compared within {SourceLimits.MaxWork} steps, so one subject is not established and none of it is read",
-                    SourcePath.ForDiagnostics("Bundle.entry", bareType), Fidelity.Unmapped);
+                    SourcePath.ForDiagnostics("Bundle.entry", bareType));
                 return FhirSource.Empty(diagnostics, cancellationToken);
         }
 

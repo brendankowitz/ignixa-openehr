@@ -23,7 +23,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// not aligned; an object whose member names are not unique and well-formed.</item>
 /// <item>A resource whose <c>id</c>, <c>meta</c> or <c>contained</c> has any such problem is not read at all
 /// (Unmapped): its identity or its security labels would otherwise be read wrongly. A contained resource that is
-/// not read takes its container with it.</item>
+/// not read takes its container with it. When that refuses the whole source (the root, or a resource it contains), the
+/// first issue saying why is the source's refusal (<see cref="SourceDiagnostics.AddRefusal"/>).</item>
 /// </list>
 /// Values are copied in their wire form (a decimal keeps its text), so the snapshot is independent of the caller's DOM.
 /// Arrays keep every repetition or none, so snapshot indices are the supplied indices.
@@ -61,7 +62,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         if (_limit is { } limit)
         {
             _resources.Clear();
-            diagnostics.Add(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit, limit.Message, SourcePath.ForDiagnostics(limit.ViewPath, bareType), Fidelity.Unmapped);
+            diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit, limit.Message, SourcePath.ForDiagnostics(limit.ViewPath, bareType));
             return null;
         }
 
@@ -84,7 +85,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     /// is reported as <c>Resource</c>). A resource besides the root takes a slot of <see cref="SourceLimits.MaxResources"/>,
     /// unless its Bundle entry already took one (<paramref name="slotCharged"/>).
     /// </summary>
-    private SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, bool isRoot = false, bool slotCharged = false)
+    /// <param name="refusesSource">Whether not reading the resource refuses the whole source: the root, and a resource the
+    /// root contains (directly or through other contained resources), since a container is read only with all of them.</param>
+    private SourceResource? AdmitResource(JsonNode? input, string viewPath, string failurePath, bool isRoot = false, bool slotCharged = false, bool refusesSource = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Exceeded)
@@ -92,9 +95,10 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             return null;
         }
 
+        refusesSource |= isRoot;
         if (input is not JsonObject json || ResourceTypeOf(json) is not { } type)
         {
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath, Fidelity.Unmapped);
+            ReportRejection(refusesSource, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, NotAResourceMessage, failurePath);
             return null;
         }
 
@@ -105,7 +109,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
         var ordinal = _ordinal++;
         var first = _resources.Count;
-        var frame = new ResourceFrame();
+        var frame = new ResourceFrame { RefusesSource = refusesSource };
         var snapshot = AdmitObject(json, type, viewPath, frame, resourceRoot: true, resourceType: type);
         if (snapshot is null || frame.Rejected)
         {
@@ -411,20 +415,20 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         if (items.Count > SourceLimits.MaxContained)
         {
             // Not walked at all: a container whose contained resources cannot all be read is not read.
-            frame.Rejected = true;
             if (!Exceeded)
             {
-                diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
-                    $"the resource contains more than {SourceLimits.MaxContained} resources, so it is not read", SourcePath.ForDiagnostics(path, bareType), Fidelity.Unmapped);
+                Reject(frame, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
+                    $"the resource contains more than {SourceLimits.MaxContained} resources, so it is not read", SourcePath.ForDiagnostics(path, bareType));
             }
 
+            frame.Rejected = true;
             return true;
         }
 
         for (var i = 0; i < items.Count; i++)
         {
             var itemPath = $"{path}[{i}]";
-            if (!Charge() || AdmitResource(items[i], itemPath, SourcePath.ForDiagnostics(itemPath, bareType)) is not { } contained)
+            if (!Charge() || AdmitResource(items[i], itemPath, SourcePath.ForDiagnostics(itemPath, bareType), refusesSource: frame.RefusesSource) is not { } contained)
             {
                 // Contained resources are part of their container: one not read leaves it incomplete. Its issue is reported.
                 frame.Rejected = true;
@@ -503,12 +507,32 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         var path = SourcePath.ForDiagnostics(viewPath, bareType);
         if (frame.IdentityDepth > 0)
         {
-            frame.Rejected = true;
-            diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, IdentityMessage, path, Fidelity.Unmapped);
+            Reject(frame, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, IdentityMessage, path);
             return;
         }
 
         diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, message, path, fidelity);
+    }
+
+    // Marks the frame's resource as not read and reports why.
+    private void Reject(ResourceFrame frame, FhirConnectIssueCategory category, string code, string message, string path)
+    {
+        frame.Rejected = true;
+        ReportRejection(frame.RefusesSource, category, code, message, path);
+    }
+
+    // Reports why a resource is not read, with a warning (Unmapped). When that refuses the whole source, the report is the
+    // source's refusal, listed however many issues came first (F-11.7a); only the first is, the others are ordinary.
+    private void ReportRejection(bool refusesSource, FhirConnectIssueCategory category, string code, string message, string path)
+    {
+        if (refusesSource)
+        {
+            diagnostics.AddRefusal(FhirConnectIssueSeverity.Warning, category, code, message, path);
+        }
+        else
+        {
+            diagnostics.Add(FhirConnectIssueSeverity.Warning, category, code, message, path, Fidelity.Unmapped);
+        }
     }
 
     private sealed record WireMember(string WireKey, string Type, bool IsSibling, JsonNode? Value);
@@ -521,6 +545,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     // What admitting one resource collects; its parts are joined to it only if the resource is read.
     private sealed class ResourceFrame
     {
+        // Whether not reading the resource refuses the whole source (see AdmitResource).
+        public bool RefusesSource { get; init; }
+
         public int IdentityDepth { get; set; }
 
         public bool Rejected { get; set; }

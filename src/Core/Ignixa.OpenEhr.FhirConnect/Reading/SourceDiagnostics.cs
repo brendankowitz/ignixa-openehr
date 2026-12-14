@@ -14,13 +14,15 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// reaches them. At
 /// most <see cref="SourceLimits.MaxIssues"/> are listed: two slots are reserved, one for the summary saying that more
 /// were found and one for the first limit failure (<c>input-limit</c> or <c>mapping-limit</c>) found once the others
-/// are full, so a flood of earlier issues never hides why the source or a read was refused. The fidelity still counts
-/// every issue, listed or not. The first fatal issue is always listed without exceeding the cap: once the list is full
-/// it takes the place of the last ordinary issue, which the summary then counts, and later fatal issues are counted by
-/// the summary only. A few priority notices (<see cref="AddPriority"/>, at most <see cref="MaxPriority"/> per conversion)
-/// are listed the same way: once the list is full each takes the place of the last ordinary issue. Neither a fatal nor a
-/// priority issue, nor the summary or the limit slot, is ever displaced. Every issue carries the category its site
-/// decides (F130); the summary is a <see cref="FhirConnectIssueCategory.Limit"/> issue.
+/// are full, so a flood of earlier issues never hides why a read was refused. The fidelity still counts every issue,
+/// listed or not. The first fatal issue is always listed without exceeding the cap: once the list is full it takes the
+/// place of the last ordinary issue, which the summary then counts, and later fatal issues are counted by the summary
+/// only. The refusal of the whole source (<see cref="AddRefusal"/>, at most one per conversion) and a few priority
+/// notices (<see cref="AddPriority"/>, at most <see cref="MaxPriority"/> per conversion) are listed the same way: once
+/// the list is full each takes the place of the last ordinary issue, so a flood of earlier issues never hides why the
+/// source was refused (F-11.7a). Neither a fatal, a refusal nor a priority issue, nor the summary or the limit slot, is
+/// ever displaced. Every issue carries the category its site decides (F130); the summary is a
+/// <see cref="FhirConnectIssueCategory.Limit"/> issue.
 /// </summary>
 /// <remarks>Owned by one conversion; not thread-safe.</remarks>
 internal sealed class SourceDiagnostics
@@ -32,11 +34,12 @@ internal sealed class SourceDiagnostics
 
     private readonly List<FhirConnectIssue> _issues = [];
 
-    // Parallel to _issues: whether the issue may never be displaced (fatal, priority, the summary, the limit slot).
+    // Parallel to _issues: whether the issue may never be displaced (fatal, refusal, priority, the summary, the limit slot).
     private readonly List<bool> _pinned = [];
     private bool _truncated;
     private bool _limitReserveUsed;
     private bool _fatalListed;
+    private bool _refusalListed;
     private int _priorityListed;
 
     public IReadOnlyList<FhirConnectIssue> Issues => _issues;
@@ -89,6 +92,39 @@ internal sealed class SourceDiagnostics
         else
         {
             Summarize();
+        }
+    }
+
+    /// <summary>
+    /// Records why the whole source is refused, so that nothing of it is read (<see cref="Fidelity.Unmapped"/>): mixed
+    /// subjects, a subject check past the work budget, an admission limit, a root (or a resource it contains) whose
+    /// identity, metadata or contained resources have no R4 JSON form. The first is always listed within the cap: when
+    /// the list is full, a limit refusal takes the reserved limit slot if it is free, and any other takes the place of the
+    /// last ordinary issue, which the summary then counts. The reader empties the source as soon as it is refused, so a
+    /// conversion has one refusal; should a second follow, it is an ordinary issue.
+    /// </summary>
+    public void AddRefusal(FhirConnectIssueSeverity severity, FhirConnectIssueCategory category, string code, string message, string? fhirPath)
+    {
+        if (_refusalListed)
+        {
+            Add(severity, category, code, message, fhirPath, Fidelity.Unmapped);
+            return;
+        }
+
+        _refusalListed = true;
+        var issue = Record(severity, category, code, message, fhirPath, Fidelity.Unmapped, null, null, null);
+        if (!_truncated && _issues.Count < SourceLimits.MaxIssues - 2)
+        {
+            Append(issue, pinned: true);
+        }
+        else if (!_limitReserveUsed && code is FhirConnectIssueCodes.InputLimit or FhirConnectIssueCodes.MappingLimit)
+        {
+            _limitReserveUsed = true;
+            Append(issue, pinned: true);
+        }
+        else
+        {
+            Displace(issue);
         }
     }
 
@@ -149,8 +185,8 @@ internal sealed class SourceDiagnostics
     }
 
     // Lists a pinned issue in the place of the last ordinary one, which the summary counts from now on. The list keeps its
-    // length, so the cap holds. With no ordinary issue left (not reachable with the bounded fatal and priority issues), the
-    // issue is only counted.
+    // length, so the cap holds. With no ordinary issue left (not reachable with the bounded fatal, refusal and priority
+    // issues), the issue is only counted.
     private void Displace(FhirConnectIssue issue)
     {
         var index = _pinned.LastIndexOf(false);
