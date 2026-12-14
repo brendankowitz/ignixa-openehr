@@ -560,7 +560,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         }
 
         diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
-            $"the source has more than {SourceLimits.MaxRejectedPositions} elements without their R4 JSON form, so no read of it is used and none of its values is converted",
+            $"the source has more than {SourceLimits.MaxRejectedPositions} elements without their R4 JSON form, so one subject cannot be established and none of it is read",
             SourcePath.ForDiagnostics(_rootViewPath, bareType), Fidelity.Unmapped);
     }
 

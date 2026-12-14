@@ -16,4 +16,10 @@ internal enum SubjectCheck
 
     /// <summary>The comparison would take more than the call's work budget, so one subject is not established.</summary>
     TooMuchWork,
+
+    /// <summary>
+    /// A subject or patient the source supplied was dropped by admission, wholly or in part, or more positions were dropped
+    /// than are retained: a subject it would name is unknown, so one subject is not established.
+    /// </summary>
+    Unreadable,
 }

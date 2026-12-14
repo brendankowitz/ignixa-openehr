@@ -41,8 +41,8 @@ internal static class SourceLimits
     public const int MaxMatches = 1_024;
 
     /// <summary>
-    /// The most dropped schema positions admission retains (see <see cref="SourceRejections"/>). Past it the whole source
-    /// counts as incomplete: no read of it is used and none of its values is converted.
+    /// The most dropped schema positions admission retains (see <see cref="SourceRejections"/>). Past it any subject may
+    /// be among the positions not retained, so one subject cannot be established and the source is refused.
     /// </summary>
     public const int MaxRejectedPositions = 1_024;
 

@@ -29,10 +29,17 @@ internal sealed partial class FhirSource
     /// with every other subject of that kind needs no pairwise comparison, so the usual source (every reference names
     /// one patient) costs linear work. All of it is charged to the call's <see cref="SourceWork"/> before it is done
     /// (a fact one step per started KiB of its text); when the check would spend it, one subject is not established and
-    /// <see cref="SubjectCheck.TooMuchWork"/> is returned.
+    /// <see cref="SubjectCheck.TooMuchWork"/> is returned. A subject admission dropped, wholly or in part (a repetition,
+    /// or a member of its Reference), or any position past the retained ones, could name another person, so
+    /// <see cref="SubjectCheck.Unreadable"/> is returned.
     /// </remarks>
     internal SubjectCheck CheckSubjects()
     {
+        if (_rejections.Overflowed)
+        {
+            return SubjectCheck.Unreadable; // Any subject may be among the positions not retained.
+        }
+
         var table = new SubjectFacts(this);
         List<int[]> subjects = [];
         HashSet<int[]> distinct = new(FactSetComparer.Instance);
@@ -46,11 +53,23 @@ internal sealed partial class FhirSource
                     continue;
                 }
 
+                // A subject admission dropped (the member, a repetition, or a member of a Reference) would name someone
+                // the check cannot see: one bad repetition would hide every subject of its array.
+                if (_rejections.Reached(resource.Json, name) is not null)
+                {
+                    return SubjectCheck.Unreadable;
+                }
+
                 // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
                 var member = resource.Json[name];
                 IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
                 foreach (var reference in references.OfType<JsonObject>())
                 {
+                    if (!_rejections.IsWhole(reference))
+                    {
+                        return SubjectCheck.Unreadable;
+                    }
+
                     if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
                     {
                         return SubjectCheck.TooMuchWork;

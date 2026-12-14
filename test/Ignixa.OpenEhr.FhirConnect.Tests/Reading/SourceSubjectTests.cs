@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect.Reading;
@@ -405,6 +406,52 @@ public class SourceSubjectTests
 
         source.Entries.ShouldBeEmpty();
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+    }
+
+    [Theory]
+    [InlineData("""{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/b"},null]}""")]
+    [InlineData("""{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/b"},5]}""")]
+    [InlineData("""{"resourceType":"Account","status":"active","subject":{"reference":"Patient/b"}}""")]
+    [InlineData("""{"resourceType":"Observation","status":"final","subject":"Patient/b"}""")]
+    [InlineData("""{"resourceType":"Observation","status":"final","subject":{"reference":5}}""")]
+    [InlineData("""{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a","identifier":{"value":5}}}""")]
+    public void GivenASubjectAdmissionDropped_WhenRead_ThenOneSubjectIsNotEstablishedAndNoEntryIsRead(string other)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"}}},
+              {"resource":{{{{other}}}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source does not have its R4 JSON form, so one subject is not established and none of the source is read");
+        source.Issues[^1].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenMoreDroppedElementsThanAreRetained_WhenRead_ThenOneSubjectIsNotEstablishedAndNothingIsRead()
+    {
+        var notes = string.Join(",", Enumerable.Range(0, SourceLimits.MaxRejectedPositions + 1).Select(i => "{\"text\":" + i.ToString(CultureInfo.InvariantCulture) + "}"));
+
+        var source = SourceFixture.Read("""{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"},"note":[""" + notes + "]}");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldContain((FhirConnectIssueCodes.InputLimit, "Observation"));
+        source.Codes().ShouldContain((FhirConnectIssueCodes.InvalidValue, "Observation"));
+    }
+
+    [Fact]
+    public void GivenADroppedElementOutsideEverySubject_WhenRead_ThenTheSourceIsRead()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"},"issued":5}}]}
+            """);
+
+        source.Entries.ShouldHaveSingleItem();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry[0].resource.issued")]);
     }
 
     private static JsonObject ReadKds(string file) => JsonNode.Parse(File.ReadAllText(RepoRoot.Combine(Kds + file)))!.AsObject();
