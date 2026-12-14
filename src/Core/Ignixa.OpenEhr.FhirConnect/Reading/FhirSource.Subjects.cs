@@ -377,6 +377,13 @@ internal sealed partial class FhirSource
                 return (null, true, 0);
             }
 
+            if (lookup is { Failure: ReferenceFailure.NotFound, UriKey: { } missing } && resource.Namespace?.HasRootedHostClaim(missing) == true)
+            {
+                // The inverse spelling mismatch: a valid undotted literal missed a dotted claim in this Bundle.
+                // Do not merge it globally, or resolve it by treating the two host spellings as interchangeable.
+                return (null, true, 0);
+            }
+
             // Use the very key the index queried. Stripping the written history and then canonicalizing again
             // could describe a different resource. Local references have no Bundle index key.
             var added = lookup.BundleAlias is { } alias ? Add(facts, "text:" + NamespaceOf(resource), alias)

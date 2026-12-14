@@ -35,6 +35,7 @@ internal sealed partial class BundleSourceIndex
     private readonly Dictionary<string, List<Claim>> _withoutBase = new(StringComparer.Ordinal);
     private readonly HashSet<(string Key, string? Version)> _duplicates = [];
     private readonly Dictionary<string, string?> _basePrefixes = new(StringComparer.Ordinal);
+    private HashSet<string>? _rootedHostClaims;
     private bool _identityUnknown;
 
     /// <summary>Indexes the entries of <paramref name="bundle"/> and sets each readable entry's REST base.</summary>
@@ -73,6 +74,11 @@ internal sealed partial class BundleSourceIndex
                 }
 
                 var key = ReferenceIdentity.Key(fullUrl);
+                if (SubjectLiteral.UndottedClaimKey(key) is { } undotted)
+                {
+                    (index._rootedHostClaims ??= new(StringComparer.Ordinal)).Add(undotted);
+                }
+
                 var claim = new Claim(target ? resource : null, resource?.VersionId, key);
                 Add(index._exact, fullUrl, claim);
                 Add(index._byIdentity, key, claim);
@@ -108,6 +114,9 @@ internal sealed partial class BundleSourceIndex
 
         return index;
     }
+
+    // Negative evidence only: Find must never return a target based on a rejected host spelling.
+    internal bool HasRootedHostClaim(string key) => _rootedHostClaims?.Contains(key) == true;
 
     // Subject facts have neither a spelling nor a version to disambiguate them. Include unreadable claims when
     // deciding whether this canonical fullUrl or no-base Type/id belongs to just the target.

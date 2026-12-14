@@ -1018,18 +1018,35 @@ public class SourceSubjectTests
     [InlineData("http://x.example/fhir/Patient/p#x")]
     [InlineData("HTTP://x.example/fhir/Patient/p")]
     [InlineData("http://X.EXAMPLE/fhir/Patient/p")]
-    public void GivenTwoPublishersWithTheSameNoncanonicalAbsoluteSubject_WhenRead_ThenTheirSubjectsAreUnidentifiable(string spelling)
+    [InlineData("http://x.example./fhir/Patient/p")]
+    [InlineData("http://x.example/fhir/Patient/p", "http://x.example./fhir/Patient/p")]
+    [InlineData("https://x.example.:8443/fhir/Patient/p", "https://x.example:8443/fhir/Patient/p")]
+    [InlineData("https://x.example:8443/fhir/Patient/p", "https://x.example.:8443/fhir/Patient/p")]
+    public void GivenTwoPublishersWithTheSameNoncanonicalAbsoluteSubject_WhenRead_ThenTheirSubjectsAreUnidentifiable(string spelling, string fullUrl = "http://x.example/fhir/Patient/p")
     {
-        static string Publisher(string mrn, string spelling) => $$$$"""
+        string Publisher(string mrn) => $$$$"""
             {"resource":{"resourceType":"Bundle","type":"collection","entry":[
-              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}},
+              {"fullUrl":"{{{{fullUrl}}}}","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}},
               {"resource":{"resourceType":"Observation","subject":{"reference":"{{{{spelling}}}}"}}}]}}
             """;
-        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + Publisher("A", spelling) + "," + Publisher("B", spelling) + "]}");
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + Publisher("A") + "," + Publisher("B") + "]}");
 
         source.Entries.ShouldBeEmpty();
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
         source.Issues[^1].Message.ShouldContain("one subject is not established");
+    }
+
+    [Fact]
+    public void GivenOnlyARootDottedClaim_WhenFollowingAnUndottedSubject_ThenItIsNotAResolutionAlias()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example./fhir/Patient/p","resource":{"resourceType":"Patient","id":"p"}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"http://x.example/fhir/Patient/p"}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2); // One unknown subject alone is not a conflict.
+        source.Select("subject.resolve()", source.Entries[1].Element).ShouldBeEmpty();
     }
 
     [Fact]
@@ -1072,6 +1089,10 @@ public class SourceSubjectTests
     [InlineData("http://x.example/a;b/Patient/p", false)]
     [InlineData("http://x.example/a//b/Patient/p", false)]
     [InlineData("http://x.example/%61/Patient/p", false)]
+    [InlineData("http://x..example/fhir/Patient/p", false)]
+    [InlineData("http://.x.example/fhir/Patient/p", false)]
+    [InlineData("http://127.0.0.1.:8443/fhir/Patient/p", false)]
+    [InlineData("http://127.0.0.1:8443/fhir/Patient/p", true)]
     public void GivenCorroboratedSubjectSpellings_WhenRead_ThenOnlyTheWrittenGrammarCanEstablishAgreement(string text, bool readable)
     {
         var source = SourceFixture.Read($$$$$"""
