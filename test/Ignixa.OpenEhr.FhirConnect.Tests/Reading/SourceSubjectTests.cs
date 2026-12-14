@@ -666,6 +666,40 @@ public class SourceSubjectTests
             : "a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
     }
 
+    [Theory]
+    [InlineData("""{"reference":"#p"}""", "\"contained\":[{\"resourceType\":\"Patient\",\"id\":\"p\"}],")]
+    [InlineData("""{"reference":"Patient/b"}""", "")]
+    public void GivenASubjectNamingTwoReadPatientsAtOnce_WhenAnotherSubjectIsDistinct_ThenOneSubjectIsNotEstablished(string other, string contained)
+    {
+        // Two read entries claim Patient/a with different identifiers: which person the literal names is unknown.
+        var source = SourceFixture.Read(AmbiguousPatients(
+            """{"fullUrl":"http://x.example/fhir/Observation/o1","resource":{"resourceType":"Observation","id":"o1","status":"final","subject":{"reference":"Patient/a"}}}""",
+            """{"fullUrl":"http://x.example/fhir/Observation/o2","resource":{"resourceType":"Observation","id":"o2","status":"final",""" + contained + "\"subject\":" + other + "}}"));
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldBe("a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read");
+    }
+
+    [Fact]
+    public void GivenSubjectsNamingTwoReadPatientsAtOnceByOneLiteral_WhenNoOtherSubjectIsDistinct_ThenTheSourceIsRead()
+    {
+        var source = SourceFixture.Read(AmbiguousPatients(
+            """{"fullUrl":"http://x.example/fhir/Observation/o1","resource":{"resourceType":"Observation","id":"o1","status":"final","subject":{"reference":"Patient/a"}}}""",
+            """{"fullUrl":"http://x.example/fhir/Observation/o2","resource":{"resourceType":"Observation","id":"o2","status":"final","subject":{"reference":"Patient/a"}}}"""));
+
+        source.Entries.Count.ShouldBe(5);
+        source.Codes().ShouldNotContain((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    // Two read Patient entries with one identity (the same fullUrl) and different identifiers, then the given entries.
+    private static string AmbiguousPatients(params string[] entries) =>
+        "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
+        + "{\"fullUrl\":\"http://x.example/fhir/Patient/a\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"a\",\"identifier\":[{\"system\":\"urn:x\",\"value\":\"1\"}]}},"
+        + "{\"fullUrl\":\"http://x.example/fhir/Patient/a\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"a\",\"identifier\":[{\"system\":\"urn:x\",\"value\":\"2\"}]}},"
+        + "{\"fullUrl\":\"http://x.example/fhir/Patient/b\",\"resource\":{\"resourceType\":\"Patient\",\"id\":\"b\"}},"
+        + string.Join(",", entries) + "]}";
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
