@@ -812,8 +812,10 @@ internal sealed partial class FhirSource
         }
 
         // Even without a namespace, only a supported identity can be an ordinary miss.
-        return ReferenceLookup.Fail(UriIdentity.HasScheme(text) || BundleSourceIndex.RelativeType(ReferenceIdentity.WithoutHistory(text)) is not null
-            ? ReferenceFailure.NotFound : ReferenceFailure.UnsupportedForm);
+        var key = ReferenceIdentity.Key(text);
+        return UriIdentity.HasScheme(text) ? ReferenceLookup.Fail(ReferenceFailure.NotFound, uriKey: key)
+            : BundleSourceIndex.RelativeType(key) is not null ? ReferenceLookup.Fail(ReferenceFailure.NotFound, key)
+            : ReferenceLookup.Fail(ReferenceFailure.UnsupportedForm);
     }
 
     // The view holds only schema-approved names, so an element's location is a path of names and indices in it. Null when

@@ -377,7 +377,12 @@ internal sealed partial class FhirSource
                 return (null, true, 0);
             }
 
-            if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
+            // Use the very key the index queried. Stripping the written history and then canonicalizing again
+            // could describe a different resource. Local references have no Bundle index key.
+            var added = lookup.BundleAlias is { } alias ? Add(facts, "text:" + NamespaceOf(resource), alias)
+                : lookup.UriKey is { } uriKey ? Add(facts, "uri", uriKey)
+                : text.StartsWith('#') && AddLocal(facts, resource, text);
+            if (!added)
             {
                 return null;
             }
@@ -396,22 +401,6 @@ internal sealed partial class FhirSource
 
             return ([.. facts], namesUnread, targetFacts);
         }
-        // The identity the literal names is a fact whether or not it resolves: a lookup that finds a target adds what the
-        // target is known by, and never hides a literal that another subject's literal contradicts.
-        private bool AddLiteral(HashSet<int> facts, SourceResource resource, string text, string? bundleAlias)
-        {
-            if (bundleAlias is not null)
-            {
-                return Add(facts, "text:" + NamespaceOf(resource), bundleAlias);
-            }
-
-            var versionless = ReferenceIdentity.WithoutHistory(text);
-            return text.StartsWith('#') ? AddLocal(facts, resource, text)
-                : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
-                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase && resource.Namespace is { } index ? Add(facts, "uri", index.KeyInBase(serviceBase, versionless))
-                : Add(facts, "text:" + NamespaceOf(resource), versionless);
-        }
-
         private bool AddOpaque(HashSet<int> facts, SourceResource origin, string text)
         {
             if (text.StartsWith('#'))

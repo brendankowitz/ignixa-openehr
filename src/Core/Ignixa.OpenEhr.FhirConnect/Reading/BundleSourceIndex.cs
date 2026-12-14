@@ -137,7 +137,8 @@ internal sealed partial class BundleSourceIndex
         var key = ReferenceIdentity.Key(text, out var version);
         List<Claim>? candidates;
         string? bundleAlias = null;
-        if (UriIdentity.HasScheme(text))
+        var uriKey = UriIdentity.HasScheme(text) ? key : null;
+        if (uriKey is not null)
         {
             candidates = _exact.GetValueOrDefault(text) ?? _exact.GetValueOrDefault(ReferenceIdentity.WithoutHistory(text)) ?? _byIdentity.GetValueOrDefault(key);
             if (candidates is null && originBase is not null && RestParts(key) is { } rest && rest.Base == originBase)
@@ -147,7 +148,8 @@ internal sealed partial class BundleSourceIndex
         }
         else if (RelativeType(key) is not null)
         {
-            candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(KeyInBase(originBase, key));
+            uriKey = originBase is null ? null : KeyInBase(originBase, key);
+            candidates = uriKey is null ? null : _byIdentity.GetValueOrDefault(uriKey);
             if (candidates is null)
             {
                 bundleAlias = key;
@@ -165,14 +167,15 @@ internal sealed partial class BundleSourceIndex
 
         if (candidates is null)
         {
-            return ReferenceLookup.Fail(ReferenceFailure.NotFound);
+            // A no-base fallback that found no claim is not evidence against the URI originally named.
+            return ReferenceLookup.Fail(ReferenceFailure.NotFound, uriKey is null ? key : null, uriKey);
         }
 
         // An entry that was not read has no known version, so it may be the one meant.
         var matching = version is null ? candidates : [.. candidates.Where(claim => claim.Resource is null || claim.VersionId == version)];
         if (matching is [{ Resource: { } resource } claim] && (claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId))))
         {
-            return ReferenceLookup.Hit(resource, bundleAlias);
+            return ReferenceLookup.Hit(resource, bundleAlias, bundleAlias is null ? uriKey : null);
         }
 
         // Neither candidate index can vouch for a global identity on failure. Keep the name in this Bundle,

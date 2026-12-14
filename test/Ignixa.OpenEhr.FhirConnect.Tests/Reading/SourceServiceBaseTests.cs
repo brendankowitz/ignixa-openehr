@@ -18,6 +18,26 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 public class SourceServiceBaseTests
 {
     [Theory]
+    [InlineData("https://x.example:443/fhir/Patient/p")]
+    [InlineData("https://x.example:443/fhir/Patient/p/_history/2")]
+    public void GivenAnAbsoluteSubjectWithNoClaim_WhenRead_ThenItsFactReusesTheIndexKey(string literal)
+    {
+        // No entry fullUrls or targets: only this one literal needs a canonical key. A second pass on its
+        // versionless spelling would be an independent derivation, in the opposite order for history.
+        var json = SourceFixture.Parse($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","subject":{"reference":"{{{{literal}}}}"}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"{{{{literal}}}}"}}}]}
+            """);
+        var before = UriIdentity.CanonicalizedChars;
+        var source = SourceFixture.Read(json);
+        var inspected = UriIdentity.CanonicalizedChars - before;
+
+        source.Entries.Count.ShouldBe(2);
+        inspected.ShouldBe(literal.Length);
+    }
+
+    [Theory]
     [InlineData(64 * 1024, 4_000, false)]
     [InlineData(64 * 1024, 4_000, true)]
     [InlineData(1024 * 1024, 1_000, false)]
