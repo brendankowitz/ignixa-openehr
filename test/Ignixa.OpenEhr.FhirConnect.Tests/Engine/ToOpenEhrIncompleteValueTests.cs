@@ -20,6 +20,8 @@ public class ToOpenEhrIncompleteValueTests
     [InlineData("\"comparator\":[\"<\"],")]
     [InlineData("\"comparator\":{},")]
     [InlineData("\"_value\":{\"extension\":\"x\"},")]
+    [InlineData("\"comparatr\":\"<\",")]
+    [InlineData("\"_value\":{\"comparator\":\"<\"},")]
     public void GivenASystolicQuantityAMemberOfWhichHasNoR4Form_WhenConverted_ThenTheMagnitudeIsNotWritten(string member)
     {
         var result = Run(member);
@@ -50,6 +52,19 @@ public class ToOpenEhrIncompleteValueTests
 
         ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), Systolic).ShouldBe([120], InboundHarness.Describe(result));
         result.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.InvalidValue, InboundHarness.Describe(result));
+    }
+
+    [Fact]
+    public void GivenAnUnknownMemberOfTheComponentBesideTheQuantity_WhenConverted_ThenTheQuantityIsStillWrittenAndTheMemberIsLossy()
+    {
+        // A component is a part of the resource, not a data value: its unknown member is ignored, as at the resource.
+        var json = ToOpenEhrWalkTests.Pressure("o1", 120, 80).Replace("\"valueQuantity\":{\"value\":120,", "\"foo\":1,\"valueQuantity\":{\"value\":120,", StringComparison.Ordinal);
+
+        var result = ToOpenEhrWalkTests.Run(ToOpenEhrWalkTests.PressureMappings, json);
+
+        ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), Systolic).ShouldBe([120], InboundHarness.Describe(result));
+        result.Issues.Where(issue => issue.Code == FhirConnectIssueCodes.InvalidValue).ShouldHaveSingleItem(InboundHarness.Describe(result))
+            .FhirPath.ShouldBe("Observation.component[2]");
     }
 
     // The systolic component (the third) gets the member; the diastolic one stays well formed.

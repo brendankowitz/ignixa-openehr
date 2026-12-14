@@ -192,6 +192,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
                     // A choice with a type R4 does not allow is still a value of the choice: the choice is not absent.
                     Retain(frame, snapshot, choice, SourcePath.Child(path, choice));
                 }
+                else if (IsInsideValue(definition))
+                {
+                    // An unknown member of a data value (a misspelt "comparatr") may qualify it: the value is not whole.
+                    Retain(frame, snapshot, SourceRejections.UnknownMember, path);
+                }
 
                 continue;
             }
@@ -562,6 +567,14 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
             $"the source has more than {SourceLimits.MaxRejectedPositions} elements without their R4 JSON form, so one subject cannot be established and none of it is read",
             SourcePath.ForDiagnostics(_rootViewPath, bareType), Fidelity.Unmapped);
+    }
+
+    // Whether objects of the definition are data values or parts of one (Quantity, Element for a primitive's _ sibling,
+    // Timing.repeat), not a resource or one of its backbone elements (Observation, Observation.component).
+    private static bool IsInsideValue(string definition)
+    {
+        var dot = definition.IndexOf('.', StringComparison.Ordinal);
+        return !R4Schema.IsConcreteResource(dot < 0 ? definition : definition[..dot]);
     }
 
     // The choice element of the definition that an unknown JSON key spells: its bare name (value), or the name with a type

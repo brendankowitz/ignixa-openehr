@@ -21,6 +21,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// </remarks>
 internal sealed class SourceRejections
 {
+    /// <summary>
+    /// The member a holder is retained under when admission ignored a member R4 does not define inside a data value: it
+    /// names no element, so no read asks for it by name, but the holder is not whole (<see cref="IsWhole"/>).
+    /// </summary>
+    public const string UnknownMember = "\0";
+
     private readonly Dictionary<JsonObject, List<(string Member, string Path)>> _byHolder = new(ReferenceEqualityComparer.Instance);
     private int _count;
 
