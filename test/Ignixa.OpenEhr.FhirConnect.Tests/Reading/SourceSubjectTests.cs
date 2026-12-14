@@ -742,6 +742,7 @@ public class SourceSubjectTests
     [Theory]
     [InlineData("ambiguous")]
     [InlineData("not-read")]
+    [InlineData("identity-unknown")]
     [InlineData("hit")]
     public void GivenTwoNestedBundlesWhosePatientPNamesDifferentPeople_WhenEachLookupFailsOrHits_ThenTheSourceIsRefused(string shape)
     {
@@ -755,6 +756,7 @@ public class SourceSubjectTests
             {
                 "ambiguous" => Patient(1, string.Empty) + "," + Patient(2, string.Empty),
                 "not-read" => Patient(1, "\"meta\":{\"versionId\":5},"),
+                "identity-unknown" => Patient(1, string.Empty) + """,{"resource":{"resourceType":"Basic","id":5}}""",
                 _ => Patient(1, string.Empty),
             };
             return "{\"resource\":{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[" + patients

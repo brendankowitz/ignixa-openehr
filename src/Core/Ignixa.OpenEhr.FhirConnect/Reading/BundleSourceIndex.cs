@@ -119,7 +119,11 @@ internal sealed partial class BundleSourceIndex
     {
         if (_identityUnknown)
         {
-            return ReferenceLookup.Fail(ReferenceFailure.IdentityUnknown);
+            // Neither the in-base nor the no-base index can answer. A relative identity is evidence only in this
+            // Bundle and origin base, not a global URI shared with another Bundle that failed the same lookup.
+            var scoped = !UriIdentity.HasScheme(text) && RelativeType(ReferenceIdentity.WithoutHistory(text)) is not null
+                ? originBase + text : null;
+            return ReferenceLookup.Fail(ReferenceFailure.IdentityUnknown, scoped);
         }
 
         var key = ReferenceIdentity.Key(text, out var version);
