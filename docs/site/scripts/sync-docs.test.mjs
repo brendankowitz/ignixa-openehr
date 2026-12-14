@@ -342,6 +342,10 @@ describe('buildReferenceIndex', () => {
     assert.match(out, /rendered from each project's README/);
     assert.ok(out.endsWith('- [Zed \\[z\\]](/ignixa-openehr/reference/z/)\n- [Alpha](/ignixa-openehr/reference/a/)\n'), out);
   });
+
+  it('has no edit link, because the page is generated into a gitignored folder', () => {
+    assert.match(buildReferenceIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
+  });
 });
 
 describe('distPageFor', () => {
@@ -416,6 +420,16 @@ describe('transformMarkdown frontmatter', () => {
     assert.ok(!out.includes('<code>') && !out.includes('<img'), out);
   });
 
+  // A line break renders as a break on GitHub and the site, so the title keeps the words apart rather than joining them.
+  it('turns a <br> in the heading into one space, whatever its case, slash or attributes', () => {
+    assert.equal(titleOf(transform('# A<br>B\n')), 'A B');
+    assert.equal(titleOf(transform('# A <BR/> B\n')), 'A B');
+    assert.equal(titleOf(transform('# A<br class="x" />B\n')), 'A B');
+    // The tag is read by an HTML parser, so a `>` inside a quoted attribute value does not end it.
+    assert.equal(titleOf(transform('# A<br title=">">B\n')), 'A B');
+    assert.equal(titleOf(transform('# A<bra>B\n')), 'AB');
+  });
+
   it('quotes a title holding quotes, backslashes, brackets and asterisks so the YAML reads back the plain text', () => {
     const out = transform('# A "q" \\\\ [b] * &amp; c\n');
     assert.match(out, /^---\ntitle: "A \\"q\\" \\\\ \[b\] \* & c"\n/);
@@ -429,25 +443,40 @@ describe('transformMarkdown frontmatter', () => {
   it('reports a relative URL in an H1 that holds only HTML, rather than only that the H1 has no text', () => {
     assert.throws(
       () => transform('# <img src="logo.png">\n\nBody\n'),
-      (error) => /^docs\/adr\/adr-1\.md: raw HTML src="logo\.png" uses the relative URL "logo\.png"/.test(error.message),
+      (error) => /^docs\/adr\/adr-1\.md: raw HTML src attribute has a relative URL/.test(error.message),
     );
   });
 
   // The site and GitHub render GFM strikethrough, but the title is taken from a CommonMark parse that leaves tildes as
   // text, so the frontmatter title and both index labels would show them literally.
+  const strikethrough = (error) =>
+    /^docs\/adr\/adr-1\.md: /.test(error.message) && /the H1 must not use GFM strikethrough \(`~text~` or `~~text~~`\)/.test(error.message);
+
   it('throws naming the file when the H1 uses GFM strikethrough', () => {
-    for (const source of ['# ~~Old~~ New\n\nBody\n', '# ~Old~ New\n\nBody\n', '# A ~~*b*~~ c\n\nBody\n']) {
-      assert.throws(
-        () => transform(source),
-        (error) => /^docs\/adr\/adr-1\.md: /.test(error.message) && /H1 must not use `~` \(GFM strikethrough\)/.test(error.message),
-        source,
-      );
+    for (const source of ['# ~~Old~~ New\n\nBody\n', '# ~Old~ New\n\nBody\n', '# A ~~*b*~~ c\n\nBody\n', '# a~b~c\n']) {
+      assert.throws(() => transform(source), strikethrough, source);
     }
   });
 
-  it('rejects a single tilde in H1 text, but accepts double tildes inside inline code', () => {
-    assert.throws(() => transform('# Takes ~5 minutes\n'), /the H1 must not use `~` \(GFM strikethrough\)/);
-    assert.equal(titleOf(transform('# The `~~` operator\n')), 'The ~~ operator');
+  // Only tildes the GFM strikethrough parser pairs fail; flanking (punctuation included), escapes and character
+  // references follow GFM, as the site renderer does.
+  it('accepts tildes GFM would not strike through, and double tildes inside inline code', () => {
+    for (const [source, title] of [
+      ['# Takes ~5 minutes\n', 'Takes ~5 minutes'],
+      ['# 10 ~ 20\n', '10 ~ 20'],
+      ['# a ~~~ b\n', 'a ~~~ b'],
+      ['# ~~~Old~~~ New\n', '~~~Old~~~ New'],
+      ['# From ~5 to ~10 minutes\n', 'From ~5 to ~10 minutes'],
+      ['# a ~~b~ c\n', 'a ~~b~ c'],
+      ['# The `~~` operator\n', 'The ~~ operator'],
+      // The runs fail punctuation-aware flanking: the opener is followed by `(` and preceded by a letter.
+      ['# a~(b)~c\n', 'a~(b)~c'],
+      // Escaped tildes and tildes written as character references are text, never delimiters.
+      ['# \\~old\\~\n', '~old~'],
+      ['# &#126;old&#126;\n', '~old~'],
+    ]) {
+      assert.equal(titleOf(transform(source)), title, source);
+    }
   });
 });
 
@@ -670,21 +699,28 @@ describe('transformMarkdown links', () => {
     });
 
     describe('raw HTML', () => {
-      const rejected = (url) => (error) =>
-        error.message.includes('docs/adr/adr-1.md') && error.message.includes(url) && /raw HTML/.test(error.message) && /Markdown link/.test(error.message);
+      const RELATIVE = /has a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead$/;
+      const NO_HOST = /has an `http:`, `https:` or protocol-relative \(`\/\/`\) URL with no host/;
+      const FRAGMENT_PING = /has a fragment-only URL, which pings the page's own path/;
+      const UNICODE_SPACE = /has a URL that starts with a Unicode space/;
+      const USERINFO = /has a URL with userinfo \(`@` before the host\); docs must not embed credentials/;
+      // The diagnostic names the file, the attribute and the reason, and never echoes the value, which can hold
+      // credentials or tokens and is written to the build log.
+      const rejected = (attribute, url, reason = RELATIVE) => (error) =>
+        error.message.startsWith(`docs/adr/adr-1.md: raw HTML ${attribute} attribute has `) && reason.test(error.message) && !error.message.includes(url);
 
       it('rejects a relative href in inline HTML, whatever its case or quoting', () => {
-        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('adr-2.md'));
-        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('other.md'));
+        assert.throws(() => transform('# T\n\nSee <a href="adr-2.md">c</a>.\n'), rejected('href', 'adr-2.md'));
+        assert.throws(() => transform('# T\n\nSee <A HREF=other.md>c</A>.\n'), rejected('href', 'other.md'));
       });
 
       it('rejects a relative img src in an HTML block', () => {
-        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('../../images/p.png'));
+        assert.throws(() => transform('# T\n\n<p align="center">\n  <img alt="x" src=\'../../images/p.png\'>\n</p>\n'), rejected('src', '../../images/p.png'));
       });
 
       it('rejects a relative URL in srcset, and one that looks absolute only after a comma', () => {
-        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('b.png'));
-        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('c.png'));
+        assert.throws(() => transform('# T\n\n<img src="https://e.com/a.png" srcset="https://e.com/a.png 1x, b.png 2x">\n'), rejected('srcset', 'b.png'));
+        assert.throws(() => transform('# T\n\n<img srcset="c.png,https://e.com/d.png 2x">\n'), rejected('srcset', 'c.png'));
       });
 
       it('accepts absolute https, mailto, protocol-relative and data URLs, leaving the HTML byte-identical', () => {
@@ -697,11 +733,11 @@ describe('transformMarkdown links', () => {
       });
 
       it('rejects an entity-decoded https scheme without an explicit authority', () => {
-        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('https:manual.md'));
+        assert.throws(() => transform('# T\n\n<a href="https&#58;manual.md">x</a>\n'), rejected('href', 'manual.md', NO_HOST));
       });
 
       it('rejects an http scheme without an explicit authority', () => {
-        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('http:manual.md'));
+        assert.throws(() => transform('# T\n\n<a href="http:manual.md">x</a>\n'), rejected('href', 'http:manual.md', NO_HOST));
       });
 
       // [attribute, HTML, the URL with an empty authority]
@@ -719,18 +755,15 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://e.com/" ping="https://e.com/p http://">x</a>', 'http://'],
       ]) {
         it(`rejects an http(s) URL with an empty authority in ${attribute} (${html})`, () => {
-          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(url)(error) && error.message.includes(`${attribute}="`));
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, NO_HOST));
         });
       }
 
       // A ping URL is resolved against the page URL, so a fragment-only one pings the page's own path, which differs
       // between GitHub and the site; a fragment href stays on the rendered page in both.
       it('rejects a fragment-only ping URL, while a fragment href passes', () => {
-        assert.throws(() => transform('# T\n\n<a href="#x" ping="#x">x</a>\n'), (error) => rejected('#x')(error) && error.message.includes('ping="'));
-        assert.throws(
-          () => transform('# T\n\n<a href="https://e.com/" ping="https://e.com/p &#35;y">x</a>\n'),
-          (error) => rejected('#y')(error) && error.message.includes('ping="'),
-        );
+        assert.throws(() => transform('# T\n\n<a href="#x" ping="#x">x</a>\n'), rejected('ping', '#x', FRAGMENT_PING));
+        assert.throws(() => transform('# T\n\n<a href="https://e.com/" ping="https://e.com/p &#35;y">x</a>\n'), rejected('ping', '#y', FRAGMENT_PING));
       });
 
       // A browser strips only ASCII whitespace from a URL attribute and splits srcset only on it, so a no-break space
@@ -744,10 +777,7 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://example.org/" ping="https://example.org/p &nbsp;https://example.org/q">x</a>'],
       ]) {
         it(`rejects a Unicode space the browser keeps in ${attribute} (${html})`, () => {
-          assert.throws(
-            () => transform(`# T\n\n${html}\n`),
-            (error) => /raw HTML/.test(error.message) && error.message.includes(`${attribute}="`) && /[\u00a0\u2003]/.test(error.message),
-          );
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, 'example.org', UNICODE_SPACE));
         });
       }
 
@@ -761,8 +791,85 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
-      it('accepts an https URL with userinfo and a host', () => {
-        const body = '<a href="https://user@example.org/x">x</a>\n';
+      // Repository docs have no reason to embed credentials, and a URL with userinfo is phishing-shaped: a browser
+      // percent-encodes even a non-ASCII space there (`https://a&nbsp;b@example.org/x`), so it would pass as portable.
+      // This reverses the earlier acceptance of `https://user@example.org/x`.
+      for (const [attribute, html, url] of [
+        ['href', '<a href="https://user@example.org/x">x</a>', 'https://user@example.org/x'],
+        ['href', '<a href="https://a&nbsp;b@example.org/x">x</a>', 'https://a\u00a0b@example.org/x'],
+        ['href', '<a href="HTTP://user:pw@example.org/">x</a>', 'HTTP://user:pw@example.org/'],
+        ['href', '<a href="https://@example.org/x">x</a>', 'https://@example.org/x'],
+        ['src', '<img src="https://u@e.com/i.png">', 'https://u@e.com/i.png'],
+        ['srcset', '<img srcset="https://e.com/a.png 1x, https://u@e.com/b.png 2x">', 'https://u@e.com/b.png'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p https://u@e.com/q">x</a>', 'https://u@e.com/q'],
+      ]) {
+        it(`rejects an http(s) URL with userinfo in ${attribute} (${html})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, USERINFO));
+        });
+      }
+
+        // A protocol-relative URL resolves against the page's scheme (https on GitHub and on the site), so it gets the same
+        // authority checks as an https URL: a parsable, non-empty host and no userinfo.
+        for (const [attribute, html, url] of [
+          ['href', '<a href="//user@example.org/x">x</a>', '//user@example.org/x'],
+          ['href', '<a href="//user:pw@example.org/">x</a>', '//user:pw@example.org/'],
+          ['href', '<a href="//a&nbsp;b@example.org/x">x</a>', '//a\u00a0b@example.org/x'],
+          ['href', '<a href="//@example.org/x">x</a>', '//@example.org/x'],
+          ['src', '<img src="//u@e.com/i.png">', '//u@e.com/i.png'],
+          ['srcset', '<img srcset="//e.com/a.png 1x, //u@e.com/b.png 2x">', '//u@e.com/b.png'],
+          ['ping', '<a href="https://e.com/" ping="//e.com/p //u@e.com/q">x</a>', '//u@e.com/q'],
+        ]) {
+          it(`rejects a protocol-relative URL with userinfo in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, USERINFO));
+          });
+        }
+
+        for (const [attribute, html, url] of [
+          ['href', '<a href="///x">x</a>', '///x'],
+          ['href', '<a href="//?q">x</a>', '//?q'],
+          ['href', '<a href="//#f">x</a>', '//#f'],
+          ['href', '<a href="//\\x">x</a>', '//\\x'],
+          ['href', '<a href="//@/x">x</a>', '//@/x'],
+          ['href', '<a href="//:443/x">x</a>', '//:443/x'],
+          ['srcset', '<img srcset="//e.com/a.png 1x, ///b.png 2x">', '///b.png'],
+        ]) {
+          it(`rejects a protocol-relative URL with an empty authority in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), rejected(attribute, url, NO_HOST));
+          });
+        }
+
+        it('does not echo a protocol-relative credential, path, query or fragment in the diagnostic', () => {
+          assert.throws(
+            () => transform('# T\n\n<a href="//MARKERUSER:MARKERPW@example.org/MARKERPATH?q=MARKERQ#MARKERF">x</a>\n'),
+            (error) => USERINFO.test(error.message) && !/MARKER|example\.org/.test(error.message),
+          );
+        });
+
+      // The diagnostic goes to the build log, so it must not repeat a credential or a query token from the value,
+      // whatever the reason for the rejection.
+      for (const [reason, html] of [
+        [USERINFO, '<a href="https://user:s3cret@example.org/?token=abc123">x</a>'],
+        [USERINFO, '<img srcset="https://e.com/a.png 1x, https://user:s3cret@example.org/b.png?token=abc123 2x">'],
+        [RELATIVE, '<a href="page.md?token=abc123&amp;user=s3cret">x</a>'],
+        [NO_HOST, '<a href="https:///x?token=abc123&amp;pw=s3cret">x</a>'],
+        [UNICODE_SPACE, '<a href="&nbsp;https://user:s3cret@example.org/?token=abc123">x</a>'],
+        [FRAGMENT_PING, '<a href="https://e.com/" ping="#token=abc123&amp;pw=s3cret">x</a>'],
+      ]) {
+        it(`does not echo a credential or token in the diagnostic (${html})`, () => {
+          assert.throws(
+            () => transform(`# T\n\n${html}\n`),
+            (error) =>
+              reason.test(error.message) &&
+              !error.message.includes('s3cret') &&
+              !error.message.includes('abc123') &&
+              !error.message.includes('user:') &&
+              !error.message.includes('example.org'),
+          );
+        });
+      }
+
+      it('accepts an @ after the host of an http(s) URL, and in a mailto: URL', () => {
+        const body = '<a href="https://example.org/@user?by=a@b#c@d">x</a> <a href="mailto:a@b.c">m</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
@@ -782,9 +889,9 @@ describe('transformMarkdown links', () => {
       });
 
       it('rejects site-absolute, query-only and entity-encoded relative URLs', () => {
-        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('/ignixa-openehr/adr/'));
-        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('?page=2'));
-        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# T\n\n<a href="/ignixa-openehr/adr/">x</a>\n'), rejected('href', '/ignixa-openehr/adr/'));
+        assert.throws(() => transform('# T\n\n<a href="?page=2">x</a>\n'), rejected('href', '?page=2'));
+        assert.throws(() => transform('# T\n\n<a href="adr&#45;2.md">x</a>\n'), rejected('href', 'adr-2.md'));
       });
 
       it('ignores URLs inside HTML comments', () => {
@@ -793,16 +900,16 @@ describe('transformMarkdown links', () => {
       });
 
       it('checks a real attribute even when another attribute value looks like a comment opener', () => {
-        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('missing.png'));
+        assert.throws(() => transform('# T\n\n<img alt="<!--" src="missing.png">\n'), rejected('src', 'missing.png'));
       });
 
       it('rejects a relative URL in raw HTML inside the H1, which the page drops but the indexes would not', () => {
-        assert.throws(() => transform('# ADR <img src="adr-rel.png">\n\nBody\n'), rejected('adr-rel.png'));
-        assert.throws(() => transform('# ADR <a href="adr-2.md">two</a>\n\nBody\n'), rejected('adr-2.md'));
+        assert.throws(() => transform('# ADR <img src="adr-rel.png">\n\nBody\n'), rejected('src', 'adr-rel.png'));
+        assert.throws(() => transform('# ADR <a href="adr-2.md">two</a>\n\nBody\n'), rejected('href', 'adr-2.md'));
       });
 
       it('rejects a relative URL inside a template', () => {
-        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('t.md'));
+        assert.throws(() => transform('# T\n\n<template><a href="t.md">x</a></template>\n'), rejected('href', 't.md'));
       });
 
       // [attribute, HTML with a relative URL, the relative URL, the same HTML with portable URLs]
@@ -821,10 +928,7 @@ describe('transformMarkdown links', () => {
         ['ping', '<a href="https://e.com/" ping="https://e.com/p p.php">x</a>', 'p.php', '<a href="https://e.com/" PING = \' https://e.com/p&#10;//e.com/q&#9;\'>x</a>'],
       ]) {
         it(`rejects a relative ${attribute} (${relativeHtml.split('\n').join(' ')}) and accepts a portable one`, () => {
-          assert.throws(
-            () => transform(`# T\n\n${relativeHtml}\n`),
-            (error) => rejected(url)(error) && error.message.includes(`${attribute}="`),
-          );
+          assert.throws(() => transform(`# T\n\n${relativeHtml}\n`), rejected(attribute, url));
           const body = `${absoluteHtml}\n`;
           assert.ok(transform(`# T\n\n${body}`).endsWith(body));
         });
@@ -859,21 +963,68 @@ describe('transformMarkdown links', () => {
     assert.throws(() => transform('# T\n\n[x](../../../outside.md)\n'), /docs\/adr\/adr-1\.md.*outside/s);
   });
 
-  describe('targets that are not synced docs must exist', () => {
-    const missing = (destination) => (error) =>
-      error.message.includes('docs/guides/g.md') && error.message.includes(destination) && /does not exist/.test(error.message);
+  // The build log is public: a destination's path, query or fragment can hold a token, so a link failure names only the
+  // file, the node's line:column, its kind and a fixed reason. Nothing derived from the destination is printed, not
+  // even the repository path it resolves to.
+  describe('link failures never echo the destination or anything derived from it', () => {
+    const MARKED = 'MARKERPATH.md?q=MARKERQ#MARKERF';
+    const redacted = (expected) => (error) =>
+      error.message === expected && !/MARKERPATH|MARKERQ|MARKERF/.test(error.message);
+    const MISSING = 'target does not exist in the repository (git does not track it); fix the path';
 
-    it('throws naming the source file and destination for a link to a missing file', () => {
-      assert.throws(() => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'), missing('fhir-connect-feature-matix.md'));
+    it('reports a missing link target by position and kind only', () => {
+      assert.throws(() => transformIn([], `# T\n\nSee [x](docs/${MARKED}).\n`), redacted(`docs/guides/g.md:3:5: link ${MISSING}`));
     });
 
-    it('throws naming the source file and destination for a missing image', () => {
-      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('missing.png'));
+    it('reports a missing image or definition target by position and kind only', () => {
+      assert.throws(() => transformIn([], `# T\n\n![i](${MARKED})\n`), redacted(`docs/guides/g.md:3:1: image ${MISSING}`));
+      assert.throws(() => transformIn([], `# T\n\n[r]\n\n[r]: ../../${MARKED}\n`), redacted(`docs/guides/g.md:5:1: definition ${MISSING}`));
+    });
+
+    it('reports a target outside the repository by position and kind only', () => {
+      assert.throws(
+        () => transformIn([], `# T\n\n[x](../../../../${MARKED})\n`),
+        redacted('docs/guides/g.md:3:1: link target points outside the repository'),
+      );
+    });
+
+    it('reports a file written with a trailing slash by position and kind only', () => {
+      assert.throws(
+        () => transformIn(['docs/guides/MARKERPATH.md'], '# T\n\n[x](MARKERPATH.md/?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/guides/g.md:3:1: link target ends with a trailing slash, but it is a file, not a directory; remove the trailing slash'),
+      );
+    });
+
+    it('reports an image of a directory by position and kind only', () => {
+      assert.throws(
+        () => transformIn([], '# T\n\n![d](MARKERPATH?q=MARKERQ#MARKERF)\n', 'docs/guides/g.md', ['docs/guides/MARKERPATH']),
+        redacted('docs/guides/g.md:3:1: image target is a directory, not an image file; fix the path'),
+      );
+    });
+
+    it('reports an invalid percent-escape by position and kind only', () => {
+      assert.throws(
+        () => transformIn([], '# T\n\n[x](MARKERPATH%zz.md?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/guides/g.md:3:1: link target has an invalid percent-escape in its path'),
+      );
+    });
+  });
+
+  describe('targets that are not synced docs must exist', () => {
+    // `where` is the source file, the node's line:column and its kind; the target itself is never named.
+    const missing = (where) => (error) => error.message.startsWith(`${where} target does not exist in the repository`);
+
+    it('throws naming the source position for a link to a missing file', () => {
+      assert.throws(() => transformIn([], '# T\n\n[m](fhir-connect-feature-matix.md)\n'), missing('docs/guides/g.md:3:1: link'));
+    });
+
+    it('throws naming the source position for a missing image', () => {
+      assert.throws(() => transformIn([], '# T\n\n![i](missing.png)\n'), missing('docs/guides/g.md:3:1: image'));
     });
 
     it('throws for a reference definition to a missing file, used by a link or an image', () => {
-      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('../../src/Nope.cs'));
-      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('gone.png'));
+      assert.throws(() => transformIn([], '# T\n\n[r]\n\n[r]: ../../src/Nope.cs\n'), missing('docs/guides/g.md:5:1: definition'));
+      assert.throws(() => transformIn([], '# T\n\n![r]\n\n[r]: gone.png\n'), missing('docs/guides/g.md:5:1: definition'));
     });
 
     it('still rewrites links and images whose decoded target exists', () => {
@@ -889,8 +1040,7 @@ describe('transformMarkdown links', () => {
 
   describe('directory targets', () => {
     const dirs = ['src', 'src/Core', '.'];
-    const isDirectoryError = (destination) => (error) =>
-      error.message.includes('docs/guides/g.md') && error.message.includes(destination) && /directory/.test(error.message);
+    const isDirectoryError = (where) => (error) => error.message.startsWith(`${where} target is a directory, not an image file`);
 
     it('rewrites a link to a directory to a GitHub tree URL, keeping a trailing slash, anchor or query out of the path', () => {
       const out = transformIn([], '# T\n\n[a](../../src/Core) [b](../../src/Core/#readme) [c](<../../src/>)\n', 'docs/guides/g.md', dirs);
@@ -907,38 +1057,38 @@ describe('transformMarkdown links', () => {
       assert.ok(out.endsWith(`[core]: ${REPO}/tree/main/src/Core\n`), out);
     });
 
-    it('fails naming the source and destination for an image of a directory', () => {
-      assert.throws(() => transformIn([], '# T\n\n![d](../../src/Core)\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src/Core'));
+    it('fails naming the source position for an image of a directory', () => {
+      assert.throws(() => transformIn([], '# T\n\n![d](../../src/Core)\n', 'docs/guides/g.md', dirs), isDirectoryError('docs/guides/g.md:3:1: image'));
     });
 
     it('fails for a reference definition used by an image, alone or shared with a link', () => {
-      assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
-      assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError('../../src'));
+      const where = 'docs/guides/g.md:5:1: definition';
+      assert.throws(() => transformIn([], '# T\n\n![d][core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where));
+      assert.throws(() => transformIn([], '# T\n\n![d][core] [core]\n\n[core]: ../../src\n', 'docs/guides/g.md', dirs), isDirectoryError(where));
     });
 
     // A trailing slash says "directory"; GitHub and the site would 404 on a file or page written as `file/`.
-    const notADirectory = (destination) => (error) =>
-      error.message.includes('docs/guides/g.md') && error.message.includes(`"${destination}"`) && /trailing slash/.test(error.message) && /not a directory/.test(error.message);
+    const notADirectory = (where) => (error) => error.message.startsWith(`${where} target ends with a trailing slash, but it is a file, not a directory`);
 
-    for (const [label, markdown, destination] of [
-      ['a link to a tracked file', '[x](../../src/x.cs/)', '../../src/x.cs/'],
-      ['a link to a tracked file, with an anchor', '[x](../../src/x.cs/#L3)', '../../src/x.cs/#L3'],
-      ['an image of a tracked file', '![x](../../src/p.png/)', '../../src/p.png/'],
-      ['a reference definition to a tracked file', '[x]\n\n[x]: ../../src/x.cs/', '../../src/x.cs/'],
-      ['a link to a synced doc', '[x](../adr/adr-2.md/)', '../adr/adr-2.md/'],
-      ['a link to a synced doc, with an anchor', '[x](../adr/adr-2.md/#a)', '../adr/adr-2.md/#a'],
-      ['an image of a synced doc', '![x](../adr/adr-2.md/)', '../adr/adr-2.md/'],
+    for (const [label, markdown, where] of [
+      ['a link to a tracked file', '[x](../../src/x.cs/)', '3:1: link'],
+      ['a link to a tracked file, with an anchor', '[x](../../src/x.cs/#L3)', '3:1: link'],
+      ['an image of a tracked file', '![x](../../src/p.png/)', '3:1: image'],
+      ['a reference definition to a tracked file', '[x]\n\n[x]: ../../src/x.cs/', '5:1: definition'],
+      ['a link to a synced doc', '[x](../adr/adr-2.md/)', '3:1: link'],
+      ['a link to a synced doc, with an anchor', '[x](../adr/adr-2.md/#a)', '3:1: link'],
+      ['an image of a synced doc', '![x](../adr/adr-2.md/)', '3:1: image'],
     ]) {
       it(`fails for ${label} written with a trailing slash`, () => {
         const existing = ['src/x.cs', 'src/p.png', 'docs/adr/adr-2.md'];
-        assert.throws(() => transformIn(existing, `# T\n\n${markdown}\n`, 'docs/guides/g.md', dirs), notADirectory(destination));
+        assert.throws(() => transformIn(existing, `# T\n\n${markdown}\n`, 'docs/guides/g.md', dirs), notADirectory(`docs/guides/g.md:${where}`));
       });
     }
 
     it('still fails a slash-terminated target that does not exist as missing', () => {
       assert.throws(
         () => transformIn([], '# T\n\n[x](../../src/nope/)\n', 'docs/guides/g.md', dirs),
-        (error) => error.message.includes('../../src/nope/') && /does not exist/.test(error.message),
+        (error) => error.message.startsWith('docs/guides/g.md:3:1: link target does not exist in the repository'),
       );
     });
   });
@@ -1005,6 +1155,10 @@ describe('buildAdrIndex', () => {
     const first = out.indexOf('[First "one"](/ignixa-openehr/adr/a/)');
     const second = out.indexOf('[Second](/ignixa-openehr/adr/b/)');
     assert.ok(first > 0 && second > first);
+  });
+
+  it('has no edit link, because the page is generated into a gitignored folder', () => {
+    assert.match(buildAdrIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
   });
 
   it('escapes Markdown in a title so the link text reads back as the same plain text, with no HTML', () => {
@@ -1098,7 +1252,7 @@ describe('syncDocs', () => {
       await writeTracked(repoRoot, 'docs/guides/to-local.md', '# To local\n\n[l](local.md)\n');
       await assert.rejects(
         syncDocs({ repoRoot, siteRoot }),
-        (error) => error.message.includes('docs/guides/to-local.md') && error.message.includes('"local.md"') && /does not exist/.test(error.message),
+        (error) => error.message.startsWith('docs/guides/to-local.md:3:1: link target does not exist in the repository'),
       );
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
@@ -1187,15 +1341,15 @@ describe('syncDocs', () => {
         for (const [text, pattern] of [
           ['---\ntitle: x\n---\n# Rm\n', /frontmatter/],
           ['No heading.\n', /no H1/],
-          ['# Rm\n\n<img src="logo.png">\n', /raw HTML src="logo\.png"/],
-          ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src="readme-rel\.png"/],
-          ['# Rm\n\n[gone](Gone.cs)\n', /does not exist/],
-          ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /"\.\.\/Ignixa\.OpenEhr\.Paths\/README\.md\/".*trailing slash.*not a directory/],
+          ['# Rm\n\n<img src="logo.png">\n', /raw HTML src attribute has a relative URL/],
+          ['# X <img src="readme-rel.png">\n\nAbout it.\n', /raw HTML src attribute has a relative URL/],
+          ['# Rm\n\n[gone](Gone.cs)\n', /:3:1: link target does not exist in the repository/],
+          ['# Rm\n\n[paths](../Ignixa.OpenEhr.Paths/README.md/)\n', /:3:1: link target ends with a trailing slash, but it is a file, not a directory/],
         ]) {
           await write(repoRoot, RM, text);
           await assert.rejects(
             syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
-            (error) => error.message.startsWith(`${RM}: `) && pattern.test(error.message),
+            (error) => error.message.startsWith(`${RM}:`) && pattern.test(error.message),
           );
         }
       } finally {
@@ -1241,7 +1395,7 @@ describe('syncDocs', () => {
     await write(siteRoot, 'src/content/docs/adr/stale.md', 'stale');
     await writeTracked(repoRoot, 'docs/guides/typo.md', '# Typo\n\n[m](../../src/y.cs)\n');
     try {
-      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md.*\.\.\/\.\.\/src\/y\.cs.*does not exist/s);
+      await assert.rejects(syncDocs({ repoRoot, siteRoot }), /docs\/guides\/typo\.md:3:1: link target does not exist in the repository/);
       assert.equal(await readFile(path.join(siteRoot, 'src/content/docs/adr/stale.md'), 'utf8'), 'stale');
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
@@ -1253,8 +1407,7 @@ describe('syncDocs', () => {
       await writeTracked(repoRoot, 'docs/guides/links.md', `# Links\n\n[t](${destination})\n`);
       return syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') });
     };
-    const notTracked = (destination) => (error) =>
-      error.message.includes('docs/guides/links.md') && error.message.includes(destination) && /does not exist/.test(error.message);
+    const notTracked = (error) => error.message.startsWith('docs/guides/links.md:3:1: link target does not exist in the repository');
 
     for (const [label, rel, destinations] of [
       ['an untracked file', 'appsettings.Development.local.json', ['../../appsettings.Development.local.json']],
@@ -1265,7 +1418,7 @@ describe('syncDocs', () => {
         await write(repoRoot, rel, '{}');
         try {
           for (const destination of destinations) {
-            await assert.rejects(syncWithLink(repoRoot, destination), notTracked(destination));
+            await assert.rejects(syncWithLink(repoRoot, destination), notTracked);
           }
         } finally {
           await rm(repoRoot, { recursive: true, force: true });
@@ -1279,7 +1432,7 @@ describe('syncDocs', () => {
       await write(repoRoot, 'node_modules/pkg/index.js', '');
       git(repoRoot, 'add', '-A');
       try {
-        await assert.rejects(syncWithLink(repoRoot, '../../node_modules/pkg/index.js'), notTracked('../../node_modules/pkg/index.js'));
+        await assert.rejects(syncWithLink(repoRoot, '../../node_modules/pkg/index.js'), notTracked);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }
@@ -1302,13 +1455,13 @@ describe('syncDocs', () => {
       }
     });
 
-    it('fails naming the source and destination for an image of a tracked directory', async () => {
+    it('fails naming the source position for an image of a tracked directory', async () => {
       const repoRoot = await fixture();
       await writeTracked(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');
       try {
         await assert.rejects(
           syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
-          (error) => error.message.includes('docs/guides/pics.md') && error.message.includes('../../src') && /directory/.test(error.message),
+          (error) => error.message.startsWith('docs/guides/pics.md:3:1: image target is a directory, not an image file'),
         );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });

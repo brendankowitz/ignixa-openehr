@@ -1,18 +1,14 @@
 name: Docs
 
+# No `paths` filters: the build (about 30s) runs on every pull request and every push to main. The sync and
+# check-build verify that links from the docs to repository files (blob, tree, edit and raw GitHub URLs) name tracked
+# paths, and those files live anywhere in the repository, so a change outside docs/ (deleting or renaming a linked
+# file) must also run this check. Only pushes to main deploy (see the deploy job).
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'src/**/README.md'
-      - '.github/workflows/docs.yml'
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'src/**/README.md'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:

@@ -57,7 +57,7 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | `VersionConflict` | 412 with the latest version as `ETag` on a direct `If-Match` update; 409 in a contribution |
 | `NotLatest` | 409; with the latest version as `ETag` on a direct `DELETE` |
 | `Invalid` | 400, with `errors` |
-| `Unprocessable` | 422, with `errors` (an RM or template validation failure) |
+| `Unprocessable` | 422, with `errors` (an RM or template validation failure); 400 with the same message and `errors` on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and `POST /ehr/{ehr_id}/contribution`, whose spec response sets list 400 but no 422 |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` |
 
@@ -78,7 +78,7 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`. |
 | 413 | `The template is larger than the N bytes this server accepts.` | A template upload over `OpenEhr:Api:MaxTemplateUploadBytes` (N). |
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
-| 422 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`). |
+| 422, 400 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`); 400 on the four endpoints named under [Problem mapping](#problem-mapping), so a content error can still be told from a request error. |
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |

@@ -19,8 +19,9 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 Implemented: the eight Core SDK libraries, and a server that serves the v0.1 openEHR REST endpoints (templates, EHR,
 EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc AQL) over a SQL Server or in-memory store, validating every
 composition create or update against the RM and its template. The FHIR Connect engine maps openEHR to FHIR; the FHIR to openEHR direction,
-the FHIR operations, the sync job, the docker compose deployment and the conformance runner are planned. Each page marks
-what is implemented and what is planned.
+the FHIR operations, the sync job and the docker compose deployment are planned. The openEHR conformance (CNF) runner
+runs the CORE suites against the server; its latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
+Each page marks what is implemented and what is planned.
 </Aside>
 
 ## What it is
@@ -103,7 +104,7 @@ direction of the FHIR Connect engine are in the Core SDK. The FHIR to openEHR di
     <LinkCard title="Architecture Decision Records" href="/ignixa-openehr/adr/" />
   </Card>
   <Card title="Conformance" icon="approve-check">
-    The planned openEHR conformance suite run and its report.
+    The latest openEHR conformance (CNF) report, CORE profile, run against the server.
     <LinkCard title="Conformance" href="/ignixa-openehr/conformance/" />
   </Card>
 </CardGrid>
