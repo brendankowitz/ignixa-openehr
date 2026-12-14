@@ -15,7 +15,7 @@ internal sealed partial class FhirSource
 {
     /// <summary>
     /// Returns whether the resources of the source positively name more than one subject. Each <c>subject</c> or
-    /// <c>patient</c> Reference is known by facts: the canonical identity its literal names (a relative one in the
+    /// <c>patient</c> Reference, every repetition of a repeating one included, is known by facts: the canonical identity its literal names (a relative one in the
     /// origin's REST base, or its text without one), whether or not it resolves; the resource it resolves to, the aliases
     /// that resource is resolved by and its identifiers; an identifier, also from a conditional
     /// <c>Patient?identifier=system|value</c>. Two subjects conflict when they share no fact but have a fact of the same
@@ -40,21 +40,26 @@ internal sealed partial class FhirSource
         {
             foreach (var name in (string[])["subject", "patient"])
             {
-                if (R4Schema.Element(resource.ResourceType, name) is not { IsCollection: false } element
-                    || !element.Types.Contains("Reference", StringComparer.Ordinal)
-                    || resource.Json[name] is not JsonObject reference)
+                if (R4Schema.Element(resource.ResourceType, name) is not { } element
+                    || !element.Types.Contains("Reference", StringComparer.Ordinal))
                 {
                     continue;
                 }
 
-                if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
+                // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
+                var member = resource.Json[name];
+                IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
+                foreach (var reference in references.OfType<JsonObject>())
                 {
-                    return SubjectCheck.TooMuchWork;
-                }
+                    if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
+                    {
+                        return SubjectCheck.TooMuchWork;
+                    }
 
-                if (facts.Length > 0 && distinct.Add(facts))
-                {
-                    subjects.Add(facts);
+                    if (facts.Length > 0 && distinct.Add(facts))
+                    {
+                        subjects.Add(facts);
+                    }
                 }
             }
         }

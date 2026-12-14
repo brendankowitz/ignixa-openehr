@@ -362,5 +362,50 @@ public class SourceSubjectTests
         source.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("""{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"}}""", """{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/b"}]}""")]
+    [InlineData("""{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/a"}]}""", """{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/b"}]}""")]
+    [InlineData("""{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/a"},{"reference":"Patient/b"}]}""", """{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"}}""")]
+    [InlineData("""{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"}}""", """{"resourceType":"Contract","subject":[{"reference":"Patient/a"},{"reference":"Patient/b"}]}""")]
+    public void GivenARepeatingSubjectMemberNamingAnotherSubject_WhenRead_ThenNoEntryIsRead(string first, string second)
+    {
+        var source = SourceFixture.Read($$"""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{{first}}},{"resource":{{second}}}]}""");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+        source.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
+    public void GivenARepeatingSubjectMemberNamingTheSameSubject_WhenRead_ThenTheSourceIsRead()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a"}}},
+              {"resource":{"resourceType":"Account","status":"active","subject":[{"reference":"Patient/a"},{"reference":"Patient/a"}]}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenARepeatingSubjectMemberWhoseRepetitionsCostMoreThanTheWork_WhenRead_ThenNothingIsRead()
+    {
+        // 80 repetitions resolve to one Patient with 2,000 identifiers: each costs about 4,000 steps of the 250,000.
+        const string subject = "urn:uuid:9b1c3f52-1d1e-4a5b-8c3d-2e4f5a6b7c8d";
+        var identifiers = string.Join(",", Enumerable.Range(0, 2_000).Select(i => $$"""{"system":"urn:example:id","value":"v{{i}}"}"""));
+        var subjects = string.Join(",", Enumerable.Repeat($$"""{"reference":"{{subject}}"}""", 80));
+
+        var source = SourceFixture.Read($$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"{{{subject}}}","resource":{"resourceType":"Patient","id":"p","identifier":[{{{identifiers}}}]}},
+              {"resource":{"resourceType":"Account","status":"active","subject":[{{{subjects}}}]}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+    }
+
     private static JsonObject ReadKds(string file) => JsonNode.Parse(File.ReadAllText(RepoRoot.Combine(Kds + file)))!.AsObject();
 }
