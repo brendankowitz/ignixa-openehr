@@ -834,6 +834,19 @@ public class SourceSubjectTests
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
     }
 
+    [Fact]
+    public void GivenAnEscapedLocalSubjectBesideAnotherMrn_WhenRead_ThenOneSubjectIsNotEstablished()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}],"subject":{"reference":"#%70"}}},
+              {"resource":{"resourceType":"Observation","subject":{"identifier":{"system":"urn:mrn","value":"B"}}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     // An Observation whose subject is the literal, beside one naming its own contained Patient c.
     private static string BesideContained(string literal, string identifier = "") =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["

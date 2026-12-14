@@ -274,7 +274,7 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var opaque = !text.StartsWith('#') && Unidentifiable(text);
+                var opaque = Unidentifiable(text);
                 var scopeBase = opaque && !UriIdentity.HasScheme(text) ? resource.RawServiceBase : resource.ServiceBase;
                 var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, scopeBase, text);
                 if (!_literals.TryGetValue(key, out var named))
@@ -320,6 +320,11 @@ internal sealed partial class FhirSource
             if (opaque)
             {
                 HashSet<int> own = [];
+                if (text.StartsWith('#'))
+                {
+                    return AddLocal(own, resource, text) ? ([.. own], true, 0) : null;
+                }
+
                 var scope = "text:" + NamespaceOf(resource);
                 if (!UriIdentity.HasScheme(text) && resource.RawServiceBase is { } rawBase)
                 {
@@ -367,6 +372,11 @@ internal sealed partial class FhirSource
         // or history segment is escaped (the last two path segments, and the two before a _history segment).
         private static bool Unidentifiable(string text)
         {
+            if (text.StartsWith('#'))
+            {
+                return text.Contains('%', StringComparison.Ordinal);
+            }
+
             if (text.Contains('?', StringComparison.Ordinal))
             {
                 return text.Contains('%', StringComparison.Ordinal) || !ConditionalIdentifier().IsMatch(text);
@@ -400,11 +410,14 @@ internal sealed partial class FhirSource
             }
 
             var versionless = ReferenceIdentity.WithoutHistory(text);
-            return text.StartsWith('#') ? Add(facts, "local", $"{(resource.Container ?? resource).Ordinal}{text}")
+            return text.StartsWith('#') ? AddLocal(facts, resource, text)
                 : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
                 : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase && resource.Namespace is { } index ? Add(facts, "uri", index.KeyInBase(serviceBase, versionless))
                 : Add(facts, "text:" + NamespaceOf(resource), versionless);
         }
+
+        private bool AddLocal(HashSet<int> facts, SourceResource origin, string text) =>
+            Add(facts, "local", $"{(origin.Container ?? origin).Ordinal}{text}");
 
         // What a target is known by, built once: the resource, only the aliases it can be resolved by (a contained resource
         // #id in its own container, an entry its fullUrl and its Type/id, an embedded resource none) and its identifiers.
