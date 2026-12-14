@@ -55,7 +55,8 @@ internal static class FhirSourceReader
 
     /// <summary>
     /// Reads a source supplied as a <see cref="JsonElement"/>: its raw UTF-8 is measured and read as
-    /// <see cref="Read(ReadOnlyMemory{byte}, FhirVersion?, CancellationToken)"/> reads raw input.
+    /// <see cref="Read(ReadOnlyMemory{byte}, FhirVersion?, CancellationToken)"/> reads raw input. Only the element's own
+    /// bytes are measured, not the document that holds it, whose parse the caller owns and must bound.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="json"/> is the default (undefined) element.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>

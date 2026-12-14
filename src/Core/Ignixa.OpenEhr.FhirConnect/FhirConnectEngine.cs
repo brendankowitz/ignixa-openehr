@@ -188,6 +188,9 @@ public sealed class FhirConnectEngine
     /// <summary>
     /// Maps a source supplied as a <see cref="JsonElement"/>: its raw UTF-8 is measured and read as
     /// <see cref="ToOpenEhr(ReadOnlyMemory{byte}, FhirVersion?, string, ConstructionContext, CancellationToken)"/> reads raw input.
+    /// Only the element's own bytes are measured, not the <see cref="JsonDocument"/> that holds it: the caller parsed
+    /// that document, so bounding its size, depth and value count is the caller's responsibility. A host serving
+    /// untrusted requests passes the request body to the <see cref="ReadOnlyMemory{T}"/> overload instead.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="json"/> is the default (undefined) element.</exception>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
