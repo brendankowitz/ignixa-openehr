@@ -67,7 +67,7 @@ internal static partial class SubjectLiteral
     [GeneratedRegex(@"\Ahttps?://" + NamedHost + @"(?<dot>\.)(?::[0-9]*)?/", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RootedHostPattern();
 
-    [GeneratedRegex(@"\A/?(?<type>[A-Z][A-Za-z]+)\?identifier=(?<system>[^|&?#%,+]+)\|(?<value>[^|&?#%,+]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A/?(?<type>[A-Z][A-Za-z]+)\?identifier=(?<system>[^|&?#%,+\\]+)\|(?<value>[^|&?#%,+\\]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SearchPattern();
 
     [GeneratedRegex(@"\A(?:(?<authority>https?://(?:" + NamedHost + @"|\[[a-f0-9:.]+\])(?::[0-9]*)?/)(?:[A-Za-z0-9.\-_~!$&'()*+,=:@]+/)*)?(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9.\-]+)(?:/_history/(?<version>[A-Za-z0-9.\-]+))?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

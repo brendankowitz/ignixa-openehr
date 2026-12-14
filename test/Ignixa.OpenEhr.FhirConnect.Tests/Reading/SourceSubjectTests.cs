@@ -1105,6 +1105,31 @@ public class SourceSubjectTests
         source.IsRefused.ShouldBe(!readable);
     }
 
+    [Fact]
+    public void GivenABackslashEscapeInTheSearchValue_WhenBesideTheLiteralIdentifier_ThenTheyDoNotEstablishAgreement()
+    {
+        // After JSON parsing both strings contain two backslashes. In a FHIR search token that pair
+        // denotes one backslash; in Identifier.value it still denotes two.
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","subject":{"reference":"Patient?identifier=urn:mrn|A\\\\B"}}},
+              {"resource":{"resourceType":"Observation","subject":{"identifier":{"system":"urn:mrn","value":"A\\\\B"}}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+        source.Issues[^1].Message.ShouldContain("one subject is not established");
+    }
+
+    [Fact]
+    public void GivenABackslashInTheSearchSystem_WhenBesideAContainedSubject_ThenOneSubjectIsNotEstablished()
+    {
+        var source = SourceFixture.Read(BesideContained("""Patient?identifier=urn:mrn\\other|A"""));
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     private static void AssertMixedSubjects(FhirSource source)
     {
         source.Entries.ShouldBeEmpty();
