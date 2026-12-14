@@ -24,6 +24,7 @@ internal sealed partial class FhirSource
     private const string EvaluationFailedMessage = "the FHIRPath read could not be evaluated, so nothing is read";
     private const string WithheldMessage = "a resource the read reaches carries a security label, which a composition cannot carry, so none of its content is converted";
     private const string RejectedReachMessage = "the condition reads an element that was not read because it does not have its R4 JSON form, so the read does not establish absence and the condition does not hold";
+    private const string IncompleteValueMessage = "a member of the value does not have its R4 JSON form and was not read, so the rest of the value is not converted";
 
     private readonly FhirPathEvaluator _evaluator = new();
     private readonly Dictionary<string, SourceResource> _byViewPath = new(StringComparer.Ordinal);
@@ -460,7 +461,9 @@ internal sealed partial class FhirSource
     /// and its <c>_</c> sibling, and one more per additional started KiB of each string. The measurement stops at the
     /// first step the budget cannot pay, so a fragment past it is never scanned to the end. Null, and the first time
     /// reported as a <c>mapping-limit</c>, when the budget is or becomes spent, so a large fragment read again and again
-    /// is bounded too.
+    /// is bounded too. Null too, with a positioned, value-free <c>invalid-value</c> (Unmapped), when admission dropped a
+    /// member anywhere in the fragment or its sibling (<see cref="SourceRejections.IsWhole"/>): what is left is not the
+    /// value supplied.
     /// </summary>
     /// <exception cref="OperationCanceledException">The conversion was cancelled.</exception>
     internal FhirValue? ValueOf(SourceElement element, SourceReadOrigin origin)
@@ -478,7 +481,20 @@ internal sealed partial class FhirSource
             return null;
         }
 
-        return TryChargeCopy(wire.Value, element, origin) && TryChargeCopy(wire.Sibling, element, origin) ? ValueOf(element) : null;
+        if (!TryChargeCopy(wire.Value, element, origin) || !TryChargeCopy(wire.Sibling, element, origin))
+        {
+            return null;
+        }
+
+        // A value admission took a member from is not the value supplied: converting what is left would assert
+        // something else (a malformed comparator would turn "<120" into 120). The walk was charged with the copy.
+        if (!_rejections.IsWhole(wire.Value) || !_rejections.IsWhole(wire.Sibling))
+        {
+            Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, IncompleteValueMessage, DiagnosticPath(element), Fidelity.Unmapped, origin);
+            return null;
+        }
+
+        return ValueOf(element);
     }
 
     /// <summary>
