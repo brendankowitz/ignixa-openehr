@@ -227,11 +227,15 @@ internal sealed partial class ToOpenEhrRun
         _ => [],
     };
 
-    // The terminology a coded constraint binds its defining code to: the coding context of the value, not proof of membership.
+    // The terminology a coded constraint binds its defining code to: the coding context of the value, not proof of
+    // membership. A C_CODE_REFERENCE supplies it too (design §2): a terminology:{id} reference names the terminology, and
+    // a value-set reference is used as the template writes it, which the template validator matches and openFHIR emits.
+    // An unrecognized reference supplies none, so no terminology is guessed.
     private static string? TerminologyOf(CObject? constraint) =>
         constraint?.Children.Where(attribute => attribute.RmAttributeName == "defining_code")
             .SelectMany(attribute => attribute.Children).OfType<CCodePhrase>()
-            .Select(code => code.TerminologyId).FirstOrDefault(terminology => !string.IsNullOrEmpty(terminology));
+            .Select(code => code.ReferenceSetUri is null ? code.TerminologyId : code.Reference is { } reference ? reference.IsValueSet ? reference.Text : reference.Name : null)
+            .FirstOrDefault(terminology => !string.IsNullOrEmpty(terminology));
 
     /// <summary>
     /// Stages one write under <paramref name="scope"/>. A route through an <c>INTERVAL_EVENT</c> is reported as not
