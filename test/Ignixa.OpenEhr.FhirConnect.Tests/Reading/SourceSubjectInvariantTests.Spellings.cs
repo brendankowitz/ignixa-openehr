@@ -36,6 +36,16 @@ public partial class SourceSubjectInvariantTests
                 new("o2", Person.Alice, mode, 0, Wire: external)) { ExternalChart = true, MustRead = true };
         }
 
+        foreach (var example in SeededHostAndEscapeExamples())
+        {
+            yield return example;
+        }
+
+        // A case-variant host stays opaque even when its lowercase spelling names the same chart (F150).
+        yield return new Example(Layout.Flat, Address.Shared, true,
+            new("o1", Person.Alice, Mode.Absolute, 0, Wire: new("http://H.EXAMPLE/fhir/Patient/p")),
+            new("o2", Person.Alice, Mode.Absolute, 0, Wire: new(Rest + "Patient/p"))) { MustRefuse = true };
+
         // Kite's two identifier-free charts. The first entry really is at /p/, not /p. If the spelling gate
         // is removed, canonicalizing the full history spelling before removing history still tells them apart.
         yield return new(Layout.Siblings, Address.Shared, false,
@@ -57,6 +67,35 @@ public partial class SourceSubjectInvariantTests
             yield return new Example(Layout.Siblings, Address.Shared, true,
                 new("o1", Person.Alice, Mode.Search, 0, Wire: new(spelling)),
                 new("o2", Person.Alice, Mode.Identifier, 1)) { MustRead = allowed, MustRefuse = !allowed };
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5394", Justification = "Fixed-seed chart and spelling fixtures must be reproducible.")]
+    private static IEnumerable<Example> SeededHostAndEscapeExamples()
+    {
+        var random = new Random(12010);
+        for (var i = 0; i < 32; i++)
+        {
+            var label = random.GetString("abcdefghijklmnopqrstuvwxyz", random.Next(2, 13));
+            var id = random.GetString("abcdefghijklmnopqrstuvwxyz0123456789", random.Next(2, 10));
+            var port = (i & 1) == 0 ? "" : ":8443";
+            var path = port + "/fhir/Patient/" + id;
+            var plain = "https://" + label + ".example" + path;
+            var rooted = "https://" + label + ".example." + path;
+            var mode = (i & 2) == 0 ? Mode.Absolute : Mode.History;
+            var tail = mode == Mode.History ? "/_history/1" : "";
+            yield return SpellingPair(mode, new(rooted + tail, id, plain), false, Person.Bob);
+            yield return SpellingPair(mode, new(plain + tail, id, rooted), false, Person.Bob);
+
+            // Both charts and their actual identifiers are known before serialization. The search for Alice's
+            // single backslash contains two; Bob's plain Identifier has two and does not denote Alice.
+            var mrns = (Alice: label + @"\" + id, Bob: label + @"\\" + id);
+            var search = new Wire(((i & 1) == 0 ? "" : "/") + "Patient?identifier=urn:mrn|" + mrns.Bob);
+            var first = new Visit("o1", Person.Alice, Mode.Search, 0, Wire: search);
+            yield return new Example(Layout.Siblings, Address.Shared, true, first, new("o2", Person.Bob, Mode.Identifier, 1))
+            { ChartMrns = mrns, MustRefuse = true };
+            yield return new Example(Layout.Flat, Address.Shared, true, first, first with { Id = "o2" })
+            { ChartMrns = mrns, MustRead = true };
         }
     }
 

@@ -643,14 +643,16 @@ The target must be the only read resource with that identity and version: unlike
 | Identifiable subject spelling | Conditions |
 |---|---|
 | `Type/id` or `Type/id/_history/vid` | No leading slash. `Type` must be a case-sensitive, concrete R4 resource name. Each id/version is 1–64 ASCII letters, digits, `-` or `.`, but not `.` or `..`. ID case is significant: `Patient/P` can name a different patient than `Patient/p`. |
-| `<base>Type/id` or `<base>Type/id/_history/vid` | Same type and id rules. The base is a written `http://` or `https://` URL with a lowercase host and a terminating `/`. No userinfo, query, fragment, `;`, empty path segments, dot segments or percent-escapes. |
+| `<base>Type/id` or `<base>Type/id/_history/vid` | Same type and id rules. The base is a written `http://` or `https://` URL with a lowercase host and a terminating `/`. Named hosts have no empty labels: neither `x.example.` nor `x..example` is identifiable. No userinfo, query, fragment, `;`, empty path segments, dot segments or percent-escapes. |
 | `urn:uuid:<uuid>` or `urn:oid:<oid>` | Exact lowercase URN prefixes; canonical lowercase hyphenated UUID or FHIR OID syntax. |
 | `#id` | A local FHIR id with the same id rules; not a bare `#`. |
-| `Type?identifier=system\|value` or `/Type?identifier=system\|value` | Zero or one leading `/`, only for this form (decision a). Exactly one `identifier` parameter, one pipe, nonempty system and value; no extra parameters, escapes, `,` or `+`. This produces the raw system/value fact. The F104 aggregate's `/Patient?identifier=…` remains identifiable and its **mixed-subject** diagnostic is unchanged. |
+| `Type?identifier=system\|value` or `/Type?identifier=system\|value` | Zero or one leading `/`, only for this form (decision a). Exactly one `identifier` parameter, one pipe, nonempty system and value; neither half may contain a backslash (FHIR search escape), percent escape, `,` or `+`. No extra parameters. This produces the raw system/value fact. The F104 aggregate's `/Patient?identifier=…` remains identifiable and its **mixed-subject** diagnostic is unchanged. |
 
-`SourceSubjectInvariantTests` assigns each visit to a chart **before** rendering Bundle JSON and checks the actual admitted Observation IDs or Account subject repetitions. It crosses 27 lookup modes with flat and nested Bundles, REST bases and three-subject chains. Its absolute and history spelling cases cover suffixes, separators, fragments, dot versions and case changes, plus 200 seeded mutations per mode. Lawful id edits change the supplied target id too; an invalid spelling cannot establish agreement.
+A dotted fullUrl is not an alias for an undotted subject. If an otherwise valid undotted subject misses, but the same Bundle supplies the corresponding root-dotted fullUrl, its subject is unknown, not a global URI fact. This rule does not resolve a reference or identify a patient by removing a dot.
 
-Of 5,918 R11i inputs, 715 read and 5,203 refused. All 523 mandatory reads passed (715 of 3,086 same-person inputs read). Reverting only the grammar gate admitted different charts together in 109 inputs. Reverting only key reuse caused two duplicate canonicalizations on lawful names, not a mixed read: the active gate rejects `_history/..` before lookup. Reverting both repairs also reproduced the original two-chart `_history/..` admission.
+`SourceSubjectInvariantTests` assigns each visit to a chart **before** rendering Bundle JSON and checks the actual admitted Observation IDs or Account subject repetitions. It crosses 27 lookup modes with flat and nested Bundles, REST bases and three-subject chains. In addition to 200 seeded absolute and 200 history mutations, 32 seeded sets exercise root-dotted hosts in both directions and escaped search tokens beside literal identifiers. A two-backslash search token for one chart is not the other chart's two-backslash identifier.
+
+Of 6,047 R11j inputs, 747 read and 5,300 refused. All 555 mandatory reads passed (747 of 3,119 same-person inputs read). Reverting only the host fix admitted different charts together in 64 inputs; reverting only the search fix did so in 32. Restoring both yielded zero mixed reads.
 
 ### Per-call limits
 
@@ -773,7 +775,7 @@ Every follow-up recorded while building both engines, with its owner. None block
 | F144 | FhirConnect | Kite R11e (n) over-strictness, fails closed. |
 | F147 | FhirConnect | (x) `?` inside a fragment classified as a search; over-strict, fails closed. |
 | F149 | FhirConnect | A lone subject resolving to one Patient with two same-system MRNs (old and new) is refused by the merged-identifier check. This is over-strict but fails closed; a refinement could honour `identifier.use=old` or `period`. |
-| F150 | FhirConnect | Two `./Patient/p` references in one scope, only one corroborated by a whole identifier, are refused even if they mean the same person. The opaque fact sets differ; this over-refuses but fails closed. |
+| F150 | FhirConnect | Two `./Patient/p` references in one scope, only one corroborated by a whole identifier, are refused even if they mean the same person. An uppercase host beside its lowercase spelling likewise refuses a single patient: the uppercase name is opaque even when the lowercase name resolves. Both over-refuse but fail closed. |
 | F139 (F-R11-d) | FhirConnect | Unverified: a numeric fragment read again and again may be charged to the work budget without its raw length (a string's started KiB are charged on every access). To be measured and, if confirmed, charged like a string. |
 | F131 (F-11.9a) | FhirConnect | The read dialect rejects `Resource` and `DomainResource` before checking their base-declared members, so `contained.id` over an empty `contained` reports `fhir-schema`: it fails safe but suppresses a valid absence. |
 | F132 (F-11.9b) | FhirConnect | A misspelt selector is reported and blocks dispatch at run time; diagnosing selector typos at load is open. |

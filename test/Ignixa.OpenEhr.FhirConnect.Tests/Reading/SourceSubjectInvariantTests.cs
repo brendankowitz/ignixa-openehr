@@ -42,6 +42,9 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
         public bool MustRefuse { get; init; }
         public bool RepeatingAccount { get; init; }
         public bool ExternalChart { get; init; }
+        public (string Alice, string Bob) ChartMrns { get; init; } = ("chart-A", "chart-B");
+
+        public string MrnOf(Person chart) => chart == Person.Alice ? ChartMrns.Alice : ChartMrns.Bob;
     }
 
     [Fact]
@@ -270,12 +273,12 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
         foreach (var chart in example.Visits.Select(visit => visit.Patient).Distinct())
         {
             var id = ChartId(chart);
-            entries.Add(Entry(Patient(chart, id, "1", example.HasMrns), Rest + "Patient/" + id));
+            entries.Add(Entry(Patient(id, "1", example.HasMrns ? example.MrnOf(chart) : null), Rest + "Patient/" + id));
         }
 
         foreach (var visit in example.Visits)
         {
-            var subject = Subject(visit, ChartId(visit.Patient), Rest, "1");
+            var subject = Subject(visit, ChartId(visit.Patient), Rest, "1", example.MrnOf(visit.Patient));
             subject["id"] = visit.Id;
             subjects.Add(subject);
         }
@@ -315,7 +318,8 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
             var id = visit.Wire?.Id ?? (reused ? "p" : ChartId(visit.Patient));
             var uri = visit.Wire?.FullUrl ?? (written ?? Rest) + "Patient/" + id;
             var version = visit.Wire?.Version ?? (visit.Form == Mode.AmbiguousHistory && second ? "2" : "1");
-            var patient = Patient(visit.Patient, id, version, example.HasMrns);
+            var mrn = example.MrnOf(visit.Patient);
+            var patient = Patient(id, version, example.HasMrns ? mrn : null);
             if (visit.Form == Mode.NameSearch)
             {
                 patient["name"] = new JsonArray(new JsonObject { ["family"] = visit.Patient.ToString() });
@@ -329,7 +333,7 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 Address.CaseVariant => Rest,
                 _ => written ?? Rest,
             };
-            var subject = Subject(visit, id, literalBase, version);
+            var subject = Subject(visit, id, literalBase, version, mrn);
             var observation = new JsonObject { ["resourceType"] = "Observation", ["id"] = visit.Id, ["status"] = "final", ["subject"] = subject };
             if (visit.Form is Mode.Local or Mode.EscapedLocal)
             {
@@ -370,24 +374,21 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
 
     private static string ChartId(Person chart) => chart == Person.Alice ? "pa" : "pb";
 
-    private static string Mrn(Person chart) => chart == Person.Alice ? "chart-A" : "chart-B";
-
-    private static JsonObject Patient(Person chart, string id, string version, bool hasMrn)
+    private static JsonObject Patient(string id, string version, string? mrn)
     {
         var patient = new JsonObject { ["resourceType"] = "Patient", ["id"] = id, ["meta"] = new JsonObject { ["versionId"] = version } };
-        if (hasMrn)
+        if (mrn is not null)
         {
-            patient["identifier"] = new JsonArray(Identifier(Mrn(chart)));
+            patient["identifier"] = new JsonArray(Identifier(mrn));
         }
 
         return patient;
     }
 
-    private static JsonObject Subject(Visit visit, string id, string rest, string version)
+    private static JsonObject Subject(Visit visit, string id, string rest, string version, string mrn)
     {
         var relative = "Patient/" + id;
         var uri = rest + relative;
-        var mrn = Mrn(visit.Patient);
         var search = "Patient?identifier=urn:mrn|" + mrn;
         var literal = visit.Wire?.Literal ?? visit.Form switch
         {
