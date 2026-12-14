@@ -26,6 +26,10 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// (Unmapped): its identity or its security labels would otherwise be read wrongly. A contained resource that is
 /// not read takes its container with it. When that refuses the whole source (the root, or a resource it contains), the
 /// first issue saying why is the source's refusal (<see cref="SourceDiagnostics.AddRefusal"/>).</item>
+/// <item>A modifier extension is not understood in v0.1, so what it modifies is not read (FHIR modifier semantics): a
+/// resource with a <c>modifierExtension</c> is not read at all (and refuses the source when the source is refused without
+/// it), and any other element with one (a backbone element, a Timing) is omitted as a whole, as an element without its R4
+/// JSON form is.</item>
 /// <item>Each position dropped from a resource that is read (an element without its R4 JSON form, a choice whose type
 /// suffix R4 does not allow, an entry's or embedded resource that is not read) is retained in
 /// <see cref="Rejections"/>: it reads as absent, but something was supplied there.</item>
@@ -40,6 +44,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
     private const string MalformedMessage = "the element does not have its R4 JSON form, so it is not read";
     private const string IdentityMessage = "the resource's id, metadata or contained resources do not have their R4 JSON form, so the resource is not read";
     private const string UnknownMessage = "a member the R4 schema does not define here is ignored";
+    private const string ModifierExtension = "modifierExtension";
+    private const string ModifiedResourceMessage = "the resource has a modifier extension, which may change the meaning of all of it and is not understood, so the resource is not read";
+    private const string ModifiedMessage = "an occurrence of the element has a modifier extension, which may change its meaning and is not understood, so the element is not read";
 
     private readonly List<SourceResource> _resources = [];
     private int _ordinal;
@@ -157,6 +164,24 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             return null;
         }
 
+        // FHIR modifier semantics: an implementation that does not understand a modifier extension must not process what
+        // it modifies. v0.1 understands none, so a resource with one is not read, and any other element with one (a
+        // backbone element, a Timing) is not read as a whole, as an element without its R4 JSON form is not.
+        if (members.Exists(member => member.Key == ModifierExtension) && R4Schema.Element(definition, ModifierExtension) is not null)
+        {
+            if (resourceRoot)
+            {
+                Reject(frame, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, ModifiedResourceMessage,
+                    SourcePath.ForDiagnostics(SourcePath.Child(path, ModifierExtension), bareType));
+            }
+            else
+            {
+                frame.Modified = true;
+            }
+
+            return null;
+        }
+
         JsonObject snapshot = resourceType is null ? [] : new() { ["resourceType"] = resourceType };
         List<MemberGroup> groups = [];
         foreach (var (key, value) in members)
@@ -224,7 +249,8 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
                 _resources.RemoveRange(resources, _resources.Count - resources);
                 frame.Parts.RemoveRange(parts, frame.Parts.Count - parts);
                 frame.Entries.RemoveRange(entries, frame.Entries.Count - entries);
-                Report(frame, SourcePath.Child(path, group.Element.Name), MalformedMessage, Fidelity.Unmapped);
+                Report(frame, SourcePath.Child(path, group.Element.Name), frame.Modified ? ModifiedMessage : MalformedMessage, Fidelity.Unmapped);
+                frame.Modified = false;
                 Retain(frame, snapshot, group.Element.Name, SourcePath.Child(path, group.Element.Name));
             }
 
@@ -613,6 +639,9 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         public int IdentityDepth { get; set; }
 
         public bool Rejected { get; set; }
+
+        // Set when an object is not read because it has a modifier extension, so the element holding it says why.
+        public bool Modified { get; set; }
 
         public List<(SourceResource Part, SourceResourceRole Role)> Parts { get; } = [];
 

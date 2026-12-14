@@ -23,7 +23,7 @@ internal sealed partial class FhirSource
 {
     private const string EvaluationFailedMessage = "the FHIRPath read could not be evaluated, so nothing is read";
     private const string WithheldMessage = "a resource the read reaches carries a security label, which a composition cannot carry, so none of its content is converted";
-    private const string RejectedReachMessage = "the read reaches an element that was not read because it does not have its R4 JSON form, so nothing is decided, selected or written from the read";
+    private const string RejectedReachMessage = "the read reaches an element of the source that was not read (see its own issue), so nothing is decided, selected or written from the read";
     private const string IncompleteValueMessage = "a member of the value does not have its R4 JSON form and was not read, so the rest of the value is not converted";
 
     private readonly FhirPathEvaluator _evaluator = new();
