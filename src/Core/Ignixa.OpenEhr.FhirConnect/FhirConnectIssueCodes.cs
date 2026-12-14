@@ -121,6 +121,15 @@ public static class FhirConnectIssueCodes
     public const string TemplateConstraint = "template-constraint";
 
     /// <summary>
+    /// FHIR → openEHR: a mapping selects a template constraint the engine cannot validate a write against, so the write is
+    /// refused at its mapping path: a predicated <c>/context[…]</c> target while the template declares several
+    /// <c>EVENT_CONTEXT</c> alternatives (F114). Always <see cref="FhirConnectIssueCategory.Configuration"/>. Template
+    /// validation's own <c>unsupported-constraint</c> finding at the final gate is reported as
+    /// <see cref="TemplateConstraint"/> instead.
+    /// </summary>
+    public const string UnsupportedConstraint = "unsupported-constraint";
+
+    /// <summary>
     /// FHIR → openEHR: a write would replace an openEHR value already staged at a singleton, or a construction-context
     /// field already mapped, with a different value. The first value is kept and the later one is not mapped; identical
     /// writes are merged without an issue.

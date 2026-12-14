@@ -128,7 +128,7 @@ internal sealed class OpenEhrTarget
                 && template.Definition.Children.Where(declaration => declaration.RmAttributeName == "context")
                     .SelectMany(declaration => declaration.Children).Where(child => child.RmTypeName == "EVENT_CONTEXT").Skip(1).Any())
             {
-                return Failure("unsupported-constraint", "a write cannot select among EVENT_CONTEXT alternatives without branch-specific template validation");
+                return Failure(FhirConnectIssueCodes.UnsupportedConstraint, "a write cannot select among EVENT_CONTEXT alternatives without branch-specific template validation");
             }
 
             if (segment.Name is not null || segment.Position is not null)

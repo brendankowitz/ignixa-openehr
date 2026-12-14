@@ -54,7 +54,8 @@ public class OpenEhrWritePlanTests
         Write(17, start, Time("2025-01-01T00:00:00Z"));
         Write(18, note, Text("wrong"));
 
-        fixture.Issues().ShouldBe([("unsupported-constraint", 17, start), ("unsupported-constraint", 18, note)]);
+        fixture.Issues().ShouldBe([(FhirConnectIssueCodes.UnsupportedConstraint, 17, start), (FhirConnectIssueCodes.UnsupportedConstraint, 18, note)]);
+        fixture.Diagnostics.Issues.ShouldAllBe(issue => issue.Category == FhirConnectIssueCategory.Configuration);
         fixture.Diagnostics.Issues.ShouldAllBe(issue => !issue.Message.Contains("wrong") && !issue.Message.Contains("expected"));
         var context = fixture.Build().Context!;
         context.OtherContext.ShouldBeNull();

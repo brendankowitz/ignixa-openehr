@@ -474,6 +474,7 @@ A source value is never lost behind a configuration diagnostic alone: a target r
 | `mapping-skipped` | a slot outside its model's archetype, a slot re-entry, a misaligned condition `targetRoot` | a party fallback (the caller's composer or facility kept) | mapping frames past `MaxDepth` |
 | `fhir-path` | a read outside the dialect | the evaluator failing on this source | |
 | `fhir-schema` | a selector naming an undefined or unverifiable member | | |
+| `unsupported-constraint` | always: a predicated `/context[…]` write while the template declares several `EVENT_CONTEXT` alternatives (F114) | | |
 | `undeclared-member`, `openehr-conflict`, `unresolved-reference`, `resource-withheld`, `unmapped-source` | | always | |
 | `input-limit`, `mapping-limit` | | | always |
 
