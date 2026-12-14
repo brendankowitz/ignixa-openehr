@@ -21,7 +21,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// form for its type; a repeating element that is not a non-empty array of values, or a single one that is an array;
 /// a null or empty object; a primitive whose <c>_</c> sibling is not an object, or whose repetitions and siblings are
 /// not aligned; an object whose member names are not unique and well-formed.</item>
-/// <item>A resource whose <c>id</c>, <c>meta</c> or <c>contained</c> has any such problem is not read at all
+/// <item>A resource whose <c>id</c>, <c>meta</c> or <c>contained</c> has any such problem, or that holds a
+/// <c>contained</c> member its type does not have (a Bundle's), is not read at all
 /// (Unmapped): its identity or its security labels would otherwise be read wrongly. A contained resource that is
 /// not read takes its container with it. When that refuses the whole source (the root, or a resource it contains), the
 /// first issue saying why is the source's refusal (<see cref="SourceDiagnostics.AddRefusal"/>).</item>
@@ -172,6 +173,17 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
             var isSibling = key.StartsWith('_');
             var wireKey = isSibling ? key[1..] : key;
+            if (resourceRoot && wireKey == "contained" && R4Schema.Element(definition, "contained") is null)
+            {
+                // A resource R4 gives no contained resources (a Bundle, Parameters, Binary) holding some: they are not
+                // read, so their labels, which would lift to it (dom-5), cannot be checked. Like a resource whose
+                // contained resources cannot be read, it is not read.
+                frame.IdentityDepth++;
+                Report(frame, SourcePath.Child(path, "contained"), MalformedMessage, Fidelity.Unmapped);
+                frame.IdentityDepth--;
+                continue;
+            }
+
             if (wireKey.Length == 0 || R4Schema.ElementForJsonKey(definition, wireKey) is not { } match)
             {
                 Report(frame, path, UnknownMessage, Fidelity.Lossy);

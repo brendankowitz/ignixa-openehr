@@ -157,6 +157,39 @@ public class ToOpenEhrSecurityLabelTests
         ShouldBeWithheld(Run(json, ToOpenEhrSettings.Default));
     }
 
+    [Theory]
+    [InlineData(ConfidentialityRJson)]
+    [InlineData(HtestJson)]
+    [InlineData("")]
+    public void GivenABundleHoldingContainedResourcesR4DoesNotDefineForIt_WhenConverted_ThenTheBundleIsRefusedAndNoEntryIsConverted(string labels)
+    {
+        // Unlike an Observation's (above), a Bundle's contained resources are not read, so their labels cannot be
+        // checked: the Bundle is refused as a whole, as a resource whose contained resources cannot be read is.
+        var bundle = $$$"""{"resourceType":"Bundle","type":"collection","contained":[{"resourceType":"Patient","id":"p","meta":{"security":[{{{labels}}}]}}],"entry":[{"resource":{{{Pressure()}}}}]}""";
+
+        var result = Run(bundle, Settings(Htest));
+
+        InboundHarness.Select(InboundHarness.Value(result), InboundTemplate.Observation).ShouldBeEmpty(InboundHarness.Describe(result));
+        var refusal = result.Issues.Where(issue => issue.FhirPath == "Bundle.contained").ShouldHaveSingleItem(InboundHarness.Describe(result));
+        (refusal.Code, refusal.Category).ShouldBe((FhirConnectIssueCodes.InvalidValue, FhirConnectIssueCategory.SourceData));
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        InboundHarness.ShouldNotDisclose(result, Marker);
+        InboundHarness.ShouldNotDisclose(result, "Confidentiality");
+    }
+
+    [Fact]
+    public void GivenANestedBundleEntryHoldingContainedResources_WhenConverted_ThenOnlyThatEntryIsNotRead()
+    {
+        var nested = $$$"""{"resourceType":"Bundle","type":"collection","contained":[{"resourceType":"Patient","id":"p","meta":{"security":[{{{ConfidentialityRJson}}}]}}]}""";
+        var bundle = $$$"""{"resourceType":"Bundle","type":"collection","entry":[{"resource":{{{Pressure()}}}},{"resource":{{{nested}}}}]}""";
+
+        var result = Run(bundle, Settings(Htest));
+
+        ToOpenEhrWalkTests.Magnitudes(InboundHarness.Value(result), InboundTemplate.Systolic).ShouldBe([120], InboundHarness.Describe(result));
+        result.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.InvalidValue && issue.FhirPath == "Bundle.entry[1].resource.contained", InboundHarness.Describe(result));
+        InboundHarness.ShouldNotDisclose(result, "Confidentiality");
+    }
+
     [Fact]
     public void GivenALabelledBundleWhoseLabelIsAllowed_WhenItsEntriesAreConverted_ThenTheyPass()
     {
