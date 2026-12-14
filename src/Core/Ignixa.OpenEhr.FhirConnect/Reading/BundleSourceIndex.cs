@@ -175,7 +175,17 @@ internal sealed partial class BundleSourceIndex
             [{ Resource: null }] => ReferenceFailure.NotRead,
             _ => ReferenceFailure.Ambiguous,
         };
-        return ReferenceLookup.Fail(failure, bundleAlias ?? (UriIdentity.HasScheme(text) ? text : originBase + text));
+        if (failure == ReferenceFailure.WrongVersion)
+        {
+            // No candidate has the requested version; a version difference alone is not a different person.
+            return ReferenceLookup.Fail(failure, bundleAlias ?? candidates[0].Key);
+        }
+
+        // The no-base index was probed with the versionless alias, but the unknown person is one of the
+        // candidates for the *requested version*. A different version can have a disjoint set of candidates.
+        var failedName = bundleAlias is null ? (UriIdentity.HasScheme(text) ? text : originBase + text)
+            : version is null ? bundleAlias : $"{bundleAlias}/_history/{version}";
+        return ReferenceLookup.Fail(failure, failedName);
     }
 
     /// <summary>Returns the resource type a relative <c>Type/id</c> reference names, or null when the text is not one.</summary>

@@ -920,6 +920,27 @@ public class SourceSubjectTests
         source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
     }
 
+    [Fact]
+    public void GivenTwoAmbiguousVersionsOfANoBaseAlias_WhenRead_ThenTheyAreNotTheSameUnknownSubject()
+    {
+        static string Candidates(string version, string mrn)
+        {
+            var patient = $$$$"""
+                {"resource":{"resourceType":"Patient","id":"p","meta":{"versionId":"{{{{version}}}}"},"identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}}
+                """;
+            return patient + "," + patient;
+        }
+
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[{{{{Candidates("1", "A")}}}},{{{{Candidates("2", "B")}}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"Patient/p/_history/1"}}},
+              {"resource":{"resourceType":"Observation","subject":{"reference":"Patient/p/_history/2"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     private static void AssertMixedSubjects(FhirSource source)
     {
         source.Entries.ShouldBeEmpty();
