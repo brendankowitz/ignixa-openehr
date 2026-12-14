@@ -8,11 +8,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.FhirConnect.Reading;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
 
-public class SourceSubjectInvariantTests(ITestOutputHelper output)
+public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
 {
     private const string Rest = "http://h.example/fhir/";
     private const int UnsupportedForms = 7;
@@ -33,12 +34,14 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
     // reuse the same REST id for different charts; distinct people NEVER share a business identifier in this world.
     private enum Person { Alice, Bob }
 
-    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0);
+    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null);
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
     {
         public bool MustRead { get; init; }
+        public bool MustRefuse { get; init; }
         public bool RepeatingAccount { get; init; }
+        public bool ExternalChart { get; init; }
     }
 
     [Fact]
@@ -46,7 +49,7 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
     {
         List<string> failures = [];
         var clock = Stopwatch.StartNew();
-        int read = 0, refused = 0, same = 0, sameRead = 0, chains = 0, chainsRead = 0, accounts = 0, accountsRead = 0, positiveControls = 0;
+        int read = 0, refused = 0, same = 0, sameRead = 0, chains = 0, chainsRead = 0, accounts = 0, accountsRead = 0, positiveControls = 0, mixedReads = 0, duplicateKeys = 0;
         foreach (var example in Examples())
         {
             var owners = example.Visits.ToDictionary(visit => visit.Id, visit => visit.Patient, StringComparer.Ordinal);
@@ -57,7 +60,15 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             accounts += example.RepeatingAccount ? 1 : 0;
             positiveControls += example.MustRead ? 1 : 0;
 
-            var source = FhirSourceReader.Read(Serialize(example), FhirVersion.R4, CancellationToken.None);
+            var json = Serialize(example);
+            var before = UriIdentity.CanonicalizedChars;
+            var source = FhirSourceReader.Read(json, FhirVersion.R4, CancellationToken.None);
+            if (example.ExternalChart && UriIdentity.CanonicalizedChars - before > example.Visits[0].Wire!.Literal.Length)
+            {
+                duplicateKeys++;
+                failures.Add("External chart: subject facts canonicalized a second key for " + example.Visits[0].Wire!.Literal);
+            }
+
             string[] ids = [.. VisitIds(source, source.Entries)];
             if (source.IsRefused)
             {
@@ -73,7 +84,8 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
                 read++;
                 // Inspect the admitted visits (Observation ids or Account.subject element ids), not outer Bundle
                 // counts. No production identity or resolution helper supplies chart ownership to the oracle.
-                if (ids.Order(StringComparer.Ordinal).SequenceEqual(owners.Keys.Order(StringComparer.Ordinal))
+                mixedReads += ids.Where(owners.ContainsKey).Select(id => owners[id]).Distinct().Skip(1).Any() ? 1 : 0;
+                if (!example.MustRefuse && ids.Order(StringComparer.Ordinal).SequenceEqual(owners.Keys.Order(StringComparer.Ordinal))
                     && ids.Select(id => owners[id]).Distinct().Count() == 1)
                 {
                     sameRead++;
@@ -86,7 +98,7 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             failures.Add($"{example.Layout}/{example.Address}, Account={example.RepeatingAccount}, MRNs={example.HasMrns}: {string.Join("; ", example.Visits.AsEnumerable())} => [{string.Join(',', ids)}]");
         }
 
-        output.WriteLine($"{read} read, {refused} refused in {clock.ElapsedMilliseconds} ms; {sameRead}/{same} same-person read ({positiveControls} required reads); {chainsRead}/{chains} three-subject inputs read; {accountsRead}/{accounts} Accounts read; {failures.Count} violations");
+        output.WriteLine($"{read} read, {refused} refused in {clock.ElapsedMilliseconds} ms; {sameRead}/{same} same-person read ({positiveControls} required reads); {chainsRead}/{chains} three-subject inputs read; {accountsRead}/{accounts} Accounts read; {mixedReads} mixed reads, {duplicateKeys} duplicate key derivations, {failures.Count} violations");
         failures.Take(8).ShouldBeEmpty();
         sameRead.ShouldBeGreaterThan(same / 5); // Refusing everything (or nearly everything) is not a solution.
         chainsRead.ShouldBeGreaterThan(0);
@@ -143,6 +155,11 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
         }
 
         foreach (var example in AccountExamples())
+        {
+            yield return example;
+        }
+
+        foreach (var example in SpellingExamples())
         {
             yield return example;
         }
@@ -295,9 +312,9 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             // same global URI: there would be no distinction to encode. Within one alias pool keep ids independent.
             var separateRest = !alias && example.Address is Address.Separate or Address.DotTail;
             var reused = separateRest || visit.Form == Mode.AmbiguousHistory || (example.Layout != Layout.Flat && (alias || example.HasMrns));
-            var id = reused ? "p" : ChartId(visit.Patient);
-            var uri = (written ?? Rest) + "Patient/" + id;
-            var version = visit.Form == Mode.AmbiguousHistory && second ? "2" : "1";
+            var id = visit.Wire?.Id ?? (reused ? "p" : ChartId(visit.Patient));
+            var uri = visit.Wire?.FullUrl ?? (written ?? Rest) + "Patient/" + id;
+            var version = visit.Wire?.Version ?? (visit.Form == Mode.AmbiguousHistory && second ? "2" : "1");
             var patient = Patient(visit.Patient, id, version, example.HasMrns);
             if (visit.Form == Mode.NameSearch)
             {
@@ -318,7 +335,7 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
             {
                 observation["contained"] = new JsonArray(patient);
             }
-            else
+            else if (!example.ExternalChart)
             {
                 var absolute = visit.Form is Mode.Absolute or Mode.History or Mode.MissingAbsoluteVersion or Mode.AmbiguousAbsolute or Mode.NotReadAbsolute or Mode.UnknownAbsolute;
                 var url = alias || (written is null && !absolute) ? null : uri;
@@ -372,7 +389,7 @@ public class SourceSubjectInvariantTests(ITestOutputHelper output)
         var uri = rest + relative;
         var mrn = Mrn(visit.Patient);
         var search = "Patient?identifier=urn:mrn|" + mrn;
-        var literal = visit.Form switch
+        var literal = visit.Wire?.Literal ?? visit.Form switch
         {
             Mode.Absolute or Mode.AmbiguousAbsolute or Mode.NotReadAbsolute or Mode.UnknownAbsolute => uri,
             Mode.History => uri + "/_history/1",
