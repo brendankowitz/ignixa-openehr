@@ -888,6 +888,32 @@ public class SourceSubjectTests
         AssertMixedSubjects(source);
     }
 
+    [Theory]
+    [InlineData(false, "Patient/p")]
+    [InlineData(false, "http://x.example/fhir/Patient/p")]
+    [InlineData(true, "Patient/p")]
+    [InlineData(true, "http://x.example/fhir/Patient/p")]
+    public void GivenFailedFullUrlClaimsInDifferentBundles_WhenRead_ThenTheyAreNotOneSubject(bool notRead, string literal)
+    {
+        string Nested(string mrn)
+        {
+            var meta = notRead ? """ "meta":{"versionId":5},""" : string.Empty;
+            var patient = $$$$"""
+                {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p",{{{{meta}}}}"identifier":[{"system":"urn:mrn","value":"{{{{mrn}}}}"}]}}
+                """;
+            var patients = notRead ? patient : patient + "," + patient;
+            return $$$$"""
+                {"resource":{"resourceType":"Bundle","type":"collection","entry":[{{{{patients}}}},
+                  {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","subject":{"reference":"{{{{literal}}}}"}}}]}}
+                """;
+        }
+
+        var source = SourceFixture.Read("""{"resourceType":"Bundle","type":"collection","entry":[""" + Nested("A") + "," + Nested("B") + "]}");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes()[^1].ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
     private static void AssertMixedSubjects(FhirSource source)
     {
         source.Entries.ShouldBeEmpty();

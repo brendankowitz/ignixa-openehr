@@ -160,18 +160,22 @@ internal sealed partial class BundleSourceIndex
             return ReferenceLookup.Fail(ReferenceFailure.NotFound);
         }
 
-        // An entry that was not read has no known version, so it may be the one meant. A literal answered from this
-        // Bundle's no-base index names this Bundle's entries whether or not one of them is the target, so a failure keeps
-        // the Bundle-scoped alias too: it is never an identity across Bundles.
+        // An entry that was not read has no known version, so it may be the one meant.
         var matching = version is null ? candidates : [.. candidates.Where(claim => claim.Resource is null || claim.VersionId == version)];
-        return matching switch
+        if (matching is [{ Resource: { } resource } claim] && (claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId))))
         {
-            [] => ReferenceLookup.Fail(ReferenceFailure.WrongVersion, bundleAlias),
-            [{ Resource: { } resource } claim] when claim.Key is null || !_duplicates.Contains((claim.Key, claim.VersionId)) => ReferenceLookup.Hit(resource, bundleAlias),
-            [{ Resource: not null }] => ReferenceLookup.Fail(ReferenceFailure.Ambiguous, bundleAlias),
-            [_] => ReferenceLookup.Fail(ReferenceFailure.NotRead, bundleAlias),
-            _ => ReferenceLookup.Fail(ReferenceFailure.Ambiguous, bundleAlias),
+            return ReferenceLookup.Hit(resource, bundleAlias);
+        }
+
+        // Neither candidate index can vouch for a global identity on failure. Keep the name in this Bundle,
+        // including the origin base if a relative literal reached a fullUrl claim rather than a no-base alias.
+        var failure = matching switch
+        {
+            [] => ReferenceFailure.WrongVersion,
+            [{ Resource: null }] => ReferenceFailure.NotRead,
+            _ => ReferenceFailure.Ambiguous,
         };
+        return ReferenceLookup.Fail(failure, bundleAlias ?? (UriIdentity.HasScheme(text) ? text : originBase + text));
     }
 
     /// <summary>Returns the resource type a relative <c>Type/id</c> reference names, or null when the text is not one.</summary>
