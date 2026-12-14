@@ -563,7 +563,7 @@ const pendingProblems = (namedExceptions) => namedExceptions.filter((e) => e.pen
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome
  *   or Robot status, an outcome report.py cannot derive from the test's robotStatus (see OUTCOMES_BY_ROBOT_STATUS),
  *   category, approval, runner check or status, runner adaptations other than exactly one RA-1, RA-2 and RA-3 and at
- *   most one RA-4, a summary that does not add up or does not match the tests, a
+ *   most one RA-4, no suites or a total of 0 tests, a summary that does not add up or does not match the tests, a
  *   duplicate suite, test or named exception id, a suite (or a variant's differing test) of a suite that is not
  *   configured, a test id outside its suite, or named exceptions that disagree with
  *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions), or a variant that is not
@@ -586,12 +586,19 @@ export function summarizeReport(report) {
   requireUnique(namedExceptions.map((e, i) => [e.id, `namedExceptions[${i}].id`]), 'named exception id');
 
   const suites = requireArray(report.suites, 'suites').map(readSuite);
+  // runner.py runs at least one suite and records every test it ran; an empty report would publish 0 of 0 as a result.
+  if (suites.length === 0) {
+    fail('suites must not be empty: the runner runs at least one suite');
+  }
   requireUnique(suites.map((s, i) => [s.id, `suites[${i}].id`]), 'suite id');
   requireUnique(suites.flatMap((s, si) => s.tests.map((t, ti) => [t.id, `suites[${si}].tests[${ti}].id`])), 'test id');
-  const owners = listOwners(namedExceptions);
-  checkNamedExceptions(namedExceptions, owners, suites);
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
+  if (summary.total === 0) {
+    fail('summary.total must be greater than 0: the runner runs at least one test');
+  }
+  const owners = listOwners(namedExceptions);
+  checkNamedExceptions(namedExceptions, owners, suites);
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');
 
   const configuration = configurationRows(cnf, server);

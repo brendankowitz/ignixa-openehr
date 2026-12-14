@@ -325,6 +325,13 @@ describe('summarizeReport diagnostics never echo a report value', () => {
 describe('summarizeReport rejects', () => {
   const rejects = (mutate, pattern) => assert.throws(() => summarizeReport(mutated(mutate)), pattern);
 
+  it('a report with no suites, or with no tests', () => {
+    const empty = (mutate) => mutated((r) => (mutate(r), recount(r), delete r.variants));
+    assert.throws(() => summarizeReport(empty((r) => (r.suites = []))), /suites must not be empty: the runner runs at least one suite/);
+    assert.throws(() => summarizeReport(empty((r) => r.suites.forEach((s) => (s.tests = [])))), /summary\.total must be greater than 0: the runner runs at least one test/);
+    assert.throws(() => summarizeReport(empty((r) => (r.suites = r.suites.slice(0, 1).map((s) => ({ ...s, tests: [] }))))), /summary\.total must be greater than 0/);
+  });
+
   it('a report that is not an object', () => {
     assert.throws(() => summarizeReport(null), /report must be an object/);
     assert.throws(() => summarizeReport([]), /report must be an object/);
