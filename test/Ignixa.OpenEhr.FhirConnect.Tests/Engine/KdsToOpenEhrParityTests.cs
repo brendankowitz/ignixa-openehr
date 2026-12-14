@@ -48,8 +48,12 @@ public class KdsToOpenEhrParityTests
         "unsupported-construct|participations|/context/participations|",
         "unsupported-construct|otherParticipants|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/other_participations|",
         // N4 (F135): the same-id at0041 ELEMENT alternatives; reported once, however many specimens there are.
+        // Upstream maps both effective and issued to the event time; the first is kept and the second is refused as an
+        // openehr-conflict, which is Unmapped (patient 1's two times are equal, so it has none).
         "unsupported-construct|statusSSS|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041]|",
     ];
+
+    private const string IssuedEventTimeConflict = "openehr-conflict|issued|/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/time|";
 
     /// <summary>The only issue codes a KDS result carries; any other code (a withheld resource, a template-constraint finding) is new.</summary>
     private static readonly string[] KnownCodes =
@@ -181,9 +185,7 @@ public class KdsToOpenEhrParityTests
 
         result.Fidelity.ShouldBe(Fidelity.Unmapped);
         result.Issues.Select(issue => issue.Code).Distinct().ShouldBeSubsetOf(KnownCodes);
-        result.Issues.Where(IsUnmappedContributor).Select(Describe).ShouldBe(UnmappedContributors, ignoreOrder: true);
-        // Upstream maps both effective and issued to the event time; the first is kept and the second reported (patient 1's are equal).
-        result.Issues.Count(issue => issue.Code == FhirConnectIssueCodes.OpenEhrConflict).ShouldBe(patient == 1 ? 0 : 1);
+        result.Issues.Where(IsUnmappedContributor).Select(Describe).ShouldBe(patient == 1 ? UnmappedContributors : [.. UnmappedContributors, IssuedEventTimeConflict], ignoreOrder: true);
     }
 
     [Theory]
@@ -235,7 +237,8 @@ public class KdsToOpenEhrParityTests
         cluster["items"]!.AsArray().Single(item => item!["archetype_node_id"]!.GetValue<string>() == nodeId)!.AsObject();
 
     private static bool IsUnmappedContributor(FhirConnectIssue issue) =>
-        issue.Code is FhirConnectIssueCodes.UnsupportedConstruct or FhirConnectIssueCodes.UnresolvedPath || issue.DataTypeIssue?.Severity == ConversionIssueSeverity.Fatal;
+        issue.Code is FhirConnectIssueCodes.UnsupportedConstruct or FhirConnectIssueCodes.UnresolvedPath or FhirConnectIssueCodes.OpenEhrConflict
+            || issue.DataTypeIssue?.Severity == ConversionIssueSeverity.Fatal;
 
     private static string Describe(FhirConnectIssue issue) => $"{issue.Code}|{issue.MappingName}|{issue.OpenEhrPath}|{issue.DataTypeIssue?.Path}";
 
