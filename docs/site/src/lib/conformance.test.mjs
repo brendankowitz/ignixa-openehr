@@ -145,9 +145,8 @@ describe('parseConformanceReport', () => {
     assert.throws(() => parseConformanceReport('{ "schemaVersion": ', 'docs/conformance-report.json'), /docs\/conformance-report\.json is not valid JSON$/);
   });
 
-  // The build log is public: the parser's own message can quote the malformed input, so it is never forwarded. A
-  // position the parser reports is turned into a line and column here instead.
-  it('fails on invalid JSON without quoting any of it, locating the error when the parser gives a position', () => {
+  // The build log is public: the parser's own message can quote the malformed input, so it is never forwarded.
+  it('fails on invalid JSON without quoting any of it or adding a location', () => {
     const source = 'docs/conformance-report.json';
     const message = (text) => {
       try {
@@ -157,11 +156,26 @@ describe('parseConformanceReport', () => {
       }
       assert.fail('expected the text to be rejected');
     };
+    const expected = 'Invalid conformance report: docs/conformance-report.json is not valid JSON';
     for (const text of ['MARKERTEXT', '{ "a": MARKERTEXT }', '{ "a": "MARKERTEXT"', '{ "MARKERTEXT" 1 }', '{ "a": "MARKERTEXT" "b" }']) {
       assert.doesNotMatch(message(text), /MARKERTEXT/, text);
-      assert.match(message(text), /^Invalid conformance report: docs\/conformance-report\.json is not valid JSON( \(line \d+, column \d+\))?$/, text);
+      assert.equal(message(text), expected, text);
     }
-    assert.equal(message('{\n  "a" 1\n}'), 'Invalid conformance report: docs/conformance-report.json is not valid JSON (line 2, column 7)');
+    assert.equal(message('{\n  "a" 1\n}'), expected);
+  });
+
+  it('does not interpret position-like text in malformed JSON as a location', () => {
+    const text = '{ "a": position 4 MARKERJSON }';
+    let message;
+    try {
+      parseConformanceReport(text, 'docs/conformance-report.json');
+    } catch (error) {
+      message = error.message;
+    }
+
+    assert.equal(message, 'Invalid conformance report: docs/conformance-report.json is not valid JSON');
+    assert.doesNotMatch(message, /position 4|MARKERJSON/);
+    assert.doesNotMatch(message, / \(line \d+, column \d+\)$/);
   });
 });
 

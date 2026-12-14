@@ -563,13 +563,8 @@ export function parseConformanceReport(text, source) {
   let report;
   try {
     report = JSON.parse(text);
-  } catch (error) {
-    // The native message can quote the input, so it is not forwarded; only the position it reports is used, as the
-    // integer line and column computed here.
-    const position = /position (\d+)/.exec(error.message)?.[1];
-    const before = position === undefined ? null : text.slice(0, Number(position));
-    const at = before === null ? '' : ` (line ${before.split('\n').length}, column ${before.length - before.lastIndexOf('\n')})`;
-    throw new Error(`Invalid conformance report: ${source} is not valid JSON${at}`);
+  } catch {
+    throw new Error(`Invalid conformance report: ${source} is not valid JSON`);
   }
   return summarizeReport(report);
 }

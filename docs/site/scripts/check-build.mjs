@@ -5,7 +5,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sidebar } from '../sidebar.mjs';
-import { summarizeReport } from '../src/lib/conformance.mjs';
+import { parseConformanceReport } from '../src/lib/conformance.mjs';
 import { primaryRunnerCheckIds } from './conformance-page.mjs';
 import { extractRepoLinks, findBadRepoLinks } from './github-links.mjs';
 import { distPageFor, listSyncedSources, listTrackedPaths } from './sync-docs.mjs';
@@ -78,7 +78,7 @@ for (const route of SYNCED_PAGES) {
 }
 
 // The conformance page shows the totals and runner checks of docs/conformance-report.json, the page's single source.
-const report = summarizeReport(JSON.parse(await readFile(path.join(repoRoot, 'docs', 'conformance-report.json'), 'utf8')));
+const report = parseConformanceReport(await readFile(path.join(repoRoot, 'docs', 'conformance-report.json'), 'utf8'), 'docs/conformance-report.json');
 const conformanceHtml = await readIfPresent(path.join(dist, 'conformance', 'index.html'));
 if (conformanceHtml === undefined) {
   problems.push('missing conformance page dist/conformance/index.html');
