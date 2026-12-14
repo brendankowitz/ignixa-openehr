@@ -245,18 +245,37 @@ const requireText = (value, where) => {
 const isRepoRelativePosixPath = (path) =>
   !path.startsWith('/') && !path.includes('\\') && !path.includes(':') && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 
-const blobHref = (path) => `${REPO_BLOB_URL}${path.split('/').map(encodeURIComponent).join('/')}`;
+/**
+ * The GitHub blob URL of a repository-relative path, each segment percent-encoded, or null when a segment cannot be
+ * encoded (a lone surrogate, which JSON can escape and named_exceptions.py accepts): the path is then shown as text.
+ */
+const blobHref = (path) => {
+  try {
+    return `${REPO_BLOB_URL}${path.split('/').map(encodeURIComponent).join('/')}`;
+  } catch (error) {
+    if (error instanceof URIError) return null;
+    throw error;
+  }
+};
 
 /**
  * named_exceptions.py (_parse_evidence): a repository-relative POSIX path ending in `.json`, so never a URL (no `:`) or
- * an anchor (it must end in `.json`). Any `#` or `?` is part of a file name and is percent-encoded in the link.
+ * an anchor (it must end in `.json`). Validation only; evidenceHref builds the link.
  */
 function readEvidence(value, where) {
   if (typeof value !== 'string' || !value.endsWith('.json') || !isRepoRelativePosixPath(value)) {
     fail(`${where} must be a repository-relative POSIX path to a .json file`);
   }
-  return { text: value, href: blobHref(value) };
+  return { text: value };
 }
+
+/**
+ * Where a validated evidence path links to, or null when it is shown as text. Any `#` or `?` is part of a file name
+ * and is percent-encoded in the link.
+ * @param {string} path a path readEvidence accepted
+ * @returns {string | null}
+ */
+export const evidenceHref = (path) => blobHref(path);
 
 // Characters that make a reference prose rather than a link: whitespace and control characters.
 const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
@@ -272,7 +291,8 @@ const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
  * @returns {string | null}
  */
 export function referenceHref(reference) {
-  if (NOT_IN_LINK.test(reference)) return null;
+  // A lone surrogate cannot be percent-encoded, and the URL parser would silently replace it, so the text is shown as is.
+  if (NOT_IN_LINK.test(reference) || !reference.isWellFormed()) return null;
   if (/^https?:\/\//i.test(reference)) {
     const authority = reference.slice(reference.indexOf('//') + 2).split(/[/?#]/, 1)[0];
     if (authority === '' || authority.includes('@') || reference.includes('\\') || !URL.canParse(reference)) return null;
@@ -282,7 +302,8 @@ export function referenceHref(reference) {
   const anchorAt = reference.indexOf('#');
   const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
   if (!path.includes('/') || path.includes('?') || !isRepoRelativePosixPath(path)) return null;
-  return `${blobHref(path)}${anchorAt === -1 ? '' : reference.slice(anchorAt)}`;
+  const blob = blobHref(path);
+  return blob === null ? null : `${blob}${anchorAt === -1 ? '' : reference.slice(anchorAt)}`;
 }
 
 function readAdaptation(value, where) {
@@ -354,7 +375,7 @@ function readNamedException(value, index) {
     title: requireText(value.title, `${where}.title`),
     category,
     reason: requireText(value.reason, `${where}.reason`),
-    reference: { text: reference, href: referenceHref(reference) },
+    reference: { text: reference },
     approval,
     pending,
     tests,

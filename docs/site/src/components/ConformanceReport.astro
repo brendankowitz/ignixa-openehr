@@ -1,6 +1,6 @@
 ---
 import { Aside, Badge } from '@astrojs/starlight/components';
-import { parseConformanceReport } from '../lib/conformance.mjs';
+import { evidenceHref, parseConformanceReport, referenceHref } from '../lib/conformance.mjs';
 
 const SOURCE = 'docs/conformance-report.json';
 // The report is read from the repository at build time, never copied into the site. A glob rather than an import, so
@@ -255,11 +255,12 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
             <li>Reason: {exception.reason}</li>
             <li>
               Reference:{' '}
-              {exception.reference.href === null ? exception.reference.text : <a href={exception.reference.href}>{exception.reference.text}</a>}
+              {referenceHref(exception.reference.text) === null ? exception.reference.text : <a href={referenceHref(exception.reference.text)}>{exception.reference.text}</a>}
             </li>
             {exception.evidence !== undefined && (
               <li>
-                Evidence: <a href={exception.evidence.href}>{exception.evidence.text}</a>
+                Evidence:{' '}
+                {evidenceHref(exception.evidence.text) === null ? exception.evidence.text : <a href={evidenceHref(exception.evidence.text)}>{exception.evidence.text}</a>}
               </li>
             )}
             <li>Approval: {exception.approval}</li>

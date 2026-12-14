@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { CONFIGURED_SUITE_IDS, parseConformanceReport, referenceHref, summarizeReport } from './conformance.mjs';
+import { CONFIGURED_SUITE_IDS, evidenceHref, parseConformanceReport, referenceHref, summarizeReport } from './conformance.mjs';
 
 // The committed report (docs/conformance-report.json), the page's single source. Only its structure is asserted: its
 // values change with every run, and check-build compares the built page with them.
@@ -80,26 +80,24 @@ describe('summarizeReport on the fixture report', () => {
     }
   });
 
-  it('links a repo-path reference to its GitHub blob, keeping the anchor, and an evidence path to its blob', () => {
+  it('carries a reference and an evidence path as the text to show; links are built separately from them', () => {
     const exceptions = summary.exceptionGroups.flatMap((g) => g.exceptions);
-    assert.deepEqual(exceptions.find((e) => e.id === 'NE-002').reference, {
-      text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification',
-      href: `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification`,
-    });
-    assert.deepEqual(exceptions.find((e) => e.id === 'NE-005').evidence, {
-      text: 'test/conformance/evidence/ne-005-not-run.json',
-      href: `${BLOB}test/conformance/evidence/ne-005-not-run.json`,
-    });
-    assert.deepEqual(exceptions.find((e) => e.id === 'NE-003').reference, {
-      text: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html',
-      href: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html',
-    });
+    const ne002 = exceptions.find((e) => e.id === 'NE-002').reference;
+    const ne005 = exceptions.find((e) => e.id === 'NE-005').evidence;
+    const ne003 = exceptions.find((e) => e.id === 'NE-003').reference;
+    assert.deepEqual(ne002, { text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification' });
+    assert.deepEqual(ne005, { text: 'test/conformance/evidence/ne-005-not-run.json' });
+    assert.deepEqual(ne003, { text: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html' });
+    assert.equal(referenceHref(ne002.text), `${BLOB}${ne002.text}`);
+    assert.equal(evidenceHref(ne005.text), `${BLOB}${ne005.text}`);
+    assert.equal(referenceHref(ne003.text), ne003.text);
   });
 
   it('keeps a reference that is neither a repo path nor an http(s) URL as text without a link', () => {
     const reference = 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)';
     const ne003 = summarizeReport(mutated((r) => (r.namedExceptions[2].reference = reference))).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
-    assert.deepEqual(ne003.reference, { text: reference, href: null });
+    assert.deepEqual(ne003.reference, { text: reference });
+    assert.equal(referenceHref(reference), null);
   });
 
   it('describes the run configuration as rows', () => {
@@ -744,7 +742,18 @@ describe('summarizeReport validates named exceptions as named_exceptions.py does
   it('accepts any non-blank reference, as text when it is no link (prose, another scheme, a URL with userinfo)', () => {
     for (const reference of ['ADR 2612, Appendix B', 'TBD', 'ftp://example.com/x', 'https://user:secret@example.com/x', '../outside.md']) {
       const exception = accepts((r) => (r.namedExceptions[1].reference = reference)).find((e) => e.id === 'NE-002');
-      assert.deepEqual(exception.reference, { text: reference, href: null }, reference);
+      assert.deepEqual(exception.reference, { text: reference }, reference);
+      assert.equal(referenceHref(reference), null, reference);
+    }
+  });
+
+  // JSON can escape a lone surrogate, which Python's json accepts and strip() keeps as non-blank, but encodeURIComponent
+  // refuses; validation must accept it and only the link falls back to text.
+  it('accepts a reference with an escaped lone surrogate, which then renders as text rather than throwing', () => {
+    for (const reference of ['\ud800', 'docs/\ud800/x.md', 'docs/x.md#\udc00']) {
+      const exception = accepts((r) => (r.namedExceptions[1].reference = reference)).find((e) => e.id === 'NE-002');
+      assert.deepEqual(exception.reference, { text: reference });
+      assert.equal(referenceHref(reference), null);
     }
   });
 
@@ -774,8 +783,14 @@ describe('summarizeReport validates named exceptions as named_exceptions.py does
       for (const evidence of ['test//x.json', './x.json', 'test/./x.json', '../x.json', 'test/../x.json']) rejectsEvidence(evidence);
     });
     it('accepts anything else, linking to its blob with each segment percent-encoded', () => {
-      assert.deepEqual(evidenceOf('.json'), { text: '.json', href: `${BLOB}.json` });
-      assert.deepEqual(evidenceOf('test/a b/#c?.json'), { text: 'test/a b/#c?.json', href: `${BLOB}test/a%20b/%23c%3F.json` });
+      assert.deepEqual(evidenceOf('.json'), { text: '.json' });
+      assert.deepEqual(evidenceOf('test/a b/#c?.json'), { text: 'test/a b/#c?.json' });
+      assert.equal(evidenceHref('.json'), `${BLOB}.json`);
+      assert.equal(evidenceHref('test/a b/#c?.json'), `${BLOB}test/a%20b/%23c%3F.json`);
+    });
+    it('accepts a path with an escaped lone surrogate, which Python accepts, and shows it as text instead of throwing', () => {
+      assert.deepEqual(evidenceOf('test/\ud800.json'), { text: 'test/\ud800.json' });
+      assert.equal(evidenceHref('test/\ud800.json'), null);
     });
   });
 });
