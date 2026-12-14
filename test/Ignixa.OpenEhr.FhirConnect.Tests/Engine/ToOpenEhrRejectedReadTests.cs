@@ -28,6 +28,7 @@ public class ToOpenEhrRejectedReadTests
     [InlineData("""{ targetRoot: "$resource", targetAttribute: "interpretation", operator: "empty" }""", ""","interpretation":"H" """, "Observation.interpretation")]
     [InlineData("""{ targetRoot: "$resource", targetAttribute: "interpretation.coding.code", operator: "empty" }""", ""","interpretation":[{"coding":[{"code":5}]}]""", "Observation.interpretation[0].coding[0].code")]
     [InlineData("""{ targetRoot: "$resource", targetAttribute: "value", operator: "empty" }""", ""","valueFoo":"x" """, "Observation.value")]
+    [InlineData("""{ targetRoot: "$resource", targetAttribute: "value", operator: "empty" }""", ""","value":120""", "Observation.value")]
     public void GivenAConditionReachingAnElementAdmissionDropped_WhenConverted_ThenItFailsClosedWithAPositionedValueFreeIssue(string condition, string data, string fhirPath) =>
         ShouldFailClosed(Run(condition, ToOpenEhrWalkTests.Pressure("o1", 120, 80, extra: data)), fhirPath);
 

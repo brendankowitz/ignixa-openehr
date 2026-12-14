@@ -564,11 +564,11 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             SourcePath.ForDiagnostics(_rootViewPath, bareType), Fidelity.Unmapped);
     }
 
-    // The choice element of the definition that an unknown JSON key spells with a type suffix R4 does not allow
-    // (valueFoo for value[x]), or null.
+    // The choice element of the definition that an unknown JSON key spells: its bare name (value), or the name with a type
+    // suffix R4 does not allow (valueFoo for value[x]). Null for any other key.
     private static string? UnknownChoiceType(string definition, string wireKey) =>
-        R4Schema.Elements(definition).FirstOrDefault(element => element.IsChoice && wireKey.Length > element.Name.Length
-            && wireKey.StartsWith(element.Name, StringComparison.Ordinal) && char.IsAsciiLetterUpper(wireKey[element.Name.Length]))?.Name;
+        R4Schema.Elements(definition).FirstOrDefault(element => element.IsChoice && wireKey.StartsWith(element.Name, StringComparison.Ordinal)
+            && (wireKey.Length == element.Name.Length || char.IsAsciiLetterUpper(wireKey[element.Name.Length])))?.Name;
 
     // Reports why a resource is not read, with a warning (Unmapped). When that refuses the whole source, the report is the
     // source's refusal, listed however many issues came first (F-11.7a); only the first is, the others are ordinary.
