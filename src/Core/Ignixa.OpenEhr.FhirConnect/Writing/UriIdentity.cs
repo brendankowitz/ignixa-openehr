@@ -23,6 +23,9 @@ internal static class UriIdentity
     [ThreadStatic]
     private static long _authorityScanSteps;
 
+    [ThreadStatic]
+    private static long _canonicalizedChars;
+
     /// <summary>Whether <paramref name="text"/> starts with an RFC 3986 scheme, so it can only be an absolute reference.</summary>
     public static bool HasScheme(string text) => SchemeLength(text) > 0;
 
@@ -58,10 +61,12 @@ internal static class UriIdentity
     /// <c>file:/path</c> and <c>file://localhost/path</c> become <c>file:///path</c>. HTTP(S) keeps the System.Uri
     /// form, which also removes a default port. Text without a scheme is returned unchanged. The work is linear in the
     /// length of <paramref name="text"/>, so supplied text costs what its length is charged: a reference literal one work
-    /// step per started KiB before it is looked up, an entry's fullUrl a bounded number of passes within the source cap.
+    /// step per started KiB of it and of its origin's REST base before it is looked up (each distinct base is
+    /// canonicalized once, <c>BundleSourceIndex.KeyInBase</c>), an entry's fullUrl a bounded number of passes within the source cap.
     /// </summary>
     public static string Canonical(string text)
     {
+        _canonicalizedChars += text.Length;
         var length = SchemeLength(text);
         if (length == 0)
         {
@@ -108,6 +113,9 @@ internal static class UriIdentity
     /// call's.
     /// </summary>
     internal static long AuthorityScanSteps => _authorityScanSteps;
+
+    /// <summary>Gets the characters <see cref="Canonical"/> has been given on the calling thread since it started (see <see cref="AuthorityScanSteps"/>).</summary>
+    internal static long CanonicalizedChars => _canonicalizedChars;
 
     // The authority after "//" ends at the first "/", "?" or "#". A bracketed host is one unit: a prefix length or
     // other text inside it (never admitted, but kept for cleanup) must not end the authority early. The scan is linear:

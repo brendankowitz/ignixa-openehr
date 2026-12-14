@@ -240,9 +240,9 @@ internal sealed partial class FhirSource
             if (reference["reference"] is JsonValue literal)
             {
                 var text = literal.GetValue<string>();
-                if (!source._work.TrySpend(1 + (text.Length / 1024)))
+                if (!source._work.TrySpend(1 + ((text.Length + (resource.ServiceBase?.Length ?? 0)) / 1024)))
                 {
-                    return null; // Charge before lookup, hashing or normalization.
+                    return null; // Charge before lookup, hashing or normalization, the REST base it is looked up in included.
                 }
 
                 var lookup = source.TryDereference() ? source.Locate(resource, text) : default;
@@ -284,7 +284,7 @@ internal sealed partial class FhirSource
             var versionless = ReferenceIdentity.WithoutHistory(text);
             return text.StartsWith('#') ? Add(facts, "local", $"{(resource.Container ?? resource).Ordinal}{text}")
                 : UriIdentity.HasScheme(versionless) ? Add(facts, "uri", ReferenceIdentity.Key(versionless))
-                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase ? Add(facts, "uri", ReferenceIdentity.Key(serviceBase + versionless))
+                : BundleSourceIndex.RelativeType(versionless) is not null && resource.ServiceBase is { } serviceBase && resource.Namespace is { } index ? Add(facts, "uri", index.KeyInBase(serviceBase, versionless))
                 : Add(facts, "text:" + NamespaceOf(resource), versionless);
         }
 

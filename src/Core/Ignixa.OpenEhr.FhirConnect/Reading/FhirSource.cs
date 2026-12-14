@@ -425,9 +425,9 @@ internal sealed partial class FhirSource
         var element = EnclosingReference(reference.Element) ?? reference.Element;
         if (Literal(element) is var (text, declaredType))
         {
-            // Looking a literal up (hashing, normalizing, checking its type) is linear in its length, cached or not, so
-            // it is charged to the work budget first: one step per started KiB.
-            if (!_work.TrySpend(1 + (text.Length / 1024)))
+            // Looking a literal up (hashing, normalizing, checking its type) is linear in its length and its origin's REST
+            // base, cached or not, so it is charged to the work budget first: one step per started KiB of both.
+            if (!_work.TrySpend(1 + ((text.Length + (reference.Owner.ServiceBase?.Length ?? 0)) / 1024)))
             {
                 ReportWorkSpent(DiagnosticPath(reference), origin);
                 return null;

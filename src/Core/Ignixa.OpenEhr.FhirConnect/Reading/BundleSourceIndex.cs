@@ -34,6 +34,7 @@ internal sealed partial class BundleSourceIndex
     private readonly Dictionary<string, List<Claim>> _byIdentity = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Claim>> _withoutBase = new(StringComparer.Ordinal);
     private readonly HashSet<(string Key, string? Version)> _duplicates = [];
+    private readonly Dictionary<string, string?> _basePrefixes = new(StringComparer.Ordinal);
     private bool _identityUnknown;
 
     /// <summary>Indexes the entries of <paramref name="bundle"/> and sets each readable entry's REST base.</summary>
@@ -129,7 +130,7 @@ internal sealed partial class BundleSourceIndex
         }
         else if (RelativeType(key) is not null)
         {
-            candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(ReferenceIdentity.Key(originBase + key));
+            candidates = originBase is null ? null : _byIdentity.GetValueOrDefault(KeyInBase(originBase, key));
             if (candidates is null)
             {
                 bundleAlias = key;
@@ -166,6 +167,33 @@ internal sealed partial class BundleSourceIndex
     public static string? RelativeType(string text) =>
         RelativePattern().Match(text) is { Success: true } match && R4Schema.IsConcreteResource(match.Groups["type"].Value) ? match.Groups["type"].Value : null;
 
+    /// <summary>
+    /// Returns <see cref="ReferenceIdentity.Key(string)"/> of the relative <c>Type/id</c> <paramref name="relative"/> in
+    /// the REST base <paramref name="serviceBase"/>, canonicalizing each distinct base once rather than once per
+    /// reference: a base can be as long as the source, so canonicalizing it with every reference in it would cost the
+    /// base's length times their number. A <c>Type/id</c> of letters, digits, <c>-</c> and inner dots has no escape, no
+    /// dot segment and no character canonicalization changes, so its identity is the base's canonical spelling followed
+    /// by it; any other is canonicalized whole.
+    /// </summary>
+    internal string KeyInBase(string serviceBase, string relative)
+    {
+        if (!ComposablePattern().IsMatch(relative))
+        {
+            return ReferenceIdentity.Key(serviceBase + relative);
+        }
+
+        if (!_basePrefixes.TryGetValue(serviceBase, out var prefix))
+        {
+            // The base's canonical spelling, read off a probe of the same shape, so the base is canonicalized as it would
+            // be with any composable reference after it; null when the probe does not survive as written.
+            const string Probe = "Patient/x";
+            var probed = ReferenceIdentity.Key(serviceBase + Probe);
+            _basePrefixes[serviceBase] = prefix = probed.EndsWith("/" + Probe, StringComparison.Ordinal) ? probed[..^Probe.Length] : null;
+        }
+
+        return prefix is null ? ReferenceIdentity.Key(serviceBase + relative) : prefix + relative;
+    }
+
     /// <summary>Returns the REST base and <c>Type/id</c> of an HTTP(S) URL without query or fragment (the writer's rule), or null.</summary>
     public static (string Base, string Relative)? RestParts(string text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var uri) ? BundleFullUrl.RestParts(uri) : null;
@@ -182,6 +210,10 @@ internal sealed partial class BundleSourceIndex
 
     [GeneratedRegex(@"\A(?<type>[A-Z][A-Za-z]+)/[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RelativePattern();
+
+    // A Type/id whose id starts and ends with a letter, digit or '-' (so no '.' or '..' segment and no trailing dot).
+    [GeneratedRegex(@"\A[A-Z][A-Za-z]+/[A-Za-z0-9\-](?:[A-Za-z0-9\-\.]{0,62}[A-Za-z0-9\-])?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ComposablePattern();
 
     // What one entry claims: its resource, or null for an entry that is not a target (not read, or an invalid fullUrl),
     // and the canonical identity of its fullUrl (null for a Type/id claim).
