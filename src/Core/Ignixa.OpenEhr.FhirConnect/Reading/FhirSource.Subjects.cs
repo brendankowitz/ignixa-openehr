@@ -224,6 +224,7 @@ internal sealed partial class FhirSource
         private readonly Dictionary<string, int> _kinds = new(StringComparer.Ordinal);
         private readonly List<int> _kindOf = [];
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
+        private int _valueOnly;
 
         public int Count => _kindOf.Count;
 
@@ -264,6 +265,15 @@ internal sealed partial class FhirSource
 
                     facts.UnionWith(known);
                 }
+            }
+
+            // A subject known only by an identifier without a system is someone, but no other subject can be shown to be
+            // the same person: it gets a fact of its own, of a kind every such subject shares, so two of them conflict
+            // (even with one value) and are never merged. A subject known by anything else keeps only those facts.
+            if (facts.Count == 0 && reference["identifier"] is JsonObject identifier && identifier["value"] is JsonValue && identifier["system"] is null
+                && !Add(facts, "identifier-without-system", (_valueOnly++).ToString(CultureInfo.InvariantCulture)))
+            {
+                return null;
             }
 
             int[] sorted = [.. facts];
@@ -357,7 +367,8 @@ internal sealed partial class FhirSource
             resource.NamespaceOwner?.Ordinal.ToString(CultureInfo.InvariantCulture) ?? "none";
 
         // An identifier is a fact only with both its system and its value: a value alone is unique within no namespace,
-        // so two people who share one would be merged into one subject (parent decision R11c (i)).
+        // so two people who share one would be merged into one subject (parent decision R11c (i)). A subject known by
+        // nothing else gets a conflict-only fact instead (see Of).
         private bool AddIdentifier(HashSet<int> facts, JsonNode? identifier) =>
             identifier?["value"] is not JsonValue value
             || identifier["system"] is not JsonValue system

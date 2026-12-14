@@ -503,6 +503,46 @@ public class SourceSubjectTests
         source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
     }
 
+    [Theory]
+    [InlineData("1", "2")]
+    [InlineData("7", "7")]
+    public void GivenTwoSubjectsKnownOnlyByIdentifiersWithoutASystem_WhenRead_ThenTheyConflictAndNothingIsRead(string first, string second)
+    {
+        // Each is someone, and nothing shows them to be the same person: a value-only identifier conflicts, never merges.
+        string Entry(string value) => "{\"resource\":{\"resourceType\":\"Observation\",\"status\":\"final\",\"subject\":{\"identifier\":{\"value\":\"" + value + "\"}}}}";
+        var source = SourceFixture.Read("{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":[" + Entry(first) + "," + Entry(second) + "]}");
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InvalidValue, "Bundle.entry")]);
+        source.Issues[0].Message.ShouldBe("the resources of the source name more than one subject, so none of them is read");
+    }
+
+    [Fact]
+    public void GivenTwoSubjectsWithOneLiteralReferenceAndValueOnlyIdentifiers_WhenRead_ThenTheLiteralDecidesAndTheSourceIsRead()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a","identifier":{"value":"1"}}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"Patient/a","identifier":{"value":"2"}}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenOneSubjectKnownOnlyByAValueOnlyIdentifier_WhenTheOtherHasASystemIdentifier_ThenTheyAreNotComparable()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"identifier":{"value":"1"}}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"identifier":{"system":"urn:x","value":"2"}}}}]}
+            """);
+
+        source.Entries.Count.ShouldBe(2);
+        source.Issues.ShouldBeEmpty();
+    }
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
