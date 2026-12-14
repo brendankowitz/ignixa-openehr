@@ -14,7 +14,7 @@ internal enum SubjectCheck
     /// <summary>Two subjects positively differ: the source names more than one person.</summary>
     Several,
 
-    /// <summary>The comparison would take more than the call's work budget, so one subject is not established.</summary>
+    /// <summary>The comparison would take more than the call's work budget or reference resolutions, so one subject is not established.</summary>
     TooMuchWork,
 
     /// <summary>

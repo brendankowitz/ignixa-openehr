@@ -204,7 +204,7 @@ internal static class FhirSourceReader
                 return FhirSource.Empty(diagnostics, cancellationToken);
             case SubjectCheck.TooMuchWork:
                 diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, FhirConnectIssueCodes.InputLimit,
-                    $"the subjects of the source cannot be compared within {SourceLimits.MaxWork} steps, so one subject is not established and none of it is read",
+                    $"the subjects of the source cannot be compared within {SourceLimits.MaxWork} steps and {SourceLimits.MaxDereferences} reference resolutions, so one subject is not established and none of it is read",
                     SourcePath.ForDiagnostics("Bundle.entry", bareType));
                 return FhirSource.Empty(diagnostics, cancellationToken);
             case SubjectCheck.Unreadable:

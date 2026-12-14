@@ -23,7 +23,8 @@ internal sealed partial class FhirSource
     /// </summary>
     /// <remarks>
     /// Each lookup of a subject, a miss included, is a reference resolution of the call
-    /// (<see cref="SourceLimits.MaxDereferences"/>); past that budget a subject is known only by its own facts. Every
+    /// (<see cref="SourceLimits.MaxDereferences"/>); past that budget a subject cannot be known, so
+    /// <see cref="SubjectCheck.TooMuchWork"/> is returned. Every
     /// distinct fact text is built and hashed once and then handled as a number, and a target's facts are built once
     /// however many subjects name it. Only subjects that share a kind are compared, and a subject that shares a fact
     /// with every other subject of that kind needs no pairwise comparison, so the usual source (every reference names
@@ -233,7 +234,8 @@ internal sealed partial class FhirSource
 
         public int KindOf(int fact) => _kindOf[fact];
 
-        // The sorted facts of a subject Reference, or null when the work budget is spent.
+        // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
+        // or a target is unreadable (Unreadable).
         public int[]? Of(SourceResource resource, JsonObject reference)
         {
             HashSet<int> facts = [];
@@ -250,7 +252,14 @@ internal sealed partial class FhirSource
                     return null; // Charge before lookup, hashing or normalization, the REST base it is looked up in included.
                 }
 
-                var lookup = source.TryDereference() ? source.Locate(resource, text) : default;
+                // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
+                // its literal fact, which a subject that resolves is not comparable with, and hide a second person.
+                if (!source.TryDereference())
+                {
+                    return null;
+                }
+
+                var lookup = source.Locate(resource, text);
                 if (!AddLiteral(facts, resource, text, lookup.BundleAlias))
                 {
                     return null;

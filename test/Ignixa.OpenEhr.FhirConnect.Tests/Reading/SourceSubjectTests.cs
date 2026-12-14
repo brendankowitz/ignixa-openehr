@@ -543,6 +543,51 @@ public class SourceSubjectTests
         source.Issues.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(4_095, FhirConnectIssueCodes.InvalidValue)]
+    [InlineData(4_096, FhirConnectIssueCodes.InputLimit)]
+    [InlineData(4_097, FhirConnectIssueCodes.InputLimit)]
+    public void GivenSubjectRepetitionsThatSpendTheReferenceResolutions_WhenALaterSubjectNamesAnotherPatient_ThenTheSourceIsRefused(int repetitions, string code)
+    {
+        // R11d: an Account names its contained Patient p again and again; an Observation names Patient/b. Below the
+        // 4,096 resolutions the two subjects conflict; once they are spent, Patient/b cannot be looked up, and a subject
+        // known only by its literal would not be comparable with p, so the source is refused as a limit instead.
+        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"#p"}""", repetitions));
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active",
+                "contained":[{"resourceType":"Patient","id":"p"}],"subject":[
+            """ + subjects + """
+            ]}},
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b"}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final","subject":{"reference":"Patient/b"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(code, "Bundle.entry")]);
+        source.Issues[0].Severity.ShouldBe(FhirConnectIssueSeverity.Error);
+    }
+
+    [Fact]
+    public void GivenCachedSubjectLookupsThatSpendTheReferenceResolutions_WhenALaterSubjectNamesAContainedPatient_ThenTheSourceIsRefused()
+    {
+        // Every repetition of Patient/b is a cached lookup, still charged; the Observation's #p is then not looked up.
+        var subjects = string.Join(",", Enumerable.Repeat("""{"reference":"Patient/b"}""", SourceLimits.MaxDereferences));
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/b","resource":{"resourceType":"Patient","id":"b"}},
+              {"fullUrl":"http://x.example/fhir/Account/acc","resource":{"resourceType":"Account","id":"acc","status":"active","subject":[
+            """ + subjects + """
+            ]}},
+              {"fullUrl":"http://x.example/fhir/Observation/o","resource":{"resourceType":"Observation","id":"o","status":"final",
+                "contained":[{"resourceType":"Patient","id":"p"}],"subject":{"reference":"#p"}}}]}
+            """);
+
+        source.Entries.ShouldBeEmpty();
+        source.Codes().ShouldBe([(FhirConnectIssueCodes.InputLimit, "Bundle.entry")]);
+        source.Issues[0].Message.ShouldStartWith("the subjects of the source cannot be compared within");
+    }
+
     // Patient/a and Patient/b in one REST base, each named by one Observation's subject.
     private static string TwoPatients(string first, string second) =>
         "{\"resourceType\":\"Bundle\",\"type\":\"collection\",\"entry\":["
