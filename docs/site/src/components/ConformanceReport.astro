@@ -254,8 +254,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
           <ul>
             <li>Reason: {exception.reason}</li>
             <li>
-              Reference: <a href={exception.reference.href}>{exception.reference.text}</a>
-              {exception.reference.note !== '' && <> {exception.reference.note}</>}
+              Reference:{' '}
+              {exception.reference.href === null ? exception.reference.text : <a href={exception.reference.href}>{exception.reference.text}</a>}
             </li>
             {exception.evidence !== undefined && (
               <li>

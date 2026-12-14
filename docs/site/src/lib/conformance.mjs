@@ -227,33 +227,62 @@ function readTestOutcome(test, at) {
   return outcome;
 }
 
-const REPO_PATH = /^[A-Za-z0-9_.-][^\s#?\\:]*$/;
+/**
+ * The characters Python's str.strip() removes (str.isspace), which named_exceptions.py (_required_text) treats as blank.
+ * JS trim() differs: it also strips U+FEFF and misses U+001C..U+001F and U+0085.
+ */
+const PYTHON_BLANK = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
+
+/** named_exceptions.py (_required_text): a string that is not empty or only whitespace. */
+const requireText = (value, where) => {
+  if (typeof value !== 'string' || PYTHON_BLANK.test(value)) {
+    fail(`${where} must be a string that is not empty or whitespace (got ${kindOf(value)})`);
+  }
+  return value;
+};
+
+/** A repository-relative POSIX path with no empty, `.` or `..` segment, as named_exceptions.py (_parse_evidence) requires. */
+const isRepoRelativePosixPath = (path) =>
+  !path.startsWith('/') && !path.includes('\\') && !path.includes(':') && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+
+const blobHref = (path) => `${REPO_BLOB_URL}${path.split('/').map(encodeURIComponent).join('/')}`;
 
 /**
- * A link for a reference: an http(s) URL is kept as is (any text after it becomes `note`); anything else must be a
- * repository path, optionally with a `#anchor`, and links to its GitHub blob. A failure names the field and a fixed
- * reason, never any part of the value: the message reaches the public build log, and a path, query or fragment can hold
- * a token.
+ * named_exceptions.py (_parse_evidence): a repository-relative POSIX path ending in `.json`, so never a URL (no `:`) or
+ * an anchor (it must end in `.json`). Any `#` or `?` is part of a file name and is percent-encoded in the link.
  */
-function referenceLink(value, where) {
-  if (typeof value !== 'string' || value === '') {
-    fail(`${where} must be a non-empty string`);
+function readEvidence(value, where) {
+  if (typeof value !== 'string' || !value.endsWith('.json') || !isRepoRelativePosixPath(value)) {
+    fail(`${where} must be a repository-relative POSIX path to a .json file`);
   }
-  const url = /^https?:\/\/\S+/.exec(value);
-  if (url !== null) {
-    if (!URL.canParse(url[0])) {
-      fail(`${where} is an http(s) reference that is not a valid URL`);
-    }
-    return { href: url[0], text: url[0], note: value.slice(url[0].length).trim() };
+  return { text: value, href: blobHref(value) };
+}
+
+// Characters that make a reference prose rather than a link: whitespace and control characters.
+const NOT_IN_LINK = /[\s\x00-\x1f\x7f]/;
+
+/**
+ * Where a named exception's reference links to, or null when it is shown as text. named_exceptions.py accepts any
+ * non-blank reference; only two shapes become links:
+ * - a repository path such as `docs/adr/x.md#anchor` (repository-relative POSIX, at least two segments so a bare word
+ *   stays prose, no `?`), linked to its GitHub blob with each segment percent-encoded and the `#anchor` kept;
+ * - an http(s) URL with a host and no userinfo (not even an empty one), as the URL parser serializes it.
+ * The whole reference must be the link: anything with whitespace, such as a URL followed by a note, is text.
+ * @param {string} reference a validated, non-blank reference
+ * @returns {string | null}
+ */
+export function referenceHref(reference) {
+  if (NOT_IN_LINK.test(reference)) return null;
+  if (/^https?:\/\//i.test(reference)) {
+    const authority = reference.slice(reference.indexOf('//') + 2).split(/[/?#]/, 1)[0];
+    if (authority === '' || authority.includes('@') || reference.includes('\\') || !URL.canParse(reference)) return null;
+    const url = new URL(reference);
+    return url.hostname !== '' && url.username === '' && url.password === '' ? url.href : null;
   }
-  const anchorAt = value.indexOf('#');
-  const repoPath = anchorAt === -1 ? value : value.slice(0, anchorAt);
-  const anchor = anchorAt === -1 ? '' : value.slice(anchorAt);
-  if (!REPO_PATH.test(repoPath) || repoPath.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    fail(`${where} must be an http(s) URL or a repository-relative path such as docs/adr/x.md#anchor`);
-  }
-  const href = `${REPO_BLOB_URL}${repoPath.split('/').map(encodeURIComponent).join('/')}${anchor}`;
-  return { href, text: value, note: '' };
+  const anchorAt = reference.indexOf('#');
+  const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
+  if (!path.includes('/') || path.includes('?') || !isRepoRelativePosixPath(path)) return null;
+  return `${blobHref(path)}${anchorAt === -1 ? '' : reference.slice(anchorAt)}`;
 }
 
 function readAdaptation(value, where) {
@@ -294,7 +323,7 @@ function readAdaptations(value, where) {
 function readNamedException(value, index) {
   const where = `namedExceptions[${index}]`;
   requireObject(value, where);
-  const id = requireString(value.id, `${where}.id`);
+  const id = requireText(value.id, `${where}.id`);
   const category = requireOneOf(value.category, CATEGORIES, `${where}.category`);
   const approval = requireOneOf(value.approval, APPROVALS, `${where}.approval`);
   // The runner marks exactly the proposed exceptions `"pending": true` and omits the key otherwise.
@@ -306,6 +335,11 @@ function readNamedException(value, index) {
   if (tests.length === 0 && category !== 'sut-configuration') {
     fail(`${where}.tests must not be empty (only a sut-configuration exception applies to the whole run)`);
   }
+  // named_exceptions.py (_parse_tests) requires exact ids.
+  const wildcardAt = tests.findIndex((test) => test.includes('*') || test.includes('?'));
+  if (wildcardAt !== -1) {
+    fail(`${where}.tests[${wildcardAt}] must be an exact test id, without the wildcard * or ?`);
+  }
   const staleTests = optional(value.staleTests, requireStrings, `${where}.staleTests`) ?? [];
   const notListed = staleTests.find((test) => !tests.includes(test));
   if (notListed !== undefined) {
@@ -314,17 +348,18 @@ function readNamedException(value, index) {
   if (pending && staleTests.length > 0) {
     fail(`${where}: a pending exception has staleTests, but it classifies none of its tests`);
   }
+  const reference = requireText(value.reference, `${where}.reference`);
   return {
     id,
-    title: requireString(value.title, `${where}.title`),
+    title: requireText(value.title, `${where}.title`),
     category,
-    reason: requireString(value.reason, `${where}.reason`),
-    reference: referenceLink(value.reference, `${where}.reference`),
+    reason: requireText(value.reason, `${where}.reason`),
+    reference: { text: reference, href: referenceHref(reference) },
     approval,
     pending,
     tests,
     staleTests,
-    evidence: optional(value.evidence, referenceLink, `${where}.evidence`),
+    evidence: optional(value.evidence, readEvidence, `${where}.evidence`),
   };
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { CONFIGURED_SUITE_IDS, parseConformanceReport, summarizeReport } from './conformance.mjs';
+import { CONFIGURED_SUITE_IDS, parseConformanceReport, referenceHref, summarizeReport } from './conformance.mjs';
 
 // The committed report (docs/conformance-report.json), the page's single source. Only its structure is asserted: its
 // values change with every run, and check-build compares the built page with them.
@@ -80,25 +80,26 @@ describe('summarizeReport on the fixture report', () => {
     }
   });
 
-  it('links a repo-path reference to its GitHub blob, keeping the anchor', () => {
-    const ne002 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-002');
-    assert.deepEqual(ne002.reference, {
-      href: `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification`,
+  it('links a repo-path reference to its GitHub blob, keeping the anchor, and an evidence path to its blob', () => {
+    const exceptions = summary.exceptionGroups.flatMap((g) => g.exceptions);
+    assert.deepEqual(exceptions.find((e) => e.id === 'NE-002').reference, {
       text: 'src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification',
-      note: '',
+      href: `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification`,
     });
-    const ne005 = summary.exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-005');
-    assert.equal(ne005.evidence.href, `${BLOB}test/conformance/evidence/ne-005-not-run.json`);
+    assert.deepEqual(exceptions.find((e) => e.id === 'NE-005').evidence, {
+      text: 'test/conformance/evidence/ne-005-not-run.json',
+      href: `${BLOB}test/conformance/evidence/ne-005-not-run.json`,
+    });
+    assert.deepEqual(exceptions.find((e) => e.id === 'NE-003').reference, {
+      text: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html',
+      href: 'https://specifications.openehr.org/releases/ITS-REST/latest/definition.html',
+    });
   });
 
-  it('keeps an http(s) reference as is, with any trailing note as text', () => {
-    const report = mutated((r) => (r.namedExceptions[2].reference = 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)'));
-    const ne003 = summarizeReport(report).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
-    assert.deepEqual(ne003.reference, {
-      href: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
-      text: 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html',
-      note: '(computable/OAS/ehr-validation.openapi.yaml)',
-    });
+  it('keeps a reference that is neither a repo path nor an http(s) URL as text without a link', () => {
+    const reference = 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)';
+    const ne003 = summarizeReport(mutated((r) => (r.namedExceptions[2].reference = reference))).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-003');
+    assert.deepEqual(ne003.reference, { text: reference, href: null });
   });
 
   it('describes the run configuration as rows', () => {
@@ -202,7 +203,8 @@ describe('parseConformanceReport', () => {
 describe('summarizeReport diagnostics never echo a report value', () => {
   const M = 'MARKERHOST/x?q=MARKERQ';
   const MARKER = /MARKER/;
-  const suiteTest = (suite) => `${suite}/${M}`;
+  // Without * or ?, which a listed test id may not hold (named_exceptions.py, _parse_tests).
+  const suiteTest = (suite) => `${suite}/MARKERHOST/x&q=MARKERQ`;
   /** Gives exception `index` an id holding the marker and keeps the tests' exceptionId references consistent. */
   const markExceptionId = (r, index) => {
     const exception = r.namedExceptions[index];
@@ -241,12 +243,12 @@ describe('summarizeReport diagnostics never echo a report value', () => {
     ['an unknown approval', (r) => (r.namedExceptions[0].approval = M), /namedExceptions\[0\]\.approval must be one of/],
     ['an unconfigured suite', (r) => (r.suites[0].id = M), /suites\[0\]\.id must be one of/],
     ['a named exception id in a field path', (r) => ((r.namedExceptions[0].id = M), (r.namedExceptions[0].pending = true)), /namedExceptions\[0\]\.pending is true but approval is "approved"/],
-    ['a named exception id with a missing field', (r) => ((r.namedExceptions[0].id = M), delete r.namedExceptions[0].reason), /namedExceptions\[0\]\.reason must be a non-empty string/],
+    ['a named exception id with a missing field', (r) => ((r.namedExceptions[0].id = M), delete r.namedExceptions[0].reason), /namedExceptions\[0\]\.reason must be a string that is not empty or whitespace \(got missing\)/],
     ['an empty exception test list', (r) => ((r.namedExceptions[0].id = M), (r.namedExceptions[0].tests = [])), /namedExceptions\[0\]\.tests must not be empty/],
     ['a stale test that is not listed', (r) => (r.namedExceptions[4].staleTests = [suiteTest('I_EHR_SERVICE')]), /namedExceptions\[4\]\.staleTests must only list tests that are in namedExceptions\[4\]\.tests/],
     ['a stale test that did not run', (r) => (r.namedExceptions[4].tests.push(suiteTest('I_EHR_SERVICE')), (r.namedExceptions[4].staleTests = [suiteTest('I_EHR_SERVICE')])), /namedExceptions\[4\]\.staleTests lists a test that did not run/],
     ['a listed test that did not run', (r) => r.namedExceptions[4].tests.push(suiteTest('I_EHR_SERVICE')), /namedExceptions\[4\]\.tests lists a test that did not run/],
-    ['a listed test of an unconfigured suite', (r) => r.namedExceptions[4].tests.push(`NOT_${M}/x`), /namedExceptions\[4\]\.tests lists a test of a suite that is not configured/],
+    ['a listed test of an unconfigured suite', (r) => r.namedExceptions[4].tests.push('NOT_MARKERSUITE/x'), /namedExceptions\[4\]\.tests lists a test of a suite that is not configured/],
     [
       'a test listed by two exceptions',
       (r) => {
@@ -418,25 +420,22 @@ describe('summarizeReport rejects', () => {
     rejects((r) => (r.namedExceptions[1].id = r.namedExceptions[0].id), /duplicate named exception id at namedExceptions\[1\]\.id/);
   });
 
-  it('a reference that is neither an http(s) URL nor a repository path', () => {
-    for (const reference of ['ADR 2612', '/abs/path.md', '../outside.md', 'C:\\x.md', 'ftp://example.com/x']) {
-      rejects((r) => (r.namedExceptions[0].reference = reference), /namedExceptions\[0\].*reference/);
-    }
-  });
-
-  // The build log is public, and a reference's path, query or fragment can hold a token, so a bad reference or evidence
-  // link is reported by its field path and a fixed reason only, never by any part of its value.
-  it('a malformed reference or evidence link, without echoing any part of it', () => {
-    const malformed = [
-      'docs/MARKERPATH.md?q=MARKERQ#MARKERF',
-      '../docs/MARKERPATH.md?q=MARKERQ#MARKERF',
-      'https://example.org:99999/MARKERPATH?q=MARKERQ#MARKERF',
-      'https://[MARKERPATH]/x?q=MARKERQ#MARKERF',
-      { MARKERPATH: 'MARKERQ', MARKERF: 1 },
-      '',
-    ];
-    for (const field of ['reference', 'evidence']) {
-      for (const value of malformed) {
+  // The build log is public, and a reference or evidence path can hold a token, so a bad one is reported by its field
+  // path and a fixed reason only, never by any part of its value.
+  it('a malformed reference or evidence, without echoing any part of it', () => {
+    const malformed = {
+      reference: [{ MARKERPATH: 'MARKERQ', MARKERF: 1 }, '', ' \t ', ['MARKERPATH']],
+      evidence: [
+        'docs/MARKERPATH.md?q=MARKERQ#MARKERF',
+        'docs/MARKERPATH.json#MARKERF',
+        '../docs/MARKERPATH.json',
+        'https://example.org/MARKERPATH.json',
+        { MARKERPATH: 'MARKERQ', MARKERF: 1 },
+        '',
+      ],
+    };
+    for (const [field, values] of Object.entries(malformed)) {
+      for (const value of values) {
         assert.throws(
           () => summarizeReport(mutated((r) => (r.namedExceptions[3][field] = value))),
           (error) =>
@@ -707,6 +706,107 @@ describe('summarizeReport checks robotStatus against the outcome', () => {
     rejects((r) => delete unlisted(r).robotStatus, /suites\[1\]\.tests\[0\]\.robotStatus must be one of "PASS", "FAIL", "SKIP" \(got missing\)/);
     for (const robotStatus of ['NOT RUN', 'pass', '']) {
       rejects((r) => (unlisted(r).robotStatus = robotStatus), /suites\[1\]\.tests\[0\]\.robotStatus must be one of "PASS", "FAIL", "SKIP"/);
+    }
+  });
+});
+
+// test/conformance/named_exceptions.py validates the exceptions before the report is written; the site accepts exactly
+// what it accepts, so a report the runner could write always renders and one it could not never does.
+describe('summarizeReport validates named exceptions as named_exceptions.py does', () => {
+  const rejects = (mutate, pattern) => assert.throws(() => summarizeReport(mutated(mutate)), pattern);
+  const accepts = (mutate) => summarizeReport(mutated(mutate)).exceptionGroups.flatMap((g) => g.exceptions);
+  // Exactly the characters Python's str.strip() removes (str.isspace): JS trim() also strips U+FEFF, and misses
+  // U+001C..U+001F and U+0085.
+  const PYTHON_BLANKS = ['', ' ', '\t\n\v\f\r', '\x1c\x1d\x1e\x1f', '\x85', '\xa0', '\u1680', '\u2000\u200a', '\u2028\u2029', '\u202f\u205f\u3000'];
+
+  for (const field of ['id', 'title', 'reason', 'reference']) {
+    it(`rejects a missing, non-string, empty or whitespace-only ${field} (_required_text)`, () => {
+      rejects((r) => delete r.namedExceptions[1][field], new RegExp(`namedExceptions\\[1\\]\\.${field} must be a string that is not empty or whitespace \\(got missing\\)`));
+      rejects((r) => (r.namedExceptions[1][field] = 7), new RegExp(`namedExceptions\\[1\\]\\.${field} must be a string that is not empty or whitespace \\(got a number\\)`));
+      for (const blank of PYTHON_BLANKS) {
+        rejects((r) => (r.namedExceptions[1][field] = blank), new RegExp(`namedExceptions\\[1\\]\\.${field} must be a string that is not empty or whitespace`));
+      }
+    });
+  }
+
+  it('accepts a text field holding only U+FEFF, which Python does not strip', () => {
+    const ne002 = accepts((r) => (r.namedExceptions[1].title = '\ufeff')).find((e) => e.id === 'NE-002');
+    assert.equal(ne002.title, '\ufeff');
+  });
+
+  it('accepts any non-blank reference, as text when it is no link (prose, another scheme, a URL with userinfo)', () => {
+    for (const reference of ['ADR 2612, Appendix B', 'TBD', 'ftp://example.com/x', 'https://user:secret@example.com/x', '../outside.md']) {
+      const exception = accepts((r) => (r.namedExceptions[1].reference = reference)).find((e) => e.id === 'NE-002');
+      assert.deepEqual(exception.reference, { text: reference, href: null }, reference);
+    }
+  });
+
+  it('rejects a test id with a wildcard (_parse_tests)', () => {
+    for (const wildcard of ['*', '?']) {
+      rejects((r) => r.namedExceptions[1].tests.push(`I_EHR_SERVICE/has_ehr/x.robot::Has ${wildcard}`), /namedExceptions\[1\]\.tests\[2\] must be an exact test id, without the wildcard \* or \?/);
+    }
+  });
+
+  describe('evidence (_parse_evidence): a repository-relative POSIX path to a .json file', () => {
+    const rejectsEvidence = (evidence) =>
+      rejects((r) => (r.namedExceptions[4].evidence = evidence), /namedExceptions\[4\]\.evidence must be a repository-relative POSIX path to a \.json file$/);
+    const evidenceOf = (evidence) => accepts((r) => (r.namedExceptions[4].evidence = evidence)).find((e) => e.id === 'NE-005').evidence;
+
+    it('rejects a value that is not a string, including null', () => {
+      for (const evidence of [null, 7, ['a.json'], { path: 'a.json' }]) rejectsEvidence(evidence);
+    });
+    it('rejects a path that does not end in .json, which also rules out an #anchor', () => {
+      for (const evidence of ['', 'test/x.md', 'test/x.json#anchor', 'test/x.JSON', 'test/x.json/']) rejectsEvidence(evidence);
+    });
+    it('rejects a leading /', () => rejectsEvidence('/test/x.json'));
+    it('rejects a backslash', () => rejectsEvidence('test\\x.json'));
+    it('rejects a colon, which also rules out a URL', () => {
+      for (const evidence of ['C:/x.json', 'https://example.com/x.json', 'test/a:b.json']) rejectsEvidence(evidence);
+    });
+    it('rejects an empty, . or .. segment', () => {
+      for (const evidence of ['test//x.json', './x.json', 'test/./x.json', '../x.json', 'test/../x.json']) rejectsEvidence(evidence);
+    });
+    it('accepts anything else, linking to its blob with each segment percent-encoded', () => {
+      assert.deepEqual(evidenceOf('.json'), { text: '.json', href: `${BLOB}.json` });
+      assert.deepEqual(evidenceOf('test/a b/#c?.json'), { text: 'test/a b/#c?.json', href: `${BLOB}test/a%20b/%23c%3F.json` });
+    });
+  });
+});
+
+describe('referenceHref', () => {
+  it('links a repository path to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {
+    assert.equal(referenceHref('docs/adr/x.md'), `${BLOB}docs/adr/x.md`);
+    assert.equal(referenceHref('src/Application/Ignixa.OpenEhr.Api/README.md#contributions'), `${BLOB}src/Application/Ignixa.OpenEhr.Api/README.md#contributions`);
+    assert.equal(referenceHref('docs/a%b/c.md'), `${BLOB}docs/a%25b/c.md`);
+  });
+
+  it('gives no link for a path that is not repository-relative POSIX, or a bare word', () => {
+    for (const reference of ['/abs/x.md', '../x.md', 'docs/../x.md', 'docs/./x.md', 'docs//x.md', 'docs\\x.md', 'C:/x.md', 'docs/x.md?q=1', 'docs/a b.md', 'docs/x.md#a b', 'README.md', 'TBD']) {
+      assert.equal(referenceHref(reference), null, reference);
+    }
+  });
+
+  it('links an http(s) URL with a host and no userinfo, as the URL parser serializes it', () => {
+    assert.equal(referenceHref('https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html'), 'https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html');
+    assert.equal(referenceHref('http://example.com'), 'http://example.com/');
+    assert.equal(referenceHref('HTTPS://Example.COM/a#Frag'), 'https://example.com/a#Frag');
+  });
+
+  it('gives no link for a URL with userinfo, even empty or hidden behind a backslash', () => {
+    for (const reference of ['https://user:secret@example.com/x', 'https://token@example.com/', 'https://@example.com/', 'https://:@example.com/', 'https://example.com\\@evil.example/', 'http://a@b@example.com/']) {
+      assert.equal(referenceHref(reference), null, reference);
+    }
+  });
+
+  it('gives no link for a URL without a host, an invalid URL, or one followed by prose', () => {
+    for (const reference of ['https://', 'https:///x', 'https:x', 'https://exa mple.com/', 'https://example.org:99999/x', 'https://example.com/x (note)', 'https://example.com/x\n']) {
+      assert.equal(referenceHref(reference), null, JSON.stringify(reference));
+    }
+  });
+
+  it('gives no link for another scheme or for prose', () => {
+    for (const reference of ['ftp://example.com/x', 'javascript:alert(1)', 'mailto:a@example.com', 'ADR 2612, Appendix B', 'see https://example.com']) {
+      assert.equal(referenceHref(reference), null, reference);
     }
   });
 });
