@@ -47,12 +47,17 @@ public sealed class UnhandledExceptionLoggingTests
             .WithSetting("Logging:LogLevel:Default", "Trace")
             .WithSetting("Logging:LogLevel:Microsoft", "Trace")
             .WithSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace")
+            .WithSetting("Logging:LogLevel:Microsoft.AspNetCore.Hosting", "Trace")
+            .WithSetting($"Logging:LogLevel:{Hosting}", "Trace")
             .WithContainer(container => container.RegisterInstance(executor).As<IAqlExecutor>());
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync($"/openehr/v1/query/aql?q={Uri.EscapeDataString(Query)}");
 
         response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        // The host can return the response before writing the final request event; wait before inspecting captured logs.
+        int finished = await factory.Logs.WaitForAsync(entry => entry.Category == Hosting && entry.EventId.Id == 2, 1, TimeSpan.FromSeconds(30));
+        finished.ShouldBe(1);
         string traceId = await TraceIdAsync(response);
         RecordedLogEntry logged = factory.Logs.Entries.Single(entry => entry.Category == Middleware && entry.Level == LogLevel.Error);
         logged.Exception.ShouldBeNull();
