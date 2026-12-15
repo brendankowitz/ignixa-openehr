@@ -13,7 +13,9 @@ namespace Ignixa.OpenEhr.Application;
 /// and, unless the host registered its own, <see cref="OpenEhrApplicationOptions"/> (defaults), the
 /// <see cref="ConfiguredSystemIdProvider"/> as <see cref="ISystemIdProvider"/>, <see cref="TimeProvider.System"/> and one
 /// <see cref="TemplateCatalog"/> (a single instance, like the data layer's template store it caches, bounded by the
-/// options' <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/>).
+/// options' <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/>), and an empty
+/// <see cref="TenantCodeMembershipRegistry"/> as <see cref="ITenantCodeMembershipRegistry"/> (no tenant has a code
+/// membership source, so value-set code references fail closed; a host pins its sources by registering its own).
 /// The storage ports come from a data layer module; a host's own registration made before this module is registered
 /// replaces the default (Autofac's <c>IfNotRegistered</c>), and one made after it wins as Autofac's last registration.
 /// The <see cref="ISystemIdProvider"/> the container selects, whichever it is, is resolved once when the container is
@@ -42,5 +44,9 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<TemplateCatalog>()
             .SingleInstance()
             .IfNotRegistered(typeof(TemplateCatalog));
+        builder.Register(_ => new TenantCodeMembershipRegistry())
+            .As<ITenantCodeMembershipRegistry>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(ITenantCodeMembershipRegistry));
     }
 }

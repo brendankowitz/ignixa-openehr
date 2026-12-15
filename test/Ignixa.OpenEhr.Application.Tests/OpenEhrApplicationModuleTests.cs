@@ -56,6 +56,31 @@ public sealed class OpenEhrApplicationModuleTests
     }
 
     [Fact]
+    public void GivenModules_WhenResolvingTheCodeMembershipRegistry_ThenOneEmptyInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        ITenantCodeMembershipRegistry registry = container.Resolve<ITenantCodeMembershipRegistry>();
+
+        registry.ShouldBeSameAs(container.Resolve<ITenantCodeMembershipRegistry>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenTheHostsOwnCodeMembershipRegistryRegisteredBeforeTheModule_WhenResolving_ThenItIsKept()
+    {
+        var hostRegistry = new TenantCodeMembershipRegistry();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(hostRegistry).As<ITenantCodeMembershipRegistry>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ITenantCodeMembershipRegistry>().ShouldBeSameAs(hostRegistry);
+    }
+
+    [Fact]
     public async Task GivenModules_WhenRunningResolvedHandlers_ThenTheyShareTheStore()
     {
         using IContainer container = BuildContainer();
