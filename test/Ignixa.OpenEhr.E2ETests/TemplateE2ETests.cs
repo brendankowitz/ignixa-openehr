@@ -23,17 +23,18 @@ public sealed class TemplateE2ETests
     }
 
     [E2EFact]
-    public async Task GivenUploadedTemplate_WhenGetTemplate_ThenReturnsWellFormedXmlForThatTemplate()
+    public async Task GivenUploadedTemplate_WhenGetTemplate_ThenReturnsTheUploadedDocument()
     {
         await E2EStack.EnsureTemplateAsync();
 
         OpenEhrResponse<string> fetched = await E2EStack.Client(E2EStack.TenantOne).GetTemplateAsync(E2EData.TemplateId);
 
+        // Compared as parsed XML, ignoring the declaration: the server stores the text exactly but serves it in the
+        // encoding its declaration names, so the bytes (and the declaration) may differ from what was sent.
         fetched.StatusCode.ShouldBe(HttpStatusCode.OK);
-        XDocument document = XDocument.Parse(fetched.Value);
-        XNamespace openEhr = "http://schemas.openehr.org/v1";
-        document.Root.ShouldNotBeNull().Name.ShouldBe(openEhr + "template");
-        document.Root.Element(openEhr + "template_id")!.Element(openEhr + "value")!.Value.ShouldBe(E2EData.TemplateId);
+        XDocument returned = XDocument.Parse(fetched.Value);
+        XDocument uploaded = XDocument.Parse(E2EData.TemplateXml());
+        XNode.DeepEquals(returned, uploaded).ShouldBeTrue();
     }
 
     [E2EFact]
