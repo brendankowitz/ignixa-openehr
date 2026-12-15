@@ -20,6 +20,11 @@ public sealed class FhirIntegrationOptions
     /// (<c>{BootstrapPath}/{tenantId}/templates/*.opt</c> and <c>{BootstrapPath}/{tenantId}/mappings/**</c>), or null
     /// for none. When set it must not be blank.
     /// </summary>
+    /// <remarks>
+    /// The directory and everything under it is operator-owned configuration: it must be writable only by the operator.
+    /// Bootstrap refuses the directory when it is itself a link (symbolic link or junction), and refuses links inside it,
+    /// but does not check the folders above it, which the operator secures.
+    /// </remarks>
     public string? BootstrapPath { get; set; }
 
     /// <summary>Gets the tenants the integration serves, each at most once.</summary>

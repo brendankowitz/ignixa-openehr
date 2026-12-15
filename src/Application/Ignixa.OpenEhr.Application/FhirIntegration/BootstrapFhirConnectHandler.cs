@@ -25,11 +25,17 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// integration does not serve is <see cref="OpenEhrProblem.NotSupported"/>. No bootstrap path configured, or no folder
 /// for the tenant, is not a failure: the tenant then has no engine (an engine a previous bootstrap installed is removed),
 /// so its FHIR operations answer that FHIR Connect is not configured. A bootstrap path configured that does not exist is
-/// <see cref="OpenEhrProblem.Invalid"/>, as is a tenant folder without both a <c>templates</c> and a <c>mappings</c>
-/// folder, or one of the three that is a link (symbolic link or junction): bootstrap reads only inside the tenant folder
-/// and follows no link (see <see cref="BootstrapOptFiles"/> for the OPT files, and
-/// <see cref="FhirConnectRepository.LoadDirectory(string, FhirConnectLoadOptions?)"/>, which reports a link below the
-/// <c>mappings</c> folder, for the mappings).
+/// <see cref="OpenEhrProblem.Invalid"/>, as is a bootstrap path that is itself a link, a tenant folder without both a
+/// <c>templates</c> and a <c>mappings</c> folder, or one of the three that is a link (symbolic link or junction):
+/// bootstrap reads only inside the tenant folder and follows no link (see <see cref="BootstrapOptFiles"/> for the OPT
+/// files, and <see cref="FhirConnectRepository.LoadDirectory(string, FhirConnectLoadOptions?)"/>, which reports a link
+/// below the <c>mappings</c> folder, for the mappings).
+/// </para>
+/// <para>
+/// Trust model: the bootstrap path and everything under it is operator-owned configuration, like the configuration file
+/// that names it. The folders above the bootstrap path are not checked for links; securing them, and keeping the tree
+/// writable only by the operator, is the operator's responsibility. The link checks keep bootstrap within the tree as
+/// laid out; they are not a defence against a writer racing bootstrap inside it (see <see cref="BootstrapOptFiles"/>).
 /// </para>
 /// <para>
 /// First everything is read and checked, and nothing is stored: each <c>templates/*.opt</c> file is parsed as upload
@@ -46,8 +52,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
 /// <see cref="MaxMappingFailures"/> mapping failures), and installs nothing, so the engine in place is kept. Each failure
 /// is a fixed sentence naming a file relative to the tenant folder and, for an OPT that does not parse or a rejected
-/// mapping file, the line and position: never a parser's or loader's message, which can quote the file. File system
-/// errors (a folder that cannot be listed, a file that cannot be read) are not answered: they propagate.
+/// mapping file, the line and position: never a parser's or loader's message, which can quote the file, never an absolute
+/// path and never an exception's message. A folder that cannot be listed or a file that cannot be read (an
+/// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>) is such a failure, so the engine in place is
+/// kept then too.
 /// </para>
 /// </remarks>
 public sealed class BootstrapFhirConnectHandler(
@@ -88,25 +96,40 @@ public sealed class BootstrapFhirConnectHandler(
             return Invalid("The FHIR integration bootstrap path does not exist.");
         }
 
-        var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
-        if (!tenantFolder.Exists)
+        DirectoryInfo templatesFolder;
+        DirectoryInfo mappingsFolder;
+        try
         {
-            return NoEngine(tenantId, ticket);
-        }
+            // Without a final separator, so that the path names the link itself rather than the folder it points to.
+            if (new DirectoryInfo(Path.TrimEndingDirectorySeparator(bootstrapPath)).LinkTarget is not null)
+            {
+                return Invalid("The FHIR integration bootstrap path is a link, which bootstrap does not follow.");
+            }
 
-        if (tenantFolder.LinkTarget is not null)
-        {
-            return Invalid("The tenant's bootstrap folder is a link, which bootstrap does not follow.");
-        }
+            var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
+            if (!tenantFolder.Exists)
+            {
+                return NoEngine(tenantId, ticket);
+            }
 
-        if (Subfolder(tenantFolder, "templates", out DirectoryInfo templatesFolder) is { } templatesFailure)
-        {
-            return Invalid(templatesFailure);
-        }
+            if (tenantFolder.LinkTarget is not null)
+            {
+                return Invalid("The tenant's bootstrap folder is a link, which bootstrap does not follow.");
+            }
 
-        if (Subfolder(tenantFolder, "mappings", out DirectoryInfo mappingsFolder) is { } mappingsFailure)
+            if (Subfolder(tenantFolder, "templates", out templatesFolder) is { } templatesFailure)
+            {
+                return Invalid(templatesFailure);
+            }
+
+            if (Subfolder(tenantFolder, "mappings", out mappingsFolder) is { } mappingsFailure)
+            {
+                return Invalid(mappingsFailure);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Invalid(mappingsFailure);
+            return Invalid("The FHIR integration bootstrap folders cannot be read.");
         }
 
         (IReadOnlyList<BootstrapOptFile> files, IReadOnlyList<string> readFailures) = await BootstrapOptFiles.ReadAsync(templatesFolder, cancellationToken).ConfigureAwait(false);
@@ -122,7 +145,16 @@ public sealed class BootstrapFhirConnectHandler(
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        FhirConnectLoadResult mappings = FhirConnectRepository.LoadDirectory(mappingsFolder.FullName);
+        FhirConnectLoadResult mappings;
+        try
+        {
+            mappings = FhirConnectRepository.LoadDirectory(mappingsFolder.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Invalid("The tenant's mappings folder cannot be read.");
+        }
+
         if (mappings.HasFatal)
         {
             return new OpenEhrProblem.Invalid(MappingFailures(mappings.Issues));

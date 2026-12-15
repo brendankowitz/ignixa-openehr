@@ -151,13 +151,25 @@ tenant does not have is then provisioned through `UploadTemplateCommand`; one it
 unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
 
+Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
+names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
+link inside it (the tenant folder, `templates`, `mappings`, an OPT file, and what the loader finds below `mappings`),
+but does not check the folders above `BootstrapPath`. .NET cannot open a file without following a link, so an OPT file
+is checked before and after it is opened; a file swapped for a link and back within that window is not detected, which
+is why the tree must not be writable by anyone else. A folder that cannot be listed or a file that cannot be read is an
+`Invalid` with a fixed sentence (never an absolute path or an exception message), and the engine in place is kept.
+
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
 | No `BootstrapPath`, or no `{tenantId}` folder | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
-| No `templates` or `mappings` folder, a link, a bound exceeded, not UTF-8, not an OPT (`line L, position P`), two files with one template id and different text, a stored template with different text, an upload refusal | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
+| `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
+| The bootstrap path, tenant folder or a subfolder cannot be inspected | `Invalid` | 400 | `The FHIR integration bootstrap folders cannot be read.` |
+| The `templates` folder cannot be listed | `Invalid` | 400 | `The tenant's templates folder cannot be read.` |
+| The `mappings` folder cannot be read (the loader throws) | `Invalid` | 400 | `The tenant's mappings folder cannot be read.` |
+| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, not an OPT (`line L, position P`), two files with one template id and different text, a stored template with different text, an upload refusal | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
 | A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
 
 ### Issues in responses

@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -45,11 +46,27 @@ public sealed class FhirIntegrationHarness : IDisposable
 
     private static readonly string FixtureFolder = Path.Combine(AppContext.BaseDirectory, "fhirconnect", "blood_pressure");
 
-    public FhirIntegrationHarness(bool withBootstrapPath = true, string language = "en", IReadOnlyList<string>? carriedSecurityLabels = null)
+    private readonly string? _link;
+
+    /// <param name="withBootstrapPath">Whether the bootstrap path is configured.</param>
+    /// <param name="language">The tenant's language.</param>
+    /// <param name="carriedSecurityLabels">The tenant's carried security labels.</param>
+    /// <param name="bootstrapPathIsLink">
+    /// Whether the configured bootstrap path is a link to <see cref="Root"/> (a junction on Windows, which needs no
+    /// privilege; a symbolic link elsewhere) rather than <see cref="Root"/> itself.
+    /// </param>
+    public FhirIntegrationHarness(
+        bool withBootstrapPath = true, string language = "en", IReadOnlyList<string>? carriedSecurityLabels = null, bool bootstrapPathIsLink = false)
     {
         Root = Path.Combine(Path.GetTempPath(), "ignixa-openehr-p22-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
-        var options = new FhirIntegrationOptions { BootstrapPath = withBootstrapPath ? Root : null };
+        if (bootstrapPathIsLink)
+        {
+            _link = Root + "-link";
+            CreateDirectoryLink(_link, Root);
+        }
+
+        var options = new FhirIntegrationOptions { BootstrapPath = withBootstrapPath ? _link ?? Root : null };
         var tenant = new FhirIntegrationTenantOptions
         {
             TenantId = Tenant.Value,
@@ -206,7 +223,44 @@ public sealed class FhirIntegrationHarness : IDisposable
         return observation.ToJsonString();
     }
 
-    public void Dispose() => Directory.Delete(Root, recursive: true);
+    public void Dispose()
+    {
+        if (_link is not null)
+        {
+            // Removes the link alone, never what it points to.
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.Delete(_link);
+            }
+            else
+            {
+                File.Delete(_link);
+            }
+        }
+
+        Directory.Delete(Root, recursive: true);
+    }
+
+    private static void CreateDirectoryLink(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return;
+        }
+
+        // A symbolic link needs a privilege (or developer mode) on Windows; a junction does not, and .NET has no API for one.
+        var start = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (string argument in (string[])["/c", "mklink", "/J", link, target])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("cmd.exe did not start.");
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        process.ExitCode.ShouldBe(0);
+    }
 
     private static CodePhrase Code(string terminology, string code) =>
         new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };

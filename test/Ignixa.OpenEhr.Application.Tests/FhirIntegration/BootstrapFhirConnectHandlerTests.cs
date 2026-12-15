@@ -188,6 +188,41 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenABootstrapPathThatIsALink_WhenBootstrapped_ThenInvalidAndNothingIsProvisioned()
+    {
+        using var harness = new FhirIntegrationHarness(bootstrapPathIsLink: true);
+        harness.CopyBloodPressure(Tenant);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The FHIR integration bootstrap path is a link, which bootstrap does not follow."]);
+        (await harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenantWhoseOptCannotBeRead_WhenReloaded_ThenInvalidNamingItRelativelyAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+        string opt = Path.Combine(_harness.TenantFolder(Tenant), "templates", BloodPressureOptFile);
+
+        OpenEhrResult<FhirConnectBootstrapView> result;
+        using (new FileStream(opt, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            result = await _harness.BootstrapAsync(Tenant);
+        }
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.ShouldBe(["The OPT file templates/Blood Pressure.opt cannot be read."]);
+        errors.ShouldAllBe(error => !error.Contains(_harness.Root));
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
     public async Task GivenATenantTheIntegrationDoesNotServe_WhenBootstrapped_ThenNotSupported()
     {
         _harness.CopyBloodPressure(Unconfigured);

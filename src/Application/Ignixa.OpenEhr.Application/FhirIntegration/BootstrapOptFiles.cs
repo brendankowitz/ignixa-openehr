@@ -13,8 +13,17 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// (extension matched case-insensitively on every platform) directly in the folder, never below it, at most
 /// <see cref="MaxFiles"/> of them and <see cref="MaxTotalBytes"/> bytes together, each strict UTF-8 text. A file that is a
 /// link (symbolic link or junction) is refused rather than followed, so nothing outside the folder is read. Failures are
-/// fixed sentences naming the file relative to the tenant folder, never its content.
+/// fixed sentences naming the file relative to the tenant folder, never its content, its absolute path or an
+/// exception's message; a folder that cannot be listed or a file that cannot be opened or read (an
+/// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>) is such a failure.
 /// </summary>
+/// <remarks>
+/// .NET cannot open a file without following a link, so a file is checked for being a link both before it is opened
+/// and after (through its path, while the handle is open): a file replaced by a link between the listing and the open
+/// is refused. A file replaced by a link and back within that window is not detected; the bootstrap tree is
+/// operator-owned configuration (see <see cref="FhirIntegrationOptions.BootstrapPath"/>), so who can write it is the
+/// operator's to control.
+/// </remarks>
 internal static class BootstrapOptFiles
 {
     /// <summary>The most OPT files one tenant's templates folder may hold.</summary>
@@ -39,19 +48,26 @@ internal static class BootstrapOptFiles
         DirectoryInfo folder, CancellationToken cancellationToken)
     {
         List<FileInfo> found = [];
-        foreach (FileInfo file in folder.EnumerateFiles("*", TopLevelOnly))
+        try
         {
-            if (!string.Equals(file.Extension, ".opt", StringComparison.OrdinalIgnoreCase))
+            foreach (FileInfo file in folder.EnumerateFiles("*", TopLevelOnly))
             {
-                continue;
-            }
+                if (!string.Equals(file.Extension, ".opt", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            if (found.Count == MaxFiles)
-            {
-                return ([], [string.Create(CultureInfo.InvariantCulture, $"The tenant's templates folder holds more than {MaxFiles} OPT files.")]);
-            }
+                if (found.Count == MaxFiles)
+                {
+                    return ([], [string.Create(CultureInfo.InvariantCulture, $"The tenant's templates folder holds more than {MaxFiles} OPT files.")]);
+                }
 
-            found.Add(file);
+                found.Add(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ([], ["The tenant's templates folder cannot be read."]);
         }
 
         found.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -61,14 +77,24 @@ internal static class BootstrapOptFiles
         foreach (FileInfo file in found)
         {
             string name = "templates/" + file.Name;
-            if (file.LinkTarget is not null)
+            (byte[]? Bytes, bool Link) read;
+            try
+            {
+                read = file.LinkTarget is not null ? (null, true) : await ReadAtMostAsync(file, remaining, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failures.Add($"The OPT file {name} cannot be read.");
+                continue;
+            }
+
+            if (read.Link)
             {
                 failures.Add($"The OPT file {name} is a link, which bootstrap does not follow.");
                 continue;
             }
 
-            byte[]? bytes = await ReadAtMostAsync(file, remaining, cancellationToken).ConfigureAwait(false);
-            if (bytes is null)
+            if (read.Bytes is not { } bytes)
             {
                 return ([], [string.Create(CultureInfo.InvariantCulture, $"The tenant's OPT files are larger than {MaxTotalBytes / (1024 * 1024)} MiB together.")]);
             }
@@ -87,12 +113,18 @@ internal static class BootstrapOptFiles
         return (files, failures);
     }
 
-    // Reads the file as it is read, not by its listed length, so a file that grows meanwhile is still bounded.
-    private static async Task<byte[]?> ReadAtMostAsync(FileInfo file, long maxBytes, CancellationToken cancellationToken)
+    // Reads the file as it is read, not by its listed length, so a file that grows meanwhile is still bounded: no bytes
+    // when it has more than maxBytes. Link is true, with no bytes, when its path is a link once it is open (see the remarks).
+    private static async Task<(byte[]? Bytes, bool Link)> ReadAtMostAsync(FileInfo file, long maxBytes, CancellationToken cancellationToken)
     {
         var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         await using (stream.ConfigureAwait(false))
         {
+            if (file.LinkTarget is not null)
+            {
+                return (null, true);
+            }
+
             var content = new ArrayBufferWriter<byte>();
             byte[] chunk = new byte[81_920];
             int read;
@@ -100,13 +132,13 @@ internal static class BootstrapOptFiles
             {
                 if (content.WrittenCount + read > maxBytes)
                 {
-                    return null;
+                    return (null, false);
                 }
 
                 content.Write(chunk.AsSpan(0, read));
             }
 
-            return content.WrittenSpan.ToArray();
+            return (content.WrittenSpan.ToArray(), false);
         }
     }
 }
