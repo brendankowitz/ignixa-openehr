@@ -3,7 +3,7 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { appliesTo, embeddedUrls, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls } from './sync-docs.mjs';
+import { appliesTo, embeddedUrls, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls, trimAsciiWhitespace } from './sync-docs.mjs';
 
 const OWNER = 'brendankowitz';
 const REPOSITORY = 'ignixa-openehr';
@@ -12,8 +12,6 @@ const BRANCH_SPELLINGS = [['main'], ['refs', 'heads', 'main']];
 /** The github.com routes that show or serve a file or directory of a branch: /{owner}/{repo}/{route}/{branch}/{path}. */
 const GITHUB_ROUTES = ['blob', 'tree', 'edit', 'raw'];
 const URL_PROPERTIES = ['href', 'src'];
-// What a browser strips from a URL attribute before parsing it (HTML "ASCII whitespace").
-const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 // Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` misses although Python
 // counts it as whitespace. A browser's URL parser drops a tab or line feed in a URL and percent-encodes the others, so
 // a link holding one is not the URL as written, whatever it resolves to.
@@ -56,7 +54,7 @@ const afterBranch = (segments) => {
  * or `refs/heads/main`, and the path are case-sensitive. Undefined for anything else, including relative links.
  */
 function parseRepoLink(value) {
-  const written = value.replace(ASCII_WHITESPACE_AROUND, '');
+  const written = trimAsciiWhitespace(value);
   let url;
   try {
     url = new URL(written.startsWith('//') ? `https:${written}` : written);

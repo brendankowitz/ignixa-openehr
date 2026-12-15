@@ -327,7 +327,8 @@ function urlProblem(url, attribute) {
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
 const ASCII_WHITESPACE = /[\t\n\f\r ]/;
 // Trimmed by index: a trailing-run regex retries at each position of an interior run, which is quadratic in its length.
-const trimAsciiWhitespace = (value) => {
+/** `value` without the HTML "ASCII whitespace" a browser strips from both ends of a URL attribute. */
+export const trimAsciiWhitespace = (value) => {
   let start = 0;
   let end = value.length;
   while (start < end && ASCII_WHITESPACE.test(value[start])) start += 1;
