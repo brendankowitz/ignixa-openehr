@@ -342,6 +342,103 @@ export function srcsetUrls(srcset) {
   return urls;
 }
 
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
+const ASCII_DIGIT = /[0-9]/;
+
+/**
+ * The URL of a `<meta http-equiv="refresh">` `content`, read by the HTML standard's "shared declarative refresh
+ * steps": a time (digits and dots), then `;`, `,` or ASCII whitespace, then the URL with or without `url=` (any case,
+ * whitespace around `=`), cut at the matching quote if it opens with one. Undefined when the content has no URL (a
+ * refresh of the page itself) or is not a refresh a browser runs (`x; url=a`, `5x; url=a`); `''` for an empty `url=`.
+ * The URL is as written: the caller trims or judges it.
+ * @param {string} content
+ */
+export function refreshUrl(content) {
+  let at = 0;
+  const skipWhitespace = () => {
+    while (at < content.length && ASCII_WHITESPACE.test(content[at])) at += 1;
+  };
+  skipWhitespace();
+  const timeStart = at;
+  while (at < content.length && ASCII_DIGIT.test(content[at])) at += 1;
+  if (at === timeStart && content[at] !== '.') {
+    return undefined;
+  }
+  while (at < content.length && /[0-9.]/.test(content[at])) at += 1;
+  if (at < content.length) {
+    if (!/[;,\t\n\f\r ]/.test(content[at])) {
+      return undefined;
+    }
+    skipWhitespace();
+    if (content[at] === ';' || content[at] === ',') at += 1;
+    skipWhitespace();
+  }
+  if (at >= content.length) {
+    return undefined;
+  }
+  // Without a whole `url` keyword followed by `=`, the URL is everything from here, the letters read included.
+  const rest = content.slice(at);
+  const keyword = /^url[\t\n\f\r ]*=[\t\n\f\r ]*/i.exec(rest);
+  if (keyword === null && /^u/i.test(rest)) {
+    return rest;
+  }
+  const value = keyword === null ? rest : rest.slice(keyword[0].length);
+  const quote = /^["']/.exec(value)?.[0];
+  if (quote === undefined) {
+    return value;
+  }
+  const end = value.indexOf(quote, 1);
+  return end === -1 ? value.slice(1) : value.slice(1, end);
+}
+
+/** A CSS escape decoded: `\` and 1-6 hex digits (one whitespace after them dropped; 0, a surrogate or > U+10FFFF read as U+FFFD), or `\` and the character itself. */
+const unescapeCss = (text) =>
+  text.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|([\s\S]))/gi, (_, hex, character) => {
+    if (hex === undefined) {
+      return character === '\n' ? '' : character;
+    }
+    const code = Number.parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(code);
+  });
+// `url(` not preceded by a name character (so not `myurl(`), then a quoted string between optional whitespace, or an
+// unquoted run up to `)` (trimmed after). The alternatives' character classes are disjoint, so matching is linear.
+const CSS_URL = /(?<![\w\-\\\u0080-\uffff])url\((?:[\t\n\f\r ]*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)')[\t\n\f\r ]*|((?:[^)\\]|\\[\s\S])*))\)/gi;
+
+/**
+ * Every CSS `url()` in `css`, quoted or not, `url` in any case, CSS escapes decoded, in order. Kept simple: it does not
+ * tokenize, so a url() inside a comment counts too (fail closed), an escaped `url` name (`\75 rl(`) does not, nor do
+ * `src()`, `image-set("...")` or `@import "..."` strings.
+ * @param {string} css a style attribute's value or a <style> element's text
+ */
+export function cssUrls(css) {
+  return [...css.matchAll(CSS_URL)].map(([, double, single, unquoted]) => unescapeCss(double ?? single ?? trimAsciiWhitespace(unquoted)));
+}
+
+/**
+ * The URLs `node` holds outside its URL attributes, by what holds them: the URL of a `<meta http-equiv="refresh">`
+ * (refreshUrl), and the CSS url()s of its `style` attribute and, for a `<style>`, its text (cssUrls). `http-equiv` is
+ * compared case-insensitively, its tokens rejoined (hast splits it), so ` refresh ` counts although a browser would
+ * not run it: a check that judges too much fails closed.
+ * @param {import('hast').Element} node
+ * @returns {{ subject: 'meta refresh URL' | 'style URL', urls: string[] }[]}
+ */
+export function embeddedUrls(node) {
+  const found = [];
+  const { httpEquiv, content, style } = node.properties;
+  if (node.tagName === 'meta' && [httpEquiv ?? []].flat().join(' ').toLowerCase() === 'refresh' && typeof content === 'string') {
+    const url = refreshUrl(content);
+    if (url !== undefined) {
+      found.push({ subject: 'meta refresh URL', urls: [url] });
+    }
+  }
+  const css = [typeof style === 'string' ? style : '', node.tagName === 'style' ? node.children.map((child) => (child.type === 'text' ? child.value : '')).join('') : ''];
+  const urls = css.flatMap(cssUrls);
+  if (urls.length > 0) {
+    found.push({ subject: 'style URL', urls });
+  }
+  return found;
+}
+
 /**
  * The value of `node`'s attribute as written, entities decoded. hast splits a space-separated attribute such as `ping`
  * into tokens after trimming it with String#trim, which also drops the Unicode spaces a browser keeps, so such a value
@@ -374,9 +471,11 @@ function attributeUrls(attribute, value) {
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
  * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
  * `http:`/`https:` or protocol-relative URL with a control character, without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * A `<meta http-equiv="refresh">` URL and a CSS url() in a `style` attribute or `<style>` text (embeddedUrls) resolve
+ * against the page too, so they get the same checks, reported as `meta refresh URL` and `style URL`.
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
- * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
+ * nodes), so only real element attributes and <style> text are checked, with entities decoded in attributes; comments and other text are ignored.
  */
 function assertNoRelativeHtmlUrls(html, repoRelativePath, where) {
   const visit = (node) => {
@@ -390,6 +489,14 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where) {
           const problem = urlProblem(url, attribute);
           if (problem !== undefined) {
             throw new Error(`${repoRelativePath}: raw HTML ${attribute} attribute has ${problem}`);
+          }
+        }
+      }
+      for (const { subject, urls } of embeddedUrls(node)) {
+        for (const url of urls) {
+          const problem = urlProblem(trimAsciiWhitespace(url), subject);
+          if (problem !== undefined) {
+            throw new Error(`${repoRelativePath}: raw HTML ${subject} has ${problem}`);
           }
         }
       }

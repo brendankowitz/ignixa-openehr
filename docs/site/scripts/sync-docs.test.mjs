@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, cssUrls, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Map(
@@ -345,6 +345,42 @@ describe('buildReferenceIndex', () => {
 
   it('has no edit link, because the page is generated into a gitignored folder', () => {
     assert.match(buildReferenceIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
+  });
+});
+
+// The HTML standard's "shared declarative refresh steps": a time, then `;`, `,` or whitespace, then the URL, with or
+// without `url=` (any case, spaces around `=`), cut at a matching closing quote if it opens with one.
+describe('refreshUrl', () => {
+  for (const [content, url] of [
+    ['0; url=https://example.org/a', 'https://example.org/a'],
+    ['5;URL = "https://example.org/b" trailing', 'https://example.org/b'],
+    ["0, url='//example.org/c'x@y", '//example.org/c'],
+    ['0; url="https://u@example.org/unclosed', 'https://u@example.org/unclosed'],
+    ['  1.5 https://example.org/d ', 'https://example.org/d '],
+    ['0;urlx', 'urlx'],
+    ['0; url=', ''],
+    ['.5;u', 'u'],
+  ]) {
+    it(`reads ${JSON.stringify(content)} as ${JSON.stringify(url)}`, () => {
+      assert.equal(refreshUrl(content), url);
+    });
+  }
+
+  for (const content of ['', '0', '  30  ', 'x; url=a.md', '5x; url=a.md', ';url=a.md']) {
+    it(`finds no URL in ${JSON.stringify(content)}`, () => {
+      assert.equal(refreshUrl(content), undefined);
+    });
+  }
+});
+
+describe('cssUrls', () => {
+  it('finds every url(), quoted or not, in any case, with CSS escapes decoded', () => {
+    const css = 'a{background:url(a.png)} b{mask:URL( "b c.svg" ) url(\'d\\\'e\')} c{x:url(https://u\\40 host/\\66) url(\\0)}';
+    assert.deepEqual(cssUrls(css), ['a.png', 'b c.svg', "d'e", 'https://u@host/f', '\uFFFD']);
+  });
+
+  it('ignores a function whose name only ends in url, and text that is not a url() call', () => {
+    assert.deepEqual(cssUrls('a{x:myurl(a.png); y:my-url(b); content:"url"} url (c)'), []);
   });
 });
 
@@ -968,6 +1004,38 @@ describe('transformMarkdown links', () => {
 
       it('does not treat a data attribute outside <object> as a URL', () => {
         const body = '<div data="not-a-url">x</div>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      // A meta refresh navigates and a CSS url() loads, both resolved against the page like a URL attribute, so they get
+      // the same checks and reasons, named `meta refresh URL` and `style URL` (for a style attribute or <style> text).
+      const rejectedAs = (subject, url, reason) => (error) =>
+        error.message.startsWith(`docs/adr/adr-1.md: raw HTML ${subject} has `) && reason.test(error.message) && !error.message.includes(url);
+      for (const [subject, html, url, reason] of [
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0; url=other.md">', 'other.md', RELATIVE],
+        ['meta refresh URL', '<meta HTTP-EQUIV="Refresh" content="5;URL=\'/ignixa-openehr/adr/\'">', '/ignixa-openehr/adr/', RELATIVE],
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0, next.md">', 'next.md', RELATIVE],
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0; url=https://MARKER@example.org/">', 'MARKER', USERINFO],
+        ['style URL', '<p style="background: url(img.png)">x</p>', 'img.png', RELATIVE],
+        ['style URL', '<p style="background: URL( \'../img.png\' )">x</p>', '../img.png', RELATIVE],
+        ['style URL', '<style>\n.a { background: url("i.png") }\n</style>', 'i.png', RELATIVE],
+        ['style URL', '<p style="background: url(//MARKER@example.org/a.png)">x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: url(https://MARKER\\40 example.org/a.png) }</style>', 'MARKER', USERINFO],
+        ['style URL', '<template><p style="background: url(t.png)">x</p></template>', 't.png', RELATIVE],
+      ]) {
+        it(`rejects a ${subject} that a URL attribute would fail for the same reason (${html.split('\n').join(' ')})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejectedAs(subject, url, reason)(error) && !error.message.includes('example.org'));
+        });
+      }
+
+      it('accepts a portable meta refresh URL and CSS url(), one with no URL, and an @ after the host, leaving the HTML byte-identical', () => {
+        const body = [
+          '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',
+          '<meta name="refresh" content="0; url=relative.md"> <meta http-equiv="content-type" content="text/html; url=x.md">',
+          '<p style="background: url(data:image/png;base64,AA) url(\'#grad\') url(https://example.org/a@b.png)">x</p>',
+          '<style>.a { background: url("data:image/svg+xml,%3Csvg%3E@%3C/svg%3E") } .b { mask: url(//cdn.example.org/m.svg) }</style>',
+          '',
+        ].join('\n');
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 

@@ -164,6 +164,46 @@ describe('userinfoProblems', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'data')]);
   });
 
+  // A meta refresh navigates to its URL and a CSS url() loads one, so a credential there is published as surely as in
+  // an attribute. Both are reported once per element, by position and a fixed reason.
+  it('reports a meta refresh URL with userinfo, with or without url=, in any case and quoting', () => {
+    const html = [
+      '<meta http-equiv="refresh" content="0; url=https://MARKER@example.org/">',
+      '<meta HTTP-EQUIV="Refresh" content="5;URL = \'//MARKER:pw@example.org/x\'">',
+      '<meta http-equiv="refresh" content="0, https://MARKER@example.org/">',
+      '<meta http-equiv="refresh" content="0; url=&quot;https://MARKER@example.org/">',
+    ].join('\n');
+    const problems = userinfoProblems(PAGE_PATH, html);
+    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '4:1'].map((where) => `${PAGE_PATH}:${where}: meta refresh URL has userinfo`));
+    assert.doesNotMatch(problems.join('\n'), /MARKER|example|pw/);
+  });
+
+  it('reports a CSS url() with userinfo in a style attribute or a <style> element, quoted or not, CSS escapes decoded', () => {
+    const html = [
+      '<p style="background: url(https://MARKER@example.org/a.png)">a</p>',
+      '<p style="background: URL( \'//MARKER@example.org/b.png\' ) url(/c.png)">b</p>',
+      '<style>',
+      '.a { background: url("data:image/png;base64,AA") } .b { background: url(https://MARKER\\40 example.org/d.png) }',
+      '</style>',
+      '<template><div style="mask: url(&quot;https://MARKER@example.org/e.svg&quot;)"></div></template>',
+    ].join('\n');
+    const problems = userinfoProblems(PAGE_PATH, html);
+    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '6:11'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
+    assert.doesNotMatch(problems.join('\n'), /MARKER|example/);
+  });
+
+  it('accepts a clean meta refresh and CSS url(), an @ after the host, data: URLs, and look-alikes that are not refreshes or url() calls', () => {
+    const html = [
+      '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',
+      '<meta http-equiv="refresh" content="0; url=\'https://example.org/\'x@y">',
+      '<meta name="refresh" content="0; url=https://author@example.org/"> <meta property="og:url" content="https://author@example.org/">',
+      '<p style="background: url(data:image/svg+xml;utf8,<svg/>) url(\'data:text/plain,a@b\') url(https://example.org/a@b.png)">x</p>',
+      '<style>.a { background: url(&quot;https://author@example.org/&quot;) } .b { x: myurl(https://author@example.org/) }</style>',
+      '<p>url(https://author@example.org/) as text</p>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+  });
+
   it('names neither the userinfo, the host nor the URL in a message', () => {
     const html = '<a href="https://author:secret@example.org/manual?token=MARKER">x</a>';
     const [problem, ...rest] = userinfoProblems(PAGE_PATH, html);
