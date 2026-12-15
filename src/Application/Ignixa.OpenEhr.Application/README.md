@@ -481,7 +481,9 @@ caller's token is thrown). The caller builds the URI and parses the body.
   history Bundle (`The FHIR source's history page is not a history Bundle.`), a page with more entries than `PageSize`
   whatever `_count` its link asked for (`A history page has more entries than the sync job asks for (PageSize).`), an
   entry whose `response` reports a failure, a `status` that is not 2xx or an `outcome` with an error or fatal issue
-  (`A history entry reports that the FHIR source failed, so the window cannot be read completely.`), a refused `next`
+  (`A history entry reports that the FHIR source failed, so the window cannot be read completely.`), a link whose
+  `relation` or `url` is a string that cannot be decoded (an escaped unpaired surrogate; it may be the `next` link, so
+  it is never read as absent: `A history page has a link whose relation or url is not a valid string.`), a refused `next`
   link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
   `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
   than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`), 404 or 410 (`The FHIR

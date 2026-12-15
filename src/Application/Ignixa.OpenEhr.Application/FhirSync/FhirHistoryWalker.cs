@@ -18,7 +18,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Pages. Each page is parsed with <see cref="JsonDocument"/> at depth 64 (its bytes are already bounded by the client)
 /// only to check it is a Bundle of type <c>history</c>, enumerate its entries and find its first <c>link</c> whose
-/// <c>relation</c> is <c>next</c>. A next link is followed only when it continues the tenant's system history
+/// <c>relation</c> is <c>next</c>. A link whose <c>relation</c> or <c>url</c> is a string that cannot be decoded (an
+/// escaped unpaired surrogate) stops the walk: it may be the next link, so it is never read as absent. A next link is followed only when it continues the tenant's system history
 /// (<see cref="FhirSyncTenant.IsHistoryContinuation"/>: an absolute URL of the source's origin whose path, as written,
 /// is exactly <c>{SourceBaseUrl}/_history</c>; only its query may differ); otherwise, or when the page is not JSON, not a history Bundle,
 /// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
@@ -57,6 +58,7 @@ internal sealed partial class FhirHistoryWalker
     public const string NotJson = "The FHIR source's history page is not JSON within the sync job's bounds.";
     public const string NotHistory = "The FHIR source's history page is not a history Bundle.";
     public const string BadNextLink = "The FHIR source's next link is not an absolute URL under its configured base URL.";
+    public const string UndecodableLink = "A history page has a link whose relation or url is not a valid string.";
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
     public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
     public const string TooManyEntries = "A history page has more entries than the sync job asks for (PageSize).";
@@ -158,9 +160,17 @@ internal sealed partial class FhirHistoryWalker
             }
 
             Uri? next = null;
-            if (links is { } linkArray && NextLink(linkArray) is { } url && !tenant.IsHistoryContinuation(url, out next))
+            if (links is { } linkArray)
             {
-                return Page.Stop(BadNextLink);
+                if (!TryFindNextLink(linkArray, out string? url))
+                {
+                    return Page.Stop(UndecodableLink);
+                }
+
+                if (url is not null && !tenant.IsHistoryContinuation(url, out next))
+                {
+                    return Page.Stop(BadNextLink);
+                }
             }
 
             if (entryArray is { } array)
@@ -206,12 +216,32 @@ internal sealed partial class FhirHistoryWalker
         return value.ValueKind == JsonValueKind.Array;
     }
 
-    // The first link whose relation is next; a next link without a string url is "" so it is refused, not ignored.
-    private static string? NextLink(JsonElement links) =>
-        links.EnumerateArray()
-            .Where(link => String(link, "relation") == "next")
-            .Select(link => String(link, "url") ?? string.Empty)
-            .FirstOrDefault();
+    // The first link whose relation is next (a next link without a string url is "" so it is refused, not ignored), or
+    // null. False when any link's relation or url is a string that cannot be decoded: that relation may be the next link
+    // and that url may be its continuation, so reading either as absent could report the window complete with pages
+    // left unread.
+    private static bool TryFindNextLink(JsonElement links, out string? next)
+    {
+        next = null;
+        foreach (JsonElement link in links.EnumerateArray())
+        {
+            if (IsUndecodable(link, "relation") || IsUndecodable(link, "url"))
+            {
+                next = null;
+                return false;
+            }
+
+            if (next is null && String(link, "relation") == "next")
+            {
+                next = String(link, "url") ?? string.Empty;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsUndecodable(JsonElement element, string name) =>
+        Property(element, name) is { ValueKind: JsonValueKind.String } value && Decode(value) is null;
 
     // Ignixa FHIR can end a history Bundle part way with an entry whose response is an error (a status that is not 2xx,
     // or an OperationOutcome with an error or fatal issue) and no next link: the page then looks like the window's last

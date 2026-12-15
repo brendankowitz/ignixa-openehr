@@ -301,9 +301,28 @@ public sealed class FhirHistoryWalkerTests
             "type" => FhirHistoryWalker.SkipNoIdentity,
             "method" => FhirHistoryWalker.SkipMethod,
             "status" => FhirHistoryWalker.EntryFailed,
-            "next" => FhirHistoryWalker.BadNextLink,
+            "next" => FhirHistoryWalker.UndecodableLink,
             _ => FhirHistoryWalker.NotHistory,
         });
+    }
+
+    [Theory]
+    [InlineData("\"relation\":\"next\"", "\"relation\":\"\\ud800\"")]
+    [InlineData("\"url\":\"" + Base + "/_history\"", "\"url\":\"\\ud800\"")]
+    public async Task GivenALinkWhoseRelationOrUrlCannotBeDecoded_WhenWalked_ThenTheWalkStopsInsteadOfReadingItAsNotNext(string member, string undecodable)
+    {
+        // The undecodable relation is on the only link that carries the continuation: read as "not next", the walk would
+        // report the window complete with page 2 unread. An undecodable url on any link (here self) stops it as well.
+        string page = Page(Page2, Upsert("Observation", "a", "1", T1));
+        page.ShouldContain(member);
+        _source
+            .Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, page.Replace(member, undecodable, StringComparison.Ordinal))
+            .Serve(Page2, Page(null, Upsert("Observation", "b", "1", T2)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("A history page has a link whose relation or url is not a valid string.", 1));
+        _source.Requested.Count.ShouldBe(1);
     }
 
     [Theory]
