@@ -81,6 +81,37 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
             UriKind.Absolute);
     }
 
+    /// <summary>
+    /// Whether <paramref name="next"/>, a <c>next</c> link of this window's history, keeps the window's bounds: each
+    /// <c>_since</c> and <c>_until</c> parameter it has (names and values percent-decoded) is an instant equal to
+    /// <see cref="Start"/> and <see cref="End"/>, in whatever format or offset. A link without them (an opaque
+    /// continuation) keeps them as far as can be seen; the walker enforces the window on every entry regardless
+    /// (<see cref="Contains"/>).
+    /// </summary>
+    internal bool KeepsBounds(Uri next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        foreach (string parameter in next.Query.TrimStart('?').Split('&'))
+        {
+            string[] pair = parameter.Split('=', 2);
+            DateTimeOffset? bound = Uri.UnescapeDataString(pair[0]) switch
+            {
+                "_since" => Start,
+                "_until" => End,
+                _ => null,
+            };
+            if (bound is { } expected
+                && !(pair.Length == 2
+                    && DateTimeOffset.TryParse(Uri.UnescapeDataString(pair[1]), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset written)
+                    && written == expected))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // instant - span (span is a validated Overlap or Skew, not negative), clamped to the earliest instant. Subtracted in
     // UTC: subtracting from a value with a negative offset can take its local clock time out of range when its UTC time
     // is not.

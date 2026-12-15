@@ -491,7 +491,13 @@ caller's token is thrown). The caller builds the URI and parses the body.
   system history (`FhirSyncTenant.IsHistoryContinuation`): an absolute URL on the source's origin (scheme, host and
   port compared canonically; no user information) whose path, as written, is exactly `{SourceBaseUrl}/_history`, so
   only its query differs from the first page's (`;` parameters, percent-encoding, dot segments, backslashes and empty
-  segments are refused). The walk stops, returning no entries so the run must not advance the checkpoint, on: a page
+  segments are refused). A followed `next` link must also keep the window: every `_since` and `_until` it carries must
+  be the window's own start and end (the same instants, in any format or offset); a link that changes either, or
+  carries one that is not an instant, stops the walk (`The FHIR source's next link changes the window's _since or
+  _until.`). A link that carries neither (an opaque continuation token) is followed. Either way the window is enforced
+  locally on every entry (**Window** above), so a `next` link can never make a run apply a version outside its window;
+  what local checks cannot see is a source leaving versions out, which is why a link that visibly narrows (or moves)
+  the window is refused rather than trusted. The walk stops, returning no entries so the run must not advance the checkpoint, on: a page
   that is not JSON within bounds (`The FHIR source's history page is not JSON within the sync job's bounds.`), not a
   history Bundle (`The FHIR source's history page is not a history Bundle.`), a page with more entries than `PageSize`
   whatever `_count` its link asked for (`A history page has more entries than the sync job asks for (PageSize).`), an

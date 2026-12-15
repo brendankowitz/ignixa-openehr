@@ -21,7 +21,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>relation</c> is <c>next</c>. A link whose <c>relation</c> or <c>url</c> is a string that cannot be decoded (an
 /// escaped unpaired surrogate) stops the walk: it may be the next link, so it is never read as absent. A next link is followed only when it continues the tenant's system history
 /// (<see cref="FhirSyncTenant.IsHistoryContinuation"/>: an absolute URL of the source's origin whose path, as written,
-/// is exactly <c>{SourceBaseUrl}/_history</c>; only its query may differ); otherwise, or when the page is not JSON, not a history Bundle,
+/// is exactly <c>{SourceBaseUrl}/_history</c>; only its query may differ), and only when every <c>_since</c> and
+/// <c>_until</c> it carries is the window's own instant (<see cref="FhirSyncWindow.KeepsBounds"/>: a source that rewrites
+/// the window stops the walk with <see cref="RewrittenWindow"/>; one that carries neither, an opaque continuation, is
+/// followed, since every entry is checked against the window anyway); otherwise, or when the page is not JSON, not a history Bundle,
 /// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
 /// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages, and one whose pages add
 /// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A page with more
@@ -62,6 +65,7 @@ internal sealed partial class FhirHistoryWalker
     public const string NotJson = "The FHIR source's history page is not JSON within the sync job's bounds.";
     public const string NotHistory = "The FHIR source's history page is not a history Bundle.";
     public const string BadNextLink = "The FHIR source's next link is not an absolute URL under its configured base URL.";
+    public const string RewrittenWindow = "The FHIR source's next link changes the window's _since or _until.";
     public const string UndecodableLink = "A history page has a link whose relation or url is not a valid string.";
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
     public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
@@ -174,6 +178,11 @@ internal sealed partial class FhirHistoryWalker
                 if (url is not null && !tenant.IsHistoryContinuation(url, out next))
                 {
                     return Page.Stop(BadNextLink);
+                }
+
+                if (next is not null && !window.KeepsBounds(next))
+                {
+                    return Page.Stop(RewrittenWindow);
                 }
             }
 
