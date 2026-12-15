@@ -177,7 +177,11 @@ public static class FhirConnectParametersJson
         writer.WriteEndObject();
     }
 
-    private static void WriteIssue(Utf8JsonWriter writer, FhirConnectIssue issue)
+    /// <summary>
+    /// Writes <paramref name="issue"/> as one OperationOutcome <c>issue</c> (see the remarks); <see cref="FhirConnectBundleJson"/>
+    /// renders its issues the same way.
+    /// </summary>
+    internal static void WriteIssue(Utf8JsonWriter writer, FhirConnectIssue issue)
     {
         writer.WriteStartObject();
         writer.WriteStartArray("extension");
@@ -214,7 +218,7 @@ public static class FhirConnectParametersJson
         writer.WriteEndObject();
     }
 
-    private static string FidelityCode(Fidelity fidelity) => fidelity switch
+    internal static string FidelityCode(Fidelity fidelity) => fidelity switch
     {
         Fidelity.Lossless => "lossless",
         Fidelity.Lossy => "lossy",
