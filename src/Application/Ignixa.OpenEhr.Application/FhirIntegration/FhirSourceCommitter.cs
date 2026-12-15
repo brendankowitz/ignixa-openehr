@@ -113,6 +113,7 @@ internal sealed class FhirSourceCommitter(
     private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
     private const string NotReplayable = "The committed FHIR resource version cannot be replayed.";
     private const string DeletedEhrRelinked = "The EHR associated with the deleted FHIR resource is not linked to the Patient its composition was committed for.";
+    private const string DeletionOvertaken = "The composition associated with the deleted FHIR resource got a newer version after the deletion was planned.";
 
     private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
     private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
@@ -256,7 +257,11 @@ internal sealed class FhirSourceCommitter(
     /// Patient is pinned by the first attempt that plans: a later attempt (after the store refused one because a concurrent
     /// writer changed what it read) is refused the same way when the latest <c>FEEDER_AUDIT</c> or the EHR's link names
     /// anyone else, even when both now agree on that other Patient (a relink followed by a <c>$commit</c> for the new
-    /// Patient), so a retry never deletes a composition committed for another Patient.
+    /// Patient), so a retry never deletes a composition committed for another Patient. That attempt pins the composition
+    /// version it planned against too: a later attempt that still finds the pinned Patient but a newer latest version (a
+    /// <c>$commit</c> of a newer FHIR version, whose committed receipt supersedes the deletion when a later walk reads it) is
+    /// <see cref="OpenEhrProblem.NotLatest"/> with one fixed message and nothing written, so a retry never deletes a
+    /// version the deletion was not planned against.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
     /// then <see cref="OpenEhrProblem.AlreadyExists"/>. <paramref name="isSuperseded"/> is asked before every attempt
     /// plans, as for <see cref="CommitConversionAsync"/>: when it answers true the answer is
@@ -273,7 +278,7 @@ internal sealed class FhirSourceCommitter(
         }
 
         string systemId = _systemIds.GetSystemId(tenantId);
-        SubjectKey? pinned = null;
+        DeletionPin? pinned = null;
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
             if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
@@ -454,11 +459,11 @@ internal sealed class FhirSourceCommitter(
 
     /// <summary>
     /// Plans and submits a deletion once, from the receipt read on. Returns the answer, or null when a concurrent writer
-    /// invalidated what this attempt read, so the caller plans again; with the Patient pinned for the next attempt
-    /// (<paramref name="pinned"/>, or the one this attempt planned for when none was pinned yet).
+    /// invalidated what this attempt read, so the caller plans again; with the Patient and composition version pinned for
+    /// the next attempt (<paramref name="pinned"/>, or the ones this attempt planned against when none were pinned yet).
     /// </summary>
-    private async Task<(OpenEhrResult<FhirSourceDeletion>? Answer, SubjectKey? Pinned)> TryDeleteAsync(
-        TenantId tenantId, string systemId, SourceVersionKey receipt, SubjectKey? pinned, CancellationToken cancellationToken)
+    private async Task<(OpenEhrResult<FhirSourceDeletion>? Answer, DeletionPin? Pinned)> TryDeleteAsync(
+        TenantId tenantId, string systemId, SourceVersionKey receipt, DeletionPin? pinned, CancellationToken cancellationToken)
     {
         if (await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed })
         {
@@ -487,11 +492,21 @@ internal sealed class FhirSourceCommitter(
         // made the audit and the link agree on it.
         if (latest.Data is not Composition composition
             || FhirSourceFeederAudit.SubjectOf(composition, receipt.Resource.SourceEndpoint) is not { } subject
-            || (pinned is not null && subject != pinned)
+            || (pinned is not null && subject != pinned.Patient)
             || !await IsLinkedToPatientAsync(tenantId, association.EhrId, subject, cancellationToken).ConfigureAwait(false))
         {
             return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned);
         }
+
+        // The deletion applies to the composition version the first attempt planned against. A newer version on a retry
+        // (a $commit of a newer FHIR version, for the same Patient, after that plan) is not this deletion's to delete:
+        // refused, so the newer version's receipt can supersede the deletion on a later run.
+        if (pinned is not null && !string.Equals(latest.Uid.Value, pinned.Version.Value, StringComparison.Ordinal))
+        {
+            return (new OpenEhrProblem.NotLatest(latest.Uid, DeletionOvertaken), pinned);
+        }
+
+        DeletionPin pin = pinned ?? new DeletionPin(subject, latest.Uid);
 
         // A delete planned from a stored version uid always plans.
         VersionPlan plan = VersionPlan.CompositionDelete(latest.Uid, AuditInput.Empty).Value;
@@ -505,22 +520,22 @@ internal sealed class FhirSourceCommitter(
             // version (NotLatest), or a deletion (Invalid, already deleted), which the next attempt reads.
             if (attempted.Problem is OpenEhrProblem.NotLatest or OpenEhrProblem.Invalid)
             {
-                return (null, subject);
+                return (null, pin);
             }
 
-            return (attempted.Problem, subject);
+            return (attempted.Problem, pin);
         }
 
         switch (attempted.Value.Result)
         {
             case CommitResult.Committed:
-                return (FhirSourceDeletion.Deleted, subject);
+                return (FhirSourceDeletion.Deleted, pin);
             case CommitResult.ReceiptAlreadyCommitted:
-                return (FhirSourceDeletion.Replayed, subject);
+                return (FhirSourceDeletion.Replayed, pin);
             case CommitResult.AssociationConflict or CommitResult.SubjectLinkMismatch or CommitResult.NotLatest or CommitResult.AlreadyDeleted:
-                return (null, subject);
+                return (null, pin);
             case var other:
-                return (ContributionCommitter.Map(other).Problem, subject);
+                return (ContributionCommitter.Map(other).Problem, pin);
         }
     }
 
@@ -631,4 +646,10 @@ internal sealed class FhirSourceCommitter(
         SourceVersionKey? Receipt,
         Composition Composition,
         FhirConversion Conversion);
+
+    /// <summary>
+    /// What the first attempt of a deletion that planned pinned for every retry: the Patient the composition was committed
+    /// for and the composition version the deletion was planned against.
+    /// </summary>
+    private sealed record DeletionPin(SubjectKey Patient, ObjectVersionId Version);
 }

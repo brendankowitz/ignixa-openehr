@@ -592,7 +592,12 @@ Entries are handled oldest first.
   the store refused the commit) is never adopted, and a retry is pinned to the Patient the first attempt planned for, so
   it is refused too when a relink and a `$commit` for the new Patient have since made the audit and the link agree on
   someone else: the entry fails with `The deleted FHIR resource's EHR is no longer
-  linked to the Patient its composition was committed for.` and the composition stays.
+  linked to the Patient its composition was committed for.` and the composition stays. The retry is pinned to the
+  composition version the first attempt planned against as well: when the Patient still matches but the composition
+  has a newer version (a `$commit` of a newer FHIR version of the resource, for the same Patient, after the deletion was
+  planned), the entry fails with `The deleted FHIR resource's composition got a newer version after the deletion was
+  planned.` and the newer composition stays; a later run that reads the newer version's committed receipt after the
+  deletion skips the deletion as superseded.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
   on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
   (after `MaxAttempts` attempts), so each source version is counted poison exactly once. When `$commit` committed the
@@ -605,7 +610,8 @@ Entries are handled oldest first.
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
   subject the sync job does not read from its source.` or (a deletion) `The deleted FHIR resource's
-  EHR is no longer linked to the Patient its composition was committed for.` (never a problem's or the engine's text).
+  EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
+  composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
   longer holds the checkpoint, and later runs that read it again count it **skipped**.
 - Entries the walker could not use (no version, no instant, another method) are counted **skipped**.

@@ -47,7 +47,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
-/// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's).
+/// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's, and with
+/// <see cref="DeletionOvertakenError"/> when a retry finds a newer composition version than the one the deletion was
+/// planned against).
 /// </para>
 /// <para>
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
@@ -114,6 +116,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string NotModifiableError = "The Patient's EHR is not modifiable.";
     public const string NotCommittedError = "The FHIR resource version could not be committed.";
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
+    public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
 
     private const string PatientType = "Patient";
@@ -414,8 +417,14 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         if (!deleted.IsSuccess)
         {
             // The committer refuses a deletion as unprocessable for one reason alone: the composition's EHR is no longer
-            // linked to the Patient it was committed for.
-            return deleted.Problem is OpenEhrProblem.Unprocessable ? Step.Fail(PatientRelinkedError) : ProblemStep(deleted.Problem);
+            // linked to the Patient it was committed for; and as not latest for one reason alone: on a retry, the
+            // composition has a newer version than the one the deletion was planned against.
+            return deleted.Problem switch
+            {
+                OpenEhrProblem.Unprocessable => Step.Fail(PatientRelinkedError),
+                OpenEhrProblem.NotLatest => Step.Fail(DeletionOvertakenError),
+                var problem => ProblemStep(problem),
+            };
         }
 
         return deleted.Value switch
