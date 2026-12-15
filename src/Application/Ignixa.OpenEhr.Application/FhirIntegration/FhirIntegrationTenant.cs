@@ -112,9 +112,9 @@ public sealed class FhirIntegrationTenant
     public bool IsSourceRestBase(string absoluteBase) => string.Equals(absoluteBase, SourceRestBase, StringComparison.Ordinal);
 
     // The engine publishes a base in the System.Uri form of an http(s) URL (FhirConnect's UriIdentity.Canonical) with its
-    // final slash. The validator admits only ASCII bases whose canonical form has no percent-encoding, the alphabet the
-    // engine's REST-base grammar publishes, so a configured base is comparable with or without its final slash.
-    private static string RestBase(string sourceBaseUrl)
+    // final slash. The validator admits only ASCII bases whose canonical form has no percent-encoding and matches the
+    // engine's REST-base grammar, so a configured base is comparable with or without its final slash.
+    internal static string RestBase(string sourceBaseUrl)
     {
         string canonical = new Uri(sourceBaseUrl, UriKind.Absolute).AbsoluteUri;
         return canonical.EndsWith('/') ? canonical : canonical + "/";

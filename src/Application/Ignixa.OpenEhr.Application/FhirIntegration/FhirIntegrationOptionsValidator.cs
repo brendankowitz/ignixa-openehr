@@ -5,6 +5,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
@@ -14,7 +15,7 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// A message names the option (<c>Tenants[i].Field</c>, <c>Tenants[i].CarriedSecurityLabels[k]</c>) and the rule, and
 /// never quotes a configured value: a URL or a label can carry a credential or an internal host name.
 /// </summary>
-public static class FhirIntegrationOptionsValidator
+public static partial class FhirIntegrationOptionsValidator
 {
     // The openEHR terminology's "setting" group (openEHR_RM/en/openehr_terminology.xml): code -> English rubric.
     internal static readonly FrozenDictionary<string, string> SettingRubrics = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -122,7 +123,26 @@ public static class FhirIntegrationOptionsValidator
             failures.Add(
                 $"{name}.SourceBaseUrl: the source base URL must be an absolute http or https URL in ASCII without user information, query, fragment, percent-encoding or surrounding white space.");
         }
+        else if (!RestBasePattern().IsMatch(FhirIntegrationTenant.RestBase(url)))
+        {
+            failures.Add(
+                $"{name}.SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@ (a final slash is optional).");
+        }
     }
+
+    // The REST-base grammar of an absolute reference the engine accepts as a subject's identity, replicated from
+    // FhirConnect's SubjectLiteral (src/Core/Ignixa.OpenEhr.FhirConnect/Reading/SubjectLiteral.cs: HostLabel, NamedHost
+    // and RestBase), which is internal: an http(s) scheme, a named host of non-empty labels (no final dot) or a bracketed
+    // IP literal, an optional port, then non-empty path segments of pchar without ';' or escapes, each ending in '/'.
+    // It is matched against the canonical comparison base (FhirIntegrationTenant.SourceRestBase: System.Uri form, one
+    // final slash), the form the engine publishes; System.Uri keeps an empty segment or a ';' that the grammar refuses,
+    // so a base with one could never equal a published base. SubjectLiteral's further checks (no "/./" or "/../", a
+    // well-formed authority with a host) hold for any System.Uri canonical form. The configured SourceBaseUrl itself is
+    // not rewritten.
+    [GeneratedRegex(
+        @"\Ahttps?://(?:[a-z0-9_~!$&'()*+,=\-]+(?:\.[a-z0-9_~!$&'()*+,=\-]+)*|\[[a-f0-9:.]+\])(?::[0-9]*)?/(?:[A-Za-z0-9.\-_~!$&'()*+,=:@]+/)*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex RestBasePattern();
 
     // A label is matched exactly against a source's meta.security coding, so it is never trimmed; a padded part could
     // never match a FHIR uri or code, so it is malformed rather than silently inert.

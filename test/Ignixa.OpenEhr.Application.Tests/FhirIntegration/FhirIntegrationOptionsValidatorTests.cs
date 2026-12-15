@@ -22,6 +22,9 @@ public sealed class FhirIntegrationOptionsValidatorTests
     private const string BadLabel =
         "Tenants[0].CarriedSecurityLabels[1]: a carried security label must be 'system|code': exactly one '|' between a system and a code that are neither empty, white space alone, nor padded with white space.";
 
+    private const string BadRestBase =
+        "Tenants[0].SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@ (a final slash is optional).";
+
     public static TheoryData<string, string> MalformedTenants => new()
     {
         { "tenant-zero", "Tenants[0].TenantId: tenant numbers are positive; tenant 0 is reserved and never addressable." },
@@ -38,6 +41,11 @@ public sealed class FhirIntegrationOptionsValidatorTests
         { "url-non-ascii-host", BadUrl },
         { "url-non-ascii-path", BadUrl },
         { "url-escaped-by-uri", BadUrl },
+        { "url-final-empty-segment", BadRestBase },
+        { "url-inner-empty-segment", BadRestBase },
+        { "url-leading-empty-segment", BadRestBase },
+        { "url-semicolon", BadRestBase },
+        { "url-rooted-host", BadRestBase },
         { "label-no-separator", BadLabel },
         { "label-two-separators", BadLabel },
         { "label-empty-system", BadLabel },
@@ -79,6 +87,25 @@ public sealed class FhirIntegrationOptionsValidatorTests
     {
         FhirIntegrationTenantOptions tenant = ValidTenant(1);
         tenant.Setting = setting;
+
+        FhirIntegrationOptionsValidator.Validate(Options(tenant)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.org/r4")]
+    [InlineData("https://fhir.example.org/r4/")]
+    [InlineData("https://fhir.example.org")]
+    [InlineData("https://fhir.example.org/")]
+    [InlineData("http://FHIR.Example.org:8080/R4")]
+    [InlineData("https://fhir.example.org:/r4")]
+    [InlineData("http://127.0.0.1:5000/fhir")]
+    [InlineData("http://[::1]/fhir")]
+    [InlineData("https://fhir_1.example.org/a-b_c.d~e!$&'()*+,=:@/r4")]
+    [InlineData("https://fhir.example.org/a/../r4")]
+    public void GivenASourceBaseUrlWhoseRestBaseAReferenceCanName_WhenValidated_ThenThereIsNoFailure(string url)
+    {
+        FhirIntegrationTenantOptions tenant = ValidTenant(1);
+        tenant.SourceBaseUrl = url;
 
         FhirIntegrationOptionsValidator.Validate(Options(tenant)).ShouldBeEmpty();
     }
@@ -196,6 +223,11 @@ public sealed class FhirIntegrationOptionsValidatorTests
             case "url-non-ascii-host": tenant.SourceBaseUrl = $"https://{Marker}.b\u00FCcher.example/r4"; break;
             case "url-non-ascii-path": tenant.SourceBaseUrl = $"https://fhir.example/{Marker}/\u00FC"; break;
             case "url-escaped-by-uri": tenant.SourceBaseUrl = $"https://fhir.example/{Marker}/r 4"; break;
+            case "url-final-empty-segment": tenant.SourceBaseUrl = $"https://example.test/{Marker}//"; break;
+            case "url-inner-empty-segment": tenant.SourceBaseUrl = $"https://example.test/{Marker}//r4"; break;
+            case "url-leading-empty-segment": tenant.SourceBaseUrl = $"https://example.test//{Marker}"; break;
+            case "url-semicolon": tenant.SourceBaseUrl = $"https://example.test/fhir;v={Marker}"; break;
+            case "url-rooted-host": tenant.SourceBaseUrl = $"https://{Marker}.example./r4"; break;
             case "label-no-separator": AddLabel(tenant, Marker); break;
             case "label-two-separators": AddLabel(tenant, $"{Confidentiality}|R|{Marker}"); break;
             case "label-empty-system": AddLabel(tenant, $"|{Marker}"); break;
