@@ -152,8 +152,6 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
             .ShouldBeLessThan(Array.IndexOf(services, "FhirConnectBootstrapService"));
     }
 
-    public void Dispose() => _folder.Dispose();
-
     // The bootstrap provisions templates into the store, so on SQL Server it must start only once the schema deployment
     // has finished, even when the configuration asks the host to start its services concurrently.
     [Theory]
@@ -246,6 +244,9 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
                 "FHIR Connect bootstrap of tenant 3 failed; the host will not start. Exception types: System.InvalidOperationException. Stack frames:",
                 StringComparison.Ordinal));
     }
+
+    public void Dispose() => _folder.Dispose();
+
     private static WebFactory TracingFactory() => new WebFactory()
         .WithSetting("Logging:LogLevel:Default", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft", "Trace")

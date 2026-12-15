@@ -161,6 +161,7 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
 
         return new ToFhirParameters(texts.Composition, ehrId, texts.Uid, texts.PatientSupplied);
     }
+
     // The valueString of a known parameter (null when the parameter is absent), or the problem when it has none.
     private static OpenEhrProblem.Invalid? ValueString(Dictionary<string, JsonElement> byName, string name, out string? value)
     {
