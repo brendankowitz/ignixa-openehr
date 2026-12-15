@@ -41,7 +41,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// with a fixed reason: without a version it cannot be deduplicated by a receipt, without an instant it cannot be
 /// ordered, and its ids would otherwise reach receipt keys and request URLs. An entry whose instant is outside the window
 /// (<see cref="FhirSyncWindow.Contains"/>: the source's <c>_until</c> is inclusive, the window's end is not) is dropped
-/// without being counted: the window it belongs to reads it. The resource is the exact UTF-8 bytes of
+/// without being counted: the window it belongs to reads it. An entry's <c>fullUrl</c>, when present, must be exactly
+/// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c> of the identity read
+/// above (ordinal; a <c>fullUrl</c> that is not a string or cannot be decoded is not); otherwise the entry is still
+/// returned, marked <see cref="FhirHistoryEntry.HasForeignFullUrl"/>, for the run to fail as an item (the walk goes on:
+/// one foreign entry does not make the rest of the page unreadable). The resource is the exact UTF-8 bytes of
 /// its JSON value in the page (the same text <see cref="JsonElement.GetRawText"/> gives, without transcoding); the host
 /// interprets nothing of it beyond its identity, and the engine measures it again through its raw ingress bounds.
 /// </para>
@@ -188,7 +192,7 @@ internal sealed partial class FhirHistoryWalker
                         return Page.Stop(EntryFailed);
                     }
 
-                    if (ReadEntry(entry, out FhirHistoryEntry? read) is { } skip)
+                    if (ReadEntry(entry, tenant.Source.SourceBaseUrl, out FhirHistoryEntry? read) is { } skip)
                     {
                         skipped.Add(skip);
                     }
@@ -263,21 +267,37 @@ internal sealed partial class FhirHistoryWalker
     private static bool IsSuccessStatus(string? status) =>
         status is ['2', >= '0' and <= '9', >= '0' and <= '9'] or ['2', >= '0' and <= '9', >= '0' and <= '9', ' ', ..];
 
-    // Returns the skip reason, or null with the entry read.
-    private static string? ReadEntry(JsonElement entry, out FhirHistoryEntry? read)
+    // Returns the skip reason, or null with the entry read; sourceBaseUrl is the tenant's, the base of its fullUrl.
+    private static string? ReadEntry(JsonElement entry, string sourceBaseUrl, out FhirHistoryEntry? read)
     {
         read = null;
         JsonElement request = Property(entry, "request");
         JsonElement response = Property(entry, "response");
         return String(request, "method") switch
         {
-            "POST" or "PUT" or "PATCH" => ReadUpsert(entry, response, out read),
-            "DELETE" => ReadDelete(request, response, out read),
+            "POST" or "PUT" or "PATCH" => ReadUpsert(entry, response, sourceBaseUrl, out read),
+            "DELETE" => ReadDelete(entry, request, response, sourceBaseUrl, out read),
             _ => SkipMethod,
         };
     }
 
-    private static string? ReadUpsert(JsonElement entry, JsonElement response, out FhirHistoryEntry? read)
+    // Whether the entry has a fullUrl that is not exactly the source's URL of the resource or of this version of it (a
+    // fullUrl that is not a string, or cannot be decoded, is not). Absent, it says nothing, so the entry is not foreign.
+    private static bool HasForeignFullUrl(JsonElement entry, string sourceBaseUrl, string type, string id, string version)
+    {
+        JsonElement fullUrl = Property(entry, "fullUrl");
+        if (fullUrl.ValueKind == JsonValueKind.Undefined)
+        {
+            return false;
+        }
+
+        string resource = $"{sourceBaseUrl}/{type}/{id}";
+        return (fullUrl.ValueKind == JsonValueKind.String ? Decode(fullUrl) : null) is not { } url
+            || !(string.Equals(url, resource, StringComparison.Ordinal)
+                || string.Equals(url, $"{resource}/{HistoryPath}/{version}", StringComparison.Ordinal));
+    }
+
+    private static string? ReadUpsert(JsonElement entry, JsonElement response, string sourceBaseUrl, out FhirHistoryEntry? read)
     {
         read = null;
         JsonElement resource = Property(entry, "resource");
@@ -305,11 +325,19 @@ internal sealed partial class FhirHistoryWalker
         }
 
         // The document is disposed with the page, so the resource's bytes are copied out.
-        read = new FhirHistoryEntry(FhirHistoryOperation.Upsert, type, id, version, instant, JsonMarshal.GetRawUtf8Value(resource).ToArray());
+        read = new FhirHistoryEntry(
+            FhirHistoryOperation.Upsert,
+            type,
+            id,
+            version,
+            instant,
+            JsonMarshal.GetRawUtf8Value(resource).ToArray(),
+            HasForeignFullUrl(entry, sourceBaseUrl, type, id, version));
         return null;
     }
 
-    private static string? ReadDelete(JsonElement request, JsonElement response, out FhirHistoryEntry? read)
+    private static string? ReadDelete(
+        JsonElement entry, JsonElement request, JsonElement response, string sourceBaseUrl, out FhirHistoryEntry? read)
     {
         read = null;
         if (String(request, "url") is not { } url || !TryParseTypeAndId(url, out string type, out string id))
@@ -327,7 +355,14 @@ internal sealed partial class FhirHistoryWalker
             return SkipNoLastUpdated;
         }
 
-        read = new FhirHistoryEntry(FhirHistoryOperation.Delete, type, id, version, instant, ReadOnlyMemory<byte>.Empty);
+        read = new FhirHistoryEntry(
+            FhirHistoryOperation.Delete,
+            type,
+            id,
+            version,
+            instant,
+            ReadOnlyMemory<byte>.Empty,
+            HasForeignFullUrl(entry, sourceBaseUrl, type, id, version));
         return null;
     }
 

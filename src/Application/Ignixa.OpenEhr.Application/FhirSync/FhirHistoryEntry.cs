@@ -15,10 +15,16 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="VersionId">The version id: a FHIR id; the receipt key's version.</param>
 /// <param name="LastUpdated">When the version was made; the window's ordering key.</param>
 /// <param name="Resource">The resource as it appeared in the page, raw UTF-8 JSON; empty for a delete.</param>
+/// <param name="HasForeignFullUrl">
+/// Whether the entry has a <c>fullUrl</c> that is not exactly the source's URL of this resource,
+/// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c>: the entry claims a
+/// resource of another server (or another resource), so the run fails it rather than committing it.
+/// </param>
 internal sealed record FhirHistoryEntry(
     FhirHistoryOperation Operation,
     string ResourceType,
     string LogicalId,
     string VersionId,
     DateTimeOffset LastUpdated,
-    ReadOnlyMemory<byte> Resource);
+    ReadOnlyMemory<byte> Resource,
+    bool HasForeignFullUrl);

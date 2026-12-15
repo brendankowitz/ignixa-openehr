@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.DataLayer.InMemory;
@@ -126,6 +127,97 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("bp", "2")).ShouldNotBeNull().ShouldSatisfyAllConditions(
             r => r.State.ShouldBe(ReceiptState.Committed),
             r => r.ContributionUid.ShouldBe(versions[1].ContributionUid));
+    }
+
+    [Fact]
+    public async Task GivenAnEntryWhoseFullUrlIsAnotherServers_WhenRun_ThenTheItemFailsWithNothingCommittedAndTheRunCompletes()
+    {
+        // Kite ITEM1.
+        await _harness.ServeHistoryAsync([WithFullUrl(Upsert(Observation("bp", "1")), "https://other.example/fhir/Observation/bp")]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await ReceiptAsync("bp", "1")).ShouldBe(new SourceReceipt(
+            Key("bp", "1"), ReceiptState.Pending, 1, "The history entry's fullUrl is not the FHIR source's URL of its resource.", null));
+        (await AssociationAsync("bp")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.org/r4/Observation/bp/")]
+    [InlineData("https://fhir.example.org/r4/Observation/other")]
+    [InlineData("https://fhir.example.org/r4/Observation/bp/_history/2")]
+    [InlineData("https://fhir.example.org/r4/Patient/bp")]
+    [InlineData("https://FHIR.example.org/r4/Observation/bp")]
+    [InlineData("https://fhir.example.org/r4/./Observation/bp")]
+    [InlineData("Observation/bp")]
+    [InlineData("urn:uuid:5c5f3c3e-6bde-4b4a-9f39-8a2d7a8f7b10")]
+    [InlineData("")]
+    public async Task GivenAnEntryWhoseFullUrlIsNotExactlyTheSourcesUrlOfItsResource_WhenRun_ThenTheItemFailsAndNothingIsCommitted(string fullUrl)
+    {
+        await _harness.ServeHistoryAsync([WithFullUrl(Upsert(Observation("bp", "1")), fullUrl)]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource.");
+        (await AssociationAsync("bp")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.org/r4/Observation/bp")]
+    [InlineData("https://fhir.example.org/r4/Observation/bp/_history/1")]
+    public async Task GivenAnEntryWhoseFullUrlIsExactlyTheSourcesUrlOfItsResourceOrVersion_WhenRun_ThenItIsCommitted(string fullUrl)
+    {
+        await _harness.ServeHistoryAsync([WithFullUrl(Upsert(Observation("bp", "1")), fullUrl)]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionWhoseFullUrlIsAnotherServers_WhenRun_ThenTheItemFailsAndTheCompositionStays()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([WithFullUrl(Delete("Observation", "bp", "2"), "https://other.example/fhir/Observation/bp")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().LastError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource.");
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionWhoseFullUrlIsTheSourcesUrlOfItsResource_WhenRun_ThenItsCompositionIsDeleted()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([WithFullUrl(Delete("Observation", "bp", "2"), $"{Base}/Observation/bp")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Deleted = 1 });
+        (await VersionsAsync("bp"))[^1].IsDeleted.ShouldBeTrue();
     }
 
     [Fact]
@@ -1374,6 +1466,13 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    private static string WithFullUrl(string entry, string fullUrl)
+    {
+        JsonObject json = JsonNode.Parse(entry)!.AsObject();
+        json["fullUrl"] = fullUrl;
+        return json.ToJsonString();
+    }
 
     // An answer that waits until `parties` requests are waiting for it, then gives each the JSON (or fails the test after
     // ten seconds, when a party never arrives).

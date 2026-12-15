@@ -88,7 +88,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
-/// read that is not that Patient, content that depends on a subject the job does not read) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
+/// read that is not that Patient, content that depends on a subject the job does not read, a <c>fullUrl</c> that is not
+/// the source's URL of its resource, <see cref="ForeignFullUrlError"/>) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
 /// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
@@ -143,6 +144,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
     public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
+    public const string ForeignFullUrlError = "The history entry's fullUrl is not the FHIR source's URL of its resource.";
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
 
@@ -388,7 +390,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
-        Step step = entry.Operation switch
+        // An entry whose fullUrl names another server's resource (or another resource) fails as an item, not the walk:
+        // the rest of the window is the source's own and is still applied, and the failure is on the receipt (pending,
+        // then poison after MaxAttempts) where an operator finds it, holding the checkpoint until then, rather than
+        // being skipped past it unseen. The walker reads the fullUrl (it alone parses the page); the run decides the
+        // item's outcome, as for every other item failure.
+        Step step = entry.HasForeignFullUrl ? Step.Fail(ForeignFullUrlError) : entry.Operation switch
         {
             // A refusal for a relink or for being overtaken, recorded on the receipt by an earlier attempt, stands in every
             // later run (crash-safe, since it is on the receipt): the committer answers the deletion again without

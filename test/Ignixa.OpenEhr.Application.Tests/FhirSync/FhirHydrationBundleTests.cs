@@ -15,7 +15,13 @@ public sealed class FhirHydrationBundleTests
     private const string Observation = """{"resourceType":"Observation","id":"bp","subject":{"reference":"Patient/p1"}}""";
 
     private static readonly FhirHistoryEntry Entry = new(
-        FhirHistoryOperation.Upsert, "Observation", "bp", "1", new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero), Encoding.UTF8.GetBytes(Observation));
+        FhirHistoryOperation.Upsert,
+        "Observation",
+        "bp",
+        "1",
+        new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero),
+        Encoding.UTF8.GetBytes(Observation),
+        HasForeignFullUrl: false);
 
     [Fact]
     public void GivenThePatientRead_WhenCreating_ThenTheBundleHoldsTheResourceAndThePatientWithTheirSourceUrls()

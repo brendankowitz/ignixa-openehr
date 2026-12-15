@@ -509,7 +509,11 @@ caller's token is thrown). The caller builds the URI and parses the body.
   is identified by `request.url` (`Type/id`), `response.etag` and `response.lastModified`. An entry with another
   method, an upsert without a resource, or without a valid type name, FHIR id, version id or instant with an offset is
   skipped and counted with a fixed reason (`A history entry has no valid version id, so it cannot be deduplicated.` and
-  its siblings): without a version a receipt cannot deduplicate it. The resource is passed on as the exact UTF-8 bytes
+  its siblings): without a version a receipt cannot deduplicate it. An entry's `fullUrl`, when present, must be exactly
+  `{SourceBaseUrl}/{type}/{id}` or `{SourceBaseUrl}/{type}/{id}/_history/{versionId}` of that identity (compared
+  ordinally; one that is not a string is not); otherwise the entry is kept but marked, and the run **fails** it as an
+  item (**Entries** below), not the walk: the rest of the window is the source's own and is still applied. An absent
+  `fullUrl` is accepted. The resource is passed on as the exact UTF-8 bytes
   of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
   ingress.
 - **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
@@ -601,6 +605,12 @@ Entries are handled oldest first.
 - A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
+- An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
+  resource, or another resource or version of this source) **fails** with `The history entry's fullUrl is not the FHIR
+  source's URL of its resource.` before anything is converted, read or written: its receipt stays `Pending`, holding
+  the checkpoint, until it is poison after `MaxAttempts` (the source answers the same every time), so an operator finds
+  it in the failed-receipts listing rather than the job skipping it unseen. (A version already committed, superseded,
+  or deferred is handled as such first, with nothing written either way.)
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
@@ -658,7 +668,7 @@ Entries are handled oldest first.
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
   subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
-  against.` or (a deletion) `The deleted FHIR resource's
+  against.`, `The history entry's fullUrl is not the FHIR source's URL of its resource.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
   composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no

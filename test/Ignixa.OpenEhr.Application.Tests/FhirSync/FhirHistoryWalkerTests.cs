@@ -326,6 +326,62 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Theory]
+    [InlineData("\"https://elsewhere.example.org/r4/Observation/a\"")]
+    [InlineData("\"https://fhir.example.org/r4/Observation/b\"")]
+    [InlineData("\"https://fhir.example.org/r4/Observation/a/_history/2\"")]
+    [InlineData("\"https://fhir.example.org/r4/Observation/a/\"")]
+    [InlineData("\"Observation/a\"")]
+    [InlineData("\"\"")]
+    [InlineData("\"\\ud800\"")]
+    [InlineData("42")]
+    [InlineData("null")]
+    public async Task GivenAnEntryWhoseFullUrlIsNotTheSourcesUrlOfItsResource_WhenWalked_ThenItIsReturnedMarkedForeignAndTheWalkGoesOn(string fullUrl)
+    {
+        JsonObject foreign = Upsert("Observation", "a", "1", T1);
+        foreign["fullUrl"] = "FULL-URL";
+        string page = Page(null, foreign, Upsert("Observation", "c", "1", T2)).Replace("\"FULL-URL\"", fullUrl, StringComparison.Ordinal);
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, page);
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => (e.LogicalId, e.HasForeignFullUrl)).ShouldBe([("a", true), ("c", false)]);
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.org/r4/Observation/a")]
+    [InlineData("https://fhir.example.org/r4/Observation/a/_history/1")]
+    [InlineData(null)]
+    public async Task GivenAnEntryWhoseFullUrlIsTheSourcesUrlOfItsResourceOrVersionOrAbsent_WhenWalked_ThenItIsNotMarkedForeign(string? fullUrl)
+    {
+        JsonObject upsert = Upsert("Observation", "a", "1", T1);
+        JsonObject delete = Delete("Observation/a", "W/\"1\"", T1);
+        upsert.Remove("fullUrl");
+        if (fullUrl is not null)
+        {
+            upsert["fullUrl"] = fullUrl;
+            delete["fullUrl"] = fullUrl;
+        }
+
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, upsert, delete));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => e.HasForeignFullUrl).ShouldBe([false, false]);
+    }
+
+    [Fact]
+    public async Task GivenADeletionWhoseFullUrlIsAnotherServers_WhenWalked_ThenItIsReturnedMarkedForeign()
+    {
+        JsonObject delete = Delete("Observation/a", "W/\"2\"", T1);
+        delete["fullUrl"] = "https://elsewhere.example.org/r4/Observation/a";
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, delete));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.ShouldHaveSingleItem().HasForeignFullUrl.ShouldBeTrue();
+    }
+
+    [Theory]
     [MemberData(nameof(RefusedNextLinks))]
     public async Task GivenANextLinkNotUnderTheBase_WhenWalked_ThenTheWalkStopsWithoutFollowingIt(string next)
     {
