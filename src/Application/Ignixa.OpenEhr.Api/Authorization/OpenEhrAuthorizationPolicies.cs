@@ -13,4 +13,11 @@ public static class OpenEhrAuthorizationPolicies
     /// tenant-scoped route group applies it, so endpoints added to a group inherit it.
     /// </summary>
     public const string TenantAccess = "OpenEhrTenantAccess";
+
+    /// <summary>
+    /// An authenticated caller who may access the request's tenant (<see cref="OpenEhrTenantAccessRequirement"/>) and holds
+    /// the admin role (<see cref="OpenEhrAdminRequirement"/>). The admin endpoints apply it on top of their group's
+    /// <see cref="TenantAccess"/>.
+    /// </summary>
+    public const string Admin = "OpenEhrAdmin";
 }

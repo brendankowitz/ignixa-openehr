@@ -13,10 +13,14 @@ namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 /// <summary>
 /// Enforces the endpoint's media types: 406 when no <c>Accept</c> range (with q &gt; 0) matches a produced type (not
 /// checked for an endpoint without representation), and 415 when a request body has a content type the endpoint does not
-/// consume. Media type parameters are ignored.
+/// consume, or, for an endpoint that consumes nothing, any request body (<see cref="NoBodyAccepted"/>). Media type
+/// parameters are ignored.
 /// </summary>
 public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
 {
+    /// <summary>The fixed 415 message for a request body sent to an endpoint that declares no request content type.</summary>
+    public const string NoBodyAccepted = "This resource accepts no request body.";
+
     /// <inheritdoc />
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -41,11 +45,11 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
 
         if (HasBody(http.Request) && !IsConsumed(http.Request, mediaTypes.Consumes))
         {
-            await OpenEhrErrors.WriteAsync(
-                http,
-                StatusCodes.Status415UnsupportedMediaType,
-                $"The request content type is not supported; this resource consumes {string.Join(", ", mediaTypes.Consumes)}.",
-                http.RequestAborted);
+            // An endpoint that consumes nothing has no media type to name: any body is refused.
+            string message = mediaTypes.Consumes.Count == 0
+                ? NoBodyAccepted
+                : $"The request content type is not supported; this resource consumes {string.Join(", ", mediaTypes.Consumes)}.";
+            await OpenEhrErrors.WriteAsync(http, StatusCodes.Status415UnsupportedMediaType, message, http.RequestAborted);
 
             return Results.Empty;
         }

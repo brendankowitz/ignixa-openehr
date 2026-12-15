@@ -136,6 +136,58 @@ public sealed class OpenEhrAuthenticationOptionsValidatorTests
         result.FailureMessage.ShouldContain("Authentication:Mode");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void GivenJwtBearerWithABlankAdminRoleClaim_WhenValidated_ThenFails(string claim)
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Production");
+
+        ValidateOptionsResult result = validator.Validate(null, new OpenEhrAuthenticationOptions { AdminRoleClaim = claim });
+
+        result.Failed.ShouldBeTrue();
+        result.FailureMessage.ShouldContain("OpenEhr:Authentication:AdminRoleClaim must not be empty in JwtBearer mode");
+    }
+
+    // Role claim values are split at spaces, so a role holding white space could never be granted.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("openehr admin")]
+    [InlineData(" openehr.admin")]
+    [InlineData("openehr.admin\t")]
+    public void GivenJwtBearerWithAnAdminRoleThatIsBlankOrHasWhiteSpace_WhenValidated_ThenFailsWithoutEchoingIt(string role)
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Production");
+
+        ValidateOptionsResult result = validator.Validate(null, new OpenEhrAuthenticationOptions { AdminRole = role });
+
+        result.Failed.ShouldBeTrue();
+        result.FailureMessage.ShouldBe(
+            "OpenEhr:Authentication:AdminRole must be one value without white space in JwtBearer mode; it is the role a caller needs for the admin endpoints.");
+    }
+
+    [Fact]
+    public void GivenLocalDemoWithBlankAdminSettings_WhenValidated_ThenSucceedsBecauseTheyAreIgnored()
+    {
+        OpenEhrAuthenticationOptionsValidator validator = CreateValidator("Development");
+
+        ValidateOptionsResult result = validator.Validate(
+            null,
+            new OpenEhrAuthenticationOptions { Mode = OpenEhrAuthenticationMode.LocalDemo, AdminRoleClaim = string.Empty, AdminRole = " " });
+
+        result.Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenTheDefaults_WhenRead_ThenTheAdminRoleIsOpenEhrAdminInTheRolesClaim()
+    {
+        var options = new OpenEhrAuthenticationOptions();
+
+        options.AdminRoleClaim.ShouldBe("roles");
+        options.AdminRole.ShouldBe("openehr.admin");
+    }
+
     private static OpenEhrAuthenticationOptionsValidator CreateValidator(string environmentName)
     {
         IHostEnvironment environment = Substitute.For<IHostEnvironment>();
