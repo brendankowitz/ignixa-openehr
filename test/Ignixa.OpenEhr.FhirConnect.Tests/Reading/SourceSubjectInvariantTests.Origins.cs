@@ -28,6 +28,11 @@ public partial class SourceSubjectInvariantTests
             Wire Chart(string key) => new("Patient/" + key + suffix, key, rest + "Patient/" + key, version);
             var patient = Chart(id);
 
+            foreach (var example in SameWrittenBaseExamples(host, port, patient))
+            {
+                yield return example;
+            }
+
             foreach (var edit in Enum.GetValues<OriginEdit>())
             {
                 var first = new Visit("o1", Person.Alice, Mode.Relative, 0, Wire: patient, OriginFullUrl: OriginUrl(edit, host, port, "o1"));
@@ -81,6 +86,39 @@ public partial class SourceSubjectInvariantTests
                     new("o1", Person.Alice, Mode.Alias, 0, Wire: patient, OriginFullUrl: allowed),
                     new("o2", Person.Alice, Mode.Identifier, 1)) { MustRead = true };
             }
+        }
+    }
+
+    private static IEnumerable<Example> SameWrittenBaseExamples(string host, string port, Wire patient)
+    {
+        var plain = "http://" + host + port + "/fhir/";
+        var rooted = "http://" + host + "." + port + "/fhir/";
+        var userInfo = "http://user@" + host + port + "/fhir/";
+        // The resolver's REST claim is supplied explicitly, independently of the D4 origin verdict. The
+        // admitted entry names the REST Patient (Alice); the rejected entry has no lookup base and names
+        // the Bundle-local Patient (Bob). Both candidates and both Observations are in ONE Bundle.
+        foreach (var (written, effective) in new[]
+        {
+            (plain, plain),
+            (plain.Replace(host, host.ToUpperInvariant(), StringComparison.Ordinal), plain),
+            (plain.Replace("/fhir/", "/%66hir/", StringComparison.Ordinal), plain),
+            (plain.Replace("/fhir/", "/site/../fhir/", StringComparison.Ordinal), plain),
+            (rooted, rooted),
+            (userInfo, userInfo),
+        })
+        {
+            var admitted = new Visit("o1", Person.Alice, Mode.Relative, 0,
+                Wire: patient with { FullUrl = effective + "Patient/" + patient.Id }, OriginFullUrl: written + "Observation/o1");
+            var rejected = new Visit("o2", Person.Bob, Mode.Alias, 1,
+                Wire: patient with { FullUrl = null }, OriginFullUrl: written + "Observation/wrong");
+            yield return new Example(Layout.Flat, Address.Shared, true, admitted, rejected) { MustRefuse = true };
+            yield return new Example(Layout.Flat, Address.Shared, true, rejected, admitted) { MustRefuse = true };
+
+            // Same origins, but this agreement is a direct absolute hit on a strict claim. Isolating
+            // opaque facts must not isolate evidence that never needed the origin in the first place.
+            var absolute = patient with { Literal = plain + patient.Literal };
+            yield return new Example(Layout.Flat, Address.Shared, true, admitted with { Form = Mode.Absolute, Wire = absolute },
+                rejected with { Patient = Person.Alice, Form = Mode.Absolute, Wire = absolute }) { MustRead = true };
         }
     }
 
