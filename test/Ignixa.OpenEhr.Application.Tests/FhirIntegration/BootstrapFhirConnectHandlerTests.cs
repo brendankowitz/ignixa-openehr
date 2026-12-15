@@ -236,6 +236,41 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenABootstrapPathRemovedAfterItsExistenceCheck_WhenReloaded_ThenInvalidAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+
+        // The bootstrap path passes its existence check and is gone by the time the tenant folder is probed: nothing is
+        // there any more, neither the tenant folder nor the bootstrap path.
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapProbingAsync(_ => null);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The FHIR integration bootstrap path does not exist."]);
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Theory]
+    [InlineData(nameof(UnauthorizedAccessException))]
+    [InlineData(nameof(IOException))]
+    public async Task GivenAnAbsentTenantFolderWhoseBootstrapPathCannotBeInspectedAgain_WhenReloaded_ThenInvalidAndTheOldEngineIsKept(string failure)
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapProbingAsync(path =>
+            IsTenantFolder(path) ? null : throw ProbeFailure(failure, path));
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.ShouldBe(["The FHIR integration bootstrap folders cannot be read."]);
+        errors.ShouldAllBe(error => !error.Contains(_harness.Root) && !error.Contains(Marker));
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
     public async Task GivenABootstrapPathThatDoesNotExist_WhenBootstrapped_ThenInvalid()
     {
         Directory.Delete(_harness.Root, recursive: true);
@@ -305,6 +340,24 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
+
+    // Bootstraps the tenant through a handler over the harness's store and registry whose file system probe is
+    // attributesOrAbsent (see BootstrapFhirConnectHandler.AttributesOrAbsent for its contract).
+    private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapProbingAsync(Func<string, FileAttributes?> attributesOrAbsent) =>
+        new BootstrapFhirConnectHandler(_harness.Settings, _harness.Store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions(), attributesOrAbsent)
+            .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
+
+    private bool IsTenantFolder(string path) =>
+        string.Equals(Path.GetFullPath(path), Path.GetFullPath(_harness.TenantFolder(Tenant)), StringComparison.Ordinal);
+
+    // A probe failure whose message names the absolute path and a marker, as a file system's can, so a test can tell
+    // that the handler never echoes it.
+    private static Exception ProbeFailure(string failure, string path) => failure switch
+    {
+        nameof(UnauthorizedAccessException) => new UnauthorizedAccessException($"Access to the path '{path}' is denied. {Marker}"),
+        nameof(IOException) => new IOException($"The device at '{path}' is not ready. {Marker}"),
+        _ => throw new ArgumentOutOfRangeException(nameof(failure)),
+    };
 
     // Makes whether the tenant folder exists impossible to tell, or possible again. On Windows the user is denied listing
     // the bootstrap path and reading the tenant folder's attributes (listing its parent would grant that too), so neither

@@ -165,7 +165,7 @@ is why the tree must not be writable by anyone else. A folder that cannot be lis
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
-| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path) | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
+| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |

@@ -24,7 +24,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// for the tenant, is not a failure: the tenant then has no engine (an engine a previous bootstrap installed is removed),
 /// so its FHIR operations answer that FHIR Connect is not configured. Only a confirmed absence removes the engine: a
 /// tenant folder whose existence cannot be told (access denied, an I/O error) is <see cref="OpenEhrProblem.Invalid"/>
-/// like any other read failure, as is a file in its place. A bootstrap path configured that does not exist is
+/// like any other read failure, as is a file in its place; and a tenant folder that is not found is absent only when the
+/// bootstrap path is then confirmed again to be a folder and not a link, so a bootstrap path removed or replaced since
+/// it was first checked is <see cref="OpenEhrProblem.Invalid"/> too. A bootstrap path configured that does not exist is
 /// <see cref="OpenEhrProblem.Invalid"/>, as is a bootstrap path that is itself a link, a tenant folder without both a
 /// <c>templates</c> and a <c>mappings</c> folder, or one of the three that is a link (symbolic link or junction):
 /// bootstrap reads only inside the tenant folder and follows no link (see <see cref="BootstrapOptFiles"/> for the OPT
@@ -60,24 +62,59 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// kept then too.
 /// </para>
 /// </remarks>
-public sealed class BootstrapFhirConnectHandler(
-    FhirIntegrationSettings settings,
-    ITemplateStore templates,
-    IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
-    FhirConnectEngineRegistry registry,
-    OpenEhrApplicationOptions options)
+public sealed class BootstrapFhirConnectHandler
     : IRequestHandler<BootstrapFhirConnectCommand, OpenEhrResult<FhirConnectBootstrapView>>
 {
     /// <summary>The most rejected mapping files a failure lists.</summary>
     public const int MaxMappingFailures = 100;
 
     private const string NotConfigured = "FHIR Connect is not configured for this tenant.";
+    private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
+    private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
 
-    private readonly FhirIntegrationSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-    private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
-    private readonly IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> _upload = upload ?? throw new ArgumentNullException(nameof(upload));
-    private readonly FhirConnectEngineRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-    private readonly OpenEhrApplicationOptions _options = options ?? throw new ArgumentNullException(nameof(options));
+    private readonly FhirIntegrationSettings _settings;
+    private readonly ITemplateStore _templates;
+    private readonly IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> _upload;
+    private readonly FhirConnectEngineRegistry _registry;
+    private readonly OpenEhrApplicationOptions _options;
+    private readonly Func<string, FileAttributes?> _attributesOrAbsent;
+
+    public BootstrapFhirConnectHandler(
+        FhirIntegrationSettings settings,
+        ITemplateStore templates,
+        IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
+        FhirConnectEngineRegistry registry,
+        OpenEhrApplicationOptions options)
+        : this(settings, templates, upload, registry, options, AttributesOrAbsent)
+    {
+    }
+
+    /// <param name="settings">The FHIR integration settings.</param>
+    /// <param name="templates">The template store.</param>
+    /// <param name="upload">The upload handler templates are provisioned through.</param>
+    /// <param name="registry">The registry the engine is installed in.</param>
+    /// <param name="options">The application options.</param>
+    /// <param name="attributesOrAbsent">
+    /// Reads the attributes of the entry at a path, as <see cref="AttributesOrAbsent"/> does on the real file system:
+    /// null only when nothing is there, and an <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
+    /// when whether anything is there cannot be told. Tests replace it to make the file system change or fail at a
+    /// chosen probe.
+    /// </param>
+    internal BootstrapFhirConnectHandler(
+        FhirIntegrationSettings settings,
+        ITemplateStore templates,
+        IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
+        FhirConnectEngineRegistry registry,
+        OpenEhrApplicationOptions options,
+        Func<string, FileAttributes?> attributesOrAbsent)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _templates = templates ?? throw new ArgumentNullException(nameof(templates));
+        _upload = upload ?? throw new ArgumentNullException(nameof(upload));
+        _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _attributesOrAbsent = attributesOrAbsent ?? throw new ArgumentNullException(nameof(attributesOrAbsent));
+    }
 
     public async Task<OpenEhrResult<FhirConnectBootstrapView>> HandleAsync(BootstrapFhirConnectCommand request, CancellationToken cancellationToken)
     {
@@ -97,7 +134,7 @@ public sealed class BootstrapFhirConnectHandler(
 
         if (!Directory.Exists(bootstrapPath))
         {
-            return Invalid("The FHIR integration bootstrap path does not exist.");
+            return Invalid(NoBootstrapPath);
         }
 
         DirectoryInfo templatesFolder;
@@ -107,13 +144,15 @@ public sealed class BootstrapFhirConnectHandler(
             // Without a final separator, so that the path names the link itself rather than the folder it points to.
             if (new DirectoryInfo(Path.TrimEndingDirectorySeparator(bootstrapPath)).LinkTarget is not null)
             {
-                return Invalid("The FHIR integration bootstrap path is a link, which bootstrap does not follow.");
+                return Invalid(BootstrapPathIsLink);
             }
 
             var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
-            if (AttributesOrAbsent(tenantFolder.FullName) is not { } attributes)
+            if (_attributesOrAbsent(tenantFolder.FullName) is not { } attributes)
             {
-                return NoEngine(tenantId, ticket);
+                // Not found also when the bootstrap path itself went away since it was checked: only a tenant folder
+                // absent from a bootstrap path still in place removes the engine.
+                return BootstrapPathFailure(bootstrapPath) is { } failure ? Invalid(failure) : NoEngine(tenantId, ticket);
             }
 
             if (!attributes.HasFlag(FileAttributes.Directory))
@@ -195,11 +234,21 @@ public sealed class BootstrapFhirConnectHandler(
 
     private static OpenEhrProblem.Invalid Invalid(string failure) => new([failure]);
 
+    // Confirms again that the bootstrap path is a folder and not a link, as its first checks did: null when it still is,
+    // else why bootstrap refuses it. Throws IOException or UnauthorizedAccessException when that cannot be told.
+    private string? BootstrapPathFailure(string bootstrapPath)
+    {
+        string path = Path.TrimEndingDirectorySeparator(bootstrapPath);
+        return _attributesOrAbsent(path) is not { } attributes || !attributes.HasFlag(FileAttributes.Directory) ? NoBootstrapPath
+            : new DirectoryInfo(path).LinkTarget is not null ? BootstrapPathIsLink
+            : null;
+    }
+
     // Null only when nothing is at the path. Directory.Exists and FileSystemInfo.Exists also answer false for an entry
     // they cannot inspect (access denied, an I/O error), which must not remove the engine in place; reading the attributes
     // tells absence (FileNotFoundException, DirectoryNotFoundException) from those failures, which propagate as
     // UnauthorizedAccessException or IOException.
-    private static FileAttributes? AttributesOrAbsent(string path)
+    internal static FileAttributes? AttributesOrAbsent(string path)
     {
         try
         {
