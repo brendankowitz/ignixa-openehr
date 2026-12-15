@@ -157,6 +157,32 @@ describe('listSyncedSources', () => {
     }
   });
 
+  // deploy/README.md documents the reference deployment; it is the one README outside src/ the list may name.
+  it('adds a listed deploy/README.md at its route, and fails naming it when git does not track it', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md']);
+    const references = [{ source: 'deploy/README.md', route: 'reference/deploy' }];
+    try {
+      await write(repoRoot, 'deploy/README.md', '# Deploy\n'); // on disk, but not tracked
+      await assert.rejects(
+        listSyncedSources(repoRoot, references),
+        (error) => error.message.startsWith('deploy/README.md: ') && /not tracked by git/.test(error.message),
+      );
+      git(repoRoot, 'add', '--', 'deploy/README.md');
+      const sources = await listSyncedSources(repoRoot, references);
+      assert.deepEqual(
+        sources.map(({ repoRelativePath, kind, route }) => [repoRelativePath, kind, route]),
+        [
+          ['deploy/README.md', 'reference', '/ignixa-openehr/reference/deploy/'],
+          ['docs/adr/x.md', 'doc', '/ignixa-openehr/adr/x/'],
+          ['docs/guides/y.md', 'doc', '/ignixa-openehr/guides/y/'],
+        ],
+      );
+      assert.equal(sources[0].file, path.join(repoRoot, 'deploy', 'README.md'));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('matches a listed README against the tracked path exactly, case included, whatever the file system', async () => {
     const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
     try {
@@ -247,6 +273,7 @@ describe('listSyncedSources', () => {
     ['a guide', 'docs/guides/linked.md', []],
     ['an ADR', 'docs/adr/linked.md', []],
     ['a listed README', 'src/L/README.md', [{ source: 'src/L/README.md', route: 'reference/l' }]],
+    ['the listed deploy README', 'deploy/README.md', [{ source: 'deploy/README.md', route: 'reference/deploy' }]],
   ]) {
     it(`rejects ${label} that is itself a symbolic link to a file inside the repository`, async (t) => {
       const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md']);
@@ -299,6 +326,14 @@ describe('listSyncedSources', () => {
     ['a path outside src/', 'docs/A/README.md'],
     ['src/README.md itself', 'src/README.md'],
     ['a file not named exactly README.md', 'src/A/readme.md'],
+    // deploy/README.md is allowed exactly; nothing else outside src/ is.
+    ['the repository root README', 'README.md'],
+    ['a README below deploy/', 'deploy/sub/README.md'],
+    ['deploy/ in another case', 'Deploy/README.md'],
+    ['a deploy README not named exactly README.md', 'deploy/readme.md'],
+    ['a directory that only ends in deploy', 'xdeploy/README.md'],
+    ['a deploy directory below another', 'docs/deploy/README.md'],
+    ['a leading "./" before deploy/', './deploy/README.md'],
   ]) {
     it(`rejects a README path with ${label} (${source}) in the README list`, async () => {
       const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
@@ -327,6 +362,7 @@ describe('REFERENCE_READMES', () => {
       { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
       { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
       { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+      { source: 'deploy/README.md', route: 'reference/deploy' },
     ]);
     assert.ok(Object.isFrozen(REFERENCE_READMES) && REFERENCE_READMES.every(Object.isFrozen));
   });
@@ -1520,6 +1556,34 @@ describe('syncDocs', () => {
           page,
         );
         assert.match(await readFile(path.join(content, 'guides', 'to-readme.md'), 'utf8'), /\[rm\]\(\/ignixa-openehr\/reference\/rm\/\)/);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('syncs deploy/README.md to reference/deploy, linking the Api README by route and deploy files on GitHub', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      const DEPLOY = 'deploy/README.md';
+      await write(repoRoot, DEPLOY, [
+        '# Reference deployment',
+        '',
+        '[compose](compose.yaml) [api](../src/Application/Ignixa.OpenEhr.Api/README.md#storage) [start](#start)',
+        '',
+        '## Start',
+        '',
+      ].join('\n'));
+      await write(repoRoot, 'deploy/compose.yaml', '');
+      git(repoRoot, 'add', '-A');
+      try {
+        const result = await syncDocs({ repoRoot, siteRoot, references: [...REFERENCE_READMES.filter(({ source }) => source !== DEPLOY), { source: DEPLOY, route: 'reference/deploy' }] });
+        const page = await readFile(path.join(siteRoot, 'src', 'content', 'docs', 'reference', 'deploy.md'), 'utf8');
+        assert.ok(page.startsWith(`---\ntitle: "Reference deployment"\neditUrl: "${REPO}/edit/main/${DEPLOY}"\n---\n\n`), page);
+        assert.ok(page.includes(`[compose](${REPO}/blob/main/deploy/compose.yaml) [api](/ignixa-openehr/reference/api/#storage) [start](#start)`), page);
+        assert.deepEqual(
+          result.find((s) => s.repoRelativePath === DEPLOY),
+          { repoRelativePath: DEPLOY, title: 'Reference deployment', route: '/ignixa-openehr/reference/deploy/' },
+        );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }

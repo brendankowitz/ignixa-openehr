@@ -9,9 +9,11 @@ openEHR server, with tenants 1 and 2 and AQL enabled.
 - **[Getting started with the compose stack](/ignixa-openehr/guides/getting-started/)** starts the stack and walks
   through the first template, EHR, composition and AQL query, the same calls with the .NET client, tenants, the E2E
   tests against the stack, and the conformance runner.
-- **[`deploy/README.md`](https://github.com/brendankowitz/ignixa-openehr/blob/main/deploy/README.md)** is the
-  deployment's reference: its services, the `deploy/.env` settings and credentials, the switch to `JwtBearer`
-  authentication for production, and troubleshooting.
+- **[Reference deployment](/ignixa-openehr/reference/deploy/)** is the deployment's reference, rendered from
+  `deploy/README.md`: its services, the `deploy/.env` [settings](/ignixa-openehr/reference/deploy/#configuration) and
+  [credentials](/ignixa-openehr/reference/deploy/#credentials), the
+  [switch to `JwtBearer` authentication](/ignixa-openehr/reference/deploy/#authentication-and-going-to-production) for
+  production, and [troubleshooting](/ignixa-openehr/reference/deploy/#troubleshooting).
 
 :::caution
 The stack runs with `LocalDemo` authentication, so there is no token, and uses the SQL Server `sa` login. It is for

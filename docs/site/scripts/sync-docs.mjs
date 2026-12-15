@@ -36,6 +36,7 @@ export const REFERENCE_READMES = Object.freeze(
     { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
     { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
     { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+    { source: 'deploy/README.md', route: 'reference/deploy' },
   ].map((reference) => Object.freeze(reference)),
 );
 
@@ -714,11 +715,12 @@ export function distPageFor(route) {
 
 const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
-const README_SOURCE = /^src\/[^/\\]+(?:\/[^/\\]+)*\/README\.md$/;
+// A README under src/, or exactly deploy/README.md (the reference deployment's README).
+const README_SOURCE = /^(?:src\/[^/\\]+(?:\/[^/\\]+)*|deploy)\/README\.md$/;
 
 /**
- * A README list entry must be a canonical repo-relative POSIX path to a README under src/ (it is used verbatim as the
- * route map key and in the edit URL), name a fixed, slug-safe route under reference/, and appear once.
+ * A README list entry must be a canonical repo-relative POSIX path to a README under src/, or deploy/README.md (it is
+ * used verbatim as the route map key and in the edit URL), name a fixed, slug-safe route under reference/, and appear once.
  */
 function assertReferenceList(references) {
   const seen = new Set();
