@@ -1,0 +1,166 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain;
+
+namespace Ignixa.OpenEhr.Api.Endpoints;
+
+/// <summary>
+/// The <c>$tofhir</c> request body: the IG's <c>Parameters</c> resource, read into the fields of
+/// <see cref="ToFhirQuery"/>. Known parameters: <c>composition</c> (<c>valueString</c>), <c>ehr_id</c>
+/// (<c>valueString</c>, a UUID read as the openEHR routes read <c>{ehr_id}</c>), <c>uid</c> (<c>valueString</c>, an Ignixa
+/// extension of the IG, checked as the composition read's <c>{uid_based_id}</c> and passed as text) and <c>patient</c>
+/// (any form; only its presence is passed). A parameter that is absent is null. Everything else about the request
+/// (exactly one source, <c>patient</c> not supported yet) is the Application's to decide.
+/// </summary>
+/// <remarks>
+/// A body that is not JSON (duplicate member names included), not a JSON object with <c>resourceType</c>
+/// <c>Parameters</c>, or whose <c>parameter</c> is not an array of objects each with a string <c>name</c>, an unknown or
+/// repeated parameter, or a known one without its <c>valueString</c> is <see cref="OpenEhrProblem.Invalid"/> with a fixed
+/// sentence: a known parameter is named, an unknown one is not, and no value is ever quoted. Other members of the
+/// resource and of a parameter are not read.
+/// </remarks>
+internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string? Uid, bool PatientSupplied)
+{
+    public const string NotJson = "The request body is not valid JSON.";
+    public const string NotParameters = "The request body is not a FHIR Parameters resource.";
+    public const string UnknownParameter = "The Parameters resource has an unknown parameter.";
+    public const string UidInvalid = "The uid parameter is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).";
+
+    private const string CompositionName = "composition";
+    private const string EhrIdName = "ehr_id";
+    private const string UidName = "uid";
+    private const string PatientName = "patient";
+
+    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
+
+    /// <summary>Reads <paramref name="body"/>, or the problem with it.</summary>
+    public static OpenEhrResult<ToFhirParameters> Read(ReadOnlyMemory<byte> body)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body, DocumentOptions);
+        }
+        catch (JsonException)
+        {
+            return Invalid(NotJson);
+        }
+
+        using (document)
+        {
+            return Read(document.RootElement);
+        }
+    }
+
+    /// <summary>The query for <paramref name="tenantId"/> these parameters make.</summary>
+    public ToFhirQuery ToQuery(TenantId tenantId) => new(tenantId, Composition, EhrId, Uid, PatientSupplied);
+
+    private static OpenEhrResult<ToFhirParameters> Read(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("resourceType", out JsonElement resourceType)
+            || resourceType.ValueKind != JsonValueKind.String
+            || !resourceType.ValueEquals("Parameters"))
+        {
+            return Invalid(NotParameters);
+        }
+
+        if (!root.TryGetProperty("parameter", out JsonElement parameters))
+        {
+            return new ToFhirParameters(null, null, null, PatientSupplied: false);
+        }
+
+        if (parameters.ValueKind != JsonValueKind.Array)
+        {
+            return Invalid(NotParameters);
+        }
+
+        Dictionary<string, JsonElement> byName = new(StringComparer.Ordinal);
+        foreach (JsonElement parameter in parameters.EnumerateArray())
+        {
+            if (parameter.ValueKind != JsonValueKind.Object
+                || !parameter.TryGetProperty("name", out JsonElement nameElement)
+                || nameElement.ValueKind != JsonValueKind.String)
+            {
+                return Invalid(NotParameters);
+            }
+
+            string name = nameElement.GetString()!;
+            if (name is not (CompositionName or EhrIdName or UidName or PatientName))
+            {
+                return Invalid(UnknownParameter);
+            }
+
+            if (!byName.TryAdd(name, parameter))
+            {
+                return Invalid($"The {name} parameter is repeated.");
+            }
+        }
+
+        return FromParameters(byName);
+    }
+
+    private static OpenEhrResult<ToFhirParameters> FromParameters(Dictionary<string, JsonElement> byName)
+    {
+        if (ValueString(byName, CompositionName, out string? composition) is { } compositionProblem)
+        {
+            return compositionProblem;
+        }
+
+        if (ValueString(byName, EhrIdName, out string? ehrIdText) is { } ehrIdProblem)
+        {
+            return ehrIdProblem;
+        }
+
+        Guid? ehrId = null;
+        if (ehrIdText is not null)
+        {
+            OpenEhrResult<Guid> parsed = EhrRouteParameters.Uuid(ehrIdText, EhrIdName);
+            if (!parsed.IsSuccess)
+            {
+                return parsed.Problem;
+            }
+
+            ehrId = parsed.Value;
+        }
+
+        if (ValueString(byName, UidName, out string? uid) is { } uidProblem)
+        {
+            return uidProblem;
+        }
+
+        if (uid is not null && !EhrRouteParameters.IsUidBased(uid))
+        {
+            return Invalid(UidInvalid);
+        }
+
+        return new ToFhirParameters(composition, ehrId, uid, byName.ContainsKey(PatientName));
+    }
+
+    // The valueString of a known parameter (null when the parameter is absent), or the problem when it has none.
+    private static OpenEhrProblem.Invalid? ValueString(Dictionary<string, JsonElement> byName, string name, out string? value)
+    {
+        value = null;
+        if (!byName.TryGetValue(name, out JsonElement parameter))
+        {
+            return null;
+        }
+
+        if (!parameter.TryGetProperty("valueString", out JsonElement valueString) || valueString.ValueKind != JsonValueKind.String)
+        {
+            return Invalid($"The {name} parameter must have a valueString.");
+        }
+
+        value = valueString.GetString();
+
+        return null;
+    }
+
+    private static OpenEhrProblem.Invalid Invalid(string error) => new([error]);
+}
