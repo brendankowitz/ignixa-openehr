@@ -1,0 +1,22 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Fhir.DataTypes;
+using Ignixa.OpenEhr.FhirConnect;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Application.FhirIntegration;
+
+/// <summary>
+/// The result of <see cref="ToOpenEhrCommand"/>: the engine's conversion, partial results included (the IG allows them),
+/// written by <see cref="FhirConnectParametersJson"/>.
+/// </summary>
+/// <param name="Composition">
+/// The COMPOSITION, or null when an engine-level issue is fatal. Not proof of admission: a refused source can yield a
+/// metadata-only composition.
+/// </param>
+/// <param name="Fidelity">The engine's aggregate fidelity.</param>
+/// <param name="Issues">Every engine issue, in the engine's order.</param>
+/// <param name="SourceAdmitted">Whether the engine admitted the source; null while the engine does not report it (ruling 1).</param>
+public sealed record ToOpenEhrView(Composition? Composition, Fidelity Fidelity, IReadOnlyList<FhirConnectIssue> Issues, bool? SourceAdmitted);

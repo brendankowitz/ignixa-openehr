@@ -65,3 +65,54 @@ query as submitted), `columns` (`name`, and `path` unless the column is an aggre
 any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
+
+## FHIR integration
+
+Configuration is `FhirIntegrationOptions` (`OpenEhr:FhirIntegration`), snapshotted and validated into
+`FhirIntegrationSettings` when the container is built. Each served tenant gets at most one FHIR Connect engine, held by
+the single `FhirConnectEngineRegistry` and replaced atomically.
+
+### Bootstrap and reload (`BootstrapFhirConnectCommand`)
+
+The host sends `BootstrapFhirConnectCommand(tenantId)` for every tenant of `FhirIntegrationSettings.Tenants` before it
+serves requests, and fails startup on any problem; the admin reload endpoint sends the same command for one tenant, and
+a problem then keeps the engine in place. It reads `{BootstrapPath}/{tenantId}/templates/*.opt` (top level only, at most
+1,000 files and 64 MiB together, strict UTF-8, no links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the
+FHIR Connect loader's own bounds). Every OPT is checked and the mappings loaded before anything is stored; each OPT the
+tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text (ordinal) is
+unchanged. The engine maps to the bootstrapped templates a loaded root context names.
+
+| Outcome | Problem | HTTP (reload) | Text |
+| --- | --- | --- | --- |
+| Engine installed | (none: `FhirConnectBootstrapView`, counts only) | 200 | |
+| No `BootstrapPath`, or no `{tenantId}` folder | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
+| Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
+| No `templates` or `mappings` folder, a link, a bound exceeded, not UTF-8, not an OPT (`line L, position P`), two files with one template id and different text, a stored template with different text, an upload refusal | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
+| A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
+
+### `$toopenehr` (`ToOpenEhrCommand`)
+
+`ToOpenEhrCommand(tenantId, body, fhirVersion, templateId)`: `body` is the raw request bytes (never parsed outside the
+engine, which bounds them: 8 MiB raw, 4 MiB compact, depth 64); `fhirVersion` is what the Api asserted (R4, else the Api
+answers 400/415 itself) and is passed on unchanged; `templateId` is the required query parameter. A pure transform:
+nothing is stored and no EHR is touched. The COMPOSITION metadata comes from the tenant's configuration (composer
+name, language, territory, setting); its entries' subject is `PARTY_SELF`, given an external reference (namespace the
+tenant's `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` with the Patient's logical id, type `PERSON`) only when the engine
+reports the source's Patient, which it does not yet (Core p11b). The tenant's `Language` must be a language of the
+template, or the composition builder refuses the composition (a fatal `template-constraint` issue at `/name`).
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Converted, with or without issues | (none: `ToOpenEhrView`) | 200 | Parameters, written by `FhirConnectParametersJson.Write` |
+| Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| No `templateId` | `Invalid` | 400 | `The templateId parameter is required.` |
+| `templateId` not among the engine's templates (ordinal) | `Invalid` | 400 | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
+
+The Parameters carry `composition` (`valueString`, canonical openEHR JSON) when there is one, `fidelity` (`valueCode`)
+always, `outcome` (an OperationOutcome) when there are issues, and `sourceAdmitted` (`valueBoolean`) when known. Each
+issue has the category extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-issue-category`
+(`configuration`, `source-data`, `limit`, `unclassified`), the engine's severity, the FHIR issue type of its category
+(`not-supported`, `invalid`, `too-costly`, `processing`), `details` with the engine code (system
+`http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) and the engine's fixed message, `expression` with the FHIR path
+when there is one, and `location` with a mapping-file JSON pointer when there is one.

@@ -44,7 +44,7 @@ public sealed class FhirIntegrationHarness : IDisposable
 
     private static readonly string FixtureFolder = Path.Combine(AppContext.BaseDirectory, "fhirconnect", "blood_pressure");
 
-    public FhirIntegrationHarness(bool withBootstrapPath = true)
+    public FhirIntegrationHarness(bool withBootstrapPath = true, string language = "en")
     {
         Root = Path.Combine(Path.GetTempPath(), "ignixa-openehr-p22-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
@@ -54,7 +54,7 @@ public sealed class FhirIntegrationHarness : IDisposable
             TenantId = Tenant.Value,
             SourceBaseUrl = SourceBaseUrl,
             ComposerName = "Integration composer",
-            Language = "de",
+            Language = language,
             Territory = "DE",
             Setting = "228",
         });
