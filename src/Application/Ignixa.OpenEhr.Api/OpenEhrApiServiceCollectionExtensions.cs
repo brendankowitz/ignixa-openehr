@@ -26,7 +26,7 @@ public static class OpenEhrApiServiceCollectionExtensions
     /// Registers options (bound from the <c>OpenEhr</c> section and validated at host start: tenancy, authentication,
     /// the Api limits, the AQL endpoints' settings and the interoperability settings), Medino, authentication with
     /// the JwtBearer and LocalDemo schemes, the authorization fallback policy that requires an authenticated user, and the
-    /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> policy.
+    /// <see cref="OpenEhrAuthorizationPolicies.TenantAccess"/> and <see cref="OpenEhrAuthorizationPolicies.Admin"/> policies.
     /// Pair it with <see cref="OpenEhrApiModule"/> in the Autofac container.
     /// </summary>
     public static IServiceCollection AddOpenEhrApi(this IServiceCollection services, IConfiguration configuration)
@@ -73,11 +73,15 @@ public static class OpenEhrApiServiceCollectionExtensions
         // Every endpoint needs an authenticated caller unless it opts out with AllowAnonymous (health, OPTIONS). Tenant
         // route groups additionally apply the TenantAccess policy (see WithOpenEhrTenantScope).
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, OpenEhrTenantAccessHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, OpenEhrAdminHandler>());
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(OpenEhrAuthorizationPolicies.TenantAccess, policy => policy
                 .RequireAuthenticatedUser()
-                .AddRequirements(new OpenEhrTenantAccessRequirement()));
+                .AddRequirements(new OpenEhrTenantAccessRequirement()))
+            .AddPolicy(OpenEhrAuthorizationPolicies.Admin, policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(new OpenEhrTenantAccessRequirement(), new OpenEhrAdminRequirement()));
 
         return services;
     }

@@ -20,6 +20,9 @@ public static class OpenEhrRoutes
     /// </summary>
     public const string FhirConnectBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/fhir-connect";
 
+    /// <summary>The base of the FHIR Connect admin operations; tenant-qualified only, like <see cref="FhirConnectBase"/>.</summary>
+    public const string FhirConnectAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/fhir-connect";
+
     /// <summary>The route value that carries the tenant id on <see cref="TenantBase"/>.</summary>
     public const string TenantIdRouteKey = "tenantId";
 }

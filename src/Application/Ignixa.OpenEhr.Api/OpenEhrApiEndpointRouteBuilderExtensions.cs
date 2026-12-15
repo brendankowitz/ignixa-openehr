@@ -23,7 +23,8 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     /// <see cref="TenancyMode.SingleTenant"/> mode. Every endpoint requires authentication except the anonymous
     /// tenant-agnostic <c>OPTIONS /</c>. The <c>/query</c> group is mapped only when <see cref="OpenEhrAqlOptions.Enabled"/>,
     /// so otherwise its routes match nothing, like any unmapped route. The FHIR Connect operations
-    /// (<see cref="OpenEhrRoutes.FhirConnectBase"/>) are mapped tenant-qualified only, with the same tenant scope.
+    /// (<see cref="OpenEhrRoutes.FhirConnectBase"/>) and their admin operation (<see cref="OpenEhrRoutes.FhirConnectAdminBase"/>,
+    /// also behind the admin policy) are mapped tenant-qualified only, with the same tenant scope.
     /// </summary>
     public static IEndpointRouteBuilder MapOpenEhrApi(this IEndpointRouteBuilder endpoints)
     {
@@ -39,6 +40,7 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         }
 
         endpoints.MapGroup(OpenEhrRoutes.FhirConnectBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirConnectEndpoints();
+        endpoints.MapGroup(OpenEhrRoutes.FhirConnectAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirConnectAdminEndpoints();
 
         return endpoints;
     }
