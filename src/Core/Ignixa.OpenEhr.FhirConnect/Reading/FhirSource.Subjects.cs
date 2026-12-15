@@ -321,49 +321,29 @@ internal sealed partial class FhirSource
 
             // A literal contributes a URI, local name or resource; a search or logical Reference
             // alone contributes only identifier facts. They do not all have to carry a literal.
-            var named = subjects.Count(set => System.Array.Exists(set, fact => !kinds[KindOf(fact)].StartsWith("identifier", StringComparison.Ordinal)));
+            bool IsNamed(int[] set) => System.Array.Exists(set, fact => !kinds[KindOf(fact)].StartsWith("identifier", StringComparison.Ordinal));
+            var named = subjects.Count(IsNamed);
             if (named == 0)
             {
                 return null;
             }
 
-            // A base-less receipt has no nested namespace component; only the real or virtual root's
-            // Type/id can be interpreted there. Nested names still participate in the D4 comparison.
-            var rootText = "text:" + source.Root.Owner.Ordinal.ToString(CultureInfo.InvariantCulture);
-            foreach (var ((kind, key), fact) in _facts)
+            if (named != subjects.Count)
             {
-                if (byFact[fact].Count != named || (kinds[kind] != "uri" && kinds[kind] != rootText))
+                var corroborated = subjects.Where(IsNamed).SelectMany(set => set).ToHashSet();
+                if (subjects.Exists(set => !System.Array.Exists(set, corroborated.Contains)))
                 {
-                    continue;
+                    return null;
                 }
-
-                // Split the already versionless name, never normalize a second URI. A fragment or URN
-                // isn't a Patient/id; a target reached by URN can still have a proven Bundle-local alias.
-                var slash = key.LastIndexOf('/');
-                if (slash < 1 || !SubjectLiteral.IsId(key.AsSpan(slash + 1)))
-                {
-                    continue;
-                }
-
-                var start = key.LastIndexOf('/', slash - 1) + 1;
-                if (key.AsSpan(start, slash - start) is not "Patient")
-                {
-                    continue;
-                }
-
-                if (named != subjects.Count)
-                {
-                    var corroborated = byFact[fact].SelectMany(index => subjects[index]).ToHashSet();
-                    if (subjects.Exists(set => !System.Array.Exists(set, corroborated.Contains)))
-                    {
-                        return null;
-                    }
-                }
-
-                return new("Patient", key[(slash + 1)..], start == 0 ? null : key[..start]);
             }
 
-            return null;
+            // A base-less receipt has no nested namespace component; only the real or virtual root's
+            // Type/id can be interpreted there. Nested names still participate in the D4 comparison.
+            var rootKind = _kinds.GetValueOrDefault("text:" + source.Root.Owner.Ordinal.ToString(CultureInfo.InvariantCulture), -1);
+            var uriKind = _kinds.GetValueOrDefault("uri", -1);
+            return SubjectLiteral.PreferredPatientAddress(_facts
+                .Where(pair => (pair.Key.Kind == uriKind || pair.Key.Kind == rootKind) && byFact[pair.Value].Count == named)
+                .Select(pair => pair.Key.Value));
         }
 
         // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
