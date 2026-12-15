@@ -18,7 +18,8 @@ the operations; the contract (requests, outcomes, fixed texts) is the
 A conversion (`$toopenehr`, `$commit` or `$tofhir`) answers 501 `FHIR Connect is not configured for this tenant.` when
 it looks up the tenant's engine and finds none; `$tofhir` refuses a `patient` parameter (400) before that lookup. The
 reload answers the same 501 for a tenant the FHIR integration does not configure; for a configured tenant with no
-`BootstrapPath` or no folder under it, it answers 200 and installs no engine (see [Bootstrap and reload](#bootstrap-and-reload)).
+`BootstrapPath` or no folder under it, it answers 200, installs no engine and removes the tenant's current one, unless a
+newer concurrent reload has already installed one (see [Bootstrap and reload](#bootstrap-and-reload)).
 
 ## Endpoints
 
