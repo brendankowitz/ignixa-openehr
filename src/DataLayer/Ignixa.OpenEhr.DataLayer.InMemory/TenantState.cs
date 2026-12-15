@@ -57,7 +57,7 @@ internal sealed class TenantState
             }
 
             ThrowIfBeforeEhrCreation(contribution);
-            failure = CheckModifiable(contribution, versions);
+            failure = CheckExpectedSubject(contribution, versions) ?? CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;
@@ -306,6 +306,22 @@ internal sealed class TenantState
             throw new ArgumentException(
                 "The contribution or one of its versions is committed earlier than its EHR was created.", nameof(contribution));
         }
+    }
+
+    // Like CheckModifiable, the link in effect before this contribution decides: an existing EHR's current link (an
+    // EHR_STATUS version in the contribution does not count), or a new EHR's captured status. Compared under the lock, so
+    // a concurrent EHR_STATUS change cannot relink the EHR between this check and the write.
+    private CommitResult? CheckExpectedSubject(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (contribution.ExpectedSubject is not { } expected)
+        {
+            return null;
+        }
+
+        SubjectKey? linked = contribution.NewEhr is null
+            ? _subjectByEhr.GetValueOrDefault(contribution.EhrId)
+            : versions[NewEhrStatusIndex(contribution)].Subject;
+        return linked == expected ? null : new CommitResult.SubjectLinkMismatch(contribution.EhrId);
     }
 
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution

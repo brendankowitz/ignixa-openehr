@@ -50,9 +50,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// </para>
 /// <para>
 /// Concurrency: a commit a concurrent writer invalidated after this one read the store (the subject got an EHR, the
-/// association changed, the associated composition got a new version) is planned again from the receipt read, at most
-/// <see cref="MaxAttempts"/> attempts in all; then the answer is <see cref="OpenEhrProblem.AlreadyExists"/> (409) with a
-/// fixed message. A receipt committed concurrently is answered as a replay.
+/// subject's EHR was relinked to another subject, the association changed, the associated composition got a new
+/// version) is planned again from the receipt read, at most <see cref="MaxAttempts"/> attempts in all; then the answer
+/// is <see cref="OpenEhrProblem.AlreadyExists"/> (409) with a fixed message. A receipt committed concurrently is answered
+/// as a replay. Every commit states the subject it found the EHR by (<see cref="ContributionWrite.ExpectedSubject"/>),
+/// receipt or not, so the store refuses it rather than file the composition under another Patient.
 /// </para>
 /// </remarks>
 public sealed class CommitFhirHandler(
@@ -234,7 +236,14 @@ public sealed class CommitFhirHandler(
             : null;
         OpenEhrResult<ContributionAttempt> attempted = await _committer
             .CommitIngestionAsync(
-                source.TenantId, source.SystemId, ehrId, linkedEhr is null ? NewEhrStatus(source.Subject) : null, plan, write, cancellationToken)
+                source.TenantId,
+                source.SystemId,
+                ehrId,
+                source.Subject,
+                linkedEhr is null ? NewEhrStatus(source.Subject) : null,
+                plan,
+                write,
+                cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
         {
@@ -260,7 +269,7 @@ public sealed class CommitFhirHandler(
             case CommitResult.ReceiptAlreadyCommitted:
                 return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt.");
-            case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.VersionConflict:
+            case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.SubjectLinkMismatch or CommitResult.VersionConflict:
                 return null;
             case var other:
                 return ContributionCommitter.Map(other).Problem;

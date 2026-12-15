@@ -63,6 +63,13 @@ public abstract record CommitResult
     /// <summary>Another EHR in the tenant is already linked to the subject.</summary>
     public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
 
+    /// <summary>
+    /// The contribution states a <see cref="ContributionWrite.ExpectedSubject"/>, and EHR <paramref name="EhrId"/> is not
+    /// linked to it: another write changed the EHR's subject after the writer looked it up (or, for a new EHR, the
+    /// EHR_STATUS it is created with names another subject). The subject is not repeated: it identifies a patient.
+    /// </summary>
+    public sealed record SubjectLinkMismatch(Guid EhrId) : CommitResult;
+
     /// <summary>An update or delete names a kind different from the stored versioned object's kind.</summary>
     public sealed record KindMismatch(Guid VersionedObjectUid) : CommitResult;
 

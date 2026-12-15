@@ -121,25 +121,29 @@ internal sealed class ContributionCommitter
 
     /// <summary>
     /// Commits the planned <paramref name="composition"/> (a create or an update) together with
-    /// <paramref name="ingestion"/>, the FHIR <c>$commit</c> write. With <paramref name="newEhrStatus"/>, the EHR
+    /// <paramref name="ingestion"/>, the FHIR <c>$commit</c> write, on the precondition that EHR <paramref name="ehrId"/>
+    /// is still linked to <paramref name="expectedSubject"/> (<see cref="ContributionWrite.ExpectedSubject"/>), the
+    /// subject the caller found it by. With <paramref name="newEhrStatus"/>, the EHR
     /// <paramref name="ehrId"/> is created with that status in the same contribution, so a refused commit creates no EHR
     /// either; the composition must then be a create, and the EHR, its status and the composition share one commit time
     /// and the status's audit as the contribution audit. Otherwise the EHR must exist, and the preconditions are checked
     /// as for <see cref="CommitAsync(TenantId, string, Guid, Guid?, ResolvedAudit, IReadOnlyList{VersionPlan}, CancellationToken)"/>,
     /// whose problems a failing check returns. The store's answer is returned unmapped
-    /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict or
-    /// a stale version means; <see cref="Map"/> maps the rest.
+    /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict,
+    /// a subject link mismatch or a stale version means; <see cref="Map"/> maps the rest.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="newEhrStatus"/> is given with a composition that is not a create.</exception>
     public async Task<OpenEhrResult<ContributionAttempt>> CommitIngestionAsync(
         TenantId tenantId,
         string systemId,
         Guid ehrId,
+        SubjectKey expectedSubject,
         VersionPlan? newEhrStatus,
         VersionPlan composition,
         IngestionWrite? ingestion,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(expectedSubject);
         ArgumentNullException.ThrowIfNull(composition);
         OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
             ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], cancellationToken)
@@ -149,8 +153,9 @@ internal sealed class ContributionCommitter
             return contribution.Problem;
         }
 
-        CommitResult result = await _unitOfWork.CommitAsync(tenantId, contribution.Value, ingestion, cancellationToken);
-        return new ContributionAttempt(result, contribution.Value.Versions);
+        ContributionWrite write = contribution.Value with { ExpectedSubject = expectedSubject };
+        CommitResult result = await _unitOfWork.CommitAsync(tenantId, write, ingestion, cancellationToken);
+        return new ContributionAttempt(result, write.Versions);
     }
 
     private async Task<OpenEhrResult<ContributionWrite>> PlanContributionAsync(
@@ -247,9 +252,9 @@ internal sealed class ContributionCommitter
     }
 
     /// <summary>
-    /// Maps a store result to the committed contribution or its problem. <see cref="CommitResult.ReceiptAlreadyCommitted"/>
-    /// and <see cref="CommitResult.AssociationConflict"/>, which only an ingestion write can meet, are its writer's to
-    /// handle and throw here.
+    /// Maps a store result to the committed contribution or its problem. <see cref="CommitResult.ReceiptAlreadyCommitted"/>,
+    /// <see cref="CommitResult.AssociationConflict"/> and <see cref="CommitResult.SubjectLinkMismatch"/>, which only an
+    /// ingestion write or a stated subject precondition can meet, are their writer's to handle and throw here.
     /// </summary>
     internal static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
     {

@@ -386,6 +386,26 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenThePatientsEhrRelinkedToAnotherPatientAfterTheSubjectLookup_WhenCommitting_ThenItIsRefusedAndRetriedIntoANewEhrForThePatient()
+    {
+        EhrView existing = await CreatePatientEhrAsync(isModifiable: true);
+        Returns(Summary());
+        _subjectLinks.AfterNextFind(async () => await RelinkAsync(existing, "p2"));
+
+        CommitFhirView view = (await HandleAsync()).Value;
+
+        view.EhrId.ShouldNotBe(existing.EhrId);
+        view.Outcome.ShouldBe(CommitFhirOutcome.Created);
+        (await _harness.Store.FindEhrIdAsync(Tenant, Subject, CancellationToken.None)).ShouldBe(view.EhrId);
+        (await _harness.Store.GetVersionedObjectAsync(Tenant, existing.EhrId, ObjectUid(view), CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None))
+            .ShouldBe(new SourceAssociation(ResourceKey, view.EhrId, ObjectUid(view)));
+
+        // The commit into the relinked EHR, refused, then its retry with a new EHR for the Patient.
+        _unitOfWork.Commits.Select(c => c.NewEhr is not null).ShouldBe([false, true]);
+    }
+
+    [Fact]
     public async Task GivenTheSameSourceVersionCommittedAfterTheReceiptRead_WhenCommitting_ThenReplayedWithTheConcurrentCommitsVersion()
     {
         CommitFhirView? concurrent = null;
@@ -604,6 +624,17 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
             IsModifiable = isModifiable,
         };
         return (await create.HandleAsync(new CreateEhrCommand(Tenant, status, AuditInput.Empty), CancellationToken.None)).Value;
+    }
+
+    // A direct EHR_STATUS update (not through the recorded unit of work) that links the EHR to another Patient.
+    private async Task RelinkAsync(EhrView ehr, string patient)
+    {
+        var options = new OpenEhrApplicationOptions();
+        var update = new UpdateEhrStatusHandler(_harness.Store, _harness.Store, _harness.Store, new ConfiguredSystemIdProvider(options), options, _harness.Time);
+        var status = (EhrStatus)ehr.EhrStatus.Data!;
+        status.Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, patient);
+        (await update.HandleAsync(
+            new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None)).IsSuccess.ShouldBeTrue();
     }
 
     private async Task ShouldHaveStoredNothingAsync()

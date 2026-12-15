@@ -219,11 +219,14 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
    `originating_system_audit`: `FEEDER_AUDIT_DETAILS` { `system_id`: `SourceBaseUrl` }, `originating_system_item_ids`:
    [`DV_IDENTIFIER` { `issuer`: `SourceBaseUrl`, `id`: `{type}/{id}/_history/{versionId}` (`{type}/{id}` without a
    version id), `type`: `fhir-resource` }] }. Any uid the engine set is dropped; the committer assigns the version uid.
-6. Concurrency: when a concurrent writer invalidates what an attempt read (the subject got an EHR, the association
-   changed, the associated composition got a version), the commit is planned again from the receipt read, at most 3
-   attempts in all, then 409. A receipt committed concurrently is answered as a replay. This relies on the store
-   enforcing `IngestionWrite.ExpectedAssociation`: the in-memory store does; the SQL Server store does once it
-   subscribes to the `IngestionAssociationClaimContractTests` suite (p22b).
+6. Concurrency: when a concurrent writer invalidates what an attempt read (the subject got an EHR, the subject's EHR was
+   relinked to another subject by an EHR_STATUS update, the association changed, the associated composition got a
+   version), the commit is planned again from the receipt read, at most 3 attempts in all, then 409. A receipt
+   committed concurrently is answered as a replay. Every commit, with or without a receipt, states the subject it found
+   the EHR by as its precondition (`ContributionWrite.ExpectedSubject`), so a relinked EHR never receives the
+   composition. This relies on the store enforcing `IngestionWrite.ExpectedAssociation` and
+   `ContributionWrite.ExpectedSubject`: the in-memory store does; the SQL Server store does once it subscribes to the
+   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites (p22b).
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |

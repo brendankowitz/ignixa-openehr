@@ -107,6 +107,27 @@ public sealed record ContributionWrite
     /// </summary>
     public bool RequiresModifiableEhr { get; }
 
+    /// <summary>
+    /// Gets the subject the EHR must be linked to for the contribution to apply, or null when the writer states no
+    /// precondition, in which case the link is not checked (the behaviour of writes that predate the precondition). A
+    /// writer that chose the EHR by its subject link states the subject it looked up, so a concurrent EHR_STATUS change
+    /// that links the EHR to another subject cannot file the contribution under the wrong one.
+    /// </summary>
+    /// <remarks>
+    /// The link in effect before the contribution decides, as for <see cref="RequiresModifiableEhr"/>: for an existing
+    /// EHR it is the subject its latest EHR_STATUS before this contribution names (an EHR_STATUS version in the same
+    /// contribution does not count; an EHR whose status names no subject is linked to none); for a <see cref="NewEhr"/>
+    /// it is the subject the EHR_STATUS it is created with names. Subjects compare as <see cref="SubjectKey"/> does
+    /// (ordinal). Every store must check a stated precondition in the same lock or transaction that applies the
+    /// contribution, after <see cref="CommitResult.EhrNotFound"/> and <see cref="CommitResult.EhrAlreadyExists"/> and
+    /// before every other precondition: on a mismatch it returns <see cref="CommitResult.SubjectLinkMismatch"/> and
+    /// applies nothing (the ingestion write included). The opt-in <c>SubjectLinkPreconditionContractTests</c> suite of the
+    /// DataLayer test support is that obligation's test, and a store enforces the precondition once it subscribes to
+    /// that suite. A store that has not subscribed yet (the SQL Server store until it does) ignores the precondition, so a
+    /// writer that relies on it must run against a subscribed store.
+    /// </remarks>
+    public SubjectKey? ExpectedSubject { get; init; }
+
     private static void ValidateNewEhr(Guid ehrId, IReadOnlyList<VersionWrite> versions, NewEhrWrite? newEhr)
     {
         if (newEhr is not null && newEhr.EhrId != ehrId)
