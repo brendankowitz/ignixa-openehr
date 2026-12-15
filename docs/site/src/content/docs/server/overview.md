@@ -93,7 +93,7 @@ then maps the openEHR route groups and the FHIR Connect routes.
 | The v0.1 openEHR REST API: templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION | JWT bearer, unless `LocalDemo` is enabled (Development only) | Implemented |
 | `GET` and `POST /query/aql` | As above | Implemented; mapped only when `OpenEhr:Api:Aql:Enabled` is `true` |
 | `$toopenehr`, `$tofhir`, `$commit` under `/tenant/{tenantId}/fhir-connect` | As above | Implemented |
-| `$reload` under `/tenant/{tenantId}/admin/fhir-connect` | As above, plus the admin role (`OpenEhrAdmin`) | Implemented |
+| `$reload` under `/tenant/{tenantId}/admin/fhir-connect` | As above, plus the `OpenEhrAdmin` policy: with `JwtBearer` the caller must also hold the admin role (`AdminRole`); `LocalDemo` (Development only) does not require it. See [Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints). | Implemented |
 
 See [REST API](/ignixa-openehr/server/rest-api/) for the endpoints and
 [FHIR operations](/ignixa-openehr/fhir-integration/operations/) for the FHIR Connect operations.
