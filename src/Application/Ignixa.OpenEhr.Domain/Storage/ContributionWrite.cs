@@ -124,9 +124,9 @@ public sealed record ContributionWrite
     /// applies nothing (the ingestion write included). The opt-in <c>SubjectLinkPreconditionContractTests</c> suite of the
     /// DataLayer test support is that obligation's test, and a store enforces the precondition once it subscribes to
     /// that suite. A store either declares that it enforces it (its unit of work is
-    /// <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store that has not subscribed yet (the SQL
-    /// Server store until it does) would ignore it, so the application states it only to a unit of work that declares the
-    /// capability and refuses the operations that rely on it otherwise.
+    /// <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store that has not subscribed would ignore it,
+    /// so the application states it only to a unit of work that declares the capability and refuses the operations that
+    /// rely on it otherwise.
     /// </remarks>
     public SubjectKey? ExpectedSubject { get; init; }
 
