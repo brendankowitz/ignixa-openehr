@@ -119,7 +119,8 @@ The outermost middleware (`OpenEhrExceptionMiddleware`) handles exceptions as fo
   request is aborted.
 - **When writing the error body fails**, the middleware logs, after the failure's own line, its own Error line,
   `Writing the error response failed; trace id <id>.`, with the write failure's types and frames, and aborts the
-  request.
+  request. If the client goes away during that write, it is handled as a client abort (above): a Debug line and an
+  abort, with no second Error line.
 
 No exception leaves the middleware, so the host's request log records the status the response had (`200` once a 200
 has started, `499` after a client abort before anything was sent), and the middleware's line, with the trace id, is
@@ -129,8 +130,9 @@ the record of the failure.
 
 For every failure that ends the request in a 500 or an abort, the middleware tags the request with `error.type`, the
 failure's full type name and never a message, on the `http.server.request.duration` metric and on the current
-activity, whose status it sets to Error. The first failure handled names the request. A malformed request answered
-with its 4xx is not tagged.
+activity, whose status it sets to Error. A malformed request answered with its 4xx is not tagged. The first failure
+handled names the request: a 500 whose body then fails to write keeps the original type, while a 4xx whose body fails
+to write is tagged with the write failure's type.
 
 The [Api reference](/ignixa-openehr/reference/api/#configuration) has the exact log lines and the
 [error body](/ignixa-openehr/reference/api/#error-body) summary.
