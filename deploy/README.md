@@ -61,7 +61,7 @@ Everything is in [`.env.example`](.env.example):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters, SQL Server's complexity policy, none of `;` `'` `"` `{` `}` (they break the connection string), no leading or trailing whitespace (the connection string trims it); avoid `$` (compose interpolates it). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
+| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters of printable ASCII without spaces, excluding `;` `'` `"` `{` `}` `$`, and SQL Server's complexity policy. The first five break the connection string; whitespace (Unicode spaces such as U+00A0 included) is trimmed by its parser; compose interpolates `$` (a bare `$name` is expanded before the check, so do not use `$` at all). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
 | `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `config-check`. |
 | `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |

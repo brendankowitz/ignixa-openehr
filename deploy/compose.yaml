@@ -30,25 +30,23 @@ services:
         set -eu
         export LC_ALL=C
         name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'
-        edge_space_re='^[[:space:]]|[[:space:]]$$'
         if ! [[ "$$OPENEHR_SQL_DATABASE" =~ $$name_re ]]; then
           echo "OPENEHR_SQL_DATABASE is invalid: use 1 to 64 letters, digits or underscores, starting with a letter." >&2
           exit 1
         fi
+        # Password: printable ASCII (0x21-0x7E, so no spaces) without ; ' " { } or the dollar sign. Checked byte-wise
+        # (LC_ALL=C), so any multibyte character, such as U+00A0 which SqlClient trims as whitespace, falls outside
+        # the range. Characters are checked first, so the length below counts characters. [^!-~] is "outside 0x21-0x7E".
+        case "$$MSSQL_SA_PASSWORD" in
+          *[^!-~]* | *[\;\'\"\{\}\$$]*)
+            echo "MSSQL_SA_PASSWORD is invalid: use printable ASCII without spaces, excluding ; ' \" { } and \$$ (they break the connection string or compose)." >&2
+            exit 1
+            ;;
+        esac
         if [ "$${#MSSQL_SA_PASSWORD}" -lt 8 ] || [ "$${#MSSQL_SA_PASSWORD}" -gt 128 ]; then
           echo "MSSQL_SA_PASSWORD is invalid: it must be 8 to 128 characters long." >&2
           exit 1
         fi
-        if [[ "$$MSSQL_SA_PASSWORD" =~ $$edge_space_re ]]; then
-          echo "MSSQL_SA_PASSWORD is invalid: it must not start or end with whitespace (the connection string trims it)." >&2
-          exit 1
-        fi
-        case "$$MSSQL_SA_PASSWORD" in
-          *[\;\'\"\{\}]*)
-            echo "MSSQL_SA_PASSWORD is invalid: it must not contain ; ' \" { or } (they break the connection string)." >&2
-            exit 1
-            ;;
-        esac
     restart: "no"
 
   sqlserver:
