@@ -327,8 +327,18 @@ describe('summarizeReport rejects', () => {
   it('a report with no suites, or with no tests', () => {
     const empty = (mutate) => mutated((r) => (mutate(r), recount(r), delete r.variants));
     assert.throws(() => summarizeReport(empty((r) => (r.suites = []))), /suites must not be empty: the runner runs at least one suite/);
-    assert.throws(() => summarizeReport(empty((r) => r.suites.forEach((s) => (s.tests = [])))), /summary\.total must be greater than 0: the runner runs at least one test/);
-    assert.throws(() => summarizeReport(empty((r) => (r.suites = r.suites.slice(0, 1).map((s) => ({ ...s, tests: [] }))))), /summary\.total must be greater than 0/);
+    assert.throws(() => summarizeReport(empty((r) => r.suites.forEach((s) => (s.tests = [])))), /suites\[0\]\.tests must not be empty: the runner records at least one test for every suite it runs$/);
+    assert.throws(() => summarizeReport(empty((r) => (r.suites = r.suites.slice(0, 1).map((s) => ({ ...s, tests: [] }))))), /suites\[0\]\.tests must not be empty/);
+  });
+
+  // runner.py (_collect_suites) stops on a suite with no test results, and run_metadata.py requires a non-empty
+  // inventory per suite, so an empty suite is never written, even beside suites that ran tests.
+  it('a suite with no tests, even when the other suites have tests and every summary balances', () => {
+    const withEmptySuite = mutated((r) => {
+      r.suites.push({ id: 'I_EHR_STATUS', title: 'EHR status', summary: outcomeCounts([]), tests: [] });
+      recount(r);
+    });
+    assert.throws(() => summarizeReport(withEmptySuite), /^Error: Invalid conformance report: suites\[3\]\.tests must not be empty: the runner records at least one test for every suite it runs$/);
   });
 
   it('a report that is not an object', () => {
