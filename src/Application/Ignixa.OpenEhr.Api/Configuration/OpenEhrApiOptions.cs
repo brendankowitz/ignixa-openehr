@@ -55,6 +55,14 @@ public sealed class OpenEhrApiOptions
     public const long MaxJsonBodyBytesLimit = 100L * 1024 * 1024;
 
     /// <summary>
+    /// The default <see cref="MaxFhirConnectBodyBytes"/>: 8 MiB, the FHIR Connect engine's own raw bound on a source
+    /// (8 MiB including formatting, 4 MiB written compactly), so a body the engine could read is never refused here.
+    /// </summary>
+    public const long DefaultMaxFhirConnectBodyBytes = 8L * 1024 * 1024;
+
+    /// <summary>The highest <see cref="MaxFhirConnectBodyBytes"/>: 100 MiB, as for <see cref="MaxJsonBodyBytes"/>.</summary>
+    public const long MaxFhirConnectBodyBytesLimit = 100L * 1024 * 1024;
+    /// <summary>
     /// Gets or sets the most bytes a template upload may have. The body is read only up to this many bytes plus one, so
     /// a larger upload is answered 413 without being buffered. Kestrel's <c>Kestrel:Limits:MaxRequestBodySize</c> still
     /// applies first; raise it too when raising this above it.
@@ -76,4 +84,16 @@ public sealed class OpenEhrApiOptions
     /// <see cref="MaxTemplateUploadBytes"/> instead.
     /// </summary>
     public long MaxJsonBodyBytes { get; set; } = DefaultMaxJsonBodyBytes;
+
+
+    /// <summary>
+    /// Gets or sets the most bytes a FHIR Connect request body (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c>) may
+    /// have. It is enforced at the transport: the server's request body limit for the request is lowered to it when the
+    /// server lets it be changed (so the server itself stops a longer chunked body), a declared <c>Content-Length</c> over
+    /// it is refused unread, and at most the limit plus one byte is read otherwise; over it is 413. The effective limit is
+    /// the lower of this and the server's own; <c>$tofhir</c>, whose body is JSON the Api parses, is also bounded by
+    /// <see cref="MaxJsonBodyBytes"/>. Raising it above <see cref="DefaultMaxFhirConnectBodyBytes"/> does not let the
+    /// engine read more: it reports a larger source as a <c>limit</c> issue.
+    /// </summary>
+    public long MaxFhirConnectBodyBytes { get; set; } = DefaultMaxFhirConnectBodyBytes;
 }
