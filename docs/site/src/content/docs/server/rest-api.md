@@ -49,14 +49,15 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
 REST admin endpoints and the demographic API.
 
+The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
+endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+
 The FHIR Connect operations are not part of the openEHR REST API and are mapped outside its base routes, tenant-qualified
 only:
 
 | Route | Status |
 | --- | --- |
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
-
-The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of these endpoints.
 
 ## `OPTIONS /` (system information)
 
