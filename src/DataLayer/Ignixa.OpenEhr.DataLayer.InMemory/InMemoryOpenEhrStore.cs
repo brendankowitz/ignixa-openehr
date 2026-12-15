@@ -206,7 +206,7 @@ public sealed class InMemoryOpenEhrStore :
             state =>
             {
                 ArgumentNullException.ThrowIfNull(sourceEndpoint);
-                return state.TryAdvanceCheckpoint(sourceEndpoint, expected, nextCheckpoint);
+                return state.TryAdvanceCheckpoint(sourceEndpoint, expected, nextCheckpoint, cancellationToken);
             },
             cancellationToken);
 

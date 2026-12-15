@@ -277,10 +277,14 @@ internal sealed class TenantState
     }
 
     // Compare-and-set under the tenant's lock: the checkpoint moves only from the value the caller read, and only forwards.
-    public bool TryAdvanceCheckpoint(string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint)
+    // The lock is waited for synchronously, so a cancellation that arrived meanwhile is honoured once it is held, before
+    // anything is compared or changed.
+    public bool TryAdvanceCheckpoint(
+        string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             DateTimeOffset? stored = _checkpoints.TryGetValue(sourceEndpoint, out DateTimeOffset checkpoint) ? checkpoint : null;
             if (stored != expected || nextCheckpoint <= stored)
             {
