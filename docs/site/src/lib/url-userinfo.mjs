@@ -2,7 +2,15 @@
 // attributes) and the Conformance page (named-exception references), so all three refuse the same spellings.
 
 // What the URL parser drops before it parses: leading and trailing C0 controls and spaces, and every tab and line break.
-const stripAsUrlParser = (value) => value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
+// Trimmed by index: a trailing-run regex retries at each position of an interior run, which is quadratic in its length.
+const stripAsUrlParser = (value) => {
+  const dropped = (at) => value.charCodeAt(at) <= 0x20;
+  let start = 0;
+  let end = value.length;
+  while (start < end && dropped(start)) start += 1;
+  while (end > start && dropped(end - 1)) end -= 1;
+  return value.slice(start, end).replace(/[\t\n\r]/g, '');
+};
 // A reference that starts with two `/` or `\`, in any mix, is scheme-relative: on GitHub and on the site it is https.
 const SCHEME_RELATIVE = /^[/\\]{2}/;
 // The authority of an http(s) URL as the parser reads it: after any run of `/` and `\` (none included: `https:host` is

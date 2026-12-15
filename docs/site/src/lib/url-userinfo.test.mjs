@@ -34,6 +34,15 @@ describe('hasUserinfo', () => {
     }
   });
 
+  // A trailing-run regex retries at every position of an interior run, which is quadratic in its length.
+  it('trims in linear time: a long interior run of spaces and C0 controls with nothing to trim is quick', () => {
+    const run = ' \x01'.repeat(50_000);
+    const started = performance.now();
+    assert.equal(hasUserinfo(`https://example.org/a${run}b`), false);
+    assert.equal(hasUserinfo(`https://user${run}x@example.org/`), true);
+    assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
+  });
+
   it('does not judge other schemes or relative references', () => {
     for (const url of ['mailto:a@b.c', 'ftp://user@example.org/', 'docs/a@b.md', '/docs/a@b.md', '\\docs\\a@b.md', '#a@b', '?q=a@b', 'a@b.c']) {
       assert.equal(hasUserinfo(url), false, url);

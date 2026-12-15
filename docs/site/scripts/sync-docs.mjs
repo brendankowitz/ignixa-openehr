@@ -323,7 +323,15 @@ function urlProblem(url, attribute) {
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
-const trimAsciiWhitespace = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
+// Trimmed by index: a trailing-run regex retries at each position of an interior run, which is quadratic in its length.
+const trimAsciiWhitespace = (value) => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && ASCII_WHITESPACE.test(value[start])) start += 1;
+  while (end > start && ASCII_WHITESPACE.test(value[end - 1])) end -= 1;
+  return value.slice(start, end);
+};
 
 /** The URLs of an HTML `srcset`: each is a run of non-ASCII-whitespace (trailing commas end it), then descriptors up to a comma. */
 export function srcsetUrls(srcset) {
@@ -342,7 +350,6 @@ export function srcsetUrls(srcset) {
   return urls;
 }
 
-const ASCII_WHITESPACE = /[\t\n\f\r ]/;
 const ASCII_DIGIT = /[0-9]/;
 
 /**

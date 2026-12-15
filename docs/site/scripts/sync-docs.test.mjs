@@ -1007,6 +1007,14 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
+      // A trailing-run regex retries at every position of an interior run, which is quadratic in its length.
+      it('trims an attribute in linear time: a long interior whitespace run with nothing to trim is quick', () => {
+        const body = `<a href="https://example.org/a${' '.repeat(100_000)}b">x</a>\n`;
+        const started = performance.now();
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+      });
+
       // A meta refresh navigates and a CSS url() loads, both resolved against the page like a URL attribute, so they get
       // the same checks and reasons, named `meta refresh URL` and `style URL` (for a style attribute or <style> text).
       const rejectedAs = (subject, url, reason) => (error) =>
