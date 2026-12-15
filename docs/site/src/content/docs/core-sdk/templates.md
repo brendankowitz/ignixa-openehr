@@ -132,8 +132,9 @@ the network, and must bound its own work; its exceptions propagate to the caller
 
 :::note
 Run `RmValidator.Validate` separately for general RM invariants. The server runs both validators on every composition
-it commits and answers 422 on any finding, including `unsupported-constraint`. It configures no membership provider, so
-a template with a value-set reference makes every composition that reaches the reference fail with 422. See
+it commits and answers 422 on any finding, including `unsupported-constraint` (400 in a contribution). It configures no
+membership provider, so a template with a value-set reference makes every composition that reaches the reference fail
+with that status. See
 [REST API](/ignixa-openehr/server/rest-api/#versioning-and-contributions).
 :::
 

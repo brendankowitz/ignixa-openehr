@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
+import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -46,11 +48,11 @@ export function routeFor(repoRelativePath) {
   return routeForOutput(repoRelativePath.replace(/^docs\//, ''));
 }
 
-const decodePath = (rawPath, repoRelativePath) => {
+const decodePath = (rawPath, fail) => {
   try {
     return rawPath.split('/').map(decodeURIComponent).join('/');
   } catch {
-    throw new Error(`${repoRelativePath}: link path "${rawPath}" contains an invalid percent-escape`);
+    throw fail('has an invalid percent-escape in its path');
   }
 };
 
@@ -62,36 +64,45 @@ const encodePath = (resolved) =>
     .map((segment) => encodeURIComponent(segment).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join('/');
 
-function resolveTarget(target, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
+/**
+ * The destination of a link, image or definition `node`, rewritten for the site.
+ * A failure names only the file, the node's line:column and kind (`link`, `image` or `definition`) and a fixed reason.
+ * Nothing derived from the destination is printed, not even the repository path it resolves to: any part of it (path,
+ * query or fragment) can hold a token and would be written to the public build log. The position finds the link.
+ */
+function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
+  const target = node.url;
   // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
   if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
     return target;
   }
+  const { line, column } = node.position.start;
+  const fail = (reason) => new Error(`${repoRelativePath}:${line}:${column}: ${node.type} target ${reason}`);
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
   // A trailing slash (`dir/`) says the target is a directory: it is dropped so the path matches the tracked directory
   // `dir`, but a file or synced page written as `file/` is rejected, because GitHub and the site 404 on it.
-  const normalised = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, repoRelativePath)));
+  const normalised = path.posix.normalize(path.posix.join(path.posix.dirname(repoRelativePath), decodePath(rawPath, fail)));
   const directoryIntent = normalised.endsWith('/');
   const resolved = directoryIntent ? normalised.slice(0, -1) : normalised;
   if (resolved === '..' || resolved.startsWith('../')) {
-    throw new Error(`${repoRelativePath}: link "${target}" points outside the repository`);
+    throw fail('points outside the repository');
   }
   const route = isImage ? undefined : routes.get(resolved);
   if (directoryIntent && (route !== undefined || (exists(resolved) && !isDirectory(resolved)))) {
-    throw new Error(`${repoRelativePath}: link "${target}" ends with a trailing slash, but "${resolved}" is a file, not a directory; remove the trailing slash`);
+    throw fail('ends with a trailing slash, but it is a file, not a directory; remove the trailing slash');
   }
   if (route !== undefined) {
     return `${route}${suffix}`;
   }
   // GitHub URLs are not checked by the site's link validator, so a typo here would only surface as a 404.
   if (!exists(resolved)) {
-    throw new Error(`${repoRelativePath}: link "${target}" resolves to "${resolved}", which does not exist in the repository; fix the path`);
+    throw fail('does not exist in the repository (git does not track it); fix the path');
   }
   if (isDirectory(resolved)) {
     if (isImage) {
-      throw new Error(`${repoRelativePath}: image "${target}" resolves to "${resolved}", which is a directory, not an image file; fix the path`);
+      throw fail('is a directory, not an image file; fix the path');
     }
     // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
     return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;
@@ -140,20 +151,43 @@ function collectNodes(node, skip, found = []) {
   return found;
 }
 
+// Whether an inline HTML node is a `<br>` tag in any case, slash or attributes (`<br>`, `<BR/>`, `<br title=">">`), not
+// `<bra>`: an HTML parser reads the tag, so a `>` inside a quoted attribute value does not end it.
+const isLineBreak = (html) => fromHtml(html, { fragment: true }).children.some((n) => n.type === 'element' && n.tagName === 'br');
+
 /**
  * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
- * raw HTML and no image alt text), with each run of ASCII whitespace collapsed to one space and the ends trimmed.
+ * raw HTML and no image alt text), each `<br>` read as a space since it renders as a break, with each run of ASCII
+ * whitespace collapsed to one space and the ends trimmed.
  */
 function plainText(node) {
   const parts = [];
   const visit = (n) => {
     if (n.type === 'text' || n.type === 'inlineCode') {
       parts.push(n.value);
+    } else if (n.type === 'html' && isLineBreak(n.value)) {
+      parts.push(' ');
     }
     n.children?.forEach(visit);
   };
   visit(node);
   return parts.join('').replace(/[\t\n\f\r ]+/g, ' ').trim();
+}
+
+const hasDelete = (node) => node.type === 'delete' || (node.children ?? []).some(hasDelete);
+
+/**
+ * Whether GFM strikes through any of the top-level heading that starts at `offset` in `text`. The whole document is
+ * parsed with the GFM strikethrough extension, as the heading's reference links depend on definitions elsewhere; it
+ * is used for this check only, since strikethrough changes no block structure. `singleTilde` is on (the extension's
+ * default, written out) because the site renderer strikes through `~text~` too, as GitHub does.
+ */
+function strikesThrough(text, offset) {
+  const gfm = fromMarkdown(text, {
+    extensions: [gfmStrikethrough({ singleTilde: true })],
+    mdastExtensions: [gfmStrikethroughFromMarkdown()],
+  });
+  return hasDelete(gfm.children.find((node) => node.position.start.offset === offset));
 }
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
@@ -181,9 +215,10 @@ const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'o
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
 // `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
-// cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A `ping` URL that is only a fragment is
-// not portable: it pings the page's own path, which differs between GitHub and the site. This keeps links from
-// breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
+// cheaply; `new URL` then rejects what still names no host (`https://@/x`, `https://:443/x`). A protocol-relative URL is
+// checked as the https URL it becomes on both sites, so `///x` and `//user@host/` fail too. A `ping` URL that is only a fragment is
+// not portable: it pings the page's own path, which differs between GitHub and the site (urlProblem applies all of
+// this). It keeps links from breaking on the site; it is not a security filter, so any other scheme (`javascript:`, `file:`, `C:`) passes.
 const PORTABLE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const hasHost = (url) => {
   try {
@@ -192,10 +227,36 @@ const hasHost = (url) => {
     return false;
   }
 };
-const isPortableUrl = (url, attribute) =>
-  PORTABLE_URL.test(url) &&
-  (!/^https?:/i.test(url) || (/^https?:\/\/[^/?#\\\s]/i.test(url) && hasHost(url))) &&
-  !(attribute === 'ping' && url.startsWith('#'));
+// An `@` in the authority of an http(s) URL (before the first `/`, `?`, `#` or `\`, which a browser reads as `/`):
+// userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
+// (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
+const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
+
+/**
+ * Why a URL from a raw HTML `attribute` is refused, as the rest of a sentence (`... attribute has <reason>`), or
+ * undefined if it passes. `url` is already trimmed of, or split on, ASCII whitespace, so a leading `\s` is a Unicode
+ * space a browser keeps. The reason never quotes the URL: it can hold credentials or tokens, and goes to the build log.
+ */
+function urlProblem(url, attribute) {
+  if (/^\s/.test(url)) {
+    return 'a URL that starts with a Unicode space (such as `&nbsp;`), which a browser keeps, so the URL resolves against the page and would break on the site; remove the space';
+  }
+  if (!PORTABLE_URL.test(url)) {
+    return 'a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead';
+  }
+  // A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so its authority is checked as one.
+  const absolute = url.startsWith('//') ? `https:${url}` : url;
+  if (/^https?:/i.test(absolute) && !(/^https?:\/\/[^/?#\\\s]/i.test(absolute) && hasHost(absolute))) {
+    return 'an `http:`, `https:` or protocol-relative (`//`) URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
+  }
+  if (attribute === 'ping' && url.startsWith('#')) {
+    return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
+  }
+  if (hasUserinfo(absolute)) {
+    return 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+  }
+  return undefined;
+}
 
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
@@ -247,9 +308,10 @@ function attributeUrls(attribute, value) {
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
- * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL that isPortableUrl
- * rejects: one with no scheme that is neither protocol-relative nor a `#fragment` (and a fragment-only `ping`), or an
- * `http:`/`https:` URL without a non-empty authority.
+ * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
+ * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
+ * `http:`/`https:` or protocol-relative URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
@@ -261,10 +323,11 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
-        const value = trimAsciiWhitespace(raw);
-        const relative = attributeUrls(attribute, value).find((url) => !isPortableUrl(url, attribute));
-        if (relative !== undefined) {
-          throw new Error(`${repoRelativePath}: raw HTML ${attribute}="${value}" uses the relative URL "${relative}", which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead`);
+        for (const url of attributeUrls(attribute, trimAsciiWhitespace(raw))) {
+          const problem = urlProblem(url, attribute);
+          if (problem !== undefined) {
+            throw new Error(`${repoRelativePath}: raw HTML ${attribute} attribute has ${problem}`);
+          }
         }
       }
     }
@@ -297,7 +360,7 @@ function linkEdits(text, nodes, context) {
   const edits = [];
   // An untouched destination keeps its original spelling, including angle brackets.
   const replaceDestination = (node, isImage) => {
-    const url = resolveTarget(node.url, context, isImage);
+    const url = resolveTarget(node, context, isImage);
     if (url !== node.url) {
       edits.push({ span: node.data.destination, replacement: formatDestination(url) });
     }
@@ -310,8 +373,8 @@ function linkEdits(text, nodes, context) {
       replaceDestination(node, use?.image === true && !use.link);
     } else if (node.type === 'imageReference' && use.link) {
       const definition = definitions.get(node.identifier);
-      const raw = resolveTarget(definition.url, context, true);
-      if (raw !== resolveTarget(definition.url, context, false)) {
+      const raw = resolveTarget(definition, context, true);
+      if (raw !== resolveTarget(definition, context, false)) {
         const { start, end } = node.position;
         const alt = text.slice(start.offset + 2, node.data.labelEnd - 1);
         edits.push({ span: [start.offset, end.offset], replacement: `![${alt}](${formatDestination(raw)}${formatTitle(definition.title)})` });
@@ -334,7 +397,7 @@ function linkEdits(text, nodes, context) {
  *   every other relative target; `isDirectory` reports whether such an existing path is a directory (`.` for the root).
  * @returns {string} the generated page
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text
- *   or with `~` in its text (GFM strikethrough), has raw HTML with a relative URL (the H1 included), or links
+ *   or with GFM strikethrough in its text, has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
  *   trailing slash that is not a directory
  */
@@ -375,10 +438,9 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
   // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
-  // title and the index labels would show them literally. Inline code is not parsed for it, so only text is checked.
-  const hasTilde = (node) => (node.type === 'text' && node.value.includes('~')) || (node.children ?? []).some(hasTilde);
-  if (hasTilde(h1)) {
-    throw new Error(`${repoRelativePath}: the H1 must not use \`~\` (GFM strikethrough), which the page title and the indexes would show as literal tildes; remove it from the heading`);
+  // title and the index labels would show them literally. Only tildes the GFM parser strikes through are refused.
+  if (strikesThrough(text, h1Start)) {
+    throw new Error(`${repoRelativePath}: the H1 must not use GFM strikethrough (\`~text~\` or \`~~text~~\`), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 
   const rewritable = collectNodes(tree, h1).filter((n) => REWRITTEN_TYPES.has(n.type));
@@ -393,8 +455,8 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
 }
 
 // The plain-text title is escaped so link text shows it literally: brackets, emphasis, code, HTML and GFM
-// strikethrough delimiters (a title can still hold tildes from inline code), `&` (so no character
-// reference re-forms) and the backslash itself.
+// strikethrough delimiters (a title can still hold tildes that do not strike through, or from inline code), `&` (so no
+// character reference re-forms) and the backslash itself.
 const linkText = (title) => title.replace(/[\\[\]*_<>`&~]/g, '\\$&');
 
 /**
@@ -409,6 +471,8 @@ export function buildAdrIndex(adrs) {
     '---',
     'title: "Architecture Decision Records"',
     'description: "Architecture decisions for Ignixa openEHR."',
+    // Generated into a gitignored folder, so there is no file on GitHub to edit.
+    'editUrl: false',
     '---',
     '',
     'Architecture decisions are recorded as ADRs in the repository under `docs/adr`. This site renders them from there, so the repository is the single source of truth.',
@@ -427,6 +491,8 @@ export function buildReferenceIndex(pages) {
     '---',
     'title: "Project reference"',
     'description: "Reference for each Ignixa openEHR project, rendered from its README."',
+    // Generated into a gitignored folder, so there is no file on GitHub to edit.
+    'editUrl: false',
     '---',
     '',
     "These pages are rendered from each project's README in the repository, so the README is the single source of truth.",
@@ -620,7 +686,7 @@ function assertCanonicalSourceNames(sources) {
  * file or draft) has no GitHub URL. Lookups are exact, case included, as on GitHub.
  * @throws {Error} if git cannot run or `repoRoot` is not in a git work tree; there is deliberately no file-system fallback
  */
-function listTrackedPaths(repoRoot) {
+export function listTrackedPaths(repoRoot) {
   let output;
   try {
     output = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], {
