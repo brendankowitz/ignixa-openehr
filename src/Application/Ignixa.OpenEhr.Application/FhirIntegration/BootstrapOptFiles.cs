@@ -12,7 +12,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// Reads the OPT files of a tenant's bootstrap <c>templates</c> folder within fixed bounds: its <c>*.opt</c> files
 /// (extension matched case-insensitively on every platform) directly in the folder, never below it, at most
 /// <see cref="MaxFiles"/> of them and <see cref="MaxTotalBytes"/> bytes together, each strict UTF-8 text. A file that is a
-/// link (symbolic link or junction) is refused rather than followed, so nothing outside the folder is read. Failures are
+/// link (symbolic link or junction) is refused rather than followed, so nothing outside the folder is read. One leading
+/// UTF-8 byte order mark is not part of a file's text, as on HTTP upload. Failures are
 /// fixed sentences naming the file relative to the tenant folder, never its content, its absolute path or an
 /// exception's message; a folder that cannot be listed or a file that cannot be opened or read (an
 /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>) is such a failure.
@@ -33,6 +34,8 @@ internal static class BootstrapOptFiles
     public const long MaxTotalBytes = 64L * 1024 * 1024;
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static ReadOnlySpan<byte> Utf8Mark => [0xEF, 0xBB, 0xBF];
 
     private static readonly EnumerationOptions TopLevelOnly = new()
     {
@@ -102,7 +105,7 @@ internal static class BootstrapOptFiles
             remaining -= bytes.Length;
             try
             {
-                files.Add(new BootstrapOptFile(name, StrictUtf8.GetString(bytes)));
+                files.Add(new BootstrapOptFile(name, StrictUtf8.GetString(WithoutOneUtf8Mark(bytes))));
             }
             catch (DecoderFallbackException)
             {
@@ -112,6 +115,11 @@ internal static class BootstrapOptFiles
 
         return (files, failures);
     }
+
+    // Exactly one leading UTF-8 byte order mark is not part of the text, as on upload (the Api's TemplateXmlEncoding),
+    // so a file and the same bytes uploaded over HTTP compare equal; a second mark is the character U+FEFF, kept.
+    private static ReadOnlySpan<byte> WithoutOneUtf8Mark(byte[] bytes) =>
+        bytes.AsSpan().StartsWith(Utf8Mark) ? bytes.AsSpan(Utf8Mark.Length) : bytes;
 
     /// <summary>
     /// Whether <paramref name="entry"/> is a link (symbolic link or junction) now. The metadata is looked up afresh:

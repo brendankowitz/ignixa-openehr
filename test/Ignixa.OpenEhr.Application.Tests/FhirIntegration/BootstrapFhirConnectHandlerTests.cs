@@ -2,7 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Text;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain.Templates;
 using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
 
@@ -97,6 +99,35 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
             .ShouldBe(["The OPT file templates/a-broken.opt is refused: The template is not a valid OPT 1.4 document (line 1, position 24)."]);
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenATemplateUploadedAsTextWithoutAByteOrderMark_WhenBootstrappedFromTheSameFileWithOne_ThenItIsUnchanged()
+    {
+        // What TemplateXmlEncoding gives the upload handler for these bytes over HTTP: the text after one UTF-8 mark.
+        (await _harness.Upload.HandleAsync(new UploadTemplateCommand(Tenant, BloodPressureOptText), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+        _harness.CopyBloodPressure(Tenant);
+        await WriteOptWithByteOrderMarksAsync(1);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(new FhirConnectBootstrapView(
+            EngineRegistered: true, TemplatesProvisioned: 0, TemplatesUnchanged: 1, MappingDocumentsLoaded: 3, MappableTemplates: 1, Warnings: 0));
+        (await _harness.Store.GetAsync(Tenant, BloodPressureTemplateId, CancellationToken.None))!.OptXml.ShouldBe(BloodPressureOptText);
+    }
+
+    [Fact]
+    public async Task GivenATemplateUploadedAsTextWithoutAByteOrderMark_WhenBootstrappedFromTheSameFileWithTwo_ThenOnlyOneIsStrippedAndItDiffers()
+    {
+        (await _harness.Upload.HandleAsync(new UploadTemplateCommand(Tenant, BloodPressureOptText), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+        _harness.CopyBloodPressure(Tenant);
+        await WriteOptWithByteOrderMarksAsync(2);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["The OPT file templates/Blood Pressure.opt differs from the tenant's stored template with its template id."]);
+        (await _harness.Store.GetAsync(Tenant, BloodPressureTemplateId, CancellationToken.None))!.OptXml.ShouldBe(BloodPressureOptText);
     }
 
     [Fact]
@@ -391,6 +422,13 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
     private bool IsTenantFolder(string path) =>
         string.Equals(Path.GetFullPath(path), Path.GetFullPath(_harness.TenantFolder(Tenant)), StringComparison.Ordinal);
+
+    // Rewrites the tenant's blood pressure OPT file as its text in UTF-8 after the given number of UTF-8 byte order marks.
+    private Task WriteOptWithByteOrderMarksAsync(int marks) =>
+        File.WriteAllBytesAsync(
+            Path.Combine(_harness.TenantFolder(Tenant), "templates", BloodPressureOptFile),
+            [.. Enumerable.Repeat<byte[]>([0xEF, 0xBB, 0xBF], marks).SelectMany(mark => mark), .. Encoding.UTF8.GetBytes(BloodPressureOptText)],
+            CancellationToken.None);
 
     // A probe failure whose message names the absolute path and a marker, as a file system's can, so a test can tell
     // that the handler never echoes it.

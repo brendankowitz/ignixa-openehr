@@ -145,7 +145,8 @@ Ruling 8 calls the reload request `ReloadFhirConnectCommand`; the one request th
 `BootstrapFhirConnectCommand(tenantId)`. The host sends it for every tenant of `FhirIntegrationSettings.Tenants` before
 it serves requests, and fails startup on any problem; the admin reload endpoint sends it for one tenant, and a problem
 then keeps the engine in place. It reads `{BootstrapPath}/{tenantId}/templates/*.opt` (top level only, at most 1,000
-files and 64 MiB together, strict UTF-8, no links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
+files and 64 MiB together, strict UTF-8 after one leading UTF-8 byte order mark is stripped as on HTTP upload, no
+links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
 Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
 (`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
 concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing;
