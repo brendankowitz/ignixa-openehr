@@ -134,7 +134,8 @@ function urlsOf(attribute, value) {
  * Every URL-bearing attribute of `html` that holds a URL with userinfo (hasUserinfo), template content included. The
  * attributes are the ones the sync checks in raw HTML (HTML_URL_ATTRIBUTES), `srcset`/`imagesrcset` by entry and `ping`
  * by token, plus the URLs the sync also checks outside them (embeddedUrls): a `<meta http-equiv="refresh">` URL and
- * each CSS url() of a `style` attribute or `<style>` text. So a URL that reached the page by another road (a GFM
+ * each CSS url() and CSS string of a `style` attribute or `<style>` text (a string is judged too, as image-set(), src()
+ * and @import load one; prose such as `"Segoe UI"` has no userinfo, so it passes). So a URL that reached the page by another road (a GFM
  * autolink in prose, a hand-written page) is judged too.
  * Reported by what holds it and element position only, never by the URL, which can hold credentials.
  * @param {string} html a built page
@@ -158,8 +159,8 @@ export function findUserinfoUrls(html) {
         report(`${attribute} attribute`);
       }
     }
-    for (const { subject, urls } of embeddedUrls(node)) {
-      if (urls.some(hasUserinfo)) {
+    for (const { subject, values } of embeddedUrls(node)) {
+      if (values.some(({ value }) => hasUserinfo(value))) {
         report(subject);
       }
     }

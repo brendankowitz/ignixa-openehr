@@ -323,6 +323,20 @@ function urlProblem(url, attribute) {
   return undefined;
 }
 
+/**
+ * Why a CSS string that is not known to be a URL (cssUrls kind `string`) is refused, as urlProblem's reason, or
+ * undefined. image-set() or src() may load it, but it may as well be prose (`content: "→"`, `font-family: "Segoe UI"`),
+ * so it never fails as a relative URL: only one that reads as an `http:`, `https:` or protocol-relative URL gets the
+ * control-character, no-host and userinfo rules, and any other only the userinfo rule (hasUserinfo, `/\user@host/`).
+ */
+function cssStringProblem(value) {
+  const url = trimAsciiWhitespace(value);
+  if (/^https?:/i.test(asAbsolute(url))) {
+    return urlProblem(url, 'style URL');
+  }
+  return hasUserinfo(url) ? USERINFO_IN_URL : undefined;
+}
+
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
 const ASCII_WHITESPACE = /[\t\n\f\r ]/;
@@ -405,12 +419,13 @@ export function refreshUrl(content) {
 
 /**
  * The URLs `node` holds outside its URL attributes, by what holds them: the URL of a `<meta http-equiv="refresh">`
- * (refreshUrl), and the CSS url()s of its `style` attribute and, for a `<style>`, its text (cssUrls). `http-equiv` is
+ * (refreshUrl), and the CSS url()s and strings of its `style` attribute and, for a `<style>`, its text (cssUrls, whose
+ * `kind` each CSS value keeps: a `string` may be prose rather than a URL). `http-equiv` is
  * compared case-insensitively, its tokens rejoined (hast splits it), so ` refresh ` counts although a browser would
  * not run it: a check that judges too much fails closed.
  * @param {import('hast').Element} node
  * @param {string} [styleContinuation] CSS that follows `node` in the source when it is an unclosed `<style>` (see assertNoRelativeHtmlUrls)
- * @returns {{ subject: 'meta refresh URL' | 'style URL', urls: string[] }[]}
+ * @returns {{ subject: 'meta refresh URL' | 'style URL', values: { value: string, kind: 'url' | 'string' }[] }[]}
  */
 export function embeddedUrls(node, styleContinuation = '') {
   const found = [];
@@ -418,14 +433,14 @@ export function embeddedUrls(node, styleContinuation = '') {
   if (node.tagName === 'meta' && [httpEquiv ?? []].flat().join(' ').toLowerCase() === 'refresh' && typeof content === 'string') {
     const url = refreshUrl(content);
     if (url !== undefined) {
-      found.push({ subject: 'meta refresh URL', urls: [url] });
+      found.push({ subject: 'meta refresh URL', values: [{ value: url, kind: 'url' }] });
     }
   }
   const styleText = node.tagName === 'style' ? node.children.map((child) => (child.type === 'text' ? child.value : '')).join('') + styleContinuation : '';
   const css = [typeof style === 'string' ? style : '', styleText];
-  const urls = css.flatMap(cssUrls);
-  if (urls.length > 0) {
-    found.push({ subject: 'style URL', urls });
+  const values = css.flatMap(cssUrls);
+  if (values.length > 0) {
+    found.push({ subject: 'style URL', values });
   }
   return found;
 }
@@ -468,8 +483,9 @@ const untilStyleEnd = (rest) => {
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
  * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
  * `http:`/`https:` or protocol-relative URL with a control character, without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
- * A `<meta http-equiv="refresh">` URL and a CSS url() in a `style` attribute or `<style>` text (embeddedUrls) resolve
- * against the page too, so they get the same checks, reported as `meta refresh URL` and `style URL`.
+ * A `<meta http-equiv="refresh">` URL and a CSS url() or `@import` string in a `style` attribute or `<style>` text (embeddedUrls) resolve
+ * against the page too, so they get the same checks, reported as `meta refresh URL` and `style URL`; any other CSS
+ * string, which may be prose, gets only the control-character, no-host and userinfo checks (cssStringProblem).
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes and <style> text are checked, with entities decoded in attributes; comments and other text are ignored.
@@ -493,9 +509,9 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
         }
       }
       const unclosedStyle = node.tagName === 'style' && node.data.position.closing === undefined;
-      for (const { subject, urls } of embeddedUrls(node, unclosedStyle ? untilStyleEnd(rest) : '')) {
-        for (const url of urls) {
-          const problem = urlProblem(trimAsciiWhitespace(url), subject);
+      for (const { subject, values } of embeddedUrls(node, unclosedStyle ? untilStyleEnd(rest) : '')) {
+        for (const { value, kind } of values) {
+          const problem = kind === 'url' ? urlProblem(trimAsciiWhitespace(value), subject) : cssStringProblem(value);
           if (problem !== undefined) {
             throw new Error(`${repoRelativePath}: raw HTML ${subject} has ${problem}`);
           }

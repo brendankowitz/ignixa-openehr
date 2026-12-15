@@ -2,74 +2,96 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { cssUrls } from './css-urls.mjs';
 
-// cssUrls reads CSS as the CSS Syntax Level 3 tokenizer does: it collects the value of each url token and of each string
-// that is the first argument of a `url(` function, and nothing else.
+// cssUrls reads CSS as the CSS Syntax Level 3 tokenizer does: it collects the value of each url token, of each string
+// that is the first argument of a `url(` function and of each string directly after `@import` (kind `url`), and of
+// every other string token (kind `string`), and nothing else.
+const url = (value) => ({ value, kind: 'url' });
+const string = (value) => ({ value, kind: 'string' });
+
 describe('cssUrls', () => {
   it('finds every url(), quoted or not, in any case, with CSS escapes decoded', () => {
     const css = 'a{background:url(a.png)} b{mask:URL( "b c.svg" ) url(\'d\\\'e\')} c{x:url(https://u\\40 host/\\66) url(\\0)}';
-    assert.deepEqual(cssUrls(css), ['a.png', 'b c.svg', "d'e", 'https://u@host/f', '\uFFFD']);
+    assert.deepEqual(cssUrls(css), ['a.png', 'b c.svg', "d'e", 'https://u@host/f', '\uFFFD'].map(url));
   });
 
   it('ignores a function whose name only ends in url, and text that is not a url() call', () => {
-    assert.deepEqual(cssUrls('a{x:myurl(a.png); y:my-url(b); content:"url"} url (c)'), []);
+    assert.deepEqual(cssUrls('a{x:myurl(a.png); y:my-url(b); content:"url"} url (c)'), [string('url')]);
   });
 
   it('reads a function name spelled with escapes as url', () => {
-    assert.deepEqual(cssUrls('a{x:\\75 rl(img.png); y:u\\72 l("b.png"); z:\\55\\52\\4c(c.png)}'), ['img.png', 'b.png', 'c.png']);
+    assert.deepEqual(cssUrls('a{x:\\75 rl(img.png); y:u\\72 l("b.png"); z:\\55\\52\\4c(c.png)}'), ['img.png', 'b.png', 'c.png'].map(url));
   });
 
   it('finds url( in any case', () => {
-    assert.deepEqual(cssUrls('a{x:URL(a.png); y:Url("b.png"); z:uRl( c.png )}'), ['a.png', 'b.png', 'c.png']);
+    assert.deepEqual(cssUrls('a{x:URL(a.png); y:Url("b.png"); z:uRl( c.png )}'), ['a.png', 'b.png', 'c.png'].map(url));
   });
 
-  it('never collects a string that is not the argument of url(), as it loads nothing', () => {
-    assert.deepEqual(cssUrls('a::before{content:"url(img.png)"} b{content:\'url(x.png)\'} c{x:image-set("i.png" 1x)} @import "s.css";'), []);
+  // Fail closed: image-set(), -webkit-image-set() and src() load a string argument, so every string is collected, as
+  // kind `string` unless it is a url() argument or follows @import.
+  it('collects every other string token as kind string, escapes decoded, in order with the urls', () => {
+    const css = 'a::before{content:"url(img.png)"} b{content:\'\\2192\'} c{x:image-set("i.png" 1x, url(j.png) 2x)} d{y:-webkit-image-set(\'k\\40 h\' 1x)} e{z:src("l.png")}';
+    assert.deepEqual(cssUrls(css), [string('url(img.png)'), string('\u2192'), string('i.png'), url('j.png'), string('k@h'), string('l.png')]);
+  });
+
+  it('reads a string directly after @import (any case, escapes decoded, whitespace or comments between) as kind url', () => {
+    const css = '@import "a.css"; @IMPORT/* c */\n\'b.css\' screen; @\\69mport "c.css"; @import url(d.css); @import url("e.css");';
+    assert.deepEqual(cssUrls(css), ['a.css', 'b.css', 'c.css', 'd.css', 'e.css'].map(url));
+  });
+
+  it('reads only the first token after @import as its URL, and a string after any other at-keyword as a string', () => {
+    assert.deepEqual(cssUrls('@import x "a.css"; @namespace "b"; @imports "c"; @import;"d"'), [string('a.css'), string('b'), string('c'), string('d')]);
+  });
+
+  it('collects no bad string, and resumes after its newline', () => {
+    assert.deepEqual(cssUrls('a{content:"https://u@host/\nb{content:"x"}'), [string('x')]);
+    assert.deepEqual(cssUrls('@import "a\nb; c{}'), []);
   });
 
   it('reads a quoted url() argument as a string, whatever follows it in the function', () => {
-    assert.deepEqual(cssUrls('a{x:url("https://example.org/i.png" /* note */)}'), ['https://example.org/i.png']);
+    assert.deepEqual(cssUrls('a{x:url("https://example.org/i.png" /* note */)}'), ['https://example.org/i.png'].map(url));
   });
 
   it("skips whitespace around a quoted url() argument: url( 'x' )", () => {
-    assert.deepEqual(cssUrls("a{x:url( 'x' ); y:url(\n\t \"y\"\n)}"), ['x', 'y']);
+    assert.deepEqual(cssUrls("a{x:url( 'x' ); y:url(\n\t \"y\"\n)}"), ['x', 'y'].map(url));
   });
 
   it('ignores a url() inside a comment, closed or not', () => {
-    assert.deepEqual(cssUrls('/* url(a.png) */ b{x:url(b.png)} /* url("c.png") */ /* url(d.png)'), ['b.png']);
+    assert.deepEqual(cssUrls('/* url(a.png) */ b{x:url(b.png)} /* url("c.png") */ /* url(d.png)'), ['b.png'].map(url));
   });
 
   it('continues a quoted URL over a backslash and a newline, a form feed, CR or CR LF included', () => {
     for (const newline of ['\n', '\f', '\r', '\r\n']) {
-      assert.deepEqual(cssUrls(`a{x:url("https://exa\\${newline}mple.org/i.png")}`), ['https://example.org/i.png'], JSON.stringify(newline));
+      assert.deepEqual(cssUrls(`a{x:url("https://exa\\${newline}mple.org/i.png")}`), ['https://example.org/i.png'].map(url), JSON.stringify(newline));
     }
   });
 
   it('decodes an escaped @, with the whitespace after a hex escape dropped (CR LF as one)', () => {
-    assert.deepEqual(cssUrls('a{x:url(https://u\\40 host/) y:url("https://v\\40\r\nhost/") z:url(https://w\\@host/)}'), ['https://u@host/', 'https://v@host/', 'https://w@host/']);
+    assert.deepEqual(cssUrls('a{x:url(https://u\\40 host/) y:url("https://v\\40\r\nhost/") z:url(https://w\\@host/)}'), ['https://u@host/', 'https://v@host/', 'https://w@host/'].map(url));
   });
 
   it('reads NUL as U+FFFD, and a quoted or unquoted URL cut by the end of the input as it stands', () => {
-    assert.deepEqual(cssUrls('a{x:url(a\0b)}'), ['a\uFFFDb']);
-    assert.deepEqual(cssUrls('a{x:url("https://u@host/'), ['https://u@host/']);
-    assert.deepEqual(cssUrls('a{x:url(https://u@host/'), ['https://u@host/']);
+    assert.deepEqual(cssUrls('a{x:url(a\0b)}'), ['a\uFFFDb'].map(url));
+    assert.deepEqual(cssUrls('a{x:url("https://u@host/'), ['https://u@host/'].map(url));
+    assert.deepEqual(cssUrls('a{x:url(https://u@host/'), ['https://u@host/'].map(url));
   });
 
   it('collects nothing from a bad url or a bad string, and resumes after the bad url without restarting inside it', () => {
-    assert.deepEqual(cssUrls('a{p:url(a b) q:url(c"d) r:url(e(f) s:url(g\\)h) t:url(ok)}'), ['g)h', 'ok']);
-    assert.deepEqual(cssUrls('a{p:url(a b\\) url(c.png)) q:url(d.png)}'), ['d.png']);
-    assert.deepEqual(cssUrls('a{p:url("a\nb")}'), []);
-    assert.deepEqual(cssUrls('a{q:url(c\\\nd) r:url(e.png)}'), ['e.png']);
+    assert.deepEqual(cssUrls('a{p:url(a b) q:url(c"d) r:url(e(f) s:url(g\\)h) t:url(ok)}'), ['g)h', 'ok'].map(url));
+    assert.deepEqual(cssUrls('a{p:url(a b\\) url(c.png)) q:url(d.png)}'), ['d.png'].map(url));
+    // The bad string ends at the newline; the `"` after `b` then opens a string that the end of the input cuts short.
+    assert.deepEqual(cssUrls('a{p:url("a\nb")}'), [string(')}')]);
+    assert.deepEqual(cssUrls('a{q:url(c\\\nd) r:url(e.png)}'), ['e.png'].map(url));
   });
 
   it('does not read url( that is part of a hash, an at-keyword, a dimension or a longer name', () => {
-    assert.deepEqual(cssUrls('#url(a) @url(b) 5url(c) 1e3url(d) --url(e) -url(f) \\--url(g) <!--url(h.png)-->'), ['h.png']);
+    assert.deepEqual(cssUrls('#url(a) @url(b) 5url(c) 1e3url(d) --url(e) -url(f) \\--url(g) <!--url(h.png)-->'), ['h.png'].map(url));
   });
 
   // Only the non-ASCII code points CSS Syntax Level 3 lists are ident code points
   // (https://www.w3.org/TR/css-syntax-3/#non-ascii-ident-code-point); any other is a delimiter that ends an ident.
   describe('non-ASCII ident code points', () => {
     it('treats U+00A0 before url( as a delimiter, so the URL is found', () => {
-      assert.deepEqual(cssUrls('a{x:\u00A0url(img.png)}'), ['img.png']);
+      assert.deepEqual(cssUrls('a{x:\u00A0url(img.png)}'), ['img.png'].map(url));
     });
 
     it('treats U+00E9 before url( as part of the ident, so no URL is found', () => {
@@ -81,7 +103,7 @@ describe('cssUrls', () => {
     });
 
     it('treats U+2028 before url( as a delimiter', () => {
-      assert.deepEqual(cssUrls('a{x:\u2028url(img.png)}'), ['img.png']);
+      assert.deepEqual(cssUrls('a{x:\u2028url(img.png)}'), ['img.png'].map(url));
     });
 
     // Each pair is [first, last] of an included range, and the code points just outside it are excluded.
@@ -96,13 +118,13 @@ describe('cssUrls', () => {
       for (const code of edges) {
         if (code < 0x80 || (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) continue;
         const urls = cssUrls(`a{x:${String.fromCodePoint(code)}url(img.png)}`);
-        assert.deepEqual(urls, isIncluded(code) ? [] : ['img.png'], `U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+        assert.deepEqual(urls, isIncluded(code) ? [] : [url('img.png')], `U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
       }
     });
 
     it('lets an included character continue an ident after a start, and an excluded one end it', () => {
       assert.deepEqual(cssUrls('a{x:b\u00E9url(img.png)}'), []);
-      assert.deepEqual(cssUrls('a{x:b\u00A0url(img.png)}'), ['img.png']);
+      assert.deepEqual(cssUrls('a{x:b\u00A0url(img.png)}'), ['img.png'].map(url));
     });
   });
 

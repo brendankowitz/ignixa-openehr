@@ -193,6 +193,31 @@ describe('userinfoProblems', () => {
     assert.doesNotMatch(problems.join('\n'), /MARKER|example/);
   });
 
+  it('reports a CSS string with userinfo, as image-set(), -webkit-image-set(), @import and src() load one', () => {
+    const html = [
+      '<p style=\'background: image-set("https://MARKER:pw@example.org/a.png" 1x)\'>a</p>',
+      '<p style=\'background: -webkit-image-set("//MARKER@example.org/b.png" 1x)\'>b</p>',
+      '<p style=\'@import "https://MARKER@example.org/c.css";\'>c</p>',
+      '<p style=\'src: src("https://MARKER@example.org/d.woff")\'>d</p>',
+      '<style>.a { background: image-set("https://MARKER:pw@example.org/a.png" 1x) }</style>',
+      "<style>.b { background: -webkit-image-set('https://MARKER@example.org/b.png' 1x) }</style>",
+      '<style>@import "https://MARKER@example.org/c.css";</style>',
+      '<style>@font-face { src: src("https://MARKER@example.org/d.woff") }</style>',
+    ].join('\n');
+    const problems = userinfoProblems(PAGE_PATH, html);
+    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '4:1', '5:1', '6:1', '7:1', '8:1'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
+    assert.doesNotMatch(problems.join('\n'), /MARKER|example|pw/);
+  });
+
+  it('accepts a CSS string that is not a URL, and a clean @import or image-set() string', () => {
+    const html = [
+      '<p style=\'font-family: "Segoe UI", sans-serif; content: "→"\'>x</p> <p style=\'content: "url(img.png)"\'>y</p>',
+      '<style>.a { font-family: "Segoe UI" } .b::before { content: "→" } .c::after { content: "mail a@b" }</style>',
+      '<style>@import "https://example.org/x.css"; .d { background: image-set("https://example.org/a@b.png" 1x, "img.png" 2x) }</style>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+  });
+
   it('accepts a clean meta refresh and CSS url(), an @ after the host, data: URLs, and look-alikes that are not refreshes or url() calls', () => {
     const html = [
       '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',

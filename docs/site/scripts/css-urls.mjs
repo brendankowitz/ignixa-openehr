@@ -1,5 +1,5 @@
-// The URLs a CSS text loads, read as the CSS Syntax Level 3 tokenizer reads it
-// (https://www.w3.org/TR/css-syntax-3/#tokenization). Only the tokens that can hold or hide a url() are built: comments,
+// The values a CSS text may load as URLs, read as the CSS Syntax Level 3 tokenizer reads it
+// (https://www.w3.org/TR/css-syntax-3/#tokenization). Only the tokens that can hold or hide one are built: comments,
 // strings, url tokens and the ident-like tokens (with the hash, at-keyword, dimension and CDO/CDC tokens that decide
 // where an ident starts). Any other code point starts a token that can hold no URL, so it is stepped over.
 
@@ -40,20 +40,27 @@ const startsNumber = (first, second, third) =>
   first === '+' || first === '-' ? isDigit(second) || (second === '.' && isDigit(third)) : first === '.' ? isDigit(second) : isDigit(first);
 
 /**
- * The URLs `css` loads by `url()`, in order, CSS escapes decoded: the value of every url token (`url(a.png)`) and every
- * string that is the first argument of a `url(` function (`url("a.png")`, `url( 'a.png' )`). The function name is
- * matched as CSS matches it, after its escapes are decoded and in any case, so `URL(` and `\75 rl(` count. Comments are
- * skipped, and a string that is not a url() argument (`content: "url(a.png)"`) loads nothing, so neither is read; nor are
- * a bad url (`url(a b)`) or bad string, which a browser drops, `src()`, `image-set("...")` or `@import "..."`. A url or
+ * Every value in `css` that a browser may load as a URL, in order, CSS escapes decoded, failing closed: anything a
+ * string can carry is collected, since image-set(), -webkit-image-set(), src() and @import load a string argument.
+ * - kind `url`: the value of every url token (`url(a.png)`), every string that is the first argument of a `url(`
+ *   function (`url("a.png")`, `url( 'a.png' )`) and every string that is the first token after `@import` (whitespace
+ *   and comments aside), which is a URL the browser loads. The function and at-keyword names are matched as CSS matches
+ *   them, after their escapes are decoded and in any case, so `URL(`, `\75 rl(` and `@IMPORT` count.
+ * - kind `string`: every other string token, as in `image-set("a.png" 1x)` and `src("a.png")`, but also prose that
+ *   loads nothing (`content: "url(a.png)"`, `font-family: "Segoe UI"`), so a caller judges it only for what no string
+ *   in the docs should hold (userinfo, say), never as a relative URL.
+ * Comments are skipped, and a bad url (`url(a b)`) or bad string, which a browser drops, is not collected. A url or
  * string cut short by the end of the input counts as it stands. Each code point is consumed once, so the scan is linear.
  * @param {string} css a style attribute's value or a <style> element's text
- * @returns {string[]}
+ * @returns {{ value: string, kind: 'url' | 'string' }[]}
  */
 export function cssUrls(css) {
   // Preprocessing: CR LF, CR and FF become LF; NUL and lone surrogates become U+FFFD.
   const input = css.toWellFormed().replace(/\r\n?|\f/g, '\n').replace(/\0/g, '\uFFFD');
-  const urls = [];
+  const found = [];
   let at = 0;
+  // Set by an `@import` at-keyword, cleared by the next token other than whitespace or a comment.
+  let afterImport = false;
   const peek = (offset = 0) => input[at + offset] ?? '';
 
   // After a `\` that starts a valid escape: 1-6 hex digits (and one whitespace after them), or any code point.
@@ -179,7 +186,7 @@ export function cssUrls(css) {
       value = consumeUrl();
     }
     if (value !== undefined) {
-      urls.push(value);
+      found.push({ value, kind: 'url' });
     }
   };
 
@@ -208,15 +215,24 @@ export function cssUrls(css) {
       continue;
     }
     const c = input[at];
+    if (isWhitespace(c)) {
+      at += 1; // whitespace, like a comment, leaves an @import waiting for its URL
+      continue;
+    }
+    const isImportUrl = afterImport;
+    afterImport = false;
     if (c === '"' || c === "'") {
       at += 1;
-      consumeString(c);
+      const value = consumeString(c);
+      if (value !== undefined) {
+        found.push({ value, kind: isImportUrl ? 'url' : 'string' });
+      }
     } else if (c === '#' && (isIdentCodePoint(peek(1)) || isValidEscape(peek(1), peek(2)))) {
       at += 1;
       consumeIdentSequence(); // a hash token
     } else if (c === '@' && startsIdentSequence(peek(1), peek(2), peek(3))) {
       at += 1;
-      consumeIdentSequence(); // an at-keyword token
+      afterImport = /^import$/i.test(consumeIdentSequence()); // an at-keyword token
     } else if (c === '<' && input.startsWith('<!--', at)) {
       at += 4; // CDO
     } else if (c === '-' && input.startsWith('-->', at)) {
@@ -229,5 +245,5 @@ export function cssUrls(css) {
       at += 1;
     }
   }
-  return urls;
+  return found;
 }

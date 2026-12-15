@@ -1091,6 +1091,20 @@ describe('transformMarkdown links', () => {
         ['style URL', '<style/>\n\np{background:url(//MARKER@example.org/a.png)}\n\n</style >', 'MARKER', USERINFO],
         ['style URL', '<style/>\n\np{background:url(MARKER.png)}', 'MARKER', RELATIVE],
         ['style URL', '> <style/>\n>\n> p{background:url(MARKER.png)}\n>\n> </style>', 'MARKER', RELATIVE],
+        // Every CSS string is judged, failing closed: image-set(), -webkit-image-set(), src() and @import load a string.
+        ['style URL', '<p style=\'background: image-set("https://MARKER:pw@example.org/a.png" 1x)\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: image-set("https://MARKER:pw@example.org/a.png" 1x) }</style>', 'MARKER', USERINFO],
+        ['style URL', '<p style=\'background: -webkit-image-set("//MARKER@example.org/a.png" 1x)\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', "<style>.a { background: -webkit-image-set('https://MARKER@example.org/a.png' 1x) }</style>", 'MARKER', USERINFO],
+        ['style URL', '<p style=\'@import "https://MARKER:pw@example.org/x.css";\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>@import "https://MARKER:pw@example.org/x.css";</style>', 'MARKER', USERINFO],
+        ['style URL', '<p style=\'src: src("https://MARKER@example.org/f.woff")\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>@font-face { src: src("https://MARKER@example.org/f.woff") }</style>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: image-set("https:///MARKER.png" 1x) }</style>', 'MARKER', NO_HOST],
+        ['style URL', '<style>.a { background: image-set("https://example.org/a\\85 MARKER.png" 1x) }</style>', 'MARKER', CONTROL],
+        // @import loads the string after it, so it is judged as a url() is: a relative one fails.
+        ['style URL', '<style>@import "MARKER.css";</style>', 'MARKER', RELATIVE],
+        ['style URL', "<p style='@IMPORT /* c */ \"MARKER.css\"'>x</p>", 'MARKER', RELATIVE],
       ]) {
         it(`rejects a ${subject} that a URL attribute would fail for the same reason (${html.split('\n').join(' ')})`, () => {
           assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejectedAs(subject, url, reason)(error) && !error.message.includes('example.org'));
@@ -1107,6 +1121,22 @@ describe('transformMarkdown links', () => {
           '<style>.d { background: url("https://exa\\\fmple.org/i.png") }</style>',
           '',
         ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a CSS string that is not a URL, and a portable @import or image-set() string, leaving the HTML byte-identical', () => {
+        const body = [
+          '<p style=\'font-family: "Segoe UI", sans-serif\'>x</p> <p style=\'content: "→"\'>y</p>',
+          '<style>.a::before { content: "→" } .b { font-family: "Segoe UI" } .c::after { content: "line\\A next" } .d { quotes: "«" "»" }</style>',
+          '<style>@import "https://example.org/x.css"; .e { background: image-set("https://example.org/a@b.png" 1x, \'data:image/png;base64,AA\' 2x) }</style>',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      // Only url tokens, url() arguments and @import strings get the relative-URL rule; another string may be prose.
+      it('does not judge a relative string in image-set() or src() as relative (a known gap)', () => {
+        const body = '<style>.a { background: image-set("img.png" 1x) } .b { src: src("f.woff") }</style>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
