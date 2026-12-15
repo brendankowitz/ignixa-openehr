@@ -869,6 +869,27 @@ describe('referenceHref with # in a tracked file name, against a git repository'
   });
 });
 
+// named_exceptions.py (_required_text) only checks that a reference is not blank; it never strips it. Git can track a
+// name with surrounding whitespace, so the reference is looked up exactly as written, and is text when git does not
+// track it so.
+describe('referenceHref with surrounding whitespace, against a git repository', () => {
+  it('keeps the whitespace in the validated reference', () => {
+    const ne002 = summarizeReport(mutated((r) => (r.namedExceptions[1].reference = ' docs/a.md \x85'))).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-002');
+    assert.deepEqual(ne002.reference, { text: ' docs/a.md \x85' });
+  });
+
+  it('links a tracked name with a trailing space, encoded', () => {
+    assert.equal(referenceHref('docs/a.md ', gitTracking('docs/a.md ')), `${BLOB}docs/a.md%20`);
+  });
+
+  it('shows as text a reference whose whitespace git does not track, even when the trimmed name is tracked', () => {
+    const tracking = gitTracking('docs/x.md');
+    for (const reference of ['docs/x.md ', ' docs/x.md', 'docs/x.md\t', 'docs/x.md\x85', '\u00a0docs/x.md', 'docs/x.md\n']) {
+      assert.equal(referenceHref(reference, tracking), null, JSON.stringify(reference));
+    }
+  });
+});
+
 describe('referenceHref', () => {
   it('links a tracked file to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {
     assert.equal(referenceHref('docs/adr/x.md', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md`);

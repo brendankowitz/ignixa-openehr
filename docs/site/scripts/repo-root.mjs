@@ -18,7 +18,8 @@ export function assertRepoRoot(root) {
   }
   let toplevel;
   try {
-    toplevel = execFileSync('git', ['-C', expected, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    // git ends the path with one line feed; anything else around it, a space included, belongs to the directory name.
+    toplevel = execFileSync('git', ['-C', expected, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\n$/, '');
   } catch (error) {
     const detail = error.code === 'ENOENT' ? 'git was not found on PATH' : error.stderr?.trim() || error.message;
     throw new Error(`The repository root ${root} is not in a git work tree (${detail}); the site needs git to decide which references link to GitHub.`);

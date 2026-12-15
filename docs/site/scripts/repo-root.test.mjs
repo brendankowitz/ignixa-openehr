@@ -44,4 +44,13 @@ describe('assertRepoRoot', () => {
   it('rejects a directory that does not exist', () => {
     assert.throws(() => assertRepoRoot(path.join(scratch, 'missing')), /does not exist/);
   });
+
+  // git ends --show-toplevel with one line feed; trimming more would cut whitespace that belongs to the directory name
+  // and compare another path. Windows refuses a trailing space in a name, but not a trailing no-break space.
+  for (const [label, suffix] of [['a no-break space', '\u00a0'], ...(process.platform === 'win32' ? [] : [['a space', ' '], ['a tab', '\t']])]) {
+    it(`accepts a work tree whose directory name ends in ${label}`, () => {
+      const repo = gitRepo(`ends-in-${label.replace(/\W/g, '-')}${suffix}`);
+      assert.doesNotThrow(() => assertRepoRoot(repo));
+    });
+  }
 });
