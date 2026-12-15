@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
-import { conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
+import { checkDist, conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
 
 // check-build prints to the public build log, so a message gives a location (the page, and line:column where there is an
 // element) and a fixed reason, never text read from the page or its source: a title, a cell, a link.
@@ -178,5 +181,38 @@ describe('userinfoProblems', () => {
 
   it('reports a page the HTML parser fails on by page and a fixed reason, never the parser message', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://author@example.org/">x</a>${DEEP}`), [`${PAGE_PATH}: ${UNPARSABLE}`]);
+  });
+});
+
+// main() runs this over dist/; it is tested on a temporary folder so the per-page wiring is covered, not only the
+// per-page checks.
+describe('checkDist', () => {
+  const tracked = { files: new Set(['README.md']), directories: new Set(['.']) };
+  // checkDist(dist) on a temporary dist holding `pages`, removed afterwards.
+  const checkPages = async (pages) => {
+    const dist = mkdtempSync(path.join(tmpdir(), 'check-build-dist-'));
+    try {
+      for (const [page, html] of Object.entries(pages)) {
+        mkdirSync(path.dirname(path.join(dist, page)), { recursive: true });
+        writeFileSync(path.join(dist, page), html);
+      }
+      return await checkDist(dist, { tracked });
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
+  };
+
+  it('walks every HTML page of dist, reports a userinfo URL by dist/ page, line:column and a fixed reason, and counts pages and repository links', async () => {
+    const result = await checkPages({
+      'index.html': `<!doctype html>\n<p>Clean <a href="${REPO}/blob/main/README.md">readme</a></p>`,
+      'guides/bad/index.html': '<!doctype html>\n<p>x</p>\n  <a href="https://u@example.org/">x</a>',
+      'assets/site.css': 'a { background: url(https://u@example.org/not-html.png) }',
+    });
+    assert.deepEqual(result, { problems: ['dist/guides/bad/index.html:3:3: href attribute has userinfo'], pageCount: 2, repoLinkCount: 1 });
+  });
+
+  it('reports nothing for a dist of clean pages', async () => {
+    const result = await checkPages({ 'a/index.html': '<p>a</p>', 'b/index.html': '<a href="https://example.org/a@b">b</a>' });
+    assert.deepEqual(result, { problems: [], pageCount: 2, repoLinkCount: 0 });
   });
 });
