@@ -326,9 +326,12 @@ internal sealed partial class FhirSource
                 return null;
             }
 
+            // A base-less receipt has no nested namespace component; only the real or virtual root's
+            // Type/id can be interpreted there. Nested names still participate in the D4 comparison.
+            var rootText = "text:" + source.Root.Owner.Ordinal.ToString(CultureInfo.InvariantCulture);
             foreach (var ((kind, key), fact) in _facts)
             {
-                if (byFact[fact].Count != named || (kinds[kind] != "uri" && !kinds[kind].StartsWith("text:", StringComparison.Ordinal)))
+                if (byFact[fact].Count != named || (kinds[kind] != "uri" && kinds[kind] != rootText))
                 {
                     continue;
                 }

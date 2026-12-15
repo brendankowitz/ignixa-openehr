@@ -212,6 +212,39 @@ public class ToOpenEhrSourceSummaryTests
         result.Subject.ShouldBe(new FhirSubjectIdentity("Patient", "p", null));
     }
 
+    [Theory]
+    [InlineData(true, null, null, "Patient/p")] // N6: inner hit
+    [InlineData(false, null, null, "Patient/p")] // N7: inner miss
+    [InlineData(false, "urn:uuid:00000000-0000-4000-8000-000000000001", null, "Patient/p")] // N10
+    [InlineData(true, null, "urn:oid:2.5.1", "urn:oid:2.5.1")]
+    public void GivenNestedLocalPatientName_WhenPublishing_ThenItIsNotAnAddressInTheRootBundle(
+        bool innerPatient, string? outerUrl, string? innerUrl, string reference)
+    {
+        static string FullUrl(string? url) => url is null ? "" : $"\"fullUrl\":\"{url}\",";
+        var target = innerPatient ? $$$"""
+            { {{{FullUrl(innerUrl)}}} "resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]} },
+            """ : "";
+        var result = Convert($$$"""
+            {"resourceType":"Bundle","id":"outer","entry":[
+              { {{{FullUrl(outerUrl)}}} "resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]} },
+              {"resource":{"resourceType":"Bundle","entry":[{{{target}}}
+                {"resource":{"resourceType":"Observation","subject":{"reference":"{{{reference}}}"} } }]} }]}
+            """);
+
+        result.SourceRoot.ShouldBe(new FhirSourceRoot("Bundle", "outer", null));
+        result.Subject.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenNestedAbsolutePatientName_WhenPublishing_ThenItsBaseIsPreserved()
+    {
+        var result = Convert("""
+            {"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Bundle","entry":[
+              {"resource":{"resourceType":"Observation","subject":{"reference":"https://example.org/fhir/Patient/p"}}}]}}]}
+            """);
+        result.Subject.ShouldBe(new FhirSubjectIdentity("Patient", "p", "https://example.org/fhir/"));
+    }
+
     private static FhirConnectResult<Composition> Convert(string json) =>
         Engine.ToOpenEhr(Encoding.UTF8.GetBytes(json), FhirVersion.R4, InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
 
