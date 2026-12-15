@@ -856,8 +856,10 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   than each other, so whichever is applied first (or is already stored) supersedes the other, which is **skipped** with
   nothing recorded. Without an instant on one side (a version `$commit` stored) they tie the same way. With distinct
   instants they are ordered by instant.
-- **Version ids beyond a 64-bit integer (F180).** A version id is read as a number only when it is digits that fit a
-  signed 64-bit integer (at most `9223372036854775807`); longer or larger digit strings are ordered like opaque ids:
+- **Version ids beyond a 64-bit integer (F180).** A version id that is all digits is read as a number unless its value
+  does not fit a signed 64-bit integer (more than `9223372036854775807`); leading zeros do not count against that,
+  so `00000000000000000001` is the number 1 and ties with `1` (above). Only a digit string whose value is larger is
+  ordered like an opaque id:
   after every integer id and ordinally among themselves (so `10000000000000000000` sorts before
   `9999999999999999999`), which matters only between versions sharing an instant (above). Against a stored version
   without an instant (a `$commit`), such an id cannot be ordered at all: the entry fails with `The stored composition's
@@ -899,8 +901,10 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   composition routes) changes what it orders against: one that drops the `FEEDER_AUDIT` or its originating item id
   makes the next version of the resource fail (`The stored composition names no FHIR source version of this resource to
   order this one against.`) until it is poison; one that keeps the identifier but sets a later
-  `originating_system_audit.time` makes every genuine source version up to that time look not newer, so the job
-  **skips** them as superseded with nothing recorded and no failure to see; and one that keeps the audit as it was is
+  `originating_system_audit.time` makes every genuine source version made strictly before that time look not newer,
+  so the job **skips** them as superseded with nothing recorded and no failure to see (a genuine version at that very
+  instant is ordered by version id, **Order** above: applied when its id orders after the stored one's, else skipped
+  too); and one that keeps the audit as it was is
   overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
   operator's rule to keep (and a native deletion is the limit above).
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
