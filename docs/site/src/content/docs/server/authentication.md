@@ -24,7 +24,9 @@ Authentication is bound from `OpenEhr:Authentication` and validated at host star
     "Authority": "https://login.example.org/",
     "Audience": "api://ignixa-openehr",
     "RequireHttpsMetadata": true,
-    "TenantClaim": "tenant_id"
+    "TenantClaim": "tenant_id",
+    "AdminRoleClaim": "roles",
+    "AdminRole": "openehr.admin"
   }
 }
 ```
@@ -36,6 +38,8 @@ Authentication is bound from `OpenEhr:Authentication` and validated at host star
 | `Audience` | none | Expected token audience. Required when an `Authority` is set, so tokens issued for other applications are rejected. Compared exactly; a trailing slash is significant. |
 | `RequireHttpsMetadata` | `true` | Whether authority metadata must be fetched over HTTPS. May be `false` only in the Development environment. |
 | `TenantClaim` | `tenant_id` | The token claim type that lists the caller's tenants. Must not be empty in `JwtBearer` mode. |
+| `AdminRoleClaim` | `roles` | The token claim type that lists the caller's roles, read for the [admin endpoints](#admin-endpoints). Must not be blank in `JwtBearer` mode. |
+| `AdminRole` | `openehr.admin` | The role the admin endpoints require, compared exactly. In `JwtBearer` mode one value without white space. |
 
 Tokens are validated for issuer, lifetime and signing key, and for audience when one is configured.
 
@@ -46,7 +50,8 @@ Tokens are validated for issuer, lifetime and signing key, and for audience when
 
 ## Tenant authorization
 
-Protected endpoints in the tenant-qualified route group (`/tenant/{tenantId}/openehr/v1/...`) also require the
+Protected endpoints in the tenant-qualified route groups (`/tenant/{tenantId}/openehr/v1/...`, and the FHIR Connect
+routes `/tenant/{tenantId}/fhir-connect/...` and `/tenant/{tenantId}/admin/fhir-connect/...`) also require the
 `OpenEhrTenantAccess` policy: the route's tenant id must appear in the caller's `TenantClaim` values.
 
 - The claim may repeat, and each value may hold several tenant ids separated by spaces.
@@ -56,6 +61,10 @@ Protected endpoints in the tenant-qualified route group (`/tenant/{tenantId}/ope
 - `SingleTenant` mode does not exempt endpoints from authentication; it only skips the tenant claim check.
 
 For example, a token with `"tenant_id": "3 7"` may call `/tenant/3/...` and `/tenant/7/...`, but not `/tenant/37/...`.
+
+The FHIR Connect `$toopenehr` and `$commit` operations treat every caller admitted to the tenant as the tenant's FHIR
+source, so which tokens to issue depends on these modes; see
+[Who may call `$toopenehr` and `$commit`](/ignixa-openehr/fhir-integration/operations/#who-may-call-toopenehr-and-commit).
 
 ### Order of outcomes
 
@@ -83,6 +92,15 @@ The last two fall under the fallback policy, which only requires an authenticate
 existence are not checked. With JWT bearer authentication, a request without a valid token gets 401 before the 405 or
 404. `LocalDemo` authenticates every request, so it answers 405 or 404 directly.
 
+## Admin endpoints
+
+The admin endpoints, today the FHIR Connect reload (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`), also require
+the `OpenEhrAdmin` policy: the caller passes the tenant check above for the route's tenant and holds `AdminRole` among
+the values of its `AdminRoleClaim` claims. The claim may repeat, each value may hold several roles separated by spaces,
+and roles are compared as exact strings. Without the role the caller gets 403
+`You are not authorized to access this resource.`, after the 401 and tenant-claim checks. In `LocalDemo` the role is not
+required, and the policy grants it only in the Development environment.
+
 ## Committers are client-asserted
 
 Authorization decides who may write to a tenant, not who the audit trail says wrote. A version's and a contribution's
@@ -106,7 +124,5 @@ Never put `LocalDemo` in an appsettings file. Use the `LocalDemo` launch profile
 [Getting Started](/ignixa-openehr/getting-started/).
 
 :::note[Planned]
-ADR 2612 plans admin and mapping-reload endpoints. Like every other protected endpoint, they will require JWT bearer
-authentication unless `LocalDemo` is enabled (Development only). Outbound credentials for the Ignixa FHIR sync source
-will come from configuration and are never logged.
+The sync job from Ignixa FHIR is planned. Its outbound credentials will come from configuration and will never be logged.
 :::

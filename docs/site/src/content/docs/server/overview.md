@@ -4,13 +4,14 @@ description: How the Ignixa openEHR server is composed, what it implements, and 
 ---
 
 The Ignixa openEHR server is an openEHR Clinical Data Repository. It stores openEHR data natively in SQL Server, serves
-the openEHR REST API 1.1.0 (CORE profile), and is designed to convert between FHIR resources and openEHR compositions
-with FHIR Connect mappings. The design is [ADR 2612](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/).
+the openEHR REST API 1.1.0 (CORE profile), and converts between FHIR R4 resources and openEHR compositions with FHIR
+Connect mappings. The design is [ADR 2612](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/).
 
 :::caution[v0.1 in development]
 Implemented: the v0.1 openEHR REST endpoints (templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc
-AQL), RM and template validation on every composition create and update, and two storage providers, SQL Server and in-memory. Planned: the FHIR
-Connect operations and sync job, the docker compose deployment and per-tenant databases. The openEHR conformance (CNF)
+AQL), RM and template validation on every composition create and update, two storage providers, SQL Server and
+in-memory, and the FHIR Connect operations (`$toopenehr`, `$commit`, `$tofhir`) with a per-tenant bootstrap and reload.
+Planned: the sync job from Ignixa FHIR, the docker compose deployment and per-tenant databases. The openEHR conformance (CNF)
 CORE suites run against the server; the latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
 :::
 
@@ -22,7 +23,7 @@ The server mirrors Ignixa's clean architecture: `Api -> Application -> Domain <-
 | --- | --- | --- |
 | `Ignixa.OpenEhr.Web` | The host: Kestrel, Autofac, OpenTelemetry, health checks, storage selection, log redaction. | Implemented |
 | `Ignixa.OpenEhr.Api` | Minimal API endpoints, routing, tenancy, authentication, errors, headers, content negotiation. | Implemented |
-| `Ignixa.OpenEhr.Application` | Medino CQRS handlers: template provisioning and the template catalog, EHR, EHR_STATUS, compositions, contributions, AQL execution. | Implemented; FHIR integration and sync job planned |
+| `Ignixa.OpenEhr.Application` | Medino CQRS handlers: template provisioning and the template catalog, EHR, EHR_STATUS, compositions, contributions, AQL execution; the FHIR Connect operations and their bootstrap. | Implemented; sync job planned |
 | `Ignixa.OpenEhr.Domain` | EHR, versioned object, version and contribution records; storage ports, including `IAqlExecutor`. | Implemented |
 | `Ignixa.OpenEhr.DataLayer.InMemory` | Non-durable store for development and tests. Executes no AQL. | Implemented |
 | `Ignixa.OpenEhr.DataLayer.SqlServer` | Schema migrations, the store, the node index and the AQL-to-SQL compiler and executor. | Implemented |
@@ -72,12 +73,15 @@ Every setting is listed on the [Configuration](/ignixa-openehr/server/configurat
   [Logging and redaction](#logging-and-redaction).
 - **Telemetry.** OpenTelemetry tracing and metrics for ASP.NET Core and `HttpClient`, with the service name
   `Ignixa.OpenEhr`. The OTLP exporter is enabled only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+- **FHIR Connect bootstrap.** Before the host serves requests, it bootstraps each tenant of
+  `OpenEhr:FhirIntegration:Tenants` from its bootstrap folder, after the schema deployment when that is on; a failure
+  fails startup. See [Startup failures](/ignixa-openehr/fhir-integration/operations/#startup-failures).
 - **Startup warnings.** The host logs a warning when authentication is `LocalDemo`, when it is `JwtBearer` with no
   `Authority` (every bearer token is then rejected), and when storage is `InMemory`.
 
 `UseOpenEhrApi` adds the request pipeline in this order: the exception middleware, status code pages (which give empty
 error responses an openEHR error body), routing, authentication, authorization and tenant resolution. `MapOpenEhrApi`
-then maps the openEHR route groups.
+then maps the openEHR route groups and the FHIR Connect routes.
 
 ## Endpoints
 
@@ -87,7 +91,8 @@ then maps the openEHR route groups.
 | `GET /health/live`, `GET /health/ready` | Anonymous | Implemented |
 | The v0.1 openEHR REST API: templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION | JWT bearer, unless `LocalDemo` is enabled (Development only) | Implemented |
 | `GET` and `POST /query/aql` | As above | Implemented; mapped only when `OpenEhr:Api:Aql:Enabled` is `true` |
-| `$toopenehr`, `$tofhir`, `$commit` under `/tenant/{tenantId}/fhir-connect` | JWT bearer, unless `LocalDemo` is enabled (Development only) | Planned |
+| `$toopenehr`, `$tofhir`, `$commit` under `/tenant/{tenantId}/fhir-connect` | As above | Implemented |
+| `$reload` under `/tenant/{tenantId}/admin/fhir-connect` | As above, plus the admin role (`OpenEhrAdmin`) | Implemented |
 
 See [REST API](/ignixa-openehr/server/rest-api/) for the endpoints and
 [FHIR operations](/ignixa-openehr/fhir-integration/operations/) for the FHIR Connect operations.
@@ -125,7 +130,7 @@ The exact events and categories are in the [Api reference](/ignixa-openehr/refer
 
 | Capability | Source |
 | --- | --- |
-| FHIR Connect operations (`$toopenehr`, `$tofhir`, `$commit`), subject linkage, sync job from Ignixa FHIR | ADR 2612, decision 10 |
+| Sync job from Ignixa FHIR | ADR 2612, decision 10 |
 | Per-tenant connection strings | ADR 2612, decision 6 |
 | A Domain tenant store in place of the configured tenant list | The `ITenantRegistry` seam |
 | docker compose reference deployment (`deploy/`) | ADR 2612, repository layout |

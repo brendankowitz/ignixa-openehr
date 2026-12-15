@@ -17,6 +17,65 @@ the operations; the contract (requests, outcomes, fixed texts) is the
 
 A served tenant without an engine answers every operation 501 `FHIR Connect is not configured for this tenant.`
 
+## Endpoints
+
+| Route | Success |
+| --- | --- |
+| `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | 200, `Parameters` |
+| `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | 201 with a `Location` of the composition version's openEHR URL, or 200 for an update or replay; `Parameters` |
+| `POST /tenant/{tenantId}/fhir-connect/$tofhir` | 200, `Bundle` |
+| `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | 200, the bootstrap counts as `application/json` |
+
+- **Tenancy.** The routes are tenant-qualified only, also in `SingleTenant` mode, and use the openEHR routes' tenant
+  scope: canonical tenant ids, the `OpenEhrTenantAccess` policy and 404 for a tenant the host does not serve. See
+  [Tenancy](/ignixa-openehr/server/tenancy/).
+- **FHIR R4 only.** A `Content-Type` with no `fhirVersion` parameter, or `4.0`, `4.0.0` or `4.0.1`, is R4. Any other
+  version is 415, checked before the body is read.
+- **Media types.** Request bodies are `application/fhir+json` or `application/json`; another type is 415. Answers are
+  `application/fhir+json` when `Accept` allows it (no `Accept` does), else `application/json` when `Accept` allows
+  that; an `Accept` that allows neither is 406. Errors are the [openEHR error body](/ignixa-openehr/server/errors/), and
+  every answer carries `Cache-Control: no-store`.
+- **Body cap.** Bodies are read within `OpenEhr:Api:MaxFhirConnectBodyBytes` (8 MiB by default) at the transport, and
+  `$tofhir`'s also within `OpenEhr:Api:MaxJsonBodyBytes`; over it is 413 `Payload Too Large`. The `$toopenehr` and
+  `$commit` bodies reach the Application byte for byte, and the engine's own bound is 8 MiB, so raising the cap does not let
+  it read more.
+- **Parameters.** `templateId` is required and may be given once (400 otherwise). `$tofhir` takes a `Parameters`
+  resource with `composition`, `ehr_id`, `uid` and `patient`; an unknown or repeated parameter is 400.
+- **Problems** map with no endpoint context: `Invalid` 400, `EhrNotFound` and `NotFound` 404, `NotModifiable` and
+  `AlreadyExists` 409, `Unprocessable` 422 and `NotSupported` 501.
+- **Reload** requires the `OpenEhrAdmin` policy (see [Authentication](/ignixa-openehr/server/authentication/#admin-endpoints))
+  and takes no body (415 `This resource accepts no request body.`). A problem keeps the engine in place: 400 with the
+  bootstrap's fixed sentences in `errors`, or 501 for a tenant the FHIR integration does not configure.
+
+The [Api reference, FHIR Connect](/ignixa-openehr/reference/api/#fhir-connect) has every rule and message.
+
+### Who may call `$toopenehr` and `$commit`
+
+The Api treats every caller that passes `OpenEhrTenantAccess` as the tenant's FHIR source (see
+[Trust model](#trust-model)), so who that is depends on the modes:
+
+| Authentication and tenancy | Callers admitted |
+| --- | --- |
+| `JwtBearer`, `MultiTenant` | Tokens with the tenant in their tenant claim. Issue them only to callers that speak for that tenant's source. |
+| `JwtBearer`, `SingleTenant` | Every token the host accepts: the tenant claim is not checked, so every such caller must speak for the source. |
+| `LocalDemo` | Every caller. Refused outside the Development environment. |
+
+### Startup failures
+
+The host bootstraps every tenant of `OpenEhr:FhirIntegration:Tenants` before it serves requests, after the schema
+deployment when that is on:
+
+- A configured tenant the host does not serve fails startup with
+  `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.`, before anything is bootstrapped.
+  Other invalid settings fail it naming the setting, never the value.
+- A bootstrap problem fails startup with `FHIR Connect bootstrap of tenant <id> failed; the host will not start.` and
+  the problem's fixed sentences, which name files relative to the tenant's folder.
+- An exception from the bootstrap fails startup with the same line, and is logged with its exception types and stack
+  frames (or database error numbers), never its messages.
+
+The host's own `Hosting failed to start` entry names no source file of the server; see
+[Api reference, Startup failures](/ignixa-openehr/reference/api/#startup-failures).
+
 ## `$toopenehr`
 
 The composition's metadata (composer name, language, territory, setting) comes from the tenant's configuration. The

@@ -61,6 +61,9 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` |
 
+The FHIR Connect routes map problems with no endpoint context, so `Unprocessable` is always 422 there; see
+[Operations](/ignixa-openehr/fhir-integration/operations/#endpoints).
+
 ## Messages
 
 | Status | Message | Produced by |
@@ -75,13 +78,15 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | 406 | `The requested media type is not supported; this resource produces ....` | Content negotiation: no acceptable media type. |
 | 409 | `The EHR is not modifiable, so its compositions cannot be changed.` | A write to an EHR whose status is not modifiable. |
 | 404, 409, 412 | The handler's fixed message | A missing resource, a conflict or a stale `If-Match`. |
-| 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`. |
+| 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`, or a FHIR Connect body over `OpenEhr:Api:MaxFhirConnectBodyBytes`. |
 | 413 | `The template is larger than the N bytes this server accepts.` | A template upload over `OpenEhr:Api:MaxTemplateUploadBytes` (N). |
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
+| 415 | `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.` | A FHIR Connect request whose `fhirVersion` is not R4. |
 | 422, 400 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`); 400 on the four endpoints named under [Problem mapping](#problem-mapping), so a content error can still be told from a request error. |
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
+| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect operation or reload for a tenant without an engine (for the reload, one the FHIR integration does not configure). |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 
 Other statuses use the standard reason phrase. Empty 4xx and 5xx responses from the framework, such as the 401
