@@ -87,7 +87,7 @@ The FHIR Connect routes map problems with no endpoint context, so `Unprocessable
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
-| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect operation or reload for a tenant without an engine (for the reload, one the FHIR integration does not configure). |
+| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload for a tenant the FHIR integration does not configure. |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 
 Other statuses use the standard reason phrase. Empty 4xx and 5xx responses from the framework, such as the 401

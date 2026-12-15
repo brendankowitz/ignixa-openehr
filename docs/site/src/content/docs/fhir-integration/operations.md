@@ -15,7 +15,10 @@ the operations; the contract (requests, outcomes, fixed texts) is the
 | Reload | Rebuilds the tenant's engine from its bootstrap folder. | Implemented |
 | Sync job from Ignixa FHIR | Ingests FHIR data from an Ignixa FHIR server as compositions. | Planned (see [Sync job](#sync-job)) |
 
-A served tenant without an engine answers every operation 501 `FHIR Connect is not configured for this tenant.`
+A conversion (`$toopenehr`, `$commit` or `$tofhir`) answers 501 `FHIR Connect is not configured for this tenant.` when
+it looks up the tenant's engine and finds none; `$tofhir` refuses a `patient` parameter (400) before that lookup. The
+reload answers the same 501 for a tenant the FHIR integration does not configure; for a configured tenant with no
+`BootstrapPath` or no folder under it, it answers 200 and installs no engine (see [Bootstrap and reload](#bootstrap-and-reload)).
 
 ## Endpoints
 
