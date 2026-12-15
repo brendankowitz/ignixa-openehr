@@ -422,6 +422,10 @@ describe('refreshUrl', () => {
     ['0;urlx', 'urlx'],
     ['0; url=', ''],
     ['.5;u', 'u'],
+    // Letters of `url` without a whole `url =` jump to the spec's "Parse": the URL is the rest as written, its quotes kept.
+    ["0; u'x'", "u'x'"],
+    ['0; url"x"', 'url"x"'],
+    ['0; URL "x"', 'URL "x"'],
   ]) {
     it(`reads ${JSON.stringify(content)} as ${JSON.stringify(url)}`, () => {
       assert.equal(refreshUrl(content), url);

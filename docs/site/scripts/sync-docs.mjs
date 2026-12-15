@@ -402,12 +402,11 @@ export function refreshUrl(content) {
   if (at >= content.length) {
     return undefined;
   }
-  // Without a whole `url` keyword followed by `=`, the URL is everything from here, the letters read included.
+  // A whole `url =` keyword is skipped; without one, the value is the rest as written. After letters of `url` that are
+  // not a whole keyword (`u'x'`) the spec jumps to "Parse", keeping any quote; the quote check below agrees without a
+  // branch of its own, as such a value starts with a letter, not a quote.
   const rest = content.slice(at);
   const keyword = /^url[\t\n\f\r ]*=[\t\n\f\r ]*/i.exec(rest);
-  if (keyword === null && /^u/i.test(rest)) {
-    return rest;
-  }
   const value = keyword === null ? rest : rest.slice(keyword[0].length);
   const quote = /^["']/.exec(value)?.[0];
   if (quote === undefined) {
