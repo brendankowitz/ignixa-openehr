@@ -595,7 +595,9 @@ Entries are handled oldest first.
   linked to the Patient its composition was committed for.` and the composition stays.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
   on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
-  (after `MaxAttempts` attempts), so each source version is counted poison exactly once. The receipt's `LastError` is
+  (after `MaxAttempts` attempts), so each source version is counted poison exactly once. When `$commit` committed the
+  same source version while the run worked on it, the store keeps the committed receipt and the entry counts
+  **replayed**. The receipt's `LastError` is
   one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The

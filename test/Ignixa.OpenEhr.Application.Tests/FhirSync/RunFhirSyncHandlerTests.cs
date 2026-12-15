@@ -805,6 +805,29 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             .ShouldBe(["failed", "failed", "poison", "skipped"]);
     }
 
+    [Fact]
+    public async Task GivenDollarCommitCommitsTheSameVersionWhileTheRunWaitsOnItsFailingPatientRead_WhenTheFailureIsRecorded_ThenItIsCountedReplayedNotPoison()
+    {
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using MeterListener listener = Listen(measurements);
+        string version = Observation("bp", "1", patient: "ghost");
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/ghost"), async () =>
+        {
+            // While the run waits on the Patient read (which then 404s), $commit commits the same source version: the
+            // store keeps the committed receipt when the run records its failure.
+            await _harness.CommitAsync(version);
+            return new FhirSourceRead.NotFound();
+        });
+        await _harness.ServeHistoryAsync([Upsert(version)]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        measurements.Where(m => m.Instrument == "fhir_sync.items").Select(m => (string)m.Tags["outcome"]!).ShouldBe(["replayed"]);
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
 
     // An answer that waits until `parties` requests are waiting for it, then gives each the JSON (or fails the test after

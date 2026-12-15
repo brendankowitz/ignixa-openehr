@@ -69,7 +69,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
 /// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
-/// that makes it <see cref="ReceiptState.Failed"/> (once per source version). While a failed entry's receipt is still
+/// that makes it <see cref="ReceiptState.Failed"/> (once per source version); when the store answers with a
+/// <see cref="ReceiptState.Committed"/> receipt (<c>$commit</c> committed the same version meanwhile, and a committed
+/// receipt is never failed) it counts <see cref="FhirSyncItemOutcome.Replayed"/>. While a failed entry's receipt is still
 /// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
 /// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
@@ -379,12 +381,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                 .RecordFailureAsync(tenant.TenantId, key, error, tenant.MaxAttempts, cancellationToken)
                 .ConfigureAwait(false);
 
-            // The receipt was neither committed nor failed when read above, so a Failed receipt now is this attempt's doing.
-            bool pending = failed.State == ReceiptState.Pending;
-            run.Count(pending ? FhirSyncItemOutcome.Failed : FhirSyncItemOutcome.Poison);
-            run.HasPendingFailure |= pending;
-            if (pending)
+            // The receipt was neither committed nor failed when read above: Failed now is this attempt's doing (poison, once
+            // per source version), and Committed means another writer ($commit) committed this very version meanwhile, which
+            // the store keeps, so the entry is replayed rather than failed.
+            FhirSyncItemOutcome outcome = failed.State switch
             {
+                ReceiptState.Pending => FhirSyncItemOutcome.Failed,
+                ReceiptState.Failed => FhirSyncItemOutcome.Poison,
+                ReceiptState.Committed => FhirSyncItemOutcome.Replayed,
+                var other => throw new InvalidOperationException($"The ingestion store returned an unknown receipt state: {other}."),
+            };
+            run.Count(outcome);
+            if (outcome == FhirSyncItemOutcome.Failed)
+            {
+                run.HasPendingFailure = true;
                 run.PendingResources.Add(key.Resource);
             }
 
