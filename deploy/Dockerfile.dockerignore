@@ -1,0 +1,36 @@
+# Ignore rules for `docker build -f deploy/Dockerfile .` (BuildKit reads <Dockerfile>.dockerignore next to the
+# Dockerfile; there is deliberately no root .dockerignore).
+#
+# Allow-list: everything is excluded, then only what building the Web project needs is let back in. A new top-level
+# directory (a scratch folder, a local .env, a Python venv, test/conformance/.venv) therefore never reaches the build
+# context.
+*
+
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!stylecop.json
+!.editorconfig
+!src/**
+
+# Untracked local files inside src/ must not reach the context: publish copies appsettings.*.json into the image, so a
+# developer's appsettings.Local.json (connection strings, tokens) would be baked in. Later rules win.
+**/appsettings.*.json
+**/launchSettings*.json
+**/secrets.json
+**/.env*
+**/*.env
+**/*.user
+**/*.pfx
+**/*.key
+**/*.snk
+**/*.log
+**/.vs
+
+# Build output left behind by a Windows build.
+**/bin
+**/obj
+
+# The one tracked appsettings override the Web project ships (Development logging defaults). The tracked
+# appsettings.json is not matched by the patterns above.
+!src/Application/Ignixa.OpenEhr.Web/appsettings.Development.json
