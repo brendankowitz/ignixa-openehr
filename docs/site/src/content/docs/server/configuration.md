@@ -101,7 +101,7 @@ does not serve.
 | `Tenants:{i}:SourceBaseUrl` | none (required) | The tenant's FHIR source: an absolute `http` or `https` URL in its canonical form without a final slash, with no user information, query, fragment or percent-encoding, for example `https://fhir.example.org/r4`. It is the receipt endpoint and the EHR subject namespace, and relative Patient references resolve against it. |
 | `Tenants:{i}:CarriedSecurityLabels:{k}` | none | The FHIR security labels the tenant's records carry, each `system\|code`, matched exactly. With none, a resource that has a security label is not converted. |
 | `Tenants:{i}:ComposerName` | `Ignixa openEHR FHIR integration` | The composer of every composition the integration builds. Not blank. |
-| `Tenants:{i}:Language` | `en` | The compositions' language: ISO 639-1, two lower-case letters, and a language of the tenant's templates. |
+| `Tenants:{i}:Language` | `en` | The compositions' language: ISO 639-1, two lower-case letters; one the templates lack fails each conversion. |
 | `Tenants:{i}:Territory` | `US` | The compositions' territory: ISO 3166-1 alpha-2, two upper-case letters. |
 | `Tenants:{i}:Setting` | `238` (other care) | The openEHR `setting` code: `225` or `227` to `238`. |
 
