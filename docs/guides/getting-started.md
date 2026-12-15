@@ -338,10 +338,13 @@ the client, in tenants 1 and 2:
 dotnet test test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj
 ```
 
-They read the server address from `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`) and are skipped, not
-failed, when that address cannot be reached. A stack that answers `/health/live` with a non-success status is not
-skipped: the tests run and fail with the URL and status. They write data to tenants 1 and 2 (each run uploads its own
-uniquely named template), so use a stack you do not mind writing to. To point them elsewhere:
+They read the server address from `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`). They are skipped, not
+failed, only when no stack is there: connection refused, host not found, network unreachable, or no status line from
+`/health/live` within 2 seconds. Every other outcome fails them with the URL and what was seen: a non-2xx status
+(redirects are not followed, so a 3xx fails too), a malformed or aborted response, a TLS error, or a
+`IGNIXA_OPENEHR_E2E_BASEURL` that is set but is not an absolute http(s) URL without user info, query or fragment. They
+write data to tenants 1 and 2 (each run uploads its own uniquely named template), so use a stack you do not mind writing
+to. To point them elsewhere:
 
 ```powershell
 $env:IGNIXA_OPENEHR_E2E_BASEURL = "http://localhost:19090"

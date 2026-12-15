@@ -3,15 +3,21 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Net;
+using System.Net.Sockets;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
 /// Where the compose stack is and whether it answers. The configured address is resolved and probed once per process,
-/// during test discovery. A stack that cannot be reached (connection failure, DNS failure, timeout) skips the E2E
-/// tests; a stack that answers <c>/health/live</c> with a non-success status does not, so the tests run and fail
-/// visibly instead of hiding a broken deployment.
+/// during test discovery, and the outcome is one of three: the tests run against a healthy stack, they are skipped
+/// because no stack is there, or they run and fail visibly with a reason.
 /// </summary>
+/// <remarks>
+/// Only a stack that cannot be reached skips: connection refused, host not found, network unreachable, or no status line
+/// within the probe timeout. Everything else fails the tests, so a broken deployment or probe is never a false green: a
+/// non-2xx status (a redirect included, as redirects are not followed), a malformed or aborted response, a TLS failure,
+/// any other exception, and a configured address that is not usable.
+/// </remarks>
 internal static class E2EEnvironment
 {
     public const string BaseUrlVariable = "IGNIXA_OPENEHR_E2E_BASEURL";
@@ -22,43 +28,43 @@ internal static class E2EEnvironment
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
     private static readonly Lazy<StackTarget> Resolved = new(() => Resolve(Environment.GetEnvironmentVariable(BaseUrlVariable)));
 
-    /// <summary>Why the tests are skipped, or null when they should run.</summary>
+    /// <summary>Why the tests are skipped, or null when they should run (and pass or fail).</summary>
     public static string? SkipReason => Resolved.Value.SkipReason;
 
     /// <summary>
     /// The server root (scheme, host, port and any path prefix) of a stack that answered its liveness probe successfully.
-    /// Every test reaches the stack through this, so it is where an unhealthy stack fails each test with the URL and status.
+    /// Every test reaches the stack through this, so it is where a failed probe fails each test with its reason.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The stack answered <c>/health/live</c> with a non-success status.</exception>
+    /// <exception cref="InvalidOperationException">The probe failed or the configured address is unusable.</exception>
     public static Uri RequireHealthyBaseUri() => RequireHealthy(Resolved.Value);
 
     internal static Uri RequireHealthy(StackTarget target)
     {
-        if (target.UnhealthyReason is { } unhealthy)
+        if (target.FailureReason is { } failure)
         {
-            throw new InvalidOperationException(unhealthy);
+            throw new InvalidOperationException(failure);
         }
 
         return target.BaseUri ?? throw new InvalidOperationException(target.SkipReason ?? "The E2E base address is not usable.");
     }
 
-    /// <summary>Resolves <paramref name="configured"/> (null or blank: the default address) and probes it.</summary>
+    /// <summary>Resolves <paramref name="configured"/> (null or blank: the default address, which is not an error) and probes it.</summary>
     internal static StackTarget Resolve(string? configured)
     {
         string text = string.IsNullOrWhiteSpace(configured) ? DefaultBaseUrl : configured.Trim();
 
-        // User info, a query or a fragment would be refused by OpenEhrServiceAddress later, so refuse them here as a skip.
+        // User info, a query or a fragment would be refused by OpenEhrServiceAddress later, so they are invalid here too.
+        // The message is fixed: the value may carry a credential.
         if (!Uri.TryCreate(text, UriKind.Absolute, out Uri? baseUri)
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps)
             || baseUri.UserInfo.Length > 0
             || baseUri.Query.Length > 0
             || baseUri.Fragment.Length > 0)
         {
-            return new StackTarget(null, $"{BaseUrlVariable} is not an absolute http or https URL without user info, query or fragment; unset it to use {DefaultBaseUrl}.", null);
+            return new StackTarget(null, null, $"{BaseUrlVariable} is set but is not an absolute http or https URL without user info, query or fragment. Fix it, or unset it to use the default address.");
         }
 
-        var root = new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), UriKind.Absolute);
-        return Probe(root);
+        return Probe(new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), UriKind.Absolute));
     }
 
     // Discovery is synchronous (the attribute constructor), so this blocks on one short request, once per process.
@@ -67,39 +73,64 @@ internal static class E2EEnvironment
         HttpStatusCode status;
         try
         {
-            using var http = new HttpClient { Timeout = ProbeTimeout };
-            // Headers only: the status line decides, so a body that stalls after a failing status cannot turn it into a timeout (a skip).
-            using HttpResponseMessage response = http.GetAsync(
-                new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live"),
-                HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+            // No redirects, and headers only: the status line alone decides, so neither a 3xx to somewhere healthy nor a
+            // body that stalls after a failing status can change the outcome.
+            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            using var http = new HttpClient(handler, disposeHandler: false) { Timeout = ProbeTimeout };
+            using HttpResponseMessage response = http
+                .GetAsync(new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live"), HttpCompletionOption.ResponseHeadersRead)
+                .GetAwaiter().GetResult();
             status = response.StatusCode;
-        }
-        catch (HttpRequestException exception) when (exception.StatusCode is { } answered)
-        {
-            status = answered;
-        }
-        catch (HttpRequestException)
-        {
-            return Unreachable(root);
         }
         catch (OperationCanceledException)
         {
-            return Unreachable(root);
+            return Unreachable(root, $"no status line within {ProbeTimeout.TotalSeconds} s");
+        }
+        catch (HttpRequestException exception) when (IsUnreachable(exception))
+        {
+            return Unreachable(root, $"connection failed: {exception.HttpRequestError}");
+        }
+#pragma warning disable CA1031 // The gate runs in test discovery and must not throw: any other failure is reported to every test instead.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            string kind = exception is HttpRequestException request ? request.HttpRequestError.ToString() : exception.GetType().Name;
+            return Failed(root, $"GET /health/live failed with {kind}, which is not a missing server (a malformed or aborted response, a TLS failure or another error)");
         }
 
         return (int)status is >= 200 and < 300
             ? new StackTarget(root, null, null)
-            : new StackTarget(
-                root,
-                null,
-                $"The openEHR stack at {root} answered GET /health/live with status {(int)status} ({status}): it is up but not healthy, so the E2E tests cannot run. "
-                + $"Check the server's logs, or set {BaseUrlVariable} to a healthy stack.");
+            : Failed(root, $"GET /health/live answered with status {(int)status} ({status}); redirects are not followed, so a redirect is not healthy either");
     }
 
-    private static StackTarget Unreachable(Uri root)
+    // Connection refused, host not found (DNS) or network unreachable: nothing is listening there.
+    private static bool IsUnreachable(HttpRequestException exception)
+    {
+        if (exception.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
+        {
+            return true;
+        }
+
+        for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.NoData or SocketError.NetworkUnreachable or SocketError.HostUnreachable })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static StackTarget Unreachable(Uri root, string cause)
         => new(
             root,
-            $"The openEHR stack at {root} is not reachable: GET /health/live failed to connect or did not answer within {ProbeTimeout.TotalSeconds} s. "
-            + $"Start it with `{StartCommand}` or set {BaseUrlVariable} to a running stack.",
+            $"The openEHR stack at {root} is not reachable ({cause}). Start it with `{StartCommand}` or set {BaseUrlVariable} to a running stack.",
             null);
+
+    private static StackTarget Failed(Uri root, string what)
+        => new(
+            root,
+            null,
+            $"The openEHR stack at {root}: {what}. The E2E tests cannot run against it; check the server's logs, or set {BaseUrlVariable} to a healthy stack.");
 }

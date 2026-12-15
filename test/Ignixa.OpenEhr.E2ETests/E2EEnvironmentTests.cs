@@ -7,8 +7,9 @@ using System.Net;
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
-/// The skip-or-fail decision for the E2E tests, against loopback stubs. These need no stack, so they are not E2E tests
-/// and run in CI.
+/// The skip-or-fail decision for the E2E tests, against loopback stubs. Only a stack that cannot be reached skips; every
+/// other outcome (a bad status, a redirect, a broken response, a TLS failure, a bad address) fails the tests visibly.
+/// These need no stack, so they are not E2E tests and run in CI.
 /// </summary>
 public sealed class E2EEnvironmentTests
 {
@@ -21,7 +22,27 @@ public sealed class E2EEnvironmentTests
 
         target.SkipReason.ShouldNotBeNull().ShouldContain(closed.ToString());
         target.SkipReason.ShouldContain(E2EEnvironment.BaseUrlVariable);
-        target.UnhealthyReason.ShouldBeNull();
+        target.FailureReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenUnresolvableHost_WhenResolve_ThenSkips()
+    {
+        StackTarget target = E2EEnvironment.Resolve("http://e2e-no-such-host.invalid");
+
+        target.SkipReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.BaseUrlVariable);
+        target.FailureReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenStackThatNeverAnswers_WhenResolve_ThenSkipsAfterTheProbeTimeout()
+    {
+        using var stub = StubHttpServer.Silent();
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        target.SkipReason.ShouldNotBeNull().ShouldContain("2 s");
+        target.FailureReason.ShouldBeNull();
     }
 
     [Theory]
@@ -34,9 +55,7 @@ public sealed class E2EEnvironmentTests
 
         StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
 
-        target.SkipReason.ShouldBeNull();
-        target.UnhealthyReason.ShouldNotBeNull().ShouldContain(stub.Root.ToString());
-        target.UnhealthyReason.ShouldContain($"status {(int)status}");
+        AssertFails(target, stub.Root, $"status {(int)status}");
     }
 
     [Fact]
@@ -46,9 +65,77 @@ public sealed class E2EEnvironmentTests
 
         StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
 
+        AssertFails(target, stub.Root, "status 503");
+    }
+
+    [Fact]
+    public void GivenRedirectToAClosedPort_WhenResolve_ThenFailsWithTheRedirectStatusAndDoesNotSkip()
+    {
+        using var stub = StubHttpServer.Redirecting(StubHttpServer.ClosedPort());
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        AssertFails(target, stub.Root, "status 302");
+    }
+
+    [Fact]
+    public void GivenRedirectToAHealthyEndpoint_WhenResolve_ThenFailsAndIsNotHealthy()
+    {
+        using var healthy = new StubHttpServer(HttpStatusCode.OK);
+        using var stub = StubHttpServer.Redirecting(new Uri(healthy.Root, "/health/live"));
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        AssertFails(target, stub.Root, "status 302");
+    }
+
+    [Fact]
+    public void GivenMalformedStatusLine_WhenResolve_ThenFailsAsInvalidResponse()
+    {
+        using var stub = StubHttpServer.SendingRaw("THIS IS NOT HTTP\r\n\r\n");
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        AssertFails(target, stub.Root, nameof(HttpRequestError.InvalidResponse));
+    }
+
+    [Fact]
+    public void GivenConnectionClosedBeforeAnyResponseByte_WhenResolve_ThenFailsAsAbortedResponse()
+    {
+        using var stub = StubHttpServer.ClosingAfterRequest();
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        AssertFails(target, stub.Root, nameof(HttpRequestError.ResponseEnded));
+    }
+
+    [Fact]
+    public void GivenHttpsUrlAgainstAPlainHttpStub_WhenResolve_ThenFailsAsSecureConnectionError()
+    {
+        using var stub = StubHttpServer.SendingRaw("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        var https = new UriBuilder(stub.Root) { Scheme = Uri.UriSchemeHttps, Port = stub.Root.Port }.Uri;
+
+        StackTarget target = E2EEnvironment.Resolve(https.ToString());
+
+        AssertFails(target, https, nameof(HttpRequestError.SecureConnectionError));
+    }
+
+    [Theory]
+    [InlineData("localhost:18080")]
+    [InlineData("ftp://localhost/")]
+    [InlineData("not a url")]
+    [InlineData("http://user:secret@localhost:18080")]
+    [InlineData("http://localhost:18080/?q=1")]
+    [InlineData("http://localhost:18080/#fragment")]
+    public void GivenConfiguredButInvalidAddress_WhenResolve_ThenFailsWithoutEchoingItAndDoesNotSkip(string configured)
+    {
+        StackTarget target = E2EEnvironment.Resolve(configured);
+
         target.SkipReason.ShouldBeNull();
-        target.UnhealthyReason.ShouldNotBeNull().ShouldContain(stub.Root.ToString());
-        target.UnhealthyReason.ShouldContain("status 503");
+        target.FailureReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.BaseUrlVariable);
+        target.FailureReason.ShouldNotContain("secret");
+        target.FailureReason.ShouldNotContain(configured);
+        target.BaseUri.ShouldBeNull();
     }
 
     [Fact]
@@ -59,26 +146,12 @@ public sealed class E2EEnvironmentTests
         StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
 
         target.SkipReason.ShouldBeNull();
-        target.UnhealthyReason.ShouldBeNull();
+        target.FailureReason.ShouldBeNull();
         target.BaseUri.ShouldNotBeNull().AbsoluteUri.ShouldBe(stub.Root.AbsoluteUri);
     }
 
-    [Theory]
-    [InlineData("localhost:18080")]
-    [InlineData("ftp://localhost/")]
-    [InlineData("http://user:secret@localhost:18080")]
-    [InlineData("http://localhost:18080/?q=1")]
-    public void GivenUnusableAddress_WhenResolve_ThenSkipsWithoutEchoingIt(string configured)
-    {
-        StackTarget target = E2EEnvironment.Resolve(configured);
-
-        target.SkipReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.BaseUrlVariable);
-        target.SkipReason.ShouldNotContain("secret");
-        target.UnhealthyReason.ShouldBeNull();
-    }
-
     [Fact]
-    public void GivenStackAnsweringNonSuccess_WhenRequireHealthy_ThenThrowsWithUrlAndStatus()
+    public void GivenFailingTarget_WhenRequireHealthy_ThenThrowsWithUrlAndStatus()
     {
         using var stub = new StubHttpServer(HttpStatusCode.InternalServerError);
         StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
@@ -90,6 +163,14 @@ public sealed class E2EEnvironmentTests
     }
 
     [Fact]
+    public void GivenInvalidAddress_WhenRequireHealthy_ThenThrowsNamingTheVariable()
+    {
+        StackTarget target = E2EEnvironment.Resolve("ftp://localhost/");
+
+        Should.Throw<InvalidOperationException>(() => E2EEnvironment.RequireHealthy(target)).Message.ShouldContain(E2EEnvironment.BaseUrlVariable);
+    }
+
+    [Fact]
     public void GivenHealthyStack_WhenRequireHealthy_ThenReturnsItsRoot()
     {
         using var stub = new StubHttpServer(HttpStatusCode.OK);
@@ -97,5 +178,12 @@ public sealed class E2EEnvironmentTests
         Uri root = E2EEnvironment.RequireHealthy(E2EEnvironment.Resolve(stub.Root.ToString()));
 
         root.AbsoluteUri.ShouldBe(stub.Root.AbsoluteUri);
+    }
+
+    private static void AssertFails(StackTarget target, Uri root, string expectedDetail)
+    {
+        target.SkipReason.ShouldBeNull();
+        target.FailureReason.ShouldNotBeNull().ShouldContain(root.ToString());
+        target.FailureReason.ShouldContain(expectedDetail);
     }
 }

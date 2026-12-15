@@ -112,8 +112,11 @@ Use `-p <name>` on every command to run the stack under another project name.
 ## End-to-end tests
 
 `test/Ignixa.OpenEhr.E2ETests` runs against a running stack. It reads the server address from
-`IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`, so a stack started as above needs nothing set). It
-creates data in tenants 1 and 2, so use a stack you do not mind writing to.
+`IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`, so a stack started as above needs nothing set). The
+tests are skipped only when no stack is there (connection refused, host not found, network unreachable, or no answer
+from `/health/live` within 2 seconds); a non-2xx status (a redirect included), a broken response, a TLS error or an
+invalid address fails them with the reason. It creates data in tenants 1 and 2, so use a stack you do not mind writing
+to.
 
 ## Troubleshooting
 

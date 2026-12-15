@@ -9,27 +9,63 @@ using System.Text;
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
-/// A loopback server on an ephemeral port that answers every HTTP request with one fixed status. By default the body is
-/// empty; with <c>stallBody</c> it promises a body in <c>Content-Length</c> and never sends it.
+/// A loopback server on an ephemeral port that misbehaves on purpose in one fixed way, for every connection it
+/// accepts: a plain status answer, a redirect, raw bytes that are not HTTP, a close right after the request, or silence.
 /// </summary>
 internal sealed class StubHttpServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
-    private readonly byte[] _response;
-    private readonly bool _stallBody;
+    private readonly Func<NetworkStream, CancellationToken, Task> _handle;
     private readonly Task _serving;
 
+    /// <summary>Answers every request with <paramref name="status"/>; with <paramref name="stallBody"/> it promises a body and never sends it.</summary>
     public StubHttpServer(HttpStatusCode status, bool stallBody = false)
+        : this(async (stream, stop) =>
+        {
+            await ReadRequestAsync(stream, stop);
+            await WriteAsync(stream, $"HTTP/1.1 {(int)status} {status}\r\nContent-Length: {(stallBody ? 1024 : 0)}\r\nConnection: close\r\n\r\n", stop);
+            if (stallBody)
+            {
+                await Task.Delay(Timeout.Infinite, stop);
+            }
+        })
     {
-        _stallBody = stallBody;
-        _response = Encoding.ASCII.GetBytes($"HTTP/1.1 {(int)status} {status}\r\nContent-Length: {(stallBody ? 1024 : 0)}\r\nConnection: close\r\n\r\n");
+    }
+
+    private StubHttpServer(Func<NetworkStream, CancellationToken, Task> handle)
+    {
+        _handle = handle;
         _listener.Start();
         Root = new Uri($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
         _serving = ServeAsync();
     }
 
     public Uri Root { get; }
+
+    /// <summary>Answers every request with a 302 to <paramref name="location"/>.</summary>
+    public static StubHttpServer Redirecting(Uri location) => new(async (stream, stop) =>
+    {
+        await ReadRequestAsync(stream, stop);
+        await WriteAsync(stream, $"HTTP/1.1 302 Found\r\nLocation: {location.AbsoluteUri}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", stop);
+    });
+
+    /// <summary>Reads the first bytes sent, writes <paramref name="response"/> as is (it need not be HTTP) and closes.</summary>
+    public static StubHttpServer SendingRaw(string response) => new(async (stream, stop) =>
+    {
+        await stream.ReadAtLeastAsync(new byte[4096], 1, throwOnEndOfStream: false, stop);
+        await WriteAsync(stream, response, stop);
+    });
+
+    /// <summary>Reads the whole request, then closes the connection without sending a byte.</summary>
+    public static StubHttpServer ClosingAfterRequest() => new((stream, stop) => ReadRequestAsync(stream, stop));
+
+    /// <summary>Reads the whole request and then never answers.</summary>
+    public static StubHttpServer Silent() => new(async (stream, stop) =>
+    {
+        await ReadRequestAsync(stream, stop);
+        await Task.Delay(Timeout.Infinite, stop);
+    });
 
     /// <summary>A loopback address that nothing listens on: the port was free a moment ago.</summary>
     public static Uri ClosedPort()
@@ -47,6 +83,18 @@ internal sealed class StubHttpServer : IDisposable
         _stop.Dispose();
     }
 
+    private static async Task ReadRequestAsync(NetworkStream stream, CancellationToken stop)
+    {
+        using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        while (await reader.ReadLineAsync(stop) is { Length: > 0 })
+        {
+            // Skip the request line and headers up to the blank line.
+        }
+    }
+
+    private static Task WriteAsync(NetworkStream stream, string text, CancellationToken stop)
+        => stream.WriteAsync(Encoding.ASCII.GetBytes(text), stop).AsTask();
+
     private async Task ServeAsync()
     {
         try
@@ -54,23 +102,19 @@ internal sealed class StubHttpServer : IDisposable
             while (true)
             {
                 using TcpClient client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                NetworkStream stream = client.GetStream();
-                using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-                while (await reader.ReadLineAsync() is { Length: > 0 })
+                try
                 {
-                    // Skip the request line and headers up to the blank line.
+                    await _handle(client.GetStream(), _stop.Token);
                 }
-
-                await stream.WriteAsync(_response);
-                if (_stallBody)
+                catch (IOException)
                 {
-                    await Task.Delay(Timeout.Infinite, _stop.Token);
+                    // The client hung up mid-exchange (for instance a TLS client rejecting our reply): serve the next one.
                 }
             }
         }
-        catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException or IOException or OperationCanceledException)
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
-            // The server was disposed (or the probe hung up): nothing more to serve.
+            // The server was disposed: nothing more to serve.
         }
     }
 }
