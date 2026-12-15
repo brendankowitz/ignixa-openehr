@@ -41,7 +41,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// the subject (namespace the source base URL as configured, id the Patient's logical id);
 /// when there is none, the EHR is created with an EHR_STATUS naming it (<see cref="FhirSubjectReference.ForPatient"/>,
 /// otherwise the default status) in the same contribution as the COMPOSITION, so a refused commit creates no EHR. The
-/// entries' subject is linked to the Patient as for <c>$toopenehr</c>.
+/// entries' subject is linked to the Patient as for <c>$toopenehr</c>. The subject link matches the namespace and id
+/// value alone, so an EHR it finds (here and for a replay) must also have a FHIR Patient link as its subject
+/// (<see cref="FhirSubjectReference.IsPatientLink"/>: type <c>PERSON</c>, <c>GENERIC_ID</c> scheme <c>fhir</c>), else
+/// Unprocessable with nothing written: an EHR whose subject has the same key in another scheme (a medical record
+/// number, say) or of another party type is someone else's.
 /// </para>
 /// <para>
 /// Receipt and association (rulings 4 and 10): when the source root has a logical id and a version id, the receipt of
@@ -102,6 +106,7 @@ public sealed class CommitFhirHandler(
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
     private const string Contended = "Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.";
     private const string UnsafeStorage = "This server's storage cannot commit FHIR sources safely.";
+    private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
 
     // The commit is safe only when the store enforces its subject and association preconditions; checked on the unit of
     // work the committer commits through.
@@ -112,6 +117,8 @@ public sealed class CommitFhirHandler(
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly IVersionedObjectStore _versionedObjects = versionedObjects ?? throw new ArgumentNullException(nameof(versionedObjects));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
+    private readonly VersionedObjectReader _reader = new(ehrs, versionedObjects);
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
     private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
 
@@ -242,6 +249,11 @@ public sealed class CommitFhirHandler(
         }
 
         Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
+        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+        {
+            return new OpenEhrProblem.Unprocessable([NotPatientLink]);
+        }
+
         if (association is not null && association.EhrId != linkedEhr)
         {
             return new OpenEhrProblem.Unprocessable([OtherEhr]);
@@ -342,6 +354,11 @@ public sealed class CommitFhirHandler(
         }
 
         Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
+        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+        {
+            return new OpenEhrProblem.Unprocessable([NotPatientLink]);
+        }
+
         ContributionRecord? contribution = linkedEhr is { } ehrId
             ? await _contributions.GetAsync(source.TenantId, ehrId, contributionUid, cancellationToken).ConfigureAwait(false)
             : null;
@@ -358,6 +375,19 @@ public sealed class CommitFhirHandler(
         }
 
         return View(source, contribution.EhrId, version, composition, CommitFhirOutcome.Replayed, receiptRecorded: true);
+    }
+
+    // The subject link matches the subject key alone (namespace and id value); the EHR is this Patient's only when its
+    // subject is also a FHIR Patient link (FhirSubjectReference.IsPatientLink). The store's subject precondition compares
+    // the key alone too, so an EHR_STATUS update that keeps the key but changes the scheme or type between this read and
+    // the commit is not caught (C-DOMAIN@1 has no precondition for it).
+    private async Task<bool> IsPatientLinkAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken)
+    {
+        // A subject link names an EHR of the tenant, and EHRs are never removed.
+        EhrRecord ehr = await _ehrs.GetAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A subject link names an EHR the store does not have.");
+        VersionRecord status = await _reader.GetLatestStatusAsync(tenantId, ehr, cancellationToken).ConfigureAwait(false);
+        return FhirSubjectReference.IsPatientLink(((EhrStatus)status.Data!).Subject);
     }
 
     // The composition is the persisted version read back, so the response carries what is stored (for a replay, the

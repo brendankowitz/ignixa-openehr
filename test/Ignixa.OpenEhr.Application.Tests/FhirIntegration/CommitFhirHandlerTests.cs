@@ -39,6 +39,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     private const string NotAdmitted = "The FHIR source was not admitted.";
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
     private const string OtherPatient = "The FHIR resource version was committed for another Patient.";
+    private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
 
     private static readonly SubjectKey Subject = new(SourceBaseUrl, Patient);
     private static readonly SourceResourceKey ResourceKey = new(SourceBaseUrl, "Observation", LogicalId);
@@ -283,13 +284,11 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     public async Task GivenAReceiptCommittedInThePatientsEhrWithACompositionThatNamesNoFeederSubject_WhenCommittedAgain_ThenUnprocessableAndNothingOfItIsReturnedOrWritten()
     {
         // Another writer recorded the receipt with a composition that does not name the Patient it was committed for.
-        var ehrId = Guid.NewGuid();
+        Guid ehrId = (await CreatePatientEhrAsync(isModifiable: true)).EhrId;
         var compositionUid = Guid.NewGuid();
-        await _harness.Store.CommitAsync(
-            Tenant, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), Subject, OpenEhrTestRm.At(0)), null, CancellationToken.None);
         (await _harness.Store.CommitAsync(
             Tenant,
-            OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, OpenEhrTestRm.At(1)),
+            OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, _harness.Time.GetUtcNow().AddMinutes(1)),
             new IngestionWrite(Receipt("2"), new SourceAssociation(ResourceKey, ehrId, compositionUid), checkpoint: null),
             CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
 
@@ -378,6 +377,41 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         view.EhrId.ShouldBe(existing.EhrId);
         view.Outcome.ShouldBe(CommitFhirOutcome.Created);
         _unitOfWork.Commits.ShouldHaveSingleItem().NewEhr.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("mrn", "PERSON")]
+    [InlineData("fhir", "ORGANISATION")]
+    public async Task GivenAnEhrWhoseSubjectHasThePatientsKeyButIsNotAFhirPatientLink_WhenCommitting_ThenUnprocessableAndNothingIsStoredAndTheEhrIsUntouched(
+        string scheme, string type)
+    {
+        // Created through the normal EHR route: the subject key (namespace and id value) is the Patient's, so the subject
+        // link finds it, but the id is not a FHIR logical id (another scheme) or the party is not a person.
+        EhrView existing = await CreatePatientEhrAsync(isModifiable: true, subject: OtherSubject(scheme, type));
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        Errors(result).ShouldBe([NotPatientLink]);
+        _unitOfWork.Commits.ShouldBeEmpty();
+        (await _harness.Store.GetReceiptAsync(Tenant, Receipt("2"), CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, Subject, CancellationToken.None)).ShouldBe(existing.EhrId);
+        VersionRecord status = (await _harness.Store.GetLatestVersionAsync(
+            Tenant, existing.EhrId, Guid.Parse(existing.EhrStatus.Uid.ObjectIdPart), CancellationToken.None)).ShouldNotBeNull();
+        status.Uid.Value.ShouldBe(existing.EhrStatus.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenACommittedSourceVersionWhoseEhrSubjectWasChangedToAnotherSchemeWithTheSameKey_WhenCommittedAgain_ThenUnprocessableAndNothingOfItIsReturnedOrWritten()
+    {
+        await HandleAsync(Body());
+        EhrView ehr = (await GetEhrBySubject().HandleAsync(new GetEhrBySubjectQuery(Tenant, Subject), CancellationToken.None)).Value;
+        await RelinkAsync(ehr, OtherSubject("mrn", "PERSON"));
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        Errors(result).ShouldBe([NotPatientLink]);
+        _unitOfWork.Commits.Count.ShouldBe(1);
     }
 
     [Fact]
@@ -619,6 +653,13 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
 
     private static SourceVersionKey Receipt(string versionId) => new(ResourceKey, versionId);
 
+    /// <summary>A subject with the Patient's key (the source base URL and <c>p1</c>) in the given id scheme and party type.</summary>
+    private static PartySelf OtherSubject(string scheme, string type) =>
+        new()
+        {
+            ExternalRef = new PartyRef { Namespace = SourceBaseUrl, Type = type, Id = new GenericId { Value = Patient, Scheme = scheme } },
+        };
+
     private static Guid ObjectUid(CommitFhirView view) => Guid.Parse(view.VersionUid.ObjectIdPart);
 
     private static IReadOnlyList<string> Errors(OpenEhrResult<CommitFhirView> result) =>
@@ -662,7 +703,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         return version.Data.ShouldBeOfType<Composition>();
     }
 
-    private async Task<EhrView> CreatePatientEhrAsync(bool isModifiable, string patient = Patient)
+    private async Task<EhrView> CreatePatientEhrAsync(bool isModifiable, string patient = Patient, PartySelf? subject = null)
     {
         var options = new OpenEhrApplicationOptions();
         var create = new CreateEhrHandler(_harness.Store, _harness.Store, _harness.Store, new ConfiguredSystemIdProvider(options), options, _harness.Time);
@@ -670,7 +711,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         {
             ArchetypeNodeId = "openEHR-EHR-EHR_STATUS.generic.v1",
             Name = new DvText { Value = "EHR Status" },
-            Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, patient),
+            Subject = subject ?? FhirSubjectReference.ForPatient(SourceBaseUrl, patient),
             IsQueryable = true,
             IsModifiable = isModifiable,
         };
@@ -695,12 +736,15 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     // A direct EHR_STATUS update (not through the recorded unit of work) that links the EHR to another Patient.
-    private async Task RelinkAsync(EhrView ehr, string patient)
+    private Task RelinkAsync(EhrView ehr, string patient) => RelinkAsync(ehr, FhirSubjectReference.ForPatient(SourceBaseUrl, patient));
+
+    // A direct EHR_STATUS update (not through the recorded unit of work) that gives the EHR the subject.
+    private async Task RelinkAsync(EhrView ehr, PartySelf subject)
     {
         var options = new OpenEhrApplicationOptions();
         var update = new UpdateEhrStatusHandler(_harness.Store, _harness.Store, _harness.Store, new ConfiguredSystemIdProvider(options), options, _harness.Time);
         var status = (EhrStatus)ehr.EhrStatus.Data!;
-        status.Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, patient);
+        status.Subject = subject;
         (await update.HandleAsync(
             new UpdateEhrStatusCommand(Tenant, ehr.EhrId, ehr.EhrStatus.Uid, status, AuditInput.Empty), CancellationToken.None)).IsSuccess.ShouldBeTrue();
     }

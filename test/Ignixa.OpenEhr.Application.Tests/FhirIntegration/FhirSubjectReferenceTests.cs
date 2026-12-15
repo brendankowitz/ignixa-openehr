@@ -9,7 +9,8 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// Ruling 5: <see cref="FhirSubjectReference.LinkEntries"/> gives every entry whose subject is the context-supplied
-/// <c>PARTY_SELF</c>, in the content and in sections, the Patient's reference, and leaves a subject a mapping wrote alone.
+/// <c>PARTY_SELF</c>, in the content and in sections, the Patient's reference, and leaves a subject a mapping wrote alone;
+/// <see cref="FhirSubjectReference.IsPatientLink"/> accepts only the scheme and type <see cref="FhirSubjectReference.ForPatient"/> writes.
 /// </summary>
 public sealed class FhirSubjectReferenceTests
 {
@@ -42,6 +43,38 @@ public sealed class FhirSubjectReferenceTests
         entries[0].Subject.ShouldNotBeSameAs(entries[1].Subject);
         entries[3].Subject.ShouldBeOfType<PartyRelated>();
         entries[4].Subject.ShouldBeSameAs(mapped);
+    }
+
+    [Fact]
+    public void GivenTheSubjectForPatientCreates_WhenCheckedAsAPatientLink_ThenItIs()
+    {
+        FhirSubjectReference.IsPatientLink(FhirSubjectReference.ForPatient(SourceBaseUrl, "p1")).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("mrn", "PERSON")]
+    [InlineData("FHIR", "PERSON")]
+    [InlineData("fhir", "person")]
+    [InlineData("fhir", "ORGANISATION")]
+    public void GivenAReferenceWithAnotherSchemeOrType_WhenCheckedAsAPatientLink_ThenItIsNot(string scheme, string type)
+    {
+        var subject = new PartySelf
+        {
+            ExternalRef = new PartyRef { Namespace = SourceBaseUrl, Type = type, Id = new GenericId { Value = "p1", Scheme = scheme } },
+        };
+
+        FhirSubjectReference.IsPatientLink(subject).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenNoSubjectNoReferenceOrANonGenericId_WhenCheckedAsAPatientLink_ThenItIsNot()
+    {
+        FhirSubjectReference.IsPatientLink(null).ShouldBeFalse();
+        FhirSubjectReference.IsPatientLink(new PartySelf()).ShouldBeFalse();
+        FhirSubjectReference.IsPatientLink(new PartySelf
+        {
+            ExternalRef = new PartyRef { Namespace = SourceBaseUrl, Type = "PERSON", Id = new HierObjectId { Value = "p1" } },
+        }).ShouldBeFalse();
     }
 
     private static IEnumerable<Entry> Entries(IEnumerable<ContentItem> items) =>

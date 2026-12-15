@@ -38,6 +38,16 @@ public static class FhirSubjectReference
     }
 
     /// <summary>
+    /// Gets a value indicating whether <paramref name="subject"/> is a Patient link in the shape <see cref="ForPatient"/>
+    /// writes: its external reference has the type <see cref="PartyType"/> and a <c>GENERIC_ID</c> in the
+    /// <see cref="Scheme"/> scheme (both ordinal). Its namespace and id value are not compared: they are the subject key
+    /// (<see cref="Domain.SubjectKey"/>), which a caller that found an EHR by its subject link already matched. A subject
+    /// with the same key but another scheme (a medical record number, say) or party type names someone else.
+    /// </summary>
+    public static bool IsPatientLink(PartyProxy? subject) =>
+        subject?.ExternalRef is { Type: PartyType, Id: GenericId { Scheme: Scheme } };
+
+    /// <summary>
     /// Gives every ENTRY of <paramref name="composition"/> (in its content and, recursively, its SECTIONs) whose subject is
     /// a <c>PARTY_SELF</c> without an external reference (the subject the construction context supplied) the subject
     /// <see cref="ForPatient"/> creates. An entry whose subject a mapping wrote otherwise (a <c>PARTY_RELATED</c>, or a

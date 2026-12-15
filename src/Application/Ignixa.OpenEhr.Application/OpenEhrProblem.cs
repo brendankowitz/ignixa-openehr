@@ -348,6 +348,7 @@ namespace Ignixa.OpenEhr.Application;
 /// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesCommitPreconditions</c>).
 /// <see cref="Unprocessable"/> (the source is not confirmed as
 /// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
+/// the EHR linked to its subject key has a subject that is not a FHIR Patient link,
 /// the resource is associated with another EHR, or the COMPOSITION breaks an RM rule or its template): 422, never
 /// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
 /// composition's latest version is the last version number, <c>int.MaxValue</c>): 400. <see cref="AlreadyExists"/>

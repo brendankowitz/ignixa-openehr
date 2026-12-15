@@ -253,7 +253,13 @@ In order:
    namespace `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` holding the Patient's logical id, type `PERSON`). Without
    one, the EHR is created with that subject **in the same contribution** as the COMPOSITION (EHR, EHR_STATUS version 1
    and the composition share one commit time), so a refused commit never leaves an EHR behind. The entries' subject is
-   linked as for `$toopenehr`.
+   linked as for `$toopenehr`. The subject link matches the namespace and id value alone, so an EHR it finds (also for
+   a replay, step 4) must have a FHIR Patient link as its subject (`external_ref.type` `PERSON` and a `GENERIC_ID` in the
+   scheme `fhir`, ordinal; `FhirSubjectReference.IsPatientLink`), else 422 with nothing written: an EHR created with the
+   same namespace and id value in another scheme (`mrn`, say) or party type is someone else's. `$toopenehr` resolves no
+   EHR, so this does not apply to it. The store's subject precondition compares the key alone, so an EHR_STATUS update
+   that keeps the key but changes the scheme or type between this check and the commit is not caught (C-DOMAIN@1 has no
+   precondition for it).
 4. Receipt (rulings 4 and 10), when the source root (`FhirConnectResult.SourceRoot`) has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
    composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
@@ -300,6 +306,7 @@ In order:
 | A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal {category} issue ({code}).` / `The conversion reported an error {category} issue ({code}).`, `{category}` one of `configuration`, `source-data`, `limit`, `unclassified`; ` ({code})` only when the code is one of `FhirConnectIssueCodes` (the Parameters' allowlist), else `The conversion reported a fatal {category} issue.` / `The conversion reported an error {category} issue.` |
 | No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |
 | Patient on another FHIR server | `Unprocessable` | 422 | `The FHIR source's Patient belongs to another FHIR server.` |
+| The EHR linked to the Patient's subject key has a subject that is not a FHIR Patient link (another id scheme or party type) | `Unprocessable` | 422 | `The EHR subject is not a FHIR Patient link.` |
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
 | Source version already committed, but not for this Patient or not in their EHR | `Unprocessable` | 422 | `The FHIR resource version was committed for another Patient.` |
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
