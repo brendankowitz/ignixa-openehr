@@ -58,6 +58,36 @@ internal static partial class SubjectLiteral
         (text.StartsWith("urn:uuid:", StringComparison.Ordinal) || text.StartsWith("urn:oid:", StringComparison.Ordinal))
         && BundleFullUrl.IsValid(text);
 
+    // Keys are already versionless, established URI or root-namespace facts. Do not normalize
+    // them again or infer a REST base for a fallback. Only a proven absolute Patient address wins.
+    internal static FhirSubjectIdentity? PreferredPatientAddress(IEnumerable<string> keys)
+    {
+        FhirSubjectIdentity? local = null;
+        foreach (var key in keys)
+        {
+            var slash = key.LastIndexOf('/');
+            if (slash < 1 || !IsId(key.AsSpan(slash + 1)))
+            {
+                continue;
+            }
+
+            var start = key.LastIndexOf('/', slash - 1) + 1;
+            if (key.AsSpan(start, slash - start) is not "Patient")
+            {
+                continue;
+            }
+
+            if (start != 0)
+            {
+                return new("Patient", key[(slash + 1)..], key[..start]);
+            }
+
+            local ??= new("Patient", key[(slash + 1)..], null);
+        }
+
+        return local;
+    }
+
     // Validate the written base first. Its boundary must also be the effective REST boundary: a dot segment
     // in the apparent Type/id tail can move that boundary even when the prefix itself looks valid.
     internal static bool IsStrictBase(string written, string effective) =>

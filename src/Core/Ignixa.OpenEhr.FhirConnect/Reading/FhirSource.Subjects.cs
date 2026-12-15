@@ -12,6 +12,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Reading;
 /// <summary>The one-subject check of a source (D4, design §1).</summary>
 internal sealed partial class FhirSource
 {
+    internal FhirSubjectIdentity? EstablishedSubject { get; private set; }
+
     /// <summary>
     /// Returns whether the resources of the source positively name more than one subject. Each <c>subject</c> or
     /// <c>patient</c> Reference, every repetition of a repeating one included, is known by facts: the canonical identity its literal names (a relative one in the
@@ -46,6 +48,7 @@ internal sealed partial class FhirSource
         List<int[]> subjects = [];
         HashSet<int[]> distinct = new(FactSetComparer.Instance);
         var namesUnread = false;
+        var canNamePatient = true;
         foreach (var resource in _resources)
         {
             foreach (var name in (string[])["subject", "patient"])
@@ -75,6 +78,7 @@ internal sealed partial class FhirSource
                     return SubjectCheck.Unreadable;
                 }
 
+                canNamePatient &= R4Schema.AllowsTarget(element.TypeRef("Reference"), "Patient");
                 // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
                 var member = resource.Json[key];
                 IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
@@ -91,6 +95,8 @@ internal sealed partial class FhirSource
                     }
 
                     namesUnread |= table.NamesUnread;
+                    canNamePatient &= facts.Length > 0 && (reference["type"] is not JsonValue declared
+                        || declared.GetValue<string>() is "Patient" or R4Schema.CoreDefinitions + "Patient");
                     if (facts.Length > 0 && distinct.Add(facts))
                     {
                         subjects.Add(facts);
@@ -207,7 +213,13 @@ internal sealed partial class FhirSource
         // All subjects carrying a given system have now shared a fact pairwise (otherwise Several above), so they
         // belong to one merged group. Check its values even if the shared fact was an alias, not an identifier.
         // This checks every group's systems without constructing a second graph or depending on the kind of alias.
-        return table.CheckMergedIdentifiers();
+        var check = table.CheckMergedIdentifiers();
+        if (check == SubjectCheck.One && canNamePatient && !namesUnread)
+        {
+            EstablishedSubject = table.PatientAddress(subjects, byFact);
+        }
+
+        return check;
     }
 
     // NotFound is a supported name with no claim; its literal still supplies identity. Every other failure
@@ -264,6 +276,7 @@ internal sealed partial class FhirSource
         // identical canonical lookup keys can have different written REST bases.
         private readonly Dictionary<(object? Scope, string? Base, bool UnusableBase, bool IncompleteOrigin, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
+        private bool _hasNonPatientSearch;
 
         public int Count => _kindOf.Count;
 
@@ -288,6 +301,49 @@ internal sealed partial class FhirSource
 
             HashSet<int> seen = [];
             return _identifierSystems.Exists(system => !seen.Add(system)) ? SubjectCheck.Several : SubjectCheck.One;
+        }
+
+        // Project only facts the successful preflight already interned; do not resolve a second time or
+        // reinterpret the wire spelling. Identifier-only assertions must corroborate a named assertion,
+        // but an identifier is never the witness that makes two distinct literal addresses one.
+        public FhirSubjectIdentity? PatientAddress(List<int[]> subjects, List<int>[] byFact)
+        {
+            if (_hasNonPatientSearch || subjects.Count == 0)
+            {
+                return null;
+            }
+
+            var kinds = new string[_kinds.Count];
+            foreach (var (name, number) in _kinds)
+            {
+                kinds[number] = name;
+            }
+
+            // A literal contributes a URI, local name or resource; a search or logical Reference
+            // alone contributes only identifier facts. They do not all have to carry a literal.
+            bool IsNamed(int[] set) => System.Array.Exists(set, fact => !kinds[KindOf(fact)].StartsWith("identifier", StringComparison.Ordinal));
+            var named = subjects.Count(IsNamed);
+            if (named == 0)
+            {
+                return null;
+            }
+
+            if (named != subjects.Count)
+            {
+                var corroborated = subjects.Where(IsNamed).SelectMany(set => set).ToHashSet();
+                if (subjects.Exists(set => !System.Array.Exists(set, corroborated.Contains)))
+                {
+                    return null;
+                }
+            }
+
+            // A base-less receipt has no nested namespace component; only the real or virtual root's
+            // Type/id can be interpreted there. Nested names still participate in the D4 comparison.
+            var rootKind = _kinds.GetValueOrDefault("text:" + source.Root.Owner.Ordinal.ToString(CultureInfo.InvariantCulture), -1);
+            var uriKind = _kinds.GetValueOrDefault("uri", -1);
+            return SubjectLiteral.PreferredPatientAddress(_facts
+                .Where(pair => (pair.Key.Kind == uriKind || pair.Key.Kind == rootKind) && byFact[pair.Value].Count == named)
+                .Select(pair => pair.Key.Value));
         }
 
         // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
@@ -384,6 +440,7 @@ internal sealed partial class FhirSource
             // searches. Only that UnsupportedForm verdict is expected here; do not discard an IdentityUnknown.
             if (conditional is not null)
             {
+                _hasNonPatientSearch |= conditional.Groups["type"].ValueSpan is not "Patient";
                 return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value)
                     ? ([.. facts], namesUnread && lookup.Failure != ReferenceFailure.UnsupportedForm, 0) : null;
             }
