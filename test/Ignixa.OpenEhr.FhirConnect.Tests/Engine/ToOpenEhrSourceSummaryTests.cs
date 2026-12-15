@@ -245,6 +245,22 @@ public class ToOpenEhrSourceSummaryTests
         result.Subject.ShouldBe(new FhirSubjectIdentity("Patient", "p", "https://example.org/fhir/"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAGroupOnlySubjectElement_WhenPublishing_ThenOnlyAnOccupiedReferenceRestrictsTheReceipt(bool hasReference)
+    {
+        var choice = hasReference ? """ "subjectReference":{"reference":"Patient/p"} """
+            : """ "subjectCodeableConcept":{"text":"group"} """;
+        var result = Convert($$$"""
+            {"resourceType":"Bundle","entry":[
+              {"resource":{"resourceType":"ActivityDefinition","status":"active",{{{choice}}} } },
+              {"resource":{"resourceType":"Observation","subject":{"reference":"Patient/p"} } }]}
+            """);
+        result.SourceAdmitted.ShouldBeTrue();
+        result.Subject.ShouldBe(hasReference ? null : new FhirSubjectIdentity("Patient", "p", null));
+    }
+
     private static FhirConnectResult<Composition> Convert(string json) =>
         Engine.ToOpenEhr(Encoding.UTF8.GetBytes(json), FhirVersion.R4, InboundTemplate.TemplateId, InboundHarness.Context(InboundTemplate.TemplateId));
 

@@ -78,6 +78,7 @@ internal sealed partial class FhirSource
                     return SubjectCheck.Unreadable;
                 }
 
+                canNamePatient &= R4Schema.AllowsTarget(element.TypeRef("Reference"), "Patient");
                 // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
                 var member = resource.Json[key];
                 IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
