@@ -22,8 +22,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Refusals, each a problem with a fixed message, checked before anything is read from the store or the source, in this
 /// order: a store whose unit of work does not declare <see cref="IEnforcesCommitPreconditions"/> or whose ingestion store
-/// does not implement <see cref="IIngestionCheckpointStore"/> (the SQL Server store until p24b) is
-/// <see cref="OpenEhrProblem.NotSupported"/>; so is a tenant without an enabled sync configuration, and one without a
+/// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the SQL
+/// Server store until p24b) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
+/// receipts a run leaves behind could not be listed for an operator (<see cref="ListFailedFhirReceiptsQuery"/>); so is a
+/// tenant without an enabled sync configuration, and one without a
 /// FHIR Connect engine (<c>$commit</c>'s message); a sync <see cref="FhirSyncTenant.TemplateId"/> the tenant's engine
 /// does not map to is <see cref="OpenEhrProblem.Invalid"/> (<c>$commit</c>'s message).
 /// </para>
@@ -233,7 +235,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant)
     {
         tenant = null;
-        if (!_committer.StorageEnforcesPreconditions || _checkpoints is null)
+        if (!_committer.StorageEnforcesPreconditions || _checkpoints is null || _ingestion is not IIngestionReceiptQuery)
         {
             return new OpenEhrProblem.NotSupported(UnsafeStorage);
         }

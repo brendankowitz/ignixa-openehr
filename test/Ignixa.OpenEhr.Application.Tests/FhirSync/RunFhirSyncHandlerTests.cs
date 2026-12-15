@@ -1096,6 +1096,22 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAnIngestionStoreWithTheCheckpointPortButWithoutTheReceiptQuery_WhenRun_ThenRefusedBeforeAnyRead()
+    {
+        // Every port but the receipt query: the failed receipts a run leaves behind could not be listed for an operator.
+        IIngestionStore ingestion = Substitute.For<IIngestionStore, IIngestionCheckpointStore>();
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.Handler(ingestion: ingestion)
+            .HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot run the FHIR sync job safely."));
+        _harness.Source.Requested.ShouldBeEmpty();
+        ingestion.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenADisabledTenant_WhenRun_ThenNotSupportedBeforeAnyRead()
     {
         _harness.Options.Enabled = false;
@@ -1328,8 +1344,8 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         return await _harness.Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
     }
 
-    // The in-memory store's ingestion and checkpoint ports, counting receipt and association reads.
-    private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner) : IIngestionStore, IIngestionCheckpointStore
+    // The in-memory store's ingestion, checkpoint and receipt query ports, counting receipt and association reads.
+    private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner) : IIngestionStore, IIngestionCheckpointStore, IIngestionReceiptQuery
     {
         private int _receiptReads;
         private int _associationReads;
@@ -1360,5 +1376,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         public Task<bool> TryAdvanceCheckpointAsync(
             TenantId tenantId, string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint, CancellationToken cancellationToken) =>
             inner.TryAdvanceCheckpointAsync(tenantId, sourceEndpoint, expected, nextCheckpoint, cancellationToken);
+
+        public Task<IReadOnlyList<SourceReceipt>> ListReceiptsAsync(
+            TenantId tenantId, ReceiptState state, string? sourceEndpoint, int limit, SourceVersionKey? after, CancellationToken cancellationToken) =>
+            inner.ListReceiptsAsync(tenantId, state, sourceEndpoint, limit, after, cancellationToken);
     }
 }

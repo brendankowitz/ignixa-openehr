@@ -522,7 +522,7 @@ committed and the checkpoint does not move:
 
 | Problem | HTTP | When | Message |
 | --- | --- | --- | --- |
-| `NotSupported` | 501 | the unit of work does not declare `IEnforcesCommitPreconditions`, or the ingestion store does not implement `IIngestionCheckpointStore` | `This server's storage cannot run the FHIR sync job safely.` |
+| `NotSupported` | 501 | the unit of work does not declare `IEnforcesCommitPreconditions`, or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
 | `NotSupported` | 501 | the tenant has no sync entry, or its entry is disabled | `The FHIR sync job is not configured or not enabled for this tenant.` |
 | `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
 | `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
@@ -694,9 +694,10 @@ instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterf
   `ArgumentOutOfRangeException`. Contract: `IngestionReceiptQueryContractTests`.
 
 They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
-implements both. **The SQL Server store implements neither yet** (it does declare the preconditions), so with SQL
-Server every run is refused (501) and the failed-receipts listing answers 501 until p24b (both ports, each subscribing
-to its contract suite) lands.
+implements both. A run needs both ports (and the preconditions) or is refused (501): the checkpoint port to advance,
+and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements neither
+yet** (it does declare the preconditions), so with SQL Server every run is refused (501) and the failed-receipts listing
+answers 501 until p24b (both ports, each subscribing to its contract suite) lands.
 
 ### Outbound security (summary)
 
