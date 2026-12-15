@@ -23,7 +23,7 @@ reports its fidelity and issues.
 | [FHIR Connect engine](#the-engine), openEHR → FHIR | Maps a composition to a FHIR R4 collection Bundle. | Implemented (`FhirConnectEngine.ToFhir`) |
 | [FHIR Connect engine](#the-engine), FHIR → openEHR | Maps a FHIR R4 resource or Bundle to a composition of a given template. | Implemented (`FhirConnectEngine.ToOpenEhr`) |
 | [Operations](/ignixa-openehr/fhir-integration/operations/) | `$toopenehr`, `$commit`, `$tofhir`; subject linkage, receipts and replay; per-tenant bootstrap and reload. | Implemented |
-| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Polls Ignixa FHIR and ingests new data as compositions. | Planned |
+| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Ingests FHIR data from an Ignixa FHIR server as compositions. | Planned |
 
 ## FHIR Connect
 

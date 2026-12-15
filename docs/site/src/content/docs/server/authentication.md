@@ -124,5 +124,6 @@ Never put `LocalDemo` in an appsettings file. Use the `LocalDemo` launch profile
 [Getting Started](/ignixa-openehr/getting-started/).
 
 :::note[Planned]
-The sync job from Ignixa FHIR is planned. Its outbound credentials will come from configuration and will never be logged.
+The sync job from Ignixa FHIR is planned; its design, outbound credentials included, is in
+[ADR 2612, Key technical decisions](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/#key-technical-decisions).
 :::

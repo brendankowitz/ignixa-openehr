@@ -13,7 +13,7 @@ the operations; the contract (requests, outcomes, fixed texts) is the
 | `$commit` | Converts the source as `$toopenehr` does and commits the composition to the EHR of the source's Patient. | Implemented |
 | `$tofhir` | Converts one composition, sent inline or named by `ehr_id` and `uid`, to a FHIR R4 collection Bundle. Writes nothing. | Implemented |
 | Reload | Rebuilds the tenant's engine from its bootstrap folder. | Implemented |
-| Sync job from Ignixa FHIR | Polls Ignixa FHIR and ingests new data as compositions. | Planned (see [Sync job](#sync-job)) |
+| Sync job from Ignixa FHIR | Ingests FHIR data from an Ignixa FHIR server as compositions. | Planned (see [Sync job](#sync-job)) |
 
 A served tenant without an engine answers every operation 501 `FHIR Connect is not configured for this tenant.`
 
@@ -157,20 +157,6 @@ See [Bootstrap and reload](/ignixa-openehr/reference/application/#bootstrap-and-
 ## Sync job
 
 :::note[Planned]
-The sync job is not implemented; this is the design in ADR 2612, decision 10. A background job will poll a configured
-Ignixa FHIR server and ingest new FHIR data as compositions. Automatic sync is one way only: nothing is written back to
-Ignixa FHIR.
+The sync job, which will ingest FHIR data from an Ignixa FHIR server as compositions, is not implemented; its design is
+in [ADR 2612, Key technical decisions](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/#key-technical-decisions).
 :::
-
-| Aspect | Design |
-| --- | --- |
-| Window | `[checkpoint - overlap, now - skew)`, read with `_history?_since&_until&_count`. Every `next` page is consumed before the checkpoint advances. |
-| Deduplication | Receipts deduplicate source versions, so a re-run creates no duplicates. |
-| Update model | Latest aggregate: each source logical resource maps to one composition, and changes become new versions with `PUT` semantics. |
-| Deletes | Configurable: `delete` or `ignore`. |
-| References | Referenced Patients are hydrated by a read. |
-| Failures | A receipt is marked `Failed` after N attempts and surfaced through metrics and an admin endpoint. |
-| Credentials | Outbound credentials come from configuration and are never logged. |
-
-Ignixa FHIR has no Subscriptions engine, so the job polls `_history`. Ignixa's `_since`/`_until` support is verified
-before the job relies on it.
