@@ -18,8 +18,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Pages. Each page is parsed with <see cref="JsonDocument"/> at depth 64 (its bytes are already bounded by the client)
 /// only to check it is a Bundle of type <c>history</c>, enumerate its entries and find its first <c>link</c> whose
-/// <c>relation</c> is <c>next</c>. A next link is followed only when it is an absolute URL under the tenant's source
-/// base (<see cref="FhirSyncTenant.IsUnderSourceBase"/>); otherwise, or when the page is not JSON, not a history Bundle,
+/// <c>relation</c> is <c>next</c>. A next link is followed only when it continues the tenant's system history
+/// (<see cref="FhirSyncTenant.IsHistoryContinuation"/>: an absolute URL of the source's origin whose path, as written,
+/// is exactly <c>{SourceBaseUrl}/_history</c>; only its query may differ); otherwise, or when the page is not JSON, not a history Bundle,
 /// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
 /// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages, and one whose pages add
 /// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A page with more
@@ -157,8 +158,7 @@ internal sealed partial class FhirHistoryWalker
             }
 
             Uri? next = null;
-            if (links is { } linkArray && NextLink(linkArray) is { } url
-                && (!Uri.TryCreate(url, UriKind.Absolute, out next) || !tenant.IsUnderSourceBase(next)))
+            if (links is { } linkArray && NextLink(linkArray) is { } url && !tenant.IsHistoryContinuation(url, out next))
             {
                 return Page.Stop(BadNextLink);
             }

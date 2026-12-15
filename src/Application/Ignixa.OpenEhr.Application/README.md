@@ -610,8 +610,10 @@ to its contract suite) lands.
 ### Outbound security (summary)
 
 - Requests go only to URLs under the tenant's `SourceBaseUrl` (https unless the host is loopback): the history pages,
-  each `next` link (absolute, same origin, under the base path, checked canonically) and `Patient/{id}` reads with a
-  validated FHIR id. Redirects are never followed.
+  each `next` link (absolute, same origin compared canonically, no user information, and with exactly the path
+  `{SourceBaseUrl}/_history` as written, so only its query differs from the first page's: `;` parameters,
+  percent-encoding, dot segments, backslashes and empty segments are refused before anything is sent) and
+  `Patient/{id}` reads with a validated FHIR id. Redirects are never followed.
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
   bound), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.

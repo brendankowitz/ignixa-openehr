@@ -47,7 +47,7 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
         return new Uri(
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"{tenant.Source.SourceBaseUrl}/_history?_since={Instant(Start)}&_until={Instant(End)}&_count={tenant.PageSize}"),
+                $"{tenant.HistoryUrl}?_since={Instant(Start)}&_until={Instant(End)}&_count={tenant.PageSize}"),
             UriKind.Absolute);
     }
 

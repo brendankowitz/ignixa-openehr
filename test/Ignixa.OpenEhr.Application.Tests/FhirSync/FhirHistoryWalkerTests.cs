@@ -37,6 +37,35 @@ public sealed class FhirHistoryWalkerTests
         "_history?ct=page-2",
         "/r4/_history?ct=page-2",
         "",
+        "https://fhir.example.org/r4/_history;jsessionid=x?ct=page-2",
+        "https://fhir.example.org/r4;x=1/_history?ct=page-2",
+        "https://fhir.example.org/r4/%2e/_history?ct=page-2",
+        "https://fhir.example.org/r4/%2E%2E/r4/_history?ct=page-2",
+        "https://fhir.example.org/r4%2f_history?ct=page-2",
+        "https://fhir.example.org/r4%2F_history?ct=page-2",
+        "https://fhir.example.org/r4%5c_history?ct=page-2",
+        "https://fhir.example.org/r4%5C_history?ct=page-2",
+        "https://fhir.example.org/r4/./_history?ct=page-2",
+        "https://fhir.example.org/r4/x/../_history?ct=page-2",
+        "https://fhir.example.org/r4\\_history?ct=page-2",
+        "https://fhir.example.org\\r4/_history?ct=page-2",
+        "https://fhir.example.org/r4//_history?ct=page-2",
+        "https://fhir.example.org//r4/_history?ct=page-2",
+        "https://user@fhir.example.org/r4/_history?ct=page-2",
+        "https://user:pw@fhir.example.org/r4/_history?ct=page-2",
+        "https://fhir.example.org/r4/Patient/_history?ct=page-2",
+        "https://fhir.example.org/r4/Patient/p1/_history?ct=page-2",
+        "https://fhir.example.org/r4/_history/x?ct=page-2",
+        "https://fhir.example.org/r4/_history/?ct=page-2",
+        "https://fhir.example.org/r4?ct=page-2",
+        " https://fhir.example.org/r4/_history?ct=page-2",
+    };
+
+    public static TheoryData<string> AcceptedNextLinks => new()
+    {
+        "https://fhir.example.org/r4/_history?_getpages=abc&_pageoffset=100&_count=5",
+        "https://fhir.example.org/r4/_history",
+        "https://FHIR.Example.org:443/r4/_history?ct=page-2",
     };
 
     public static TheoryData<string> NotHistoryPages => new()
@@ -242,6 +271,20 @@ public sealed class FhirHistoryWalkerTests
         walk.ShouldBe(new FhirHistoryWalk.Stopped(
             "The FHIR source's next link is not an absolute URL under its configured base URL.", 1));
         _source.Requested.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [MemberData(nameof(AcceptedNextLinks))]
+    public async Task GivenANextLinkToTheSystemHistoryWithAnotherQuery_WhenWalked_ThenItIsFollowed(string next)
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(next, Upsert("Observation", "a", "1", T1)))
+            .Serve(next, Page(null, Upsert("Observation", "b", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => e.LogicalId).ShouldBe(["a", "b"]);
+        _source.Requested[1].ShouldBe(new Uri(next).AbsoluteUri);
     }
 
     [Theory]

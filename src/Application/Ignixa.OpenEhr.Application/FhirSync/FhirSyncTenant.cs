@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 
@@ -13,11 +14,19 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </summary>
 public sealed class FhirSyncTenant
 {
+    private static readonly char[] PathStart = ['/', '?', '#'];
+    private static readonly char[] PathEnd = ['?', '#'];
+
+    // The path of HistoryUrl in System.Uri's form, which a next link must spell exactly.
+    private readonly string _historyPath;
+
     // Called only for validated options and the integration tenant they name.
     internal FhirSyncTenant(FhirSyncTenantOptions options, FhirIntegrationTenant source)
     {
         TenantId = source.TenantId;
         Source = source;
+        HistoryUrl = source.SourceBaseUrl + "/_history";
+        _historyPath = new Uri(HistoryUrl, UriKind.Absolute).AbsolutePath;
         Enabled = options.Enabled;
         Interval = options.Interval;
         Overlap = options.Overlap;
@@ -43,6 +52,13 @@ public sealed class FhirSyncTenant
     /// base the sync job polls (<c>https</c>, or <c>http</c> only for a loopback host).
     /// </summary>
     public FhirIntegrationTenant Source { get; }
+
+    /// <summary>
+    /// Gets the tenant's system-level history, <c>{SourceBaseUrl}/_history</c>: the first page of a window is this URL
+    /// with its query (<see cref="FhirSyncWindow.FirstPageUri"/>), and every <c>next</c> link must continue it
+    /// (<see cref="IsHistoryContinuation"/>).
+    /// </summary>
+    internal string HistoryUrl { get; }
 
     /// <summary>Gets whether the host runs the sync job for the tenant.</summary>
     public bool Enabled { get; }
@@ -109,5 +125,49 @@ public sealed class FhirSyncTenant
         string path = uri.GetLeftPart(UriPartial.Path);
         return path.StartsWith(Source.SourceRestBase, StringComparison.Ordinal)
             || string.Equals(path + "/", Source.SourceRestBase, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="url"/>, a <c>next</c> link as the source wrote it, continues the tenant's system history,
+    /// and if so its URI: under the source base (<see cref="IsUnderSourceBase"/>: the same origin, compared canonically,
+    /// and no user information), and with exactly the path of <see cref="HistoryUrl"/> as written, before its query. The
+    /// path is compared as written because <see cref="Uri"/> rewrites it (it resolves dot segments, turns <c>\</c> into
+    /// <c>/</c> and decodes <c>%2e</c>), while a server or a proxy in front of it may read the original as another path:
+    /// so <c>;</c> parameters, percent-encoding, dot segments, backslashes and empty segments are all refused, and only
+    /// the query may differ from the first page's.
+    /// </summary>
+    internal bool IsHistoryContinuation(string url, [NotNullWhen(true)] out Uri? next)
+    {
+        next = null;
+        if (url.Contains('\\', StringComparison.Ordinal)
+            || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            || !IsUnderSourceBase(uri)
+            || !string.Equals(WrittenPath(url, uri.Scheme), _historyPath, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        next = uri;
+        return true;
+    }
+
+    // The path as written: after "{scheme}://" and the authority, up to the query or the fragment; null when the URL does
+    // not start with "{scheme}://" (System.Uri also accepts leading white space and other spellings).
+    private static string? WrittenPath(string url, string scheme)
+    {
+        string prefix = scheme + "://";
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        int start = url.IndexOfAny(PathStart, prefix.Length);
+        if (start < 0)
+        {
+            return string.Empty;
+        }
+
+        int end = url.IndexOfAny(PathEnd, start);
+        return url[start..(end < 0 ? url.Length : end)];
     }
 }
