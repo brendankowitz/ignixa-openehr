@@ -126,8 +126,24 @@ public static partial class FhirIntegrationOptionsValidator
         else if (!RestBasePattern().IsMatch(FhirIntegrationTenant.RestBase(url)))
         {
             failures.Add(
-                $"{name}.SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@ (a final slash is optional).");
+                $"{name}.SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@.");
         }
+        else if (!string.Equals(url, CanonicalForm(url), StringComparison.Ordinal))
+        {
+            failures.Add(
+                $"{name}.SourceBaseUrl: the source base URL must be written in its canonical form: a lower-case scheme and host, no default or empty port, no dot segments, an IPv6 address in its shortest lower-case form, and no final slash.");
+        }
+    }
+
+    // The configured base is stored unchanged as every receipt's source endpoint and every EHR subject's namespace, so two
+    // spellings of one server would file one Patient under two namespaces. It must therefore be written in the one form
+    // the comparison base is derived from: System.Uri's canonical form (FhirConnect's UriIdentity.Canonical, which the
+    // engine's REST bases are in) without its final slash, the FHIR convention for a service base ([base]/Patient/1).
+    // The root of a host is written without its slash too. Called only for a URL System.Uri parses as absolute.
+    private static string CanonicalForm(string url)
+    {
+        string canonical = new Uri(url, UriKind.Absolute).AbsoluteUri;
+        return canonical.EndsWith('/') ? canonical[..^1] : canonical;
     }
 
     // The REST-base grammar of an absolute reference the engine accepts as a subject's identity, replicated from

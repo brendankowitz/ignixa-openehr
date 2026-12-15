@@ -30,10 +30,12 @@ public sealed class FhirIntegrationTenantOptions
 
     /// <summary>
     /// Gets or sets the base URL of the tenant's FHIR source: an absolute <c>http</c> or <c>https</c> URL in ASCII with no
-    /// user information, query, fragment or percent-encoding, and no leading or trailing white space. It is used unchanged
-    /// as the source endpoint of ingestion receipts and as the namespace of the EHR subject's external reference; an
-    /// absolute Patient reference is on this source when its REST base is this URL's canonical form (see
-    /// <see cref="FhirIntegrationTenant.IsSourceRestBase"/>), with or without a final slash.
+    /// user information, query, fragment or percent-encoding, and no leading or trailing white space, written in its
+    /// canonical form (System.Uri's: lower-case scheme and host, no default or empty port, no dot segments, an IPv6
+    /// address in its shortest lower-case form) without a final slash, for example <c>https://fhir.example.org/r4</c>.
+    /// It is used unchanged as the source endpoint of ingestion receipts and as the namespace of the EHR subject's
+    /// external reference, so one server has one spelling; an absolute Patient reference is on this source when its REST
+    /// base is this URL with a final slash (see <see cref="FhirIntegrationTenant.IsSourceRestBase"/>).
     /// </summary>
     public string? SourceBaseUrl { get; set; }
 

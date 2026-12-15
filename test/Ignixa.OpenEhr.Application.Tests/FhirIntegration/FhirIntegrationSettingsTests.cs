@@ -26,7 +26,7 @@ public sealed class FhirIntegrationSettingsTests
         var tenantOptions = new FhirIntegrationTenantOptions
         {
             TenantId = 4,
-            SourceBaseUrl = "https://fhir.example.org/r4/",
+            SourceBaseUrl = "https://fhir.example.org/r4",
             ComposerName = "Composer",
             Language = "de",
             Territory = "DE",
@@ -43,7 +43,7 @@ public sealed class FhirIntegrationSettingsTests
         settings.TryGetTenant(Tenant, out FhirIntegrationTenant? tenant).ShouldBeTrue();
         tenant.ShouldSatisfyAllConditions(
             t => t.TenantId.ShouldBe(Tenant),
-            t => t.SourceBaseUrl.ShouldBe("https://fhir.example.org/r4/"),
+            t => t.SourceBaseUrl.ShouldBe("https://fhir.example.org/r4"),
             t => t.ComposerName.ShouldBe("Composer"),
             t => t.Language.ShouldBe("de"),
             t => t.Territory.ShouldBe("DE"),
@@ -66,7 +66,7 @@ public sealed class FhirIntegrationSettingsTests
     public void GivenATenantWithDefaults_WhenSnapshotted_ThenTheDefaultsAreEnglishUnitedStatesAndOtherCare()
     {
         var options = new FhirIntegrationOptions();
-        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "http://fhir.example/" });
+        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "http://fhir.example" });
 
         new FhirIntegrationSettings(options).TryGetTenant(Tenant, out FhirIntegrationTenant? tenant).ShouldBeTrue();
 
@@ -81,11 +81,9 @@ public sealed class FhirIntegrationSettingsTests
 
     [Theory]
     [InlineData("https://fhir.example.org/r4", "https://fhir.example.org/r4/")]
-    [InlineData("https://fhir.example.org/r4/", "https://fhir.example.org/r4/")]
-    [InlineData("HTTPS://FHIR.Example.org:443/r4", "https://fhir.example.org/r4/")]
-    [InlineData("http://fhir.example.org:80/a/./b/../r4", "http://fhir.example.org/a/r4/")]
+    [InlineData("https://fhir.example.org", "https://fhir.example.org/")]
     [InlineData("http://fhir.example.org:8080", "http://fhir.example.org:8080/")]
-    [InlineData("https://[0:0::1]/fhir", "https://[::1]/fhir/")]
+    [InlineData("https://[::1]/fhir", "https://[::1]/fhir/")]
     public void GivenASourceBaseUrl_WhenSnapshotted_ThenItIsKeptAsConfiguredAndComparedByItsCanonicalRestBase(string configured, string restBase)
     {
         var options = new FhirIntegrationOptions();
@@ -99,6 +97,25 @@ public sealed class FhirIntegrationSettingsTests
         tenant.IsSourceRestBase(restBase.TrimEnd('/')).ShouldBeFalse();
         tenant.IsSourceRestBase(restBase.ToUpperInvariant()).ShouldBeFalse();
         tenant.IsSourceRestBase(restBase + "other/").ShouldBeFalse();
+    }
+
+    // Each was accepted, and compared by its canonical REST base, before the written form had to be the canonical one.
+    [Theory]
+    [InlineData("https://fhir.example.org/r4/")]
+    [InlineData("HTTPS://FHIR.Example.org:443/r4")]
+    [InlineData("https://FHIR.example.org:443/r4/")]
+    [InlineData("http://fhir.example.org:80/a/./b/../r4")]
+    [InlineData("https://[0:0::1]/fhir")]
+    public void GivenANonCanonicalSourceBaseUrl_WhenSnapshotted_ThenInvalidOperationWithoutTheValue(string configured)
+    {
+        var options = new FhirIntegrationOptions();
+        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = configured });
+
+        InvalidOperationException invalid = Should.Throw<InvalidOperationException>(() => new FhirIntegrationSettings(options));
+
+        invalid.Message.ShouldContain("Tenants[0].SourceBaseUrl: the source base URL must be written in its canonical form");
+        invalid.Message.ShouldNotContain("example.org", Case.Insensitive);
+        invalid.Message.ShouldNotContain("::", Case.Insensitive);
     }
 
     [Fact]
@@ -115,18 +132,18 @@ public sealed class FhirIntegrationSettingsTests
     [Fact]
     public void GivenTheOptionsChangeAfterTheSnapshot_WhenAsked_ThenTheSnapshotIsUnchanged()
     {
-        var tenantOptions = new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "https://fhir.example/" };
+        var tenantOptions = new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "https://fhir.example" };
         tenantOptions.CarriedSecurityLabels.Add($"{Confidentiality}|R");
         var options = new FhirIntegrationOptions();
         options.Tenants.Add(tenantOptions);
         var settings = new FhirIntegrationSettings(options);
 
-        tenantOptions.SourceBaseUrl = "https://other.example/";
+        tenantOptions.SourceBaseUrl = "https://other.example";
         tenantOptions.CarriedSecurityLabels.Add($"{Confidentiality}|V");
-        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 5, SourceBaseUrl = "https://fhir.example/" });
+        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 5, SourceBaseUrl = "https://fhir.example" });
 
         settings.TryGetTenant(Tenant, out FhirIntegrationTenant? tenant).ShouldBeTrue();
-        tenant.SourceBaseUrl.ShouldBe("https://fhir.example/");
+        tenant.SourceBaseUrl.ShouldBe("https://fhir.example");
         settings.CarriedSecurityLabels(Tenant).ShouldBe([new SecurityLabel(Confidentiality, "R")]);
         settings.TryGetTenant(new TenantId(5), out _).ShouldBeFalse();
     }
@@ -177,7 +194,7 @@ public sealed class FhirIntegrationSettingsTests
     public void GivenValidOptionsRegistered_WhenBuildingTheContainer_ThenTheSettingsSnapshotThem()
     {
         var options = new FhirIntegrationOptions();
-        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "https://fhir.example/" });
+        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = "https://fhir.example" });
         var builder = new ContainerBuilder();
         builder.RegisterInstance(options);
         builder.RegisterModule<OpenEhrApplicationModule>();
@@ -190,7 +207,7 @@ public sealed class FhirIntegrationSettingsTests
 
     private static FhirIntegrationOptions MalformedOptions()
     {
-        var tenant = new FhirIntegrationTenantOptions { TenantId = 0, SourceBaseUrl = "https://fhir.example/" };
+        var tenant = new FhirIntegrationTenantOptions { TenantId = 0, SourceBaseUrl = "https://fhir.example" };
         tenant.CarriedSecurityLabels.Add(Marker);
         var options = new FhirIntegrationOptions();
         options.Tenants.Add(tenant);

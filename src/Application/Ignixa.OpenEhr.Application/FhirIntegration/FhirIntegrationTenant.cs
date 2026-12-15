@@ -48,15 +48,17 @@ public sealed class FhirIntegrationTenant
     public TenantId TenantId { get; }
 
     /// <summary>
-    /// Gets the base URL of the tenant's FHIR source, exactly as configured: the source endpoint of receipts and the
-    /// namespace of subject references, so it is never rewritten.
+    /// Gets the base URL of the tenant's FHIR source, exactly as configured, which the validator guarantees is its
+    /// canonical form without a final slash: the source endpoint of receipts and the namespace of subject references, so
+    /// it is never rewritten.
     /// </summary>
     public string SourceBaseUrl { get; }
 
     /// <summary>
     /// Gets <see cref="SourceBaseUrl"/> in the form the engine reports an absolute Patient reference's REST base
     /// (<see cref="FhirSubjectIdentity.AbsoluteBase"/>): the canonical form of an http(s) URL (lower-case scheme and
-    /// host, no default port, no dot segments) ending in exactly one final slash. Used only to compare.
+    /// host, no default port, no dot segments) ending in exactly one final slash, that is <see cref="SourceBaseUrl"/>
+    /// followed by a slash. Used only to compare.
     /// </summary>
     public string SourceRestBase { get; }
 
@@ -112,8 +114,9 @@ public sealed class FhirIntegrationTenant
     public bool IsSourceRestBase(string absoluteBase) => string.Equals(absoluteBase, SourceRestBase, StringComparison.Ordinal);
 
     // The engine publishes a base in the System.Uri form of an http(s) URL (FhirConnect's UriIdentity.Canonical) with its
-    // final slash. The validator admits only ASCII bases whose canonical form has no percent-encoding and matches the
-    // engine's REST-base grammar, so a configured base is comparable with or without its final slash.
+    // final slash. The validator admits only ASCII bases written in that canonical form without the final slash, whose
+    // canonical form has no percent-encoding and matches the engine's REST-base grammar; the canonical form is still
+    // derived here rather than appended to, so the comparison base never depends on the validator having run first.
     internal static string RestBase(string sourceBaseUrl)
     {
         string canonical = new Uri(sourceBaseUrl, UriKind.Absolute).AbsoluteUri;

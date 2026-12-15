@@ -23,7 +23,10 @@ public sealed class FhirIntegrationOptionsValidatorTests
         "Tenants[0].CarriedSecurityLabels[1]: a carried security label must be 'system|code': exactly one '|' between a system and a code that are neither empty, white space alone, nor padded with white space.";
 
     private const string BadRestBase =
-        "Tenants[0].SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@ (a final slash is optional).";
+        "Tenants[0].SourceBaseUrl: the source base URL must be a REST base an absolute FHIR reference can name: a host name without a final dot, or an IP literal, then path segments that are not empty and hold only letters, digits and -._~!$&'()*+,=:@.";
+
+    private const string NotCanonical =
+        "Tenants[0].SourceBaseUrl: the source base URL must be written in its canonical form: a lower-case scheme and host, no default or empty port, no dot segments, an IPv6 address in its shortest lower-case form, and no final slash.";
 
     public static TheoryData<string, string> MalformedTenants => new()
     {
@@ -46,6 +49,19 @@ public sealed class FhirIntegrationOptionsValidatorTests
         { "url-leading-empty-segment", BadRestBase },
         { "url-semicolon", BadRestBase },
         { "url-rooted-host", BadRestBase },
+        { "url-upper-scheme", NotCanonical },
+        { "url-upper-host", NotCanonical },
+        { "url-default-port", NotCanonical },
+        { "url-empty-port", NotCanonical },
+        { "url-dot-segment", NotCanonical },
+        { "url-current-segment", NotCanonical },
+        { "url-final-slash", NotCanonical },
+        { "url-root-slash", NotCanonical },
+        { "url-upper-host-default-port-final-slash", NotCanonical },
+        { "url-ipv6-uncompressed", NotCanonical },
+        { "url-ipv6-upper", NotCanonical },
+        { "url-ipv6-prefix", NotCanonical },
+        { "url-backslash", BadUrl },
         { "label-no-separator", BadLabel },
         { "label-two-separators", BadLabel },
         { "label-empty-system", BadLabel },
@@ -93,16 +109,14 @@ public sealed class FhirIntegrationOptionsValidatorTests
 
     [Theory]
     [InlineData("https://fhir.example.org/r4")]
-    [InlineData("https://fhir.example.org/r4/")]
     [InlineData("https://fhir.example.org")]
-    [InlineData("https://fhir.example.org/")]
-    [InlineData("http://FHIR.Example.org:8080/R4")]
-    [InlineData("https://fhir.example.org:/r4")]
+    [InlineData("http://fhir.example.org:8080/R4")]
+    [InlineData("https://fhir.example.org:80/r4")]
     [InlineData("http://127.0.0.1:5000/fhir")]
     [InlineData("http://[::1]/fhir")]
+    [InlineData("http://[2001:db8::a:1]")]
     [InlineData("https://fhir_1.example.org/a-b_c.d~e!$&'()*+,=:@/r4")]
-    [InlineData("https://fhir.example.org/a/../r4")]
-    public void GivenASourceBaseUrlWhoseRestBaseAReferenceCanName_WhenValidated_ThenThereIsNoFailure(string url)
+    public void GivenACanonicalSourceBaseUrlWhoseRestBaseAReferenceCanName_WhenValidated_ThenThereIsNoFailure(string url)
     {
         FhirIntegrationTenantOptions tenant = ValidTenant(1);
         tenant.SourceBaseUrl = url;
@@ -228,6 +242,19 @@ public sealed class FhirIntegrationOptionsValidatorTests
             case "url-leading-empty-segment": tenant.SourceBaseUrl = $"https://example.test//{Marker}"; break;
             case "url-semicolon": tenant.SourceBaseUrl = $"https://example.test/fhir;v={Marker}"; break;
             case "url-rooted-host": tenant.SourceBaseUrl = $"https://{Marker}.example./r4"; break;
+            case "url-upper-scheme": tenant.SourceBaseUrl = $"HTTPS://fhir.example.org/{Marker}"; break;
+            case "url-upper-host": tenant.SourceBaseUrl = $"https://FHIR.example.org/{Marker}"; break;
+            case "url-default-port": tenant.SourceBaseUrl = $"https://fhir.example.org:443/{Marker}"; break;
+            case "url-empty-port": tenant.SourceBaseUrl = $"https://fhir.example.org:/{Marker}"; break;
+            case "url-dot-segment": tenant.SourceBaseUrl = $"https://fhir.example.org/a/../{Marker}"; break;
+            case "url-current-segment": tenant.SourceBaseUrl = $"https://fhir.example.org/./{Marker}"; break;
+            case "url-final-slash": tenant.SourceBaseUrl = $"https://fhir.example.org/{Marker}/"; break;
+            case "url-root-slash": tenant.SourceBaseUrl = "https://fhir.example.org/"; break;
+            case "url-upper-host-default-port-final-slash": tenant.SourceBaseUrl = $"https://FHIR.example.org:443/{Marker}/"; break;
+            case "url-ipv6-uncompressed": tenant.SourceBaseUrl = $"http://[0:0:0:0:0:0:0:1]/{Marker}"; break;
+            case "url-ipv6-upper": tenant.SourceBaseUrl = $"http://[::ABCD]/{Marker}"; break;
+            case "url-ipv6-prefix": tenant.SourceBaseUrl = $"http://[::1/64]/{Marker}"; break;
+            case "url-backslash": tenant.SourceBaseUrl = $"https://fhir.example.org\\{Marker}"; break;
             case "label-no-separator": AddLabel(tenant, Marker); break;
             case "label-two-separators": AddLabel(tenant, $"{Confidentiality}|R|{Marker}"); break;
             case "label-empty-system": AddLabel(tenant, $"|{Marker}"); break;
