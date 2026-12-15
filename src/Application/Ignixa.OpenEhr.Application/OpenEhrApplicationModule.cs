@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Medino;
 
@@ -13,12 +14,22 @@ namespace Ignixa.OpenEhr.Application;
 /// and, unless the host registered its own, <see cref="OpenEhrApplicationOptions"/> (defaults), the
 /// <see cref="ConfiguredSystemIdProvider"/> as <see cref="ISystemIdProvider"/>, <see cref="TimeProvider.System"/> and one
 /// <see cref="TemplateCatalog"/> (a single instance, like the data layer's template store it caches, bounded by the
-/// options' <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/>).
+/// options' <see cref="OpenEhrApplicationOptions.TemplateCatalogMaxEntries"/>), and an empty
+/// <see cref="TenantCodeMembershipRegistry"/> as <see cref="ITenantCodeMembershipRegistry"/> (no tenant has a code
+/// membership source, so value-set code references fail closed; a host pins its sources by registering its own), and
+/// <see cref="FhirIntegrationOptions"/> (defaults: the FHIR integration serves no tenant) with the
+/// <see cref="FhirIntegrationSettings"/> snapshot of them.
 /// The storage ports come from a data layer module; a host's own registration made before this module is registered
 /// replaces the default (Autofac's <c>IfNotRegistered</c>), and one made after it wins as Autofac's last registration.
 /// The <see cref="ISystemIdProvider"/> the container selects, whichever it is, is resolved once when the container is
 /// built, so invalid system ids fail <c>Build()</c> (with the provider's <see cref="ArgumentException"/> inside
 /// Autofac's exception) rather than the first write, while a configured provider the host replaced is never built.
+/// Likewise the selected <see cref="FhirIntegrationSettings"/> is resolved when the container is built, so malformed
+/// FHIR integration options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>, listing every
+/// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
+/// <see cref="BootstrapFhirConnectHandler"/> fills: the host sends <see cref="BootstrapFhirConnectCommand"/> for each
+/// tenant of the settings before it serves requests; and the <see cref="FhirConnectToOpenEhrTransformer"/> over it as
+/// the single <see cref="IFhirToOpenEhrTransformer"/>.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -42,5 +53,23 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<TemplateCatalog>()
             .SingleInstance()
             .IfNotRegistered(typeof(TemplateCatalog));
+        builder.Register(_ => new TenantCodeMembershipRegistry())
+            .As<ITenantCodeMembershipRegistry>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(ITenantCodeMembershipRegistry));
+        builder.RegisterType<FhirIntegrationOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirIntegrationOptions));
+        builder.RegisterType<FhirIntegrationSettings>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirIntegrationSettings));
+        builder.RegisterBuildCallback(scope => scope.Resolve<FhirIntegrationSettings>());
+        builder.RegisterType<FhirConnectEngineRegistry>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirConnectEngineRegistry));
+        builder.RegisterType<FhirConnectToOpenEhrTransformer>()
+            .As<IFhirToOpenEhrTransformer>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IFhirToOpenEhrTransformer));
     }
 }

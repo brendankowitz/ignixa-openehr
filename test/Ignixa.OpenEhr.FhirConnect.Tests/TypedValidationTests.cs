@@ -349,7 +349,8 @@ public class TypedValidationTests
     [Fact]
     public void GivenPreprocessorWithConditionAndHierarchy_WhenReading_ThenPreprocessorIsTyped()
     {
-        var yaml = DocumentReading.ModelHeader + """
+        // The mapping-lib medication hierarchy selects below the root, which only a reverse-only model may read.
+        var yaml = DocumentReading.ModelHeaderWithSpec("  unidirectional: 'fhir->openehr'") + """
 
             preprocessor:
               fhirCondition:
@@ -391,9 +392,10 @@ public class TypedValidationTests
     }
 
     [Fact]
-    public void GivenHierarchyWithValue_WhenReading_ThenAcceptedAndKeptInTheWithClause()
+    public void GivenAReverseOnlyHierarchyWithValue_WhenReading_ThenAcceptedAndKeptInTheWithClause()
     {
-        var yaml = DocumentReading.ModelHeader + """
+        // A forward hierarchy constant is rejected (EffectiveTargetValidationTests); a reverse-only model keeps it typed.
+        var yaml = DocumentReading.ModelHeaderWithSpec("  unidirectional: 'fhir->openehr'") + """
 
             preprocessor:
               hierarchy:

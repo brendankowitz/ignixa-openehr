@@ -86,8 +86,7 @@ internal sealed record VersionPlan(
     {
         List<string> errors = [];
         List<string> contentErrors = [];
-        EhrStatusRules.Check(status, contentErrors);
-        EhrStatus? data = ValidatedCopy(status, VersionOperation.Create, contentErrors);
+        EhrStatus? data = ValidatedStatusCopy(status, VersionOperation.Create, errors, contentErrors);
         return Combine(null, errors, contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
             VersionOperation.Create, VersionedObjectKind.EhrStatus, null, null, data, a, KindFromRoute: true)).ToResult();
     }
@@ -126,8 +125,7 @@ internal sealed record VersionPlan(
         List<string> contentErrors = [];
         PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
         AddError(errors, CheckDeclaredUid(status, statusUid));
-        EhrStatusRules.Check(status, contentErrors);
-        EhrStatus? data = ValidatedCopy(status, VersionOperation.Update, contentErrors);
+        EhrStatus? data = ValidatedStatusCopy(status, VersionOperation.Update, errors, contentErrors);
         return Combine(statusUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.EhrStatus, statusUid, preceding, data, a, KindFromRoute: true)).ToResult();
     }
@@ -194,7 +192,7 @@ internal sealed record VersionPlan(
             _ => null,
         };
         string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
-        return Guid.TryParse(objectId, out Guid named) && (target is null || named == target)
+        return UuidText.TryParse(objectId, out Guid named) && (target is null || named == target)
             ? null
             : $"{type}.uid does not name the versioned object being updated.";
     }
@@ -210,7 +208,7 @@ internal sealed record VersionPlan(
     /// <summary>
     /// Returns the plan's validated copy of <paramref name="content"/>, or null with the reasons in
     /// <paramref name="errors"/>. A create's snapshot omits the root uid, which the server assigns.
-    /// The validator sees only the JSON reader's containers, with an absent EHR_STATUS subject defaulted to PARTY_SELF.
+    /// The validator sees only the JSON reader's containers, exactly as supplied.
     /// </summary>
     private static T? ValidatedCopy<T>(T content, VersionOperation operation, List<string> errors)
         where T : Locatable
@@ -239,11 +237,6 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        if (copy is EhrStatus status)
-        {
-            status.Subject ??= new PartySelf();
-        }
-
         // Validate, not only CheckMandatory: the RM lexical forms and invariants hold whatever template constrains the
         // content (template-level validation is separate). Its messages name the type, attribute and rule, never the value.
         List<string> invalid = [.. RmValidator.Validate(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];
@@ -254,6 +247,25 @@ internal sealed record VersionPlan(
         }
 
         return copy;
+    }
+
+    /// <summary>
+    /// The one path every EHR_STATUS write is validated through (create, create with id, update, contribution version).
+    /// A status without a subject is a request error (the RM makes the subject mandatory), reported before the content
+    /// is checked and instead of it: nothing defaults it. The other EHR_STATUS rules and the RM validation report content errors.
+    /// </summary>
+    private static EhrStatus? ValidatedStatusCopy(
+        EhrStatus status, VersionOperation operation, List<string> errors, List<string> contentErrors)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        if (status.Subject is null)
+        {
+            errors.Add(EhrStatusRules.SubjectMissing);
+            return null;
+        }
+
+        EhrStatusRules.Check(status, contentErrors);
+        return ValidatedCopy(status, operation, contentErrors);
     }
 
     // Omit the attribute, not the uid instance: a nested reference to that same instance must still be serialized.
@@ -306,8 +318,7 @@ internal sealed record VersionPlan(
             case (_, Composition composition):
                 return (VersionedObjectKind.Composition, ValidatedCopy(composition, operation, contentErrors));
             case (VersionOperation.Update, EhrStatus status):
-                EhrStatusRules.Check(status, contentErrors);
-                return (VersionedObjectKind.EhrStatus, ValidatedCopy(status, operation, contentErrors));
+                return (VersionedObjectKind.EhrStatus, ValidatedStatusCopy(status, operation, errors, contentErrors));
             case (_, EhrStatus):
                 errors.Add("An EHR_STATUS is created only with its EHR; a contribution can only update it.");
                 break;
@@ -336,7 +347,7 @@ internal sealed record VersionPlan(
             return null;
         }
 
-        bool namesObject = Guid.TryParse(parsed.ObjectIdPart, out Guid objectUid);
+        bool namesObject = UuidText.TryParse(parsed.ObjectIdPart, out Guid objectUid);
         target = namesObject ? objectUid : null;
         if (parsed.IsBranch)
         {

@@ -41,7 +41,9 @@ public class ClaimBudgetTests(ITestOutputHelper output)
         bytes.ShouldBeLessThan(2_000_000L);
         result.ContainsKey("entry").ShouldBeFalse();
         var failure = issues.Where(issue => issue.Severity.ToString() == "Error").ShouldHaveSingleItem();
+
+        // A withheld Bundle is a withholding, which FhirConnectEngine aggregates as Unmapped (not Lossy, as fhir-schema would be).
         (failure.Code, failure.FhirPath, failure.File, failure.Line, failure.Column)
-            .ShouldBe((FhirConnectIssueCodes.FhirSchema, "Bundle.entry", "test.yml", 3, 5));
+            .ShouldBe((FhirConnectIssueCodes.ResourceWithheld, "Bundle.entry", "test.yml", 3, 5));
     }
 }

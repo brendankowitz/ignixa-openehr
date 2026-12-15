@@ -51,6 +51,26 @@ public sealed class PayloadUidTests
         result.Value.Data.ShouldBeOfType<Composition>().Uid!.Value.ShouldBe($"{first.Uid.ObjectIdPart}::ignixa-openehr::2");
     }
 
+    [Theory]
+    [InlineData("{0}::ignixa-openehr::1", false)]
+    [InlineData("{0}::ignixa-openehr::1", true)]
+    [InlineData("{0}", false)]
+    [InlineData("{0}", true)]
+    public async Task GivenCompositionUidNamingTheTargetObjectWithAHyphenlessUuid_WhenUpdatingComposition_ThenInvalidAndNothingIsCommitted(
+        string format, bool upper)
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commits = _app.UnitOfWork.Commits.Count;
+        string objectId = Guid.Parse(first.Uid.ObjectIdPart).ToString("N");
+        string uid = string.Format(System.Globalization.CultureInfo.InvariantCulture, format, upper ? objectId.ToUpperInvariant() : objectId);
+
+        OpenEhrResult<VersionView> result = await UpdateCompositionAsync(ehr, first, WithUid(OpenEhrTestRm.Composition(), uid));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["COMPOSITION.uid does not name the versioned object being updated."]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     [Fact]
     public async Task GivenCompositionUidOfTheTargetWithAnExtension_WhenUpdatingComposition_ThenInvalidAndNothingIsCommitted()
     {

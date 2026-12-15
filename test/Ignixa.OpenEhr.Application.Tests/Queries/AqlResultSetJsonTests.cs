@@ -22,8 +22,22 @@ public sealed class AqlResultSetJsonTests
         using JsonDocument json = JsonDocument.Parse("{\"a\":[1,\"b\"],\"c\":null}");
         var resultSet = new AqlResultSet(
             Query,
-            [new AqlResultColumn("uid", "/c/uid/value"), new AqlResultColumn("#1", null)],
-            [[null, "text", true, false, 42L, 7, 1.50m, -0.000001m, 0.25d, json.RootElement.Clone()], ["second"]],
+            [
+                new AqlResultColumn("null", "/n"),
+                new AqlResultColumn("string", null),
+                new AqlResultColumn("true", "/t"),
+                new AqlResultColumn("false", null),
+                new AqlResultColumn("long", "/l"),
+                new AqlResultColumn("int", null),
+                new AqlResultColumn("decimal", "/d"),
+                new AqlResultColumn("smallDecimal", null),
+                new AqlResultColumn("double", "/f"),
+                new AqlResultColumn("object", null),
+            ],
+            [
+                [null, "text", true, false, 42L, 7, 1.50m, -0.000001m, 0.25d, json.RootElement.Clone()],
+                ["second", null, null, null, null, null, null, null, null, null],
+            ],
             Offset: 1,
             Fetch: 2,
             Created);
@@ -33,8 +47,11 @@ public sealed class AqlResultSetJsonTests
         written.ShouldBe(Json(
             "{'meta':{'_type':'RESULT_SET','_created':'2026-12-11T01:02:03.004Z','_generator':'Ignixa openEHR',"
             + $"'fetch':2,'offset':1,'resultsize':2}},'q':'{Query}',"
-            + "'columns':[{'name':'uid','path':'/c/uid/value'},{'name':'#1'}],"
-            + "'rows':[[null,'text',true,false,42,7,1.50,-0.000001,0.25,{'a':[1,'b'],'c':null}],['second']]}"));
+            + "'columns':[{'name':'null','path':'/n'},{'name':'string'},{'name':'true','path':'/t'},{'name':'false'},"
+            + "{'name':'long','path':'/l'},{'name':'int'},{'name':'decimal','path':'/d'},{'name':'smallDecimal'},"
+            + "{'name':'double','path':'/f'},{'name':'object'}],"
+            + "'rows':[[null,'text',true,false,42,7,1.50,-0.000001,0.25,{'a':[1,'b'],'c':null}],"
+            + "['second',null,null,null,null,null,null,null,null,null]]}"));
     }
 
     [Fact]

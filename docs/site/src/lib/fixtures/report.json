@@ -1,0 +1,239 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-13T18:24:21Z",
+  "cnf": {
+    "repository": "https://github.com/openEHR/specifications-CNF",
+    "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+    "vendorPath": "vendor/openehr-cnf-robot",
+    "profile": "CORE"
+  },
+  "server": {
+    "commit": "0c024fd765d29705fddc0885d8ed23aca138f9f0",
+    "storage": "InMemory",
+    "tenancyMode": "MultiTenant",
+    "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
+    "authentication": "LocalDemo",
+    "aqlEnabled": false,
+    "compatibility": { "Api:Compatibility:EmbedEhrStatusInEhr": "true" }
+  },
+  "runner": {
+    "python": "3.12.10",
+    "robotFramework": "6.1.1",
+    "adaptations": [
+      { "id": "RA-1", "description": "Robot variable file ignixa_variables.py." },
+      { "id": "RA-2", "description": "Pre-run modifier ignixa_prerun.py removes the SUT setups and teardowns.", "removed": 10 },
+      { "id": "RA-3", "description": "Tenant per leaf suite file.", "leafFiles": 6, "firstTenantId": 1 },
+      {
+        "id": "RA-4",
+        "description": "Layout shim in the staged tree only.",
+        "files": ["I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot", "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-get_single.robot"]
+      }
+    ]
+  },
+  "summary": { "total": 10, "passed": 5, "failed": 0, "namedExceptions": 4, "skipped": 1 },
+  "suites": [
+    {
+      "id": "I_DEFINITION_ADL14",
+      "title": "Definition (ADL 1.4)",
+      "summary": { "total": 4, "passed": 2, "failed": 0, "namedExceptions": 1, "skipped": 1 },
+      "tests": [
+        {
+          "id": "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot::Delete OPT",
+          "name": "Delete OPT",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot",
+          "tags": ["not-ready"],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NE-001",
+          "message": "Placeholder - no impact on CI!"
+        },
+        {
+          "id": "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-get_single.robot::Get OPT",
+          "name": "Get OPT",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-get_single.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-invalid_opt.robot::Upload invalid OPT",
+          "name": "Upload invalid OPT",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-invalid_opt.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "skip",
+          "exceptionId": "NE-003",
+          "message": "NOT APPLICABLE FOR ADL 1.4"
+        },
+        {
+          "id": "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot::Upload valid OPT",
+          "name": "Upload valid OPT",
+          "file": "vendor/openehr-cnf-robot/robot/I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        }
+      ]
+    },
+    {
+      "id": "I_EHR_SERVICE",
+      "title": "EHR service",
+      "summary": { "total": 4, "passed": 2, "failed": 0, "namedExceptions": 2, "skipped": 0 },
+      "tests": [
+        {
+          "id": "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-new_ehr.robot::Create new EHR",
+          "name": "Create new EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-new_ehr.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_SERVICE/get_ehr/I_EHR_SERVICE.get_ehr-existing_ehr_by_ehr_id.robot::Get existing EHR",
+          "name": "Get existing EHR",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_SERVICE/get_ehr/I_EHR_SERVICE.get_ehr-existing_ehr_by_ehr_id.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot::Has EHR by subject id",
+          "name": "Has EHR by subject id",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot",
+          "tags": [],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NE-002",
+          "message": "404 != 200"
+        },
+        {
+          "id": "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot::Has EHR by unknown subject id",
+          "name": "Has EHR by unknown subject id",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot",
+          "tags": [],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NE-002",
+          "message": "405 != 404"
+        }
+      ]
+    },
+    {
+      "id": "I_EHR_CONTRIBUTION",
+      "title": "EHR contribution",
+      "summary": { "total": 2, "passed": 1, "failed": 0, "namedExceptions": 1, "skipped": 0 },
+      "tests": [
+        {
+          "id": "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid.robot::Commit valid contribution",
+          "name": "Commit valid contribution",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid.robot",
+          "tags": [],
+          "robotStatus": "PASS",
+          "outcome": "pass",
+          "exceptionId": null,
+          "message": ""
+        },
+        {
+          "id": "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-invalid.robot::Commit invalid contribution",
+          "name": "Commit invalid contribution",
+          "file": "vendor/openehr-cnf-robot/robot/I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-invalid.robot",
+          "tags": [],
+          "robotStatus": "FAIL",
+          "outcome": "named-exception",
+          "exceptionId": "NE-005",
+          "message": "201 != 400"
+        }
+      ]
+    }
+  ],
+  "namedExceptions": [
+    {
+      "id": "NE-001",
+      "title": "Template deletion is not ready upstream",
+      "category": "upstream-not-ready",
+      "reason": "The upstream test is a placeholder.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": ["I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot::Delete OPT"]
+    },
+    {
+      "id": "NE-002",
+      "title": "Has-EHR checks are not supported",
+      "category": "out-of-scope",
+      "reason": "The server does not implement the EHRbase-only endpoint.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot::Has EHR by subject id",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot::Has EHR by unknown subject id"
+      ]
+    },
+    {
+      "id": "NE-003",
+      "title": "Not applicable for ADL 1.4",
+      "category": "upstream-not-ready",
+      "reason": "The test passes through Pass Execution without testing anything.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/definition.html",
+      "approval": "approved",
+      "tests": ["I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-invalid_opt.robot::Upload invalid OPT"]
+    },
+    {
+      "id": "NE-004",
+      "title": "Whole-run configuration",
+      "category": "sut-configuration",
+      "reason": "Applies to the whole run.",
+      "reference": "test/conformance/README.md",
+      "approval": "approved",
+      "tests": []
+    },
+    {
+      "id": "NE-005",
+      "title": "Invalid contribution accepted upstream",
+      "category": "upstream-defect",
+      "reason": "The upstream test expects a status the specification does not require.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#contributions",
+      "approval": "approved",
+      "tests": ["I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-invalid.robot::Commit invalid contribution"],
+      "evidence": "test/conformance/evidence/ne-005-not-run.json"
+    }
+  ],
+  "runnerChecks": [
+    { "id": "tenant-zero-unreachable", "status": "PASS", "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404" },
+    { "id": "tenant-isolation", "status": "PASS", "detail": "Tenant ids 1..6: 6 of 6 leaf suite files sent requests; foreign-host requests: 0." }
+  ],
+  "variants": [
+    {
+      "label": "SqlServer, AQL on",
+      "server": {
+        "commit": "0c024fd765d29705fddc0885d8ed23aca138f9f0",
+        "storage": "SqlServer",
+        "tenancyMode": "MultiTenant",
+        "baseUrlTemplate": "/tenant/{tenantId}/openehr/v1",
+        "authentication": "LocalDemo",
+        "aqlEnabled": true,
+        "compatibility": { "Api:Compatibility:EmbedEhrStatusInEhr": "true" }
+      },
+      "cnf": {
+        "repository": "https://github.com/openEHR/specifications-CNF",
+        "commit": "239dfb4ed2c634ca713aee95df074604a6f5ab56",
+        "vendorPath": "vendor/openehr-cnf-robot",
+        "profile": "CORE"
+      },
+      "summary": { "total": 10, "passed": 5, "failed": 0, "namedExceptions": 4, "skipped": 1 },
+      "runnerChecks": [
+        { "id": "tenant-zero-unreachable", "status": "PASS", "detail": "OPTIONS /tenant/0/openehr/v1/ -> 404" },
+        { "id": "tenant-isolation", "status": "PASS", "detail": "Tenant ids 7..12: 6 of 6 leaf suite files sent requests; foreign-host requests: 0." }
+      ],
+      "identicalOutcomes": true,
+      "differingTests": []
+    }
+  ]
+}

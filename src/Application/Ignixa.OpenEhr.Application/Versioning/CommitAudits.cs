@@ -24,7 +24,8 @@ internal static class CommitAudits
     /// <summary>
     /// Resolves the commit audit of one version. Change type: defaults 249 (create), 251 (update), 523 (delete); a
     /// supplied one must be 249 for a create, 250/251/252 for an update and 523 for a delete. Lifecycle state: defaults
-    /// 532; a create or update may supply 532 or 553, a delete only 523.
+    /// 532 (complete) for a create or update and 523 (deleted) for a delete; a create or update may supply 532 or 553, a
+    /// delete only 523.
     /// </summary>
     public static OpenEhrResult<VersionAudit> ForVersion(VersionOperation operation, AuditInput input)
     {

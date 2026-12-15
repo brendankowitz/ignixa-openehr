@@ -24,10 +24,17 @@ internal static class R4Schema
 
     private static readonly R4CoreSchemaProvider Provider = new();
     private static readonly ConditionalWeakTable<IType, Dictionary<string, (FhirElement Element, string Type)>> WireFields = new();
+    private static readonly string[] ConcreteResources = [.. Provider.ResourceTypeNames.Where(IsConcreteResource).Order(StringComparer.Ordinal)];
+
+    /// <summary>Gets the R4 schema that types a source resource's elements (<c>ResourceJsonNode.ToElement</c>).</summary>
+    public static ISchema Schema => Provider;
 
     /// <summary>Returns whether <paramref name="name"/> is a concrete (non-abstract) R4 resource type.</summary>
     public static bool IsConcreteResource(string name) =>
         Provider.GetTypeDefinition(name) is { Info: { IsResource: true, IsAbstract: false } info } && info.Name == name;
+
+    /// <summary>Returns the concrete R4 resource type that a cast names under <see cref="MatchType(IReadOnlyList{string}, string)"/>, or null.</summary>
+    public static string? MatchResourceType(string requested) => MatchType(ConcreteResources, requested);
 
     /// <summary>Returns the elements of a definition in schema order.</summary>
     public static IEnumerable<FhirElement> Elements(string definitionPath) =>
@@ -95,6 +102,24 @@ internal static class R4Schema
             ?? (name.Length > 4 && name.EndsWith("Type", StringComparison.Ordinal)
                 ? allowed.FirstOrDefault(type => string.Equals(type, name[..^4], StringComparison.OrdinalIgnoreCase))
                 : null);
+    }
+
+    /// <summary>
+    /// Returns the R4 type a FHIRPath cast (<c>ofType</c>, <c>as</c>, <c>is</c>) names, by the alias rules of
+    /// <see cref="MatchType(IReadOnlyList{string}, string)"/> (so <c>as(DateTimeType)</c> names <c>dateTime</c>), or null.
+    /// A backbone path such as <c>Observation.component</c> is not a type.
+    /// </summary>
+    public static string? CastTypeName(string requested)
+    {
+        var name = requested.StartsWith("FHIR.", StringComparison.Ordinal) ? requested[5..] : requested;
+        if (name.Length == 0 || name.Contains('.', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string?[] spellings = [name, name.Length > 4 && name.EndsWith("Type", StringComparison.OrdinalIgnoreCase) ? name[..^4] : null];
+        IReadOnlyList<string> known = [.. spellings.OfType<string>().Select(spelling => Provider.GetTypeDefinition(spelling)?.Info.Name).OfType<string>().Distinct(StringComparer.Ordinal)];
+        return MatchType(known, requested);
     }
 
     /// <summary>Returns the type of <paramref name="allowed"/> that <paramref name="requested"/> names by wire code (see above) or by profile name or URL, as a converter type such as <c>SimpleQuantity</c>.</summary>

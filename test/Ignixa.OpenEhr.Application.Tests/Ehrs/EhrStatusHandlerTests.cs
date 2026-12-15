@@ -59,6 +59,43 @@ public sealed class EhrStatusHandlerTests
     }
 
     [Fact]
+    public async Task GivenStatusWithoutSubject_WhenUpdatingStatus_ThenInvalidAndNoNewVersion()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Subject = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(ehr.EhrId, ehr.EhrStatus.Uid, status);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["EHR_STATUS.subject is mandatory."]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await GetStatusAsync(ehr.EhrId)).Value.Uid.TrunkVersion.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenStatusWithoutSubjectWithAWrongUidAndAMissingName_WhenUpdatingStatus_ThenOnlyTheUidAndSubjectErrorsAreReportedAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView otherObject = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Subject = null;
+        status.Uid = ObjectVersionId.Parse(otherObject.Uid.Value!);
+        status.Name = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<VersionView> result = await UpdateAsync(ehr.EhrId, ehr.EhrStatus.Uid, status);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+        [
+            "EHR_STATUS.uid does not name the versioned object being updated.",
+            "EHR_STATUS.subject is mandatory.",
+        ]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await GetStatusAsync(ehr.EhrId)).Value.Uid.TrunkVersion.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenStalePrecedingVersion_WhenUpdatingStatus_ThenVersionConflictCarriesLatest()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

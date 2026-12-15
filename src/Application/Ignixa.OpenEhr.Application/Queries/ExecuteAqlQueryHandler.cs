@@ -17,9 +17,9 @@ namespace Ignixa.OpenEhr.Application.Queries;
 /// Handles <see cref="ExecuteAqlQuery"/>: checks the paging, parses the query, scopes it to the request's EHR when one is
 /// given, and runs it on the store's <see cref="IAqlExecutor"/>. The REST <c>offset</c> and <c>fetch</c> are passed to
 /// the executor unchanged; it slices the window the query's <c>LIMIT</c>/<c>OFFSET</c> select and refuses, rather than
-/// truncates, a result above its caps, so the rows it returns are answered as they are. Every problem is a fixed
-/// sentence: none quotes the query, a parameter, the parser's or the store's reason, or the tenant; a query that does
-/// not parse is named by the line and column of its first issue alone.
+/// truncates, a result above the store's configured limits, so the rows it returns are answered as they are. Every
+/// problem is a fixed sentence: none quotes the query, a parameter, the parser's or the store's reason, or the tenant; a
+/// query that does not parse is named by the line and column of its first issue alone.
 /// </summary>
 public sealed class ExecuteAqlQueryHandler(IAqlExecutor aql, IEhrStore ehrs, TimeProvider timeProvider)
     : IRequestHandler<ExecuteAqlQuery, OpenEhrResult<AqlResultSet>>

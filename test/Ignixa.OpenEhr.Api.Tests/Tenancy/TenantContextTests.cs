@@ -4,34 +4,32 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Tenancy;
+using Ignixa.OpenEhr.Domain;
 using Microsoft.AspNetCore.Http;
 
 namespace Ignixa.OpenEhr.Api.Tests.Tenancy;
 
 public sealed class TenantContextTests
 {
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    [InlineData(int.MinValue)]
-    public void GivenNonPositiveTenantId_WhenConstructed_ThenThrows(int tenantId)
+    [Fact]
+    public void GivenTheDefaultTenantId_WhenConstructed_ThenThrows()
     {
-        Should.Throw<ArgumentOutOfRangeException>(() => new TenantContext(tenantId));
+        Should.Throw<ArgumentException>(() => new TenantContext(default));
     }
 
     [Fact]
-    public void GivenPositiveTenantId_WhenConstructed_ThenExposesIt()
+    public void GivenATenantId_WhenConstructed_ThenExposesTheDomainTenantId()
     {
-        var context = new TenantContext(7);
+        var context = new TenantContext(new TenantId(7));
 
-        context.TenantId.ShouldBe(7);
+        context.TenantId.ShouldBe(new TenantId(7));
     }
 
     [Fact]
     public async Task GivenResolvedTenantFeature_WhenBound_ThenReturnsTheSameContext()
     {
         var httpContext = new DefaultHttpContext();
-        var tenant = new TenantContext(3);
+        var tenant = new TenantContext(new TenantId(3));
         httpContext.Features.Set(tenant);
 
         TenantContext? bound = await TenantContext.BindAsync(httpContext);
@@ -51,7 +49,7 @@ public sealed class TenantContextTests
     public void GivenResolvedTenantFeature_WhenGetTenantContext_ThenReturnsIt()
     {
         var httpContext = new DefaultHttpContext();
-        var tenant = new TenantContext(3);
+        var tenant = new TenantContext(new TenantId(3));
         httpContext.Features.Set(tenant);
 
         httpContext.GetTenantContext().ShouldBeSameAs(tenant);

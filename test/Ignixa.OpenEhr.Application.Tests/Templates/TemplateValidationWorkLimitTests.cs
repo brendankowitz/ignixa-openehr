@@ -67,7 +67,7 @@ public sealed class TemplateValidationWorkLimitTests
         EhrView ehr = await app.CreateEhrAsync(Tenant);
         var store = new CountingTemplateStore(app.Store);
         var handler = new CommitContributionHandler(
-            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options));
+            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options), app.CodeMemberships);
         Composition later = PersistentCategory(OpenEhrTestRm.Composition("Later"));
         later.ArchetypeDetails!.TemplateId = new TemplateId { Value = laterTemplateId };
         Composition untemplated = OpenEhrTestRm.Composition("Untemplated");
@@ -165,7 +165,7 @@ public sealed class TemplateValidationWorkLimitTests
         var app = new ApplicationHarness(options => options.TemplateValidationMaxWorkUnitsPerComposition = CompositionCost - 1);
         EhrView ehr = await app.CreateEhrAsync(Tenant);
         var unlimited = new CreateCompositionHandler(
-            app.Store, app.Store, app.UnitOfWork, app.SystemIds, new OpenEhrApplicationOptions(), app.Time, app.Templates);
+            app.Store, app.Store, app.UnitOfWork, app.SystemIds, new OpenEhrApplicationOptions(), app.Time, app.Templates, app.CodeMemberships);
         VersionView first = (await unlimited.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, OpenEhrTestRm.Composition(), AuditInput.Empty), CancellationToken.None)).Value;
         int commits = app.UnitOfWork.Commits.Count;
@@ -188,7 +188,7 @@ public sealed class TemplateValidationWorkLimitTests
         using var cancellation = new CancellationTokenSource();
         var handler = new CreateCompositionHandler(
             app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time,
-            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options));
+            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options), app.CodeMemberships);
         int commits = app.UnitOfWork.Commits.Count;
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(
@@ -205,7 +205,7 @@ public sealed class TemplateValidationWorkLimitTests
         using var cancellation = new CancellationTokenSource();
         var handler = new CommitContributionHandler(
             app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time,
-            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options));
+            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options), app.CodeMemberships);
         int commits = app.UnitOfWork.Commits.Count;
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(
@@ -233,7 +233,7 @@ public sealed class TemplateValidationWorkLimitTests
         var readReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = readReleased.Task;
         var handler = new CreateCompositionHandler(
-            app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options));
+            app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options), app.CodeMemberships);
         using var cancellation = new CancellationTokenSource();
         var context = new QueueingSynchronizationContext();
         int commits = app.UnitOfWork.Commits.Count;
