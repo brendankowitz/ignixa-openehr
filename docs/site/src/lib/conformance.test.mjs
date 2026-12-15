@@ -956,6 +956,15 @@ describe('referenceHref', () => {
     }
   });
 
+  // The URL parser reads userinfo after any run of `/` and `\` following an http(s) scheme, none included, so a browser
+  // would read each of these as a URL with userinfo: it is text even if git were to track a path spelled so.
+  it('gives no link for a non-canonical http(s) spelling with userinfo, even if git tracks a path spelled so', () => {
+    const tracksAnything = () => 'file';
+    for (const reference of ['https:///user@example.com/', 'https:\\\\user@example.com/', 'https:/user:pw@example.com/', 'https:user@example.com/', 'HTTP:/\\/@example.com/']) {
+      assert.equal(referenceHref(reference, { isTracked: tracksAnything }), null, reference);
+    }
+  });
+
   it('gives no link for a URL without a host, an invalid URL, or one followed by prose', () => {
     for (const reference of ['https://', 'https:///x', 'https:x', 'https://exa mple.com/', 'https://example.org:99999/x', 'https://example.com/x (note)', 'https://example.com/x\n']) {
       assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, JSON.stringify(reference));

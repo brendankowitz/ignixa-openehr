@@ -846,6 +846,20 @@ describe('transformMarkdown links', () => {
           );
         });
 
+        // A browser reads userinfo after any run of `/` and `\` following an http(s) scheme, none included. These spell
+        // no host right after `//`, so the host check refuses them before the userinfo check is reached.
+        for (const [attribute, html, url] of [
+          ['href', '<a href="https:///user@example.org/x">x</a>', 'https:///user@example.org/x'],
+          ['href', '<a href="https:\\\\user@example.org/x">x</a>', 'https:\\\\user@example.org/x'],
+          ['href', '<a href="https:user:pw@example.org/">x</a>', 'https:user:pw@example.org/'],
+          ['src', '<img src="HTTP:/\\/@example.org/i.png">', 'HTTP:/\\/@example.org/i.png'],
+          ['href', '<a href="///user@example.org/x">x</a>', '///user@example.org/x'],
+        ]) {
+          it(`rejects a non-canonical http(s) URL with userinfo in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(attribute, url, NO_HOST)(error) && !/example\.org|user[:@]/.test(error.message));
+          });
+        }
+
       // The diagnostic goes to the build log, so it must not repeat a credential or a query token from the value,
       // whatever the reason for the rejection.
       for (const [reason, html] of [
@@ -1086,6 +1100,15 @@ describe('transformMarkdown links', () => {
       ['an autolink', '<https://MARKERUSER:MARKERPW@example.org/>', '3:1: link'],
       ['an image', '![i](https://MARKERUSER@example.org/i.png)', '3:1: image'],
       ['a definition', '[r]\n\n[r]: <https://MARKERUSER@example.org/a b> "t"', '5:1: definition'],
+      // The URL parser skips any run of `/` and `\` after an http(s) scheme, none included, and reads a reference that
+      // starts with two of them as scheme-relative (https here), so each of these has userinfo in a browser.
+      ['a link with three slashes', '[x](https:///MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a link with a backslash', '[x](https:\\\\MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a link with no slash', '[x](https:MARKERUSER:MARKERPW@example.org/)', '3:1: link'],
+      ['a link with mixed slashes and an empty userinfo', '[x](HTTP:/\\\\@example.org/MARKER)', '3:1: link'],
+      ['an autolink with three slashes', '<https:///MARKERUSER@example.org/>', '3:1: link'],
+      ['a scheme-relative link with three slashes', '[x](///MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a scheme-relative image with a backslash', '![i](/\\MARKERUSER@example.org/i.png)', '3:1: image'],
     ]) {
       it(`rejects ${label}`, () => {
         assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${USERINFO}`));
@@ -1094,6 +1117,11 @@ describe('transformMarkdown links', () => {
 
     it('accepts an @ after the host, a mailto: link and an email autolink, unchanged', () => {
       const body = '[x](https://example.org/@user?by=a@b#c@d) [m](mailto:a@b.c) <a@b.c> [y](//example.org/@x)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
+    });
+
+    it('accepts an @ after a host written with extra slashes or a backslash, unchanged', () => {
+      const body = '[x](https:///example.org/@x) [y](https:\\\\example.org\\\\@x)\n';
       assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
     });
   });

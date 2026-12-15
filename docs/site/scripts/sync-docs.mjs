@@ -8,6 +8,7 @@ import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
+import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -260,10 +261,9 @@ const hasHost = (url) => {
     return false;
   }
 };
-// An `@` in the authority of an http(s) URL (before the first `/`, `?`, `#` or `\`, which a browser reads as `/`):
-// userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
-// (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
-const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
+// An http(s) URL with userinfo, even empty (hasUserinfo, shared with the Conformance page, reads the authority as a
+// browser does, after any run of `/` and `\`). Repository docs have no reason to embed credentials, and such a URL is
+// phishing-shaped (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
 // Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` and trim() miss although
 // Python counts it as whitespace. A browser's URL parser drops a tab or line feed inside a URL and percent-encodes the
 // others, so an http(s) URL holding one is not the URL as written, and the checks here would judge another string.
@@ -275,19 +275,17 @@ const USERINFO_IN_URL = 'a URL with userinfo (`@` before the host); docs must no
 const asAbsolute = (url) => (url.startsWith('//') ? `https:${url}` : url);
 
 /**
- * Why an external Markdown destination (one with a scheme, or protocol-relative) is refused, as the rest of a sentence
- * (`... target is <reason>`), or undefined if it passes: an http(s) URL with a control character or with userinfo, as
- * in raw HTML (urlProblem). Other schemes are not judged; the reason never quotes the URL.
+ * Why an external Markdown destination (one with a scheme, or one starting with `/`) is refused, as the rest of a
+ * sentence (`... target is <reason>`), or undefined if it passes: an http(s) or protocol-relative URL with a control
+ * character, or a URL a browser reads as http(s) with userinfo (hasUserinfo: `https:///user@host/` and the
+ * scheme-relative `/\user@host/` included), as in raw HTML (urlProblem). Other schemes are not judged; the reason never
+ * quotes the URL.
  */
 function externalUrlProblem(url) {
-  const absolute = asAbsolute(url);
-  if (!/^https?:/i.test(absolute)) {
-    return undefined;
-  }
-  if (CONTROL_CHARACTER.test(absolute)) {
+  if (/^https?:/i.test(asAbsolute(url)) && CONTROL_CHARACTER.test(url)) {
     return CONTROL_IN_URL;
   }
-  if (hasUserinfo(absolute)) {
+  if (hasUserinfo(url)) {
     return USERINFO_IN_URL;
   }
   return undefined;
@@ -316,7 +314,7 @@ function urlProblem(url, attribute) {
   if (attribute === 'ping' && url.startsWith('#')) {
     return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
   }
-  if (hasUserinfo(absolute)) {
+  if (hasUserinfo(url)) {
     return USERINFO_IN_URL;
   }
   return undefined;

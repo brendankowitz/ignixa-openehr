@@ -4,6 +4,7 @@
  * this returns, so a report the site does not understand fails the build instead of publishing wrong numbers.
  * Unknown extra keys are ignored: the format is additive.
  */
+import { hasUserinfo } from './url-userinfo.mjs';
 
 const SUPPORTED_SCHEMA_VERSION = '1.0';
 const REPO_BLOB_URL = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
@@ -309,12 +310,15 @@ const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f-\x9f]/g;
 export function referenceHref(reference, { isTracked }) {
   // A lone surrogate cannot be percent-encoded, and the URL parser would silently replace it, so the text is shown as is.
   if (!reference.isWellFormed()) return null;
+  // Whatever its spelling (`https:///user@host/` too), a reference a browser reads as a URL with userinfo is never a link,
+  // not even to a tracked path spelled so.
+  if (hasUserinfo(reference)) return null;
   if (/^https?:\/\//i.test(reference)) {
     if (NOT_IN_URL.test(reference)) return null;
     const authority = reference.slice(reference.indexOf('//') + 2).split(/[/?#]/, 1)[0];
-    if (authority === '' || authority.includes('@') || reference.includes('\\') || !URL.canParse(reference)) return null;
+    if (authority === '' || reference.includes('\\') || !URL.canParse(reference)) return null;
     const url = new URL(reference);
-    return url.hostname !== '' && url.username === '' && url.password === '' ? url.href : null;
+    return url.hostname !== '' ? url.href : null;
   }
   // Git can track a name holding `#`, so the whole reference is looked up first (its `#` then encoded as %23); only when
   // git does not track it is the part after the first `#` read as an anchor.
