@@ -2,9 +2,6 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
-using System.Globalization;
-using System.Text;
-using System.Xml;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
@@ -23,7 +20,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// before anything is stored or cached; the get route reads the same option) and a
 /// non-blank concept; otherwise the command is
 /// <see cref="OpenEhrProblem.Invalid"/> with a fixed message, naming only the line and position of a parse failure, never
-/// the reader's or parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too. The
+/// the reader's or parser's reason, which quotes the document. Text with an unpaired surrogate is no XML and is Invalid too
+/// (these checks are <see cref="TemplateUploadRules"/>, which the FHIR integration's bootstrap applies to every OPT before
+/// it provisions any). The
 /// characters parsed are the characters stored, exactly as received, and the ones a later read returns. A template the
 /// parser reads with warnings (<see cref="OperationalTemplate.Issues"/>, for
 /// example children outside any attribute) is accepted, as the CNF corpus requires of its valid templates; its warnings are
@@ -40,9 +39,6 @@ public sealed class UploadTemplateHandler(
     OpenEhrApplicationOptions options)
     : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
 {
-    private const string TemplateIdNotAPathSegment = "The template id cannot be used as a single URL path segment.";
-    private const string TemplateIdTooLong = "The template id is longer than the server accepts.";
-
     private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly TemplateCatalog _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -55,46 +51,13 @@ public sealed class UploadTemplateHandler(
 
         // The parse below is synchronous and may take long, so a request already canceled is not parsed.
         cancellationToken.ThrowIfCancellationRequested();
-        OperationalTemplate template;
-        try
+        OpenEhrResult<OperationalTemplate> checkedTemplate = TemplateUploadRules.Check(request.OptXml, _options);
+        if (!checkedTemplate.IsSuccess)
         {
-            template = TemplateCatalog.Parse(request.OptXml);
-        }
-        catch (OperationalTemplateParseException ex)
-        {
-            // The parser's reason quotes the document (element names, rejected values), and an OPT is submitted data, so
-            // only the position is reported; it is 0 when the reader has none (no root element, or over the size limit).
-            return NotAnOpt(ex.LineNumber, ex.LinePosition);
-        }
-        catch (XmlException ex)
-        {
-            // Not well-formed XML; the reader's reason quotes the document too.
-            return NotAnOpt(ex.LineNumber, ex.LinePosition);
-        }
-        catch (EncoderFallbackException)
-        {
-            return new OpenEhrProblem.Invalid(["The template is not a valid OPT 1.4 document: it has an unpaired surrogate, which is not a character."]);
+            return checkedTemplate.Problem;
         }
 
-        // A template stored under an id the get route cannot address would be listed but never readable. The id is
-        // submitted data, so the message does not quote it.
-        if (!TemplateIdPathSegment.CanRoundTrip(template.TemplateId))
-        {
-            return new OpenEhrProblem.Invalid([TemplateIdNotAPathSegment]);
-        }
-
-        // The same option bounds the get route's template_id segment, so no template is stored that the route refuses. The
-        // parser has rejected an unpaired surrogate, so the id is valid UTF-16 and counting its bytes cannot throw.
-        if (Encoding.UTF8.GetByteCount(template.TemplateId) > _options.TemplateIdMaxUtf8Bytes)
-        {
-            return new OpenEhrProblem.Invalid([TemplateIdTooLong]);
-        }
-
-        // The parser rejects a blank template id; a blank concept is left to the caller (CNF counts it invalid).
-        if (string.IsNullOrWhiteSpace(template.Concept))
-        {
-            return new OpenEhrProblem.Invalid(["The template's concept is blank."]);
-        }
+        OperationalTemplate template = checkedTemplate.Value;
 
         // Cancellation during the parse is honoured before anything is stored.
         cancellationToken.ThrowIfCancellationRequested();
@@ -116,10 +79,4 @@ public sealed class UploadTemplateHandler(
         _catalog.Warm(request.TenantId, template);
         return TemplateView.From(record);
     }
-
-    private static OpenEhrProblem.Invalid NotAnOpt(int lineNumber, int linePosition) => new([lineNumber > 0
-        ? string.Create(
-            CultureInfo.InvariantCulture,
-            $"The template is not a valid OPT 1.4 document (line {lineNumber}, position {linePosition}).")
-        : "The template is not a valid OPT 1.4 document."]);
 }

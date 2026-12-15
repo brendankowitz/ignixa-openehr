@@ -57,7 +57,7 @@ internal sealed class TenantState
             }
 
             ThrowIfBeforeEhrCreation(contribution);
-            failure = CheckModifiable(contribution, versions);
+            failure = CheckExpectedSubject(contribution, versions) ?? CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;
@@ -72,7 +72,7 @@ internal sealed class TenantState
                 }
             }
 
-            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion) ?? CheckAssociation(ingestion);
             if (failure is not null)
             {
                 return failure;
@@ -308,6 +308,22 @@ internal sealed class TenantState
         }
     }
 
+    // Like CheckModifiable, the link in effect before this contribution decides: an existing EHR's current link (an
+    // EHR_STATUS version in the contribution does not count), or a new EHR's captured status. Compared under the lock, so
+    // a concurrent EHR_STATUS change cannot relink the EHR between this check and the write.
+    private CommitResult? CheckExpectedSubject(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (contribution.ExpectedSubject is not { } expected)
+        {
+            return null;
+        }
+
+        SubjectKey? linked = contribution.NewEhr is null
+            ? _subjectByEhr.GetValueOrDefault(contribution.EhrId)
+            : versions[NewEhrStatusIndex(contribution)].Subject;
+        return linked == expected ? null : new CommitResult.SubjectLinkMismatch(contribution.EhrId);
+    }
+
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution
     // decides, even when the contribution itself changes the status. A new EHR has no earlier status: the captured
     // snapshot of the one it is created with decides.
@@ -411,6 +427,19 @@ internal sealed class TenantState
         ingestion is not null && _receipts.GetValueOrDefault(ingestion.Receipt)?.State == ReceiptState.Committed
             ? new CommitResult.ReceiptAlreadyCommitted(ingestion.Receipt)
             : null;
+
+    // The stated precondition is compared with the association as it stands under the lock, so of writers that planned
+    // against the same association exactly one commits; the others see the one it stored.
+    private CommitResult? CheckAssociation(IngestionWrite? ingestion)
+    {
+        if (ingestion?.ExpectedAssociation is not { } precondition)
+        {
+            return null;
+        }
+
+        SourceAssociation? current = _associations.GetValueOrDefault(ingestion.Receipt.Resource);
+        return current == precondition.Expected ? null : new CommitResult.AssociationConflict(current);
+    }
 
     // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
     private void Apply(

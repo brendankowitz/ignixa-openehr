@@ -52,14 +52,14 @@ public sealed class ApplicationHarness
         GetEhrBySubject = new GetEhrBySubjectHandler(Store, Store, Store);
         GetEhrStatus = new GetEhrStatusHandler(Store, Store);
         UpdateEhrStatus = new UpdateEhrStatusHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
-        CreateComposition = new CreateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
-        UpdateComposition = new UpdateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
+        CreateComposition = new CreateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
+        UpdateComposition = new UpdateCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
         DeleteComposition = new DeleteCompositionHandler(Store, Store, UnitOfWork, SystemIds, Options, Time);
         GetComposition = new GetCompositionHandler(Store, Store);
         GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
-        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates);
+        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
         GetContribution = new GetContributionHandler(Store, Store);
         UploadTemplate = new UploadTemplateHandler(Store, Time, Templates, Options);
         ListTemplates = new ListTemplatesHandler(Store);
@@ -91,6 +91,9 @@ public sealed class ApplicationHarness
 
     /// <summary>Gets the parsed-template catalog over <see cref="Store"/> that the composition writers validate against.</summary>
     public TemplateCatalog Templates { get; }
+
+    /// <summary>Gets the code membership registry of the composition writers: empty, so every tenant is fail-closed.</summary>
+    public TenantCodeMembershipRegistry CodeMemberships { get; } = new();
 
     public CreateEhrHandler CreateEhr { get; }
 

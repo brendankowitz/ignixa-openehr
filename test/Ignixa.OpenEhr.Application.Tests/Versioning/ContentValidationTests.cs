@@ -92,6 +92,32 @@ public sealed class ContentValidationTests
     }
 
     [Fact]
+    public async Task GivenContributionEhrStatusVersionWithoutSubjectWithAWrongUidAndAMissingName_WhenCommitting_ThenOnlyTheUidAndSubjectErrorsAreReportedAndNothingIsCommitted()
+    {
+        EhrView ehr = await _app.CreateEhrAsync(Tenant);
+        VersionView otherObject = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
+        EhrStatus status = OpenEhrTestRm.EhrStatus();
+        status.Subject = null;
+        status.Uid = ObjectVersionId.Parse(otherObject.Uid.Value!);
+        status.Name = null;
+        int commits = _app.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await CommitAsync(
+            ehr.EhrId,
+            new ContributionVersionInput(OpenEhrTestRm.Composition(), null, ApplicationHarness.ChangeType("249")),
+            new ContributionVersionInput(status, ehr.EhrStatus.Uid, ApplicationHarness.ChangeType("251")));
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+        [
+            "versions[1]: EHR_STATUS.uid does not name the versioned object being updated.",
+            "versions[1]: EHR_STATUS.subject is mandatory.",
+        ]);
+        _app.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await _app.GetEhrStatus.HandleAsync(
+            new GetEhrStatusQuery(Tenant, ehr.EhrId, null, null), CancellationToken.None)).Value.Uid.TrunkVersion.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenCompositionWithAnIncompleteUid_WhenCreatingIt_ThenTheServerUidReplacesItAndItIsAccepted()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
