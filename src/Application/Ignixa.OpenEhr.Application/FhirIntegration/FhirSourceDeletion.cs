@@ -22,4 +22,10 @@ internal enum FhirSourceDeletion
 
     /// <summary>The stored composition's source version is not older than the deletion's; nothing was written.</summary>
     Superseded = 5,
+
+    /// <summary>
+    /// An earlier attempt of the deletion was refused and the caller asked for that refusal to stand: nothing supersedes
+    /// the deletion, so it was not planned and nothing was written.
+    /// </summary>
+    Refused = 6,
 }

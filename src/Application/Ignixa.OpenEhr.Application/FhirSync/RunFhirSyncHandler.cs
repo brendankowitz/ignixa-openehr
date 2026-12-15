@@ -49,7 +49,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
 /// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's, and with
 /// <see cref="DeletionOvertakenError"/> when a retry finds a newer composition version than the one the deletion was
-/// planned against). Later runs repeat that refusal without replanning while the deletion is pending and not superseded.
+/// planned against). Either refusal stands: it is on the receipt, so every later attempt (in any later run) repeats it
+/// with the same text and without planning or writing, until the deletion is superseded (below) or its receipt fails for
+/// good, never re-planned against whatever Patient or version the store holds by then.
 /// </para>
 /// <para>
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
@@ -342,11 +344,16 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
         Step step = entry.Operation switch
         {
-            // The committer's version pin lasts one call. This exact stored refusal must prevent a fresh plan
-            // against the newer composition while its source version is still outside the walk.
-            FhirHistoryOperation.Delete when receipt is { State: ReceiptState.Pending, LastError: DeletionOvertakenError }
-                => Step.Fail(DeletionOvertakenError),
-            FhirHistoryOperation.Delete => await DeleteAsync(tenant, key, entry.LastUpdated, cancellationToken).ConfigureAwait(false),
+            // A refusal for a relink or for being overtaken, recorded on the receipt by an earlier attempt, stands in every
+            // later run (crash-safe, since it is on the receipt): the committer answers the deletion again without
+            // planning it unless a newer version supersedes it.
+            FhirHistoryOperation.Delete => await DeleteAsync(
+                    tenant,
+                    key,
+                    entry.LastUpdated,
+                    receipt is { State: ReceiptState.Pending, LastError: PatientRelinkedError or DeletionOvertakenError } ? receipt.LastError : null,
+                    cancellationToken)
+                .ConfigureAwait(false),
             _ => await UpsertAsync(run, entry, cancellationToken).ConfigureAwait(false),
         };
         if (step.StopReason is { } stop)
@@ -384,10 +391,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         return null;
     }
 
-    private async Task<Step> DeleteAsync(FhirSyncTenant tenant, SourceVersionKey key, DateTimeOffset lastUpdated, CancellationToken cancellationToken)
+    // refusedBefore: the refusal an earlier attempt recorded on the receipt (one of the two deletion refusals), which stands.
+    private async Task<Step> DeleteAsync(
+        FhirSyncTenant tenant, SourceVersionKey key, DateTimeOffset lastUpdated, string? refusedBefore, CancellationToken cancellationToken)
     {
         OpenEhrResult<FhirSourceDeletion> deleted = await _committer
-            .DeleteAsync(tenant.TenantId, key, lastUpdated, cancellationToken)
+            .DeleteAsync(tenant.TenantId, key, lastUpdated, refusedBefore is not null, cancellationToken)
             .ConfigureAwait(false);
         if (!deleted.IsSuccess)
         {
@@ -406,6 +415,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         {
             FhirSourceDeletion.Deleted => Step.Done(FhirSyncItemOutcome.Deleted),
             FhirSourceDeletion.Replayed => Step.Done(FhirSyncItemOutcome.Replayed),
+            FhirSourceDeletion.Refused => Step.Fail(refusedBefore ?? throw new InvalidOperationException("The committer refused a deletion it was not asked to refuse.")),
             _ => Step.Done(FhirSyncItemOutcome.Skipped),
         };
     }

@@ -616,10 +616,13 @@ Entries are handled oldest first.
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
   deleted FHIR resource's composition got a newer version after the deletion was planned.` and the composition stays.
-  A later run skips the deletion as superseded once a newer version in the
-  walk has a committed receipt. Until then, a `Pending` deletion with that exact `LastError` fails again without
-  planning against the newer composition, even if the newer version is still outside the window. Each refusal counts
-  toward `MaxAttempts` as usual. Other `Pending` deletion failures are retried normally.
+  Both refusals stand: a `Pending` deletion whose `LastError` is either exact text is refused again with that text,
+  without planning or writing, in every later attempt (it is on the receipt, so this survives a crash or restart), even
+  when the EHR's link is restored or the audit and the link have come to agree on another Patient, until the deletion is
+  superseded (**Order** above: a newer version in the window with a committed receipt, or a stored source version not
+  older than the deletion, even one outside the window) or its receipt becomes `Failed` (poison) after `MaxAttempts`.
+  (A refused deletion that finds nothing left to delete, no association or a composition already deleted, is skipped
+  as above, with nothing written.) Other `Pending` deletion failures are retried normally.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
   on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
   (after `MaxAttempts` attempts), so each source version is counted poison exactly once. When `$commit` committed the

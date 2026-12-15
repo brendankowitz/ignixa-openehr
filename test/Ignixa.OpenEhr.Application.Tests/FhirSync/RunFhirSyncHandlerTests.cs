@@ -295,8 +295,110 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await _harness.SourceVersionsAsync("bp")).ShouldBe([.. overtaken, "Observation/bp/_history/6"]);
     }
     [Fact]
-    public async Task GivenAPendingDeletionRefusedForARelink_WhenTheOriginalPatientLinkIsRestored_ThenTheNextRunDeletesTheComposition()
+    public async Task GivenADeletionRefusedForARelinkAndARecommitForTheNewPatient_WhenLaterRunsReadItAgain_ThenTheyRefuseItWithoutDeletingUntilItIsPoison()
     {
+        // Kite R24 ITEM2, with $commit's version (3) older than the deletion (4) so the deletion is not superseded (with v2
+        // and v3 it is, see the next test). Run 1 refuses the deletion for the relink; a later run must not plan it afresh,
+        // or it would find the audit and the link agreeing on p2 and delete p2's composition.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string deletion = Delete("Observation", "bp", "4");
+        await _harness.ServeHistoryAsync([deletion]);
+        int interleaved = 0;
+        var relinking = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (interleaved++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+                (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+        });
+        FhirSyncRunView first = (await _harness.Handler(unitOfWork: relinking).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        string[] recommitted = ["Observation/bp/_history/1", "Observation/bp/_history/3"];
+
+        for (int attempt = 2; attempt <= 3; attempt++)
+        {
+            _harness.Time.Advance(TimeSpan.FromMinutes(1));
+            await _harness.ServeHistoryAsync([deletion]);
+
+            FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+            (await _harness.SourceVersionsAsync("bp")).ShouldBe(recommitted);
+            bool poison = attempt == _harness.Options.MaxAttempts;
+            view.Counts.ShouldBe(poison ? FhirSyncCounts.None with { Poison = 1 } : FhirSyncCounts.None with { Failed = 1 });
+            view.CheckpointAdvanced.ShouldBe(poison);
+            (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(
+                Key("bp", "4"),
+                poison ? ReceiptState.Failed : ReceiptState.Pending,
+                attempt,
+                RunFhirSyncHandler.PatientRelinkedError,
+                null));
+        }
+    }
+
+    [Fact]
+    public async Task GivenADeletionRefusedForARelinkAndARecommitForTheNewPatientOfANewerVersion_WhenRunAgain_ThenTheDeletionIsSupersededAndTheCompositionStays()
+    {
+        // Kite R24 ITEM2 as probed: $commit's version (3) is newer than the deletion (2), so the deletion is superseded on
+        // the replan of run 1 and in every later run.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        int interleaved = 0;
+        var relinking = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (interleaved++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+                (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+        });
+
+        FhirSyncRunView first = (await _harness.Handler(unitOfWork: relinking).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        FhirSyncRunView second = (await _harness.RunAsync()).Value;
+
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenADeletionRefusedForARelink_WhenDollarCommitThenCommitsANewerVersion_ThenTheNextRunSkipsTheDeletionAsSuperseded()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.CommitAsync(Observation("bp", "1"));
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        string deletion = Delete("Observation", "bp", "2");
+        await _harness.ServeHistoryAsync([deletion]);
+        await ShouldHaveRefusedTheDeletionAsync((await _harness.RunAsync()).Value);
+
+        // A newer version (not in the window) for the Patient the EHR is now linked to: the deletion is older than what is
+        // stored, which releases the stored refusal.
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        next.CheckpointAdvanced.ShouldBeTrue();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().ShouldSatisfyAllConditions(r => r.State.ShouldBe(ReceiptState.Pending), r => r.Attempts.ShouldBe(1));
+    }
+
+    [Fact]
+    public async Task GivenAPendingDeletionRefusedForARelink_WhenTheOriginalPatientLinkIsRestored_ThenTheNextRunStillRefusesItWithoutDeleting()
+    {
+        // The refusal is durable: it is released by a newer version superseding the deletion, or ends as poison.
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
         await _harness.CommitAsync(Observation("bp", "1"));
         await _harness.RelinkAsync(from: "p1", to: "p2");
@@ -306,10 +408,10 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         await _harness.RelinkAsync(from: "p2", to: "p1");
         FhirSyncRunView next = (await _harness.RunAsync()).Value;
 
-        next.Counts.ShouldBe(FhirSyncCounts.None with { Deleted = 1 });
-        next.CheckpointAdvanced.ShouldBeTrue();
-        (await VersionsAsync("bp"))[^1].IsDeleted.ShouldBeTrue();
-        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        next.CheckpointAdvanced.ShouldBeFalse();
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
     }
 
     [Fact]

@@ -299,12 +299,16 @@ internal sealed class FhirSourceCommitter(
     /// <paramref name="lastUpdated"/>), the answer is <see cref="FhirSourceDeletion.Superseded"/>, and when the two cannot
     /// be ordered or the stored one cannot be read, <see cref="OpenEhrProblem.VersionConflict"/> with
     /// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written either way.
+    /// With <paramref name="refusedBefore"/> (an earlier attempt, in this run or an earlier one, was refused for a relink
+    /// or for being overtaken), a deletion those checks do not settle is never planned: the answer is
+    /// <see cref="FhirSourceDeletion.Refused"/>, nothing written, so a refusal stands until a newer version supersedes the
+    /// deletion, whatever the audit and the link have come to agree on since.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
     /// then <see cref="OpenEhrProblem.AlreadyExists"/>.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
-        TenantId tenantId, SourceVersionKey receipt, DateTimeOffset lastUpdated, CancellationToken cancellationToken)
+        TenantId tenantId, SourceVersionKey receipt, DateTimeOffset lastUpdated, bool refusedBefore, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (!StorageEnforcesPreconditions)
@@ -317,7 +321,8 @@ internal sealed class FhirSourceCommitter(
         DeletionPin? pinned = null;
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
-            (OpenEhrResult<FhirSourceDeletion>? answer, pinned) = await TryDeleteAsync(tenantId, systemId, receipt, deletion, pinned, cancellationToken)
+            (OpenEhrResult<FhirSourceDeletion>? answer, pinned) = await TryDeleteAsync(
+                    tenantId, systemId, receipt, deletion, refusedBefore, pinned, cancellationToken)
                 .ConfigureAwait(false);
             if (answer is not null)
             {
@@ -539,7 +544,13 @@ internal sealed class FhirSourceCommitter(
     /// the next attempt (<paramref name="pinned"/>, or the ones this attempt planned against when none were pinned yet).
     /// </summary>
     private async Task<(OpenEhrResult<FhirSourceDeletion>? Answer, DeletionPin? Pinned)> TryDeleteAsync(
-        TenantId tenantId, string systemId, SourceVersionKey receipt, FhirSourceVersion deletion, DeletionPin? pinned, CancellationToken cancellationToken)
+        TenantId tenantId,
+        string systemId,
+        SourceVersionKey receipt,
+        FhirSourceVersion deletion,
+        bool refusedBefore,
+        DeletionPin? pinned,
+        CancellationToken cancellationToken)
     {
         if (await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed })
         {
@@ -569,6 +580,13 @@ internal sealed class FhirSourceCommitter(
         if (order != StoredOrder.Older)
         {
             return (OrderRefusal(latest, order), pinned);
+        }
+
+        // A refusal recorded by an earlier attempt stands: planning afresh would pin whatever Patient and version the store
+        // holds now, which is exactly what that refusal protected.
+        if (refusedBefore)
+        {
+            return (FhirSourceDeletion.Refused, pinned);
         }
 
         // The Patient the deletion applies to is the one the composition was committed for (its FEEDER_AUDIT), never the
