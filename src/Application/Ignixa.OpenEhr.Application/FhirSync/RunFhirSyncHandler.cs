@@ -94,7 +94,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// read that is not that Patient, content that depends on a subject the job does not read, a <c>fullUrl</c> that is not
 /// the source's URL of its resource, <see cref="ForeignFullUrlError"/>) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
-/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. It counts <see cref="FhirSyncItemOutcome.Failed"/>
+/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. An entry with a foreign <c>fullUrl</c> fails
+/// before anything else is decided for it: never replayed, skipped (in <see cref="FhirSyncDeleteMode.Ignore"/> mode too) or
+/// deferred, deferring no newer version, and counted <see cref="FhirSyncItemOutcome.Poison"/> when its key's receipt is
+/// already committed or failed for good (nothing can be recorded then). It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
 /// that makes it <see cref="ReceiptState.Failed"/> (once per source version); when the store answers with a
 /// <see cref="ReceiptState.Committed"/> receipt (<c>$commit</c> committed the same version meanwhile, and a committed
@@ -297,7 +300,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         IReadOnlyList<FhirHistoryEntry> entries = completed.Entries;
-        var versions = new FhirWalkVersions(_ingestion, tenant.TenantId, [.. entries.Select(entry => KeyOf(tenant, entry))]);
+        var versions = new FhirWalkVersions(
+            _ingestion, tenant.TenantId, [.. entries.Select(entry => entry.HasForeignFullUrl ? null : KeyOf(tenant, entry))]);
         for (int i = 0; i < entries.Count; i++)
         {
             if (await HandleEntryAsync(run, entries[i], versions, i, cancellationToken).ConfigureAwait(false) is { } stop)
@@ -366,13 +370,19 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         Run run, FhirHistoryEntry entry, FhirWalkVersions versions, int index, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
+        SourceVersionKey key = KeyOf(tenant, entry);
+        if (entry.HasForeignFullUrl)
+        {
+            await FailForeignAsync(run, key, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
         if (entry.Operation == FhirHistoryOperation.Delete && tenant.DeleteMode == FhirSyncDeleteMode.Ignore)
         {
             run.Count(FhirSyncItemOutcome.Skipped);
             return null;
         }
 
-        SourceVersionKey key = KeyOf(tenant, entry);
         SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
         if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
         {
@@ -398,13 +408,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
-        // An entry whose fullUrl names another server's resource (or another resource) fails as an item, not the walk:
-        // the rest of the window is the source's own and is still applied, and the failure is on the receipt (pending,
-        // then poison after MaxAttempts) where an operator finds it, holding the checkpoint until then, rather than
-        // being skipped past it unseen. The walker reads the fullUrl (it alone parses the page); the run decides the
-        // item's outcome, as for every other item failure.
         string? standing = StandingRefusal(receipt);
-        Step step = entry.HasForeignFullUrl ? Step.Fail(ForeignFullUrlError) : entry.Operation switch
+        Step step = entry.Operation switch
         {
             // A refusal for a relink or for being overtaken, recorded on the receipt by an earlier attempt, stands in every
             // later run (crash-safe, since it is on the receipt): the committer answers the deletion again without
@@ -448,6 +453,42 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
         run.Count(step.Outcome);
         return null;
+    }
+
+    // An entry whose fullUrl names another server's resource (or another resource) fails as an item, not the walk: the
+    // rest of the window is the source's own and is still applied. The walker reads the fullUrl (it alone parses the
+    // page); the run fails the entry before anything else is decided for it, since its key names a version of this
+    // source the entry may not be: no receipt of that key makes it replayed or skipped, Ignore mode does not skip it, no
+    // older failure defers it, and its failure defers no newer version of the resource (nor does it supersede one, see
+    // FhirWalkVersions). The failure is on the receipt (pending, then poison after MaxAttempts) where an operator finds
+    // it, holding the checkpoint until then, rather than being skipped past it unseen. When the key's receipt is already
+    // committed or failed for good nothing can be recorded (the store keeps a committed receipt, and one failed for good
+    // keeps the reason it failed with), so the entry fails for good: poison, holding nothing.
+    private async Task FailForeignAsync(Run run, SourceVersionKey key, CancellationToken cancellationToken)
+    {
+        FhirSyncTenant tenant = run.Tenant;
+        SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+        if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
+        {
+            run.Count(FhirSyncItemOutcome.Poison);
+            return;
+        }
+
+        // A standing refusal of the key's deletion is kept, as for every failure.
+        SourceReceipt failed = await _ingestion
+            .RecordFailureAsync(tenant.TenantId, key, StandingRefusal(receipt) ?? ForeignFullUrlError, tenant.MaxAttempts, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Failed now is this attempt's doing; Committed means another writer committed the key's version meanwhile, which
+        // the store keeps: either way nothing more can be recorded for the entry.
+        FhirSyncItemOutcome outcome = failed.State switch
+        {
+            ReceiptState.Pending => FhirSyncItemOutcome.Failed,
+            ReceiptState.Failed or ReceiptState.Committed => FhirSyncItemOutcome.Poison,
+            var other => throw new InvalidOperationException($"The ingestion store returned an unknown receipt state: {other}."),
+        };
+        run.Count(outcome);
+        run.HasPendingFailure |= outcome == FhirSyncItemOutcome.Failed;
     }
 
     // refusedBefore: the refusal an earlier attempt recorded on the receipt (one of the two deletion refusals), which stands.

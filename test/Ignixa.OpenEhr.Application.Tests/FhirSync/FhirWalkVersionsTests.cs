@@ -53,6 +53,21 @@ public sealed class FhirWalkVersionsTests
     }
 
     [Fact]
+    public async Task GivenANewerEntryIndexedWithoutAKeyWhoseVersionIsCommitted_WhenAnOlderVersionAsks_ThenItIsNotSupersededAndThatReceiptIsNotRead()
+    {
+        // A foreign entry is indexed without a key: its claimed version, though committed, is no evidence.
+        SourceVersionKey[] keys = Versions(Bp, 2);
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+        ingestion.GetReceiptAsync(Tenant, keys[1], Arg.Any<CancellationToken>())
+            .Returns(new SourceReceipt(keys[1], ReceiptState.Committed, 0, null, Guid.NewGuid()));
+        var index = new FhirWalkVersions(ingestion, Tenant, [keys[0], null]);
+
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeFalse();
+
+        await ingestion.DidNotReceive().GetReceiptAsync(Tenant, keys[1], Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task GivenFiveThousandVersionsNoneCommitted_WhenEveryVersionAsksInTurn_ThenEachReceiptIsReadOnceForTheRun()
     {
         SourceVersionKey[] keys = Versions(Bp, 5_000);

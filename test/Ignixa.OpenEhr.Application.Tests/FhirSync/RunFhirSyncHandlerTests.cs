@@ -233,6 +233,62 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAForeignEntryNamingACommittedVersionWithALaterInstant_WhenRunWithAValidNewerVersion_ThenTheValidVersionIsAppliedAndTheForeignEntryFailsWithoutTouchingTheReceipt()
+    {
+        // v3 is committed by an earlier run. The window holds the valid v4 (04:03) and another server's entry claiming to
+        // be bp v3 at 04:04: as walk evidence its committed receipt would make v4 look superseded. A foreign entry is no
+        // evidence, fails as an item (never replayed), and the committed receipt of the real v3 stays as it was.
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "3"))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        SourceReceipt committed = (await ReceiptAsync("bp", "3")).ShouldNotBeNull();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([
+            Upsert(Observation("bp", "4", minutes: 1)),
+            WithFullUrl(Upsert(Observation("bp", "3", minutes: 2)), "https://other.example/fhir/Observation/bp")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Poison = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3", "Observation/bp/_history/4"]);
+        (await ReceiptAsync("bp", "3")).ShouldBe(committed);
+    }
+
+    [Fact]
+    public async Task GivenAForeignEntryOfAResource_WhenItFailsAndAValidNewerVersionFollows_ThenTheNewerVersionIsAppliedNotDeferred()
+    {
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([
+            WithFullUrl(Upsert(Observation("bp", "1")), "https://other.example/fhir/Observation/bp"),
+            Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
+    }
+
+    [Fact]
+    public async Task GivenIgnoreModeAndADeletionWhoseFullUrlIsAnotherServers_WhenRun_ThenTheItemFailsRatherThanBeingSkipped()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([WithFullUrl(Delete("Observation", "bp", "2"), "https://other.example/fhir/Observation/bp")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.ForeignFullUrlError, null));
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenDeleteModeAndADeletionWhoseFullUrlIsTheSourcesUrlOfItsResource_WhenRun_ThenItsCompositionIsDeleted()
     {
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;

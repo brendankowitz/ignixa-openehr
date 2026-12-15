@@ -10,7 +10,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
 /// For each entry of one run's walk (oldest first), whether a newer version of the same resource in the walk has a
-/// committed receipt: such an entry is superseded, and <see cref="RunFhirSyncHandler"/> skips it before any work.
+/// committed receipt: such an entry is superseded, and <see cref="RunFhirSyncHandler"/> skips it before any work. An entry
+/// whose <c>fullUrl</c> is not the source's (<see cref="FhirHistoryEntry.HasForeignFullUrl"/>) is no evidence: it claims a
+/// version of the resource without being one, so its key (which may name a committed version) never supersedes another.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,8 +37,11 @@ internal sealed class FhirWalkVersions
     private readonly ResourceVersions[] _resources;
     private readonly int[] _offsets;
 
-    /// <summary>Indexes <paramref name="keys"/>, the source version keys of the walk's entries in walk order.</summary>
-    public FhirWalkVersions(IIngestionStore ingestion, TenantId tenantId, IReadOnlyList<SourceVersionKey> keys)
+    /// <summary>
+    /// Indexes <paramref name="keys"/>, the source version keys of the walk's entries in walk order, null for an entry that
+    /// is no evidence (a foreign one, which is never asked about).
+    /// </summary>
+    public FhirWalkVersions(IIngestionStore ingestion, TenantId tenantId, IReadOnlyList<SourceVersionKey?> keys)
     {
         _ingestion = ingestion;
         _tenantId = tenantId;
@@ -45,7 +50,11 @@ internal sealed class FhirWalkVersions
         var byResource = new Dictionary<SourceResourceKey, ResourceVersions>();
         for (int entry = 0; entry < keys.Count; entry++)
         {
-            SourceVersionKey key = keys[entry];
+            if (keys[entry] is not { } key)
+            {
+                continue;
+            }
+
             if (!byResource.TryGetValue(key.Resource, out ResourceVersions? versions))
             {
                 versions = new ResourceVersions();
@@ -60,7 +69,8 @@ internal sealed class FhirWalkVersions
 
     /// <summary>
     /// Gets whether a newer version of the resource of entry number <paramref name="entry"/> in the walk has a committed
-    /// receipt, as read when the first entry of the resource asked (see the remarks).
+    /// receipt, as read when the first entry of the resource asked (see the remarks). Never asked of an entry indexed
+    /// without a key.
     /// </summary>
     public async Task<bool> IsSupersededAsync(int entry, CancellationToken cancellationToken)
     {

@@ -630,10 +630,15 @@ Entries are handled oldest first.
   anything.
 - An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
   resource, or another resource or version of this source) **fails** with `The history entry's fullUrl is not the FHIR
-  source's URL of its resource.` before anything is converted, read or written: its receipt stays `Pending`, holding
-  the checkpoint, until it is poison after `MaxAttempts` (the source answers the same every time), so an operator finds
-  it in the failed-receipts listing rather than the job skipping it unseen. (A version already committed, superseded,
-  or deferred is handled as such first, with nothing written either way.)
+  source's URL of its resource.` before anything else is decided for it and before anything is converted, read or
+  written: its receipt stays `Pending`, holding the checkpoint, until it is poison after `MaxAttempts` (the source
+  answers the same every time), so an operator finds it in the failed-receipts listing rather than the job skipping it
+  unseen. Its key names a version of this source it may not be, so it is never **replayed** or **skipped** (not for a
+  committed or failed receipt of that key, not in `Ignore` mode, not as superseded), never **deferred**, defers no newer
+  version of the resource, and is no evidence that supersedes another version (**Order** above). When the key's receipt
+  is already `Committed` or `Failed` nothing can be recorded (the store keeps a committed receipt unchanged, and one
+  failed for good keeps its reason), so the entry counts **poison** (failed for good, holding nothing), in every run
+  that reads it. A standing deletion refusal on the key's receipt is kept (above).
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
