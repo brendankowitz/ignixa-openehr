@@ -13,12 +13,24 @@
 !.editorconfig
 !src/**
 
-# Build output and local files inside src/ (a Windows build leaves these behind). Later rules win.
-**/bin
-**/obj
-**/.vs
-**/*.user
+# Untracked local files inside src/ must not reach the context: publish copies appsettings.*.json into the image, so a
+# developer's appsettings.Local.json (connection strings, tokens) would be baked in. Later rules win.
+**/appsettings.*.json
+**/launchSettings*.json
+**/secrets.json
+**/.env*
 **/*.env
+**/*.user
 **/*.pfx
+**/*.key
 **/*.snk
 **/*.log
+**/.vs
+
+# Build output left behind by a Windows build.
+**/bin
+**/obj
+
+# The one tracked appsettings override the Web project ships (Development logging defaults). The tracked
+# appsettings.json is not matched by the patterns above.
+!src/Application/Ignixa.OpenEhr.Web/appsettings.Development.json

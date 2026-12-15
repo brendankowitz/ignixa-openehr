@@ -60,8 +60,8 @@ Everything is in [`.env.example`](.env.example):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). No `;`, `=` or `$`. |
-| `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name (letters, digits, underscores). |
+| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters, SQL Server's complexity policy, none of `;` `'` `"` `{` `}` (they break the connection string); avoid `$` (compose interpolates it). `db-init` refuses a bad value and the stack stops before the server starts. |
+| `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `db-init`. |
 | `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
 | `NUGET_SOURCE` | `https://api.nuget.org/v3/index.json` | NuGet feed for the image build. |
@@ -112,6 +112,8 @@ creates data in tenants 1 and 2, so use a stack you do not mind writing to.
   mirror), then `up -d --build` again.
 - **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
 - **`MSSQL_SA_PASSWORD` is required**: copy `deploy/.env.example` to `deploy/.env`.
+- **`db-init` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks the
+  rules above. The message names the variable and never prints its value. The server does not start until it is fixed.
 - **`sqlserver` never gets healthy**: SQL Server rejects passwords that fail its complexity policy, and needs about 2 GB
   of memory. Check `docker compose ... logs sqlserver`.
 - **`openehr` exits at startup**: `docker compose ... logs openehr`. Database failures are logged as error numbers
