@@ -62,7 +62,8 @@ public sealed class LastVersionNumberTests
             _app.SystemIds,
             _app.Options,
             _app.Time,
-            _app.Templates);
+            _app.Templates,
+            _app.CodeMemberships);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<VersionView> result = await handler.HandleAsync(
@@ -138,7 +139,8 @@ public sealed class LastVersionNumberTests
             _app.SystemIds,
             _app.Options,
             _app.Time,
-            _app.Templates);
+            _app.Templates,
+            _app.CodeMemberships);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<VersionView> result = await handler.HandleAsync(
@@ -190,7 +192,8 @@ public sealed class LastVersionNumberTests
             _app.SystemIds,
             _app.Options,
             _app.Time,
-            _app.Templates);
+            _app.Templates,
+            _app.CodeMemberships);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<ContributionView> result = await CommitUpdateAsync(handler, ehr.EhrId, last, WithoutTemplateId());

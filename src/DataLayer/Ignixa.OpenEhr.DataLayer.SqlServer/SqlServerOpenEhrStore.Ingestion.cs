@@ -130,10 +130,13 @@ public sealed partial class SqlServerOpenEhrStore
         return await QueryFirstOrDefaultAsync(
             tenantId,
             SelectAssociationSql,
-            reader => new SourceAssociation(key, reader.GetGuid(0), reader.GetGuid(1)),
+            reader => ReadAssociation(reader, key),
             cancellationToken,
             ResourceKeyParameters(key));
     }
+
+    private static SourceAssociation ReadAssociation(SqlDataReader reader, SourceResourceKey key) =>
+        new(key, reader.GetGuid(0), reader.GetGuid(1));
 
     /// <inheritdoc />
     public async Task<DateTimeOffset?> GetCheckpointAsync(

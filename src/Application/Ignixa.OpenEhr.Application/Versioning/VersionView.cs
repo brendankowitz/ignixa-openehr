@@ -28,7 +28,9 @@ public sealed record VersionView(
     /// or without <c>version_at_time</c>), answers such a version 204 with no body. The versioned reads,
     /// <c>GET /ehr/{ehr_id}/versioned_composition/{uid}/version[/{version_uid}]</c> and
     /// <c>GET /ehr/{ehr_id}/versioned_ehr_status/version[/{version_uid}]</c>, answer 200 with the deleted VERSION: its
-    /// uid, lifecycle state 523 and <see cref="CommitAudit"/>. The full mapping is on <see cref="OpenEhrProblem"/>.
+    /// uid, lifecycle state 523 and <see cref="CommitAudit"/>. FHIR <c>$tofhir</c>, which reads a composition as the
+    /// resource read does, answers it 404, since there is no content to convert. The full mapping is on
+    /// <see cref="OpenEhrProblem"/>.
     /// </summary>
     public bool IsDeleted => LifecycleState == OpenEhrTerms.LifecycleDeleted;
 

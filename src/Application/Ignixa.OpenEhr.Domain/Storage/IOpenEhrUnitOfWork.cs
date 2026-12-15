@@ -20,7 +20,8 @@ public interface IOpenEhrUnitOfWork
     /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
     /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
     /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition), the EHR's
-    /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable;
+    /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable; a
+    /// stated <see cref="ContributionWrite.ExpectedSubject"/> is the subject the EHR is linked to (judged the same way);
     /// each expected preceding version is the latest (and a delete's latest version is not already a deletion,
     /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); and the subject links stay unique. An
     /// EHR_STATUS version links its EHR to the subject the stored status names (<see cref="SubjectKey.TryFromEhrStatus"/>),
