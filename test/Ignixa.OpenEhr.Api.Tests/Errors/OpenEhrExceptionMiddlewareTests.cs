@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data.Common;
+using System.Diagnostics;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
@@ -420,6 +421,78 @@ public sealed class OpenEhrExceptionMiddlewareTests
         logger.Entries.ShouldAllBe(entry => !entry.Message.Contains(SecretUser, StringComparison.OrdinalIgnoreCase));
     }
 
+    // The middleware hands the host no exception for a failure it handles, so hosting's request metric and activity would
+    // carry no error.type (or, for a 500, only the status). The middleware names the failure's type instead, and only its
+    // type: the first failure handled for the request (a failure writing its error body does not replace it), never a
+    // message, and the activity's status is Error without a description.
+    public static TheoryData<string, Exception, string> HandledFailures => new()
+    {
+        { "error body written", new InvalidOperationException(OuterMessage, new IOException(InnerMessage)), "System.InvalidOperationException" },
+        { "error body written", UnparseableStoredTemplate(), typeof(StoredTemplateUnparseableException).FullName! },
+        { "error body written", new ProviderException(18456, new InvalidOperationException(ProviderMessage)), typeof(ProviderException).FullName! },
+        { "response started", new InvalidOperationException(OuterMessage, new IOException(InnerMessage)), "System.InvalidOperationException" },
+        { "response started", new ProviderException(18456), typeof(ProviderException).FullName! },
+        { "client aborted", new OperationCanceledException(OuterMessage, new IOException(InnerMessage)), "System.OperationCanceledException" },
+        { "client aborted", new ProviderException(18456), typeof(ProviderException).FullName! },
+        { "error body write fails", new InvalidOperationException(OuterMessage), "System.InvalidOperationException" },
+        { "error body write fails", new BadHttpRequestException(OuterMessage, StatusCodes.Status413PayloadTooLarge), "System.IO.IOException" },
+    };
+
+    [Theory]
+    [MemberData(nameof(HandledFailures))]
+    public async Task GivenAHandledFailure_WhenTheRequestEnds_ThenItsMetricTagsAndActivityNameTheFailureTypeOnly(
+        string outcome, Exception failure, string errorType)
+    {
+        DefaultHttpContext context = CreateContext();
+        var metrics = new RecordingMetricsTagsFeature();
+        context.Features.Set<IHttpMetricsTagsFeature>(metrics);
+        using var cts = new CancellationTokenSource();
+        switch (outcome)
+        {
+            case "response started":
+                context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature());
+                break;
+            case "client aborted":
+                context.RequestAborted = cts.Token;
+                await cts.CancelAsync();
+                break;
+            case "error body write fails":
+                context.Response.Body = new FailingBody(() => new IOException(OuterMessage, new IOException(InnerMessage)));
+                break;
+        }
+
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, new RecordingLogger());
+        using var activity = new Activity("request");
+        activity.Start();
+
+        await middleware.InvokeAsync(context);
+
+        metrics.Tags.ShouldBe([new KeyValuePair<string, object?>("error.type", errorType)]);
+        activity.TagObjects.ShouldBe([new KeyValuePair<string, object?>("error.type", errorType)]);
+        activity.Status.ShouldBe(ActivityStatusCode.Error);
+        activity.StatusDescription.ShouldBeNull();
+    }
+
+    // A malformed request answered with its 4xx is the client's error, not the server's: no error.type, as hosting would
+    // record none for it.
+    [Fact]
+    public async Task GivenABadRequestAnsweredWithItsStatus_WhenTheRequestEnds_ThenNoErrorTypeIsTagged()
+    {
+        DefaultHttpContext context = CreateContext();
+        var metrics = new RecordingMetricsTagsFeature();
+        context.Features.Set<IHttpMetricsTagsFeature>(metrics);
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new BadHttpRequestException(OuterMessage, StatusCodes.Status413PayloadTooLarge), new RecordingLogger());
+        using var activity = new Activity("request");
+        activity.Start();
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status413PayloadTooLarge);
+        metrics.Tags.ShouldBeEmpty();
+        activity.TagObjects.ShouldBeEmpty();
+        activity.Status.ShouldBe(ActivityStatusCode.Unset);
+    }
+
     // The one Error entry names the trace id and the type of every exception in the chain, and lists the frames of each as
     // method signatures; no message, exception object or source file name reaches any logged text.
     private static void ShouldLogTypesAndTraceIdOnly(RecordingLogger logger, string prefix, string exceptionTypes)
@@ -565,5 +638,13 @@ public sealed class OpenEhrExceptionMiddlewareTests
         public bool Aborted { get; private set; }
 
         public void Abort() => Aborted = true;
+    }
+
+    // The tags hosting adds to its request metrics (http.server.request.duration) when the request ends.
+    private sealed class RecordingMetricsTagsFeature : IHttpMetricsTagsFeature
+    {
+        public ICollection<KeyValuePair<string, object?>> Tags { get; } = [];
+
+        public bool MetricsDisabled { get; set; }
     }
 }

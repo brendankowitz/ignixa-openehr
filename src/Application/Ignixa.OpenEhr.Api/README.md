@@ -128,8 +128,16 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
   Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
   its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before
-  anything was sent), and its metrics and traces carry no exception type; the middleware's line, with the trace id, is
-  the record of the failure.
+  anything was sent); the middleware's line, with the trace id, is the record of the failure.
+- Metrics and traces of a handled failure: since no exception reaches the host, the middleware itself tags the request
+  with the failure's type, the full type name only (never a message), as `error.type`: on hosting's request metrics
+  (`http.server.request.duration`, through `IHttpMetricsTagsFeature`) and on the current activity, whose status it sets
+  to Error without a description. It does so for every failure that ends the request in a 500 or an abort: the
+  generic or stored-template 500, a database failure, a failure after the response started, a client abort and a
+  failure writing the error body. The first failure handled names the request (a 500 whose body then fails to write
+  keeps the original type; a 4xx whose body fails to write gets the write failure's). A malformed request answered with
+  its 4xx is not tagged. Hosting then adds no `error.type` of its own to the metric (without the tag it would record
+  `500` for a 500 and nothing for an abort).
 - What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
   logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
   request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger
