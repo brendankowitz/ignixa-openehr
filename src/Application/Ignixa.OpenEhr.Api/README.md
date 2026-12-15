@@ -629,8 +629,11 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   resolution (404 for a tenant the host does not serve) and the media type filter. A served tenant without a FHIR Connect
   engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.` The Api
   admits to `$toopenehr` and `$commit` every caller that passes `OpenEhrTenantAccess` and treats it as the tenant's FHIR
-  source at `SourceBaseUrl` (Application README, ruling 5); issue tokens with the tenant claim only to callers that speak
-  for that source.
+  source at `SourceBaseUrl` (Application README, ruling 5), so who may call them depends on the authentication mode: in
+  `MultiTenant` mode, issue tokens with a tenant's claim only to callers that speak for that tenant's source; in
+  `SingleTenant` mode the tenant claim is not checked (see [Authentication](#authentication-and-tenant-authorization)),
+  so every JWT this host accepts must belong to a caller that speaks for the source; `LocalDemo` admits every caller and
+  is refused outside Development.
 - **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
   types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
   application/json.`). Success answers are `application/fhir+json; charset=utf-8` when `Accept` allows
