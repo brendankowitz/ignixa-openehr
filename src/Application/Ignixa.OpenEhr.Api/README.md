@@ -278,7 +278,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none), with the content message and each error prefixed with its `versions[i]`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -351,6 +351,51 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
   `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
   `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+#### Commit errors
+
+Every error above is the Api's, found while reading the body: one error, naming its field by its path in the body
+(`versions[0].signature is not supported.`), 400 `The request is not valid.`. A body that reads is then judged by the
+Application (`CommitContributionHandler`) in the phases below; the first phase that fails is the answer and nothing
+is committed. An error the Application reports about one version starts with its label and a colon
+(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) and every error
+found against the store carry no version label.
+
+1. **No versions.** `"versions": []` is 400 `The request is not valid.` with the one error
+   `A contribution needs at least one version.`.
+2. **Planning**, without reading the store. Every error it detects is listed, in this order: a nil contribution uid
+   (`The nil UUID is not a valid contribution uid.`), the contribution audit's errors after `audit: `
+   (`audit: change_type is not an openEHR audit change type.`), each version's request errors after its label
+   (`versions[0]: A creation (change_type 249) has no preceding_version_uid.`), then each version's content errors after
+   its label (`versions[1]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.`). Any request error makes the
+   answer 400 `The request is not valid.` with all of these; content errors alone are 400
+   `The request content is not acceptable openEHR content.`. Two versions of one versioned object (named by their
+   `preceding_version_uid`) are a request error of the later one, after its other request errors:
+   `versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.`,
+   reported even when either version has other errors.
+3. **Templates**, only when planning found no error, so a template finding never accompanies a planning error. Each
+   COMPOSITION a version creates or updates is validated against the template it names, as provisioned in the tenant
+   (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
+   it); findings are listed in version order after their label
+   (`versions[0]: /archetype_details/template_id: The composition's template is not known.`), 400 with the content
+   message. The per-request limits end the check with one unlabelled finding:
+   `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
+   or `/: The request names more templates than the server checks per request.`.
+4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
+   `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
+   read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
+   any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
+   rather than the commit's failure.
+5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
+   modifiability when a version writes a COMPOSITION (409; a contribution that only updates the EHR_STATUS is
+   accepted), then each update or delete in version order: a versioned object the EHR does not have (404, e.g.
+   `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
+   `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
+   preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
+   a delete of a deleted composition (400 `The composition is already deleted.`), and a preceding version numbered the
+   last a version can have (400). The commit repeats these checks atomically, so a concurrent commit to the same
+   versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
+   (409), and nothing of the contribution is stored.
 
 ## AQL
 
