@@ -291,9 +291,13 @@ In order:
    a replay, step 4) must have a FHIR Patient link as its subject (`external_ref.type` `PERSON` and a `GENERIC_ID` in the
    scheme `fhir`, ordinal; `FhirSubjectReference.IsPatientLink`), else 422 with nothing written: an EHR created with the
    same namespace and id value in another scheme (`mrn`, say) or party type is someone else's. `$toopenehr` resolves no
-   EHR, so this does not apply to it. The store's subject precondition compares the key alone, so an EHR_STATUS update
-   that keeps the key but changes the scheme or type between this check and the commit is not caught (C-DOMAIN@1 has no
-   precondition for it).
+   EHR, so this does not apply to it. The store's subject precondition (`ContributionWrite.ExpectedSubject`) compares
+   the key alone, namespace and id, not the scheme or party type (F163): an EHR_STATUS update that keeps the namespace
+   and id but changes the link's scheme or party type between this check and the commit (a `fhir` Patient link
+   replaced by an `mrn` identifier with the same namespace and id, say) passes the precondition, and the commit lands
+   in an EHR whose subject is no longer a FHIR Patient link. The FHIR sync job's commits and deletions have the same
+   window (**Known limits** under the sync job). C-DOMAIN@1 has no precondition for it; one on the whole subject is a
+   C-DOMAIN@2 candidate.
 4. Receipt (rulings 4 and 10), when the source root (`FhirConnectResult.SourceRoot`) has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
    composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
@@ -910,6 +914,14 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   too); and one that keeps the audit as it was is
   overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
   operator's rule to keep (and a native deletion is the limit above).
+- **A subject's scheme or party type changed concurrently (F163).** An upsert and a deletion check, when they plan,
+  that the EHR's subject is the Patient's FHIR Patient link (scheme `fhir`, party type `PERSON`, namespace the
+  `SourceBaseUrl`, the Patient's id), but the subject precondition the store checks atomically with the write
+  (`ContributionWrite.ExpectedSubject`) compares namespace and id only. An EHR_STATUS update that keeps the namespace
+  and id but changes the link's scheme or party type between that check and the write (a `fhir` Patient link replaced
+  by an `mrn` identifier with the same namespace and id, say) passes the precondition: the version is committed to, or
+  the composition deleted from, an EHR whose subject is no longer a FHIR Patient link. `$commit` has the same window
+  (step 3 of `$commit`). C-DOMAIN@1 has no precondition for the whole subject; adding one is a C-DOMAIN@2 candidate.
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
   not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
