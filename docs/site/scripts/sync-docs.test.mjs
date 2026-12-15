@@ -1115,6 +1115,15 @@ describe('transformMarkdown links', () => {
         });
       }
 
+      // A CSS string that does not start with `http:`, `https:` or `//` still gets the userinfo rule (cssStringProblem's
+      // last branch), read as a browser reads a URL: a tab in the scheme (`\9`), a leading C0 control (`\1 `) or `/\`.
+      // Each is refused as a style URL by that rule, before the every-attribute scan would refuse the style attribute.
+      it('rejects a CSS string with userinfo that does not start with http(s): or //, by the CSS string rule', () => {
+        for (const css of ['image-set("ht\\9tps://MARKER:pw@example.org/a.png" 1x)', 'image-set("\\1 https://MARKER:pw@example.org/a.png" 1x)', 'image-set("/\\\\MARKER:pw@example.org/a.png" 1x)']) {
+          assert.throws(() => transform(`# T\n\n<div style='background:${css}'></div>\n`), (error) => rejectedAs('style URL', 'MARKER', USERINFO)(error) && !error.message.includes('example.org'), css);
+        }
+      });
+
       it('accepts a portable meta refresh URL and CSS url(), one with no URL, and an @ after the host, leaving the HTML byte-identical', () => {
         const body = [
           '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',
