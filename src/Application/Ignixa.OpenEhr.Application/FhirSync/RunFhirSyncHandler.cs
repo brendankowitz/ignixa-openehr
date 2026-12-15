@@ -65,7 +65,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
-/// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's, and with
+/// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's, including when the store
+/// refused every attempt because the EHR was not linked to that Patient when it wrote, and with
 /// <see cref="DeletionOvertakenError"/> when a retry finds a newer composition version than the one the deletion was
 /// planned against). Either refusal stands: it is on the receipt, so every later attempt (in any later run) repeats it
 /// with the same text and without planning or writing, until the deletion is superseded (below) or its receipt fails for

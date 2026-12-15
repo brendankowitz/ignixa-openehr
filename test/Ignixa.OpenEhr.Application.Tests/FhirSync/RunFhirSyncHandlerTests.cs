@@ -428,6 +428,52 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAnEhrLinkThatOscillatesSoTheStoreRefusesEveryDeletionAttemptForTheSubject_WhenTheRetriesRunOut_ThenTheRelinkRefusalStandsAndALaterRunNeverDeletesTheNewPatientsComposition()
+    {
+        // Before every write the EHR is relinked to p2 (the store answers SubjectLinkMismatch) and after it restored to p1
+        // (each replan finds p1 again, so no attempt refuses on its own reads). Running out of attempts on a subject
+        // mismatch is the relink refusal, which stands, not generic contention a later run would plan afresh after.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string deletion = Delete("Observation", "bp", "4");
+        await _harness.ServeHistoryAsync([deletion]);
+        int writes = 0;
+        var oscillating = new InterleavingUnitOfWork(
+            _harness.Store,
+            async () =>
+            {
+                writes++;
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+            },
+            () => _harness.RelinkAsync(from: "p2", to: "p1"));
+
+        FhirSyncRunView first = (await _harness.Handler(unitOfWork: oscillating).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        writes.ShouldBe(FhirSourceCommitter.MaxAttempts);
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        first.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1"]);
+
+        // The EHR is now p2's and $commit stores v3 for p2, older than the deletion: the audit and the link agree on p2, so
+        // a run that planned afresh would delete p2's composition.
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        next.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
     public async Task GivenDeleteModeAndTheEhrRelinkedAndTheCompositionRecommittedForTheNewPatientBeforeTheDeletionsCommit_WhenTheDeletionIsRetried_ThenTheCompositionStaysAndTheEntryFails()
     {
         // $commit's version (3) is older than the deletion (4), so the deletion is not superseded and reaches the Patient
