@@ -19,6 +19,21 @@ describe('extractRepoLinks', () => {
   // Most cases are about which links are found; the source position has its own case.
   const withoutPosition = (html) => extractRepoLinks(html).map(({ line, column, ...link }) => link);
 
+  // The parser's message can quote the page, so a caller that logs the error must not see it: the extractor itself
+  // throws a fixed reason, with no cause that Node would print along with an uncaught error.
+  it('fails on a page the HTML parser cannot read with a fixed message, no cause, and nothing from the page or the parser', () => {
+    const html = `<a href="${REPO}/blob/main/MARKER.md?q=MARKER">x</a>${'<div>'.repeat(10000)}MARKER`;
+    assert.throws(
+      () => extractRepoLinks(html),
+      (error) => {
+        assert.equal(error.message, 'the HTML parser failed on this page (its message is not shown, as it can quote the page)');
+        assert.equal('cause' in error, false);
+        assert.doesNotMatch(error.message, /MARKER|call stack/i);
+        return true;
+      },
+    );
+  });
+
   it('records the line and column of the element that holds each link', () => {
     const html = `<p>x</p>\n  <a href="${REPO}/blob/main/README.md">a</a>\n<img src="${RAW}/docs/img.png">`;
     assert.deepEqual(

@@ -17,6 +17,17 @@ const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 // a link holding one is not the URL as written, whatever it resolves to.
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 
+const HTML_PARSER_FAILED = 'the HTML parser failed on this page (its message is not shown, as it can quote the page)';
+
+/** The parsed tree of `html`; a parser failure becomes an error with a fixed message and no cause. */
+function parseHtml(html) {
+  try {
+    return fromHtml(html);
+  } catch {
+    throw new Error(HTML_PARSER_FAILED);
+  }
+}
+
 /** The repository path from the URL path segments after the branch, percent-escapes decoded; undefined if an escape is invalid. */
 function repoPath(segments, kind) {
   const parts = kind === 'tree' && segments.at(-1) === '' ? segments.slice(0, -1) : segments;
@@ -84,8 +95,8 @@ function parseRepoLink(value) {
  *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
  *   or undefined when the URL has an invalid percent-escape, and `line`:`column` where the element holding the first
  *   occurrence starts in `html` (both undefined when the parser supplied that element, so it has no source position)
- * @throws whatever the HTML parser throws, with its own message, which can quote the page: a caller that logs reports a
- *   fixed reason instead (check-build's repoLinkProblems does)
+ * @throws {Error} with a fixed message and no `cause` when the HTML parser fails: its own message can quote the page, and
+ *   a caller that logs (check-build, via repoLinkProblems) must not print it, so the original error is dropped here
  */
 export function extractRepoLinks(html) {
   const links = new Map();
@@ -104,7 +115,7 @@ export function extractRepoLinks(html) {
       visit(child);
     }
   };
-  visit(fromHtml(html));
+  visit(parseHtml(html));
   return [...links.values()];
 }
 
