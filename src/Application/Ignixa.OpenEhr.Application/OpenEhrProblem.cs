@@ -345,7 +345,8 @@ namespace Ignixa.OpenEhr.Application;
 /// 201 with the Parameters (<c>CommitFhirView</c>) when a new composition was created, 200 when the associated one was
 /// updated or a committed receipt was replayed. <see cref="NotSupported"/>: 501, and <see cref="Invalid"/> (the
 /// <c>templateId</c>): 400, as for <c>$toopenehr</c>; also <see cref="NotSupported"/> (501, before anything else) when the
-/// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesCommitPreconditions</c>).
+/// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesSubjectLinkIdentity</c>, which
+/// compares the whole FHIR Patient link, not only its key).
 /// <see cref="Unprocessable"/> (the source is not confirmed as
 /// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
 /// the EHR linked to its subject key has a subject that is not a FHIR Patient link,
@@ -480,7 +481,7 @@ public abstract record OpenEhrProblem
     /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
-    /// <c>IEnforcesCommitPreconditions</c>); the FHIR failed-receipts listing when the store does not implement
+    /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement
     /// <c>IIngestionReceiptQuery</c>; and the FHIR sync job's run when the storage cannot run it safely, the tenant has no
     /// enabled sync configuration or no FHIR Connect engine. HTTP 501 on every endpoint.
     /// </summary>

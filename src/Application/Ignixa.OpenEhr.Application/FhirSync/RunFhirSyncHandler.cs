@@ -21,7 +21,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <remarks>
 /// <para>
 /// Refusals, each a problem with a fixed message, checked before anything is read from the store or the source, in this
-/// order: a store whose unit of work does not declare <see cref="IEnforcesCommitPreconditions"/> or whose ingestion store
+/// order: a store whose unit of work does not declare <see cref="IEnforcesSubjectLinkIdentity"/> (one that compares the
+/// subject key alone, declaring only <see cref="IEnforcesCommitPreconditions"/>, would let an EHR_STATUS change of the FHIR
+/// Patient link's scheme or party type pass) or whose ingestion store
 /// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the SQL
 /// Server store until p24b) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
 /// receipts a run leaves behind could not be listed for an operator (<see cref="ListFailedFhirReceiptsQuery"/>); so is a

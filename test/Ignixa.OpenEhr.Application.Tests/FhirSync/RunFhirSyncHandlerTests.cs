@@ -431,6 +431,60 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenDeleteModeAndTheEhrSubjectsSchemeChangedWithTheSameKeyBetweenTheDeletionsChecksAndItsWrite_WhenRun_ThenTheStoreRefusesItAndTheCompositionStays()
+    {
+        // F163 (C-DOMAIN@2): the store's subject precondition is the whole FHIR Patient link (key, scheme and party type),
+        // so an EHR_STATUS change to an "mrn" id with the same namespace and id after the job checked the link refuses the
+        // write, and the retry finds the EHR no longer linked to the Patient's FHIR Patient link.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        int writes = 0;
+        var rescheming = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (writes++ == 0)
+            {
+                await _harness.ChangeSubjectSchemeAsync("p1", "mrn");
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: rescheming).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        await ShouldHaveRefusedTheDeletionAsync(view);
+        writes.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenTheEhrSubjectsSchemeChangedWithTheSameKeyBetweenTheUpsertsChecksAndItsWrite_WhenRun_ThenTheStoreRefusesItAndTheEntryFailsWithoutANewVersion()
+    {
+        // F163 (C-DOMAIN@2), as for the deletion: the retry finds the EHR by the Patient's key but not a FHIR Patient link.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 2))]);
+        int writes = 0;
+        var rescheming = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (writes++ == 0)
+            {
+                await _harness.ChangeSubjectSchemeAsync("p1", "mrn");
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: rescheming).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await VersionsAsync("bp")).ShouldHaveSingleItem();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.RefusedError, null));
+        writes.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenAnEhrLinkThatOscillatesSoTheStoreRefusesEveryDeletionAttemptForTheSubject_WhenTheRetriesRunOut_ThenTheRelinkRefusalStandsAndALaterRunNeverDeletesTheNewPatientsComposition()
     {
         // Before every write the EHR is relinked to p2 (the store answers SubjectLinkMismatch) and after it restored to p1
@@ -2082,6 +2136,23 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot run the FHIR sync job safely."));
         _harness.Source.Requested.ShouldBeEmpty();
         await unsafeUnitOfWork.DidNotReceiveWithAnyArgs().CommitAsync(default, null!, null, default);
+    }
+
+    [Fact]
+    public async Task GivenAUnitOfWorkThatEnforcesTheCommitPreconditionsButNotTheWholeSubjectLink_WhenRun_ThenRefusedBeforeAnyRead()
+    {
+        // A store that compares only the subject key would let an EHR_STATUS change of the link's scheme or party type with
+        // the same key pass the precondition (F163), so it cannot run the job either.
+        IEnforcesCommitPreconditions keyOnly = Substitute.For<IEnforcesCommitPreconditions>();
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.Handler(unitOfWork: keyOnly)
+            .HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot run the FHIR sync job safely."));
+        _harness.Source.Requested.ShouldBeEmpty();
+        keyOnly.ReceivedCalls().ShouldBeEmpty();
     }
 
     [Fact]

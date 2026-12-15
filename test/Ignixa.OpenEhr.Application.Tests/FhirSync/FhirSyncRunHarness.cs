@@ -123,6 +123,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
     public Task SetModifiableAsync(string patient, bool isModifiable) =>
         UpdateEhrStatusAsync(patient, status => status.IsModifiable = isModifiable);
 
+    /// <summary>
+    /// Changes the id scheme of the subject of the EHR of the Patient <paramref name="patient"/> to
+    /// <paramref name="scheme"/>, keeping its key (the source base URL and the Patient's id) and its party type, by an
+    /// EHR_STATUS update straight to the store (as another writer would): the EHR is still found by the Patient's key, but
+    /// its subject is no longer a FHIR Patient link.
+    /// </summary>
+    public Task ChangeSubjectSchemeAsync(string patient, string scheme) =>
+        UpdateEhrStatusAsync(patient, status => status.Subject = new PartySelf
+        {
+            ExternalRef = new PartyRef
+            {
+                Namespace = Base,
+                Type = FhirSubjectReference.PartyType,
+                Id = new GenericId { Value = patient, Scheme = scheme },
+            },
+        });
+
     private async Task UpdateEhrStatusAsync(string patient, Action<EhrStatus> change)
     {
         Guid ehrId = (await Store.FindEhrIdAsync(Tenant, new SubjectKey(Base, patient), CancellationToken.None)).ShouldNotBeNull();

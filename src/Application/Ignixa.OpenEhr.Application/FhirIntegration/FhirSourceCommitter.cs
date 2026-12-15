@@ -70,8 +70,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// subject's EHR was relinked to another subject, the association changed, the associated composition got a new
 /// version) is planned again from the receipt read, at most <see cref="MaxAttempts"/> attempts in all; then the answer
 /// is <see cref="OpenEhrProblem.AlreadyExists"/> (409) with a fixed message. A receipt committed concurrently is answered
-/// as a replay. Every commit states the subject it found the EHR by (<see cref="ContributionWrite.ExpectedSubject"/>),
-/// receipt or not, so the store refuses it rather than file the composition under another Patient.
+/// as a replay. Every commit states the whole FHIR Patient link it found the EHR by
+/// (<see cref="ContributionWrite.ExpectedSubject"/>, its key, and <see cref="ContributionWrite.ExpectedSubjectLink"/>, the
+/// key with the <see cref="FhirSubjectReference.Scheme"/> scheme and <see cref="FhirSubjectReference.PartyType"/> party
+/// type), receipt or not, so the store refuses it rather than file the composition under another Patient, or under a
+/// subject that kept the Patient's key but changed its scheme or party type after the checks (F163).
 /// </para>
 /// <para>
 /// Order (the FHIR sync job's commits and deletions, <see cref="CommitConversionAsync"/> with an instant and
@@ -100,8 +103,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// </para>
 /// <para>
 /// Storage: the concurrency guarantees above hold only when the store enforces both preconditions
-/// (<see cref="ContributionWrite.ExpectedSubject"/> and <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of
-/// work the commit goes through does not declare <see cref="IEnforcesCommitPreconditions"/>, every request is answered
+/// (<see cref="ContributionWrite.ExpectedSubject"/> with <see cref="ContributionWrite.ExpectedSubjectLink"/>, and
+/// <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of work the commit goes through does not declare
+/// <see cref="IEnforcesSubjectLinkIdentity"/> (one that declares only <see cref="IEnforcesCommitPreconditions"/> compares
+/// the subject key alone, the SQL Server store until p24b), every request is answered
 /// <see cref="OpenEhrProblem.NotSupported"/> (501) with a fixed message before anything else: before the tenant and
 /// <c>templateId</c> checks and the conversion, since no request could be committed safely, and with nothing read or
 /// written.
@@ -164,11 +169,12 @@ internal sealed class FhirSourceCommitter(
     private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
 
     /// <summary>
-    /// Gets whether the unit of work the committer commits through declares <see cref="IEnforcesCommitPreconditions"/>:
-    /// the commit is safe only when the store enforces its subject and association preconditions. When it does not, every
+    /// Gets whether the unit of work the committer commits through declares <see cref="IEnforcesSubjectLinkIdentity"/>:
+    /// the commit is safe only when the store enforces its association precondition and its whole subject-link
+    /// precondition (the FHIR Patient link's key, scheme and party type, not only the key). When it does not, every
     /// commit and deletion is <see cref="OpenEhrProblem.NotSupported"/>.
     /// </summary>
-    public bool StorageEnforcesPreconditions { get; } = unitOfWork is IEnforcesCommitPreconditions;
+    public bool StorageEnforcesPreconditions { get; } = unitOfWork is IEnforcesSubjectLinkIdentity;
 
     /// <summary>Converts and commits one FHIR source of <paramref name="tenantId"/>; see the remarks for the rules.</summary>
     /// <param name="tenantId">The tenant whose mappings convert and whose EHR is written.</param>
@@ -313,8 +319,9 @@ internal sealed class FhirSourceCommitter(
     /// Applies the deletion of a FHIR resource that <paramref name="receipt"/>, the deletion's version, names (ruling 3,
     /// the FHIR sync job's delete mode): the composition associated with the resource gets a deleted version through the
     /// same planner and committer as a composition delete, committed with the deletion's receipt, the association
-    /// unchanged and stated as its precondition (<see cref="IngestionWrite.ExpectedAssociation"/>), the Patient the
-    /// composition was committed for stated as <see cref="ContributionWrite.ExpectedSubject"/>, and the deletion's source
+    /// unchanged and stated as its precondition (<see cref="IngestionWrite.ExpectedAssociation"/>), the FHIR Patient link
+    /// of the Patient the composition was committed for stated as <see cref="ContributionWrite.ExpectedSubject"/> and
+    /// <see cref="ContributionWrite.ExpectedSubjectLink"/>, and the deletion's source
     /// version (<paramref name="receipt"/>'s version made at <paramref name="lastUpdated"/>) as the deleted version's commit
     /// audit description (<see cref="FhirSourceDeletionAudit"/>, for the ordering in the remarks). A committed receipt is
     /// <see cref="FhirSourceDeletion.Replayed"/>; a resource without an association is
@@ -529,7 +536,7 @@ internal sealed class FhirSourceCommitter(
                 source.TenantId,
                 source.SystemId,
                 ehrId,
-                source.Subject,
+                FhirSubjectReference.PatientLink(source.Subject),
                 linkedEhr is null ? NewEhrStatus(source.Subject) : null,
                 plan,
                 write,
@@ -712,7 +719,8 @@ internal sealed class FhirSourceCommitter(
             .Value;
         var write = new IngestionWrite(receipt, association, checkpoint: null) { ExpectedAssociation = new AssociationPrecondition(association) };
         OpenEhrResult<ContributionAttempt> attempted = await _committer
-            .CommitIngestionAsync(tenantId, systemId, association.EhrId, subject, newEhrStatus: null, plan, write, cancellationToken)
+            .CommitIngestionAsync(
+                tenantId, systemId, association.EhrId, FhirSubjectReference.PatientLink(subject), newEhrStatus: null, plan, write, cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
         {
