@@ -146,9 +146,12 @@ Ruling 8 calls the reload request `ReloadFhirConnectCommand`; the one request th
 it serves requests, and fails startup on any problem; the admin reload endpoint sends it for one tenant, and a problem
 then keeps the engine in place. It reads `{BootstrapPath}/{tenantId}/templates/*.opt` (top level only, at most 1,000
 files and 64 MiB together, strict UTF-8, no links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
-Connect loader's own bounds). Every OPT is checked and the mappings loaded before anything is stored; each OPT the
-tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text (ordinal) is
-unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
+Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
+(`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
+concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing;
+each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text
+(ordinal) is unchanged. Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
+ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
@@ -169,7 +172,7 @@ is why the tree must not be writable by anyone else. A folder that cannot be lis
 | The bootstrap path, tenant folder or a subfolder cannot be inspected | `Invalid` | 400 | `The FHIR integration bootstrap folders cannot be read.` |
 | The `templates` folder cannot be listed | `Invalid` | 400 | `The tenant's templates folder cannot be read.` |
 | The `mappings` folder cannot be read (the loader throws) | `Invalid` | 400 | `The tenant's mappings folder cannot be read.` |
-| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, not an OPT (`line L, position P`), two files with one template id and different text, a stored template with different text, an upload refusal | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
+| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, refused by the upload rules (`The OPT file templates/{file} is refused: ` and upload's fixed sentence, for example `The template is not a valid OPT 1.4 document (line L, position P).`), two files with one template id and different text, a stored template with different text | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
 | A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
 
 ### Issues in responses

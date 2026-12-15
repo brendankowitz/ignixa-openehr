@@ -3,8 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
-using System.Text;
-using System.Xml;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -38,15 +36,17 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// laid out; they are not a defence against a writer racing bootstrap inside it (see <see cref="BootstrapOptFiles"/>).
 /// </para>
 /// <para>
-/// First everything is read and checked, and nothing is stored: each <c>templates/*.opt</c> file is parsed as upload
-/// parses it (<see cref="TemplateCatalog"/>); two files with one template id must have identical text; a template the
-/// tenant already has must have identical text (ordinal); and <c>mappings/**</c> is loaded with the default load options,
-/// a fatal load issue rejecting it. Then each template the tenant does not have is provisioned through
-/// <see cref="UploadTemplateCommand"/>, so the upload rules apply unchanged (a template id the get route cannot address is
-/// refused there). The tenant's templates are never changed or removed: a template provisioned before a later file is
-/// refused stays provisioned, and the next bootstrap finds it unchanged. Finally the engine is built over the mappings
-/// and every bootstrapped template, with the tenant's carried security labels and the default data-type converter, and
-/// installed (see <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
+/// First everything is read and checked, and nothing is stored: each <c>templates/*.opt</c> file is checked by exactly
+/// the rules upload applies before it stores a template (<see cref="TemplateUploadRules"/>: it parses, its template id
+/// can be a get-route path segment within the configured length, its concept is not blank); two files with one template
+/// id must have identical text; a template the tenant already has must have identical text (ordinal); and
+/// <c>mappings/**</c> is loaded with the default load options, a fatal load issue rejecting it. So a predictable refusal
+/// stores nothing. Then each template the tenant does not have is provisioned through <see cref="UploadTemplateCommand"/>.
+/// The tenant's templates are never changed or removed. Provisioning itself is not atomic: when it is canceled, or a
+/// concurrent upload takes a template id with other text, the templates provisioned before stay provisioned, and the next
+/// bootstrap finds them unchanged. Finally the engine is built over the mappings and every bootstrapped template, with
+/// the tenant's carried security labels and the default data-type converter, and installed (see
+/// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>
 /// <para>
 /// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
@@ -62,7 +62,8 @@ public sealed class BootstrapFhirConnectHandler(
     FhirIntegrationSettings settings,
     ITemplateStore templates,
     IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
-    FhirConnectEngineRegistry registry)
+    FhirConnectEngineRegistry registry,
+    OpenEhrApplicationOptions options)
     : IRequestHandler<BootstrapFhirConnectCommand, OpenEhrResult<FhirConnectBootstrapView>>
 {
     /// <summary>The most rejected mapping files a failure lists.</summary>
@@ -74,6 +75,7 @@ public sealed class BootstrapFhirConnectHandler(
     private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> _upload = upload ?? throw new ArgumentNullException(nameof(upload));
     private readonly FhirConnectEngineRegistry _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+    private readonly OpenEhrApplicationOptions _options = options ?? throw new ArgumentNullException(nameof(options));
 
     public async Task<OpenEhrResult<FhirConnectBootstrapView>> HandleAsync(BootstrapFhirConnectCommand request, CancellationToken cancellationToken)
     {
@@ -194,20 +196,24 @@ public sealed class BootstrapFhirConnectHandler(
             : null;
     }
 
-    // Parses each file as upload parses it. Files with one template id and identical text are one template (the later
+    // Checks each file by the upload rules. Files with one template id and identical text are one template (the later
     // ones are counted unchanged); with different text they are refused, naming both.
-    private static (IReadOnlyList<ParsedOpt> Parsed, IReadOnlyList<string> Failures) Parse(IReadOnlyList<BootstrapOptFile> files)
+    private (IReadOnlyList<ParsedOpt> Parsed, IReadOnlyList<string> Failures) Parse(IReadOnlyList<BootstrapOptFile> files)
     {
         Dictionary<string, ParsedOpt> byTemplateId = new(StringComparer.Ordinal);
         List<ParsedOpt> parsed = [];
         List<string> failures = [];
         foreach (BootstrapOptFile file in files)
         {
-            if (ParseOne(file, out string? failure) is not { } template)
+            OpenEhrResult<OperationalTemplate> checkedTemplate = TemplateUploadRules.Check(file.Text, _options);
+            if (!checkedTemplate.IsSuccess)
             {
-                failures.Add(failure!);
+                failures.AddRange(Refused(file, checkedTemplate.Problem));
+                continue;
             }
-            else if (byTemplateId.TryGetValue(template.TemplateId, out ParsedOpt? first))
+
+            OperationalTemplate template = checkedTemplate.Value;
+            if (byTemplateId.TryGetValue(template.TemplateId, out ParsedOpt? first))
             {
                 if (!string.Equals(first.File.Text, file.Text, StringComparison.Ordinal))
                 {
@@ -225,33 +231,11 @@ public sealed class BootstrapFhirConnectHandler(
         return (parsed, failures);
     }
 
-    private static OperationalTemplate? ParseOne(BootstrapOptFile file, out string? failure)
-    {
-        failure = null;
-        try
-        {
-            return TemplateCatalog.Parse(file.Text);
-        }
-        catch (OperationalTemplateParseException ex)
-        {
-            // As upload: the parser's and reader's reasons quote the document, so only the position is named.
-            failure = NotAnOpt(file.Name, ex.LineNumber, ex.LinePosition);
-        }
-        catch (XmlException ex)
-        {
-            failure = NotAnOpt(file.Name, ex.LineNumber, ex.LinePosition);
-        }
-        catch (EncoderFallbackException)
-        {
-            failure = $"The OPT file {file.Name} is not a valid OPT 1.4 document: it has an unpaired surrogate.";
-        }
-
-        return null;
-    }
-
-    private static string NotAnOpt(string name, int line, int position) => line > 0
-        ? string.Create(CultureInfo.InvariantCulture, $"The OPT file {name} is not a valid OPT 1.4 document (line {line}, position {position}).")
-        : $"The OPT file {name} is not a valid OPT 1.4 document.";
+    // The upload rules' messages are fixed and never quote the template.
+    private static IEnumerable<string> Refused(BootstrapOptFile file, OpenEhrProblem problem) =>
+        problem is OpenEhrProblem.Invalid invalid
+            ? invalid.Errors.Select(error => $"The OPT file {file.Name} is refused: {error}")
+            : throw new InvalidOperationException($"Template upload returned an unexpected problem: {problem.GetType().Name}.");
 
     // A load issue's message can quote the file, so only its file (relative to the mappings folder, as the loader reports
     // it) and position are named. An issue about the folder itself (too many files or links) names the folder, never its
@@ -321,8 +305,8 @@ public sealed class BootstrapFhirConnectHandler(
             switch (result.Problem)
             {
                 case OpenEhrProblem.Invalid invalid:
-                    // Upload's messages are fixed and never quote the template.
-                    failures.AddRange(invalid.Errors.Select(error => $"The OPT file {opt.File.Name} is refused: {error}"));
+                    // Checked by the same rules above, so only an upload configured with other options refuses here.
+                    failures.AddRange(Refused(opt.File, invalid));
                     break;
                 case OpenEhrProblem.AlreadyExists:
                     // Provisioned concurrently since the comparison: compare again with what was stored.

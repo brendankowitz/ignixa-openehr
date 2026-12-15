@@ -94,7 +94,7 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
-            .ShouldBe(["The OPT file templates/a-broken.opt is not a valid OPT 1.4 document (line 1, position 24)."]);
+            .ShouldBe(["The OPT file templates/a-broken.opt is refused: The template is not a valid OPT 1.4 document (line 1, position 24)."]);
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
@@ -110,6 +110,22 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
             .ShouldBe(["The OPT file templates/copy.opt has the template id of templates/Blood Pressure.opt with different text."]);
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAValidOptAndOneThatParsesButUploadRefuses_WhenBootstrapped_ThenInvalidAndNeitherIsStored()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        string text = BloodPressureOptText;
+        int templateId = text.IndexOf("Blood Pressure", text.IndexOf("<template_id>", StringComparison.Ordinal), StringComparison.Ordinal);
+        _harness.Write(Tenant, "templates/z-slashed.opt", string.Concat(text.AsSpan(0, templateId), "Blood/Pressure", text.AsSpan(templateId + "Blood Pressure".Length)));
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The OPT file templates/z-slashed.opt is refused: The template id cannot be used as a single URL path segment."]);
+        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
     [Fact]
