@@ -28,7 +28,8 @@ public sealed class InMemoryOpenEhrStore :
     ITemplateStore,
     ITemplateSummaryStore,
     IIngestionStore,
-    IIngestionCheckpointStore
+    IIngestionCheckpointStore,
+    IIngestionReceiptQuery
 {
     private static readonly TenantState NoData = new();
 
@@ -206,6 +207,24 @@ public sealed class InMemoryOpenEhrStore :
             {
                 ArgumentNullException.ThrowIfNull(sourceEndpoint);
                 return state.TryAdvanceCheckpoint(sourceEndpoint, expected, nextCheckpoint);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<SourceReceipt>> ListReceiptsAsync(
+        TenantId tenantId,
+        ReceiptState state,
+        string? sourceEndpoint,
+        int limit,
+        SourceVersionKey? after,
+        CancellationToken cancellationToken) =>
+        ReadList(
+            tenantId,
+            tenant =>
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IIngestionReceiptQuery.MaxLimit);
+                return tenant.ListReceipts(state, sourceEndpoint, limit, after);
             },
             cancellationToken);
 

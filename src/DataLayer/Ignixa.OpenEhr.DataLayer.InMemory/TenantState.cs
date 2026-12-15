@@ -21,6 +21,8 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// </summary>
 internal sealed class TenantState
 {
+    private static readonly Comparer<SourceVersionKey> ReceiptKeyOrder = Comparer<SourceVersionKey>.Create((x, y) => CompareKeys(x!, y!));
+
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, EhrRecord> _ehrs = [];
     private readonly Dictionary<SubjectKey, Guid> _ehrBySubject = [];
@@ -258,6 +260,21 @@ internal sealed class TenantState
         }
     }
 
+    // A scan of every receipt of the tenant: the in-memory store is for development and tests, so no index is kept.
+    public IReadOnlyList<SourceReceipt> ListReceipts(ReceiptState state, string? sourceEndpoint, int limit, SourceVersionKey? after)
+    {
+        lock (_gate)
+        {
+            return _receipts.Values
+                .Where(r => r.State == state
+                    && (sourceEndpoint is null || string.Equals(r.Key.Resource.SourceEndpoint, sourceEndpoint, StringComparison.Ordinal))
+                    && (after is null || CompareKeys(r.Key, after) > 0))
+                .OrderBy(r => r.Key, ReceiptKeyOrder)
+                .Take(limit)
+                .ToArray();
+        }
+    }
+
     // Compare-and-set under the tenant's lock: the checkpoint moves only from the value the caller read, and only forwards.
     public bool TryAdvanceCheckpoint(string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint)
     {
@@ -276,6 +293,15 @@ internal sealed class TenantState
 
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    // IIngestionReceiptQuery's order: endpoint, resource type, logical id, version id, each ordinal.
+    private static int CompareKeys(SourceVersionKey x, SourceVersionKey y)
+    {
+        int order = string.CompareOrdinal(x.Resource.SourceEndpoint, y.Resource.SourceEndpoint);
+        order = order != 0 ? order : string.CompareOrdinal(x.Resource.ResourceType, y.Resource.ResourceType);
+        order = order != 0 ? order : string.CompareOrdinal(x.Resource.LogicalId, y.Resource.LogicalId);
+        return order != 0 ? order : string.CompareOrdinal(x.VersionId, y.VersionId);
+    }
 
     // Programmer errors, so they throw before any precondition is looked at.
     private void ValidateAssociation(ContributionWrite contribution, IngestionWrite? ingestion)

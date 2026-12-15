@@ -478,7 +478,8 @@ public abstract record OpenEhrProblem
     /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
-    /// <c>IEnforcesCommitPreconditions</c>). HTTP 501 on every endpoint.
+    /// <c>IEnforcesCommitPreconditions</c>); and the FHIR failed-receipts listing when the store does not implement
+    /// <c>IIngestionReceiptQuery</c>. HTTP 501 on every endpoint.
     /// </summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;
 
