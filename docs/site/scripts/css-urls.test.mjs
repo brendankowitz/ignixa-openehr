@@ -65,6 +65,47 @@ describe('cssUrls', () => {
     assert.deepEqual(cssUrls('#url(a) @url(b) 5url(c) 1e3url(d) --url(e) -url(f) \\--url(g) <!--url(h.png)-->'), ['h.png']);
   });
 
+  // Only the non-ASCII code points CSS Syntax Level 3 lists are ident code points
+  // (https://www.w3.org/TR/css-syntax-3/#non-ascii-ident-code-point); any other is a delimiter that ends an ident.
+  describe('non-ASCII ident code points', () => {
+    it('treats U+00A0 before url( as a delimiter, so the URL is found', () => {
+      assert.deepEqual(cssUrls('a{x:\u00A0url(img.png)}'), ['img.png']);
+    });
+
+    it('treats U+00E9 before url( as part of the ident, so no URL is found', () => {
+      assert.deepEqual(cssUrls('a{x:\u00E9url(img.png)}'), []);
+    });
+
+    it('treats a supplementary-plane character (U+1F600) before url( as part of the ident', () => {
+      assert.deepEqual(cssUrls('a{x:\u{1F600}url(img.png)}'), []);
+    });
+
+    it('treats U+2028 before url( as a delimiter', () => {
+      assert.deepEqual(cssUrls('a{x:\u2028url(img.png)}'), ['img.png']);
+    });
+
+    // Each pair is [first, last] of an included range, and the code points just outside it are excluded.
+    const included = [
+      [0xb7, 0xb7], [0xc0, 0xd6], [0xd8, 0xf6], [0xf8, 0x37d], [0x37f, 0x1fff], [0x200c, 0x200d], [0x203f, 0x2040],
+      [0x2070, 0x218f], [0x2c00, 0x2fef], [0x3001, 0xd7ff], [0xf900, 0xfdcf], [0xfdf0, 0xfffd], [0x10000, 0x10ffff],
+    ];
+    const isIncluded = (code) => included.some(([first, last]) => code >= first && code <= last);
+
+    it('includes exactly the listed ranges, at both ends of each', () => {
+      const edges = new Set(included.flatMap(([first, last]) => [first - 1, first, last, last + 1]));
+      for (const code of edges) {
+        if (code < 0x80 || (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) continue;
+        const urls = cssUrls(`a{x:${String.fromCodePoint(code)}url(img.png)}`);
+        assert.deepEqual(urls, isIncluded(code) ? [] : ['img.png'], `U+${code.toString(16).toUpperCase().padStart(4, '0')}`);
+      }
+    });
+
+    it('lets an included character continue an ident after a start, and an excluded one end it', () => {
+      assert.deepEqual(cssUrls('a{x:b\u00E9url(img.png)}'), []);
+      assert.deepEqual(cssUrls('a{x:b\u00A0url(img.png)}'), ['img.png']);
+    });
+  });
+
   // Every token is consumed once, so a scan is linear: no input makes it restart inside a token it has begun.
   it('reads 200k characters of adversarial CSS in linear time', () => {
     const size = 200_000;

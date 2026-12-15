@@ -5,7 +5,30 @@
 
 const isDigit = (c) => /^[0-9]$/.test(c);
 const isHexDigit = (c) => /^[0-9a-f]$/i.test(c);
-const isIdentStart = (c) => /^[a-z_]$/i.test(c) || c >= '\u0080';
+// A non-ASCII ident code point is one of these ranges (https://www.w3.org/TR/css-syntax-3/#non-ascii-ident-code-point),
+// not every code point >= U+0080: U+00A0 and U+2028, for one, are delimiters. The input is read by UTF-16 unit and is
+// well formed, so a surrogate unit belongs to a pair for a code point >= U+10000, which is in the set.
+const isNonAsciiIdentCodePoint = (c) => {
+  const code = c.charCodeAt(0);
+  return (
+    code === 0xb7 ||
+    (code >= 0xc0 && code <= 0xd6) ||
+    (code >= 0xd8 && code <= 0xf6) ||
+    (code >= 0xf8 && code <= 0x37d) ||
+    (code >= 0x37f && code <= 0x1fff) ||
+    code === 0x200c ||
+    code === 0x200d ||
+    code === 0x203f ||
+    code === 0x2040 ||
+    (code >= 0x2070 && code <= 0x218f) ||
+    (code >= 0x2c00 && code <= 0x2fef) ||
+    (code >= 0x3001 && code <= 0xd7ff) ||
+    (code >= 0xd800 && code <= 0xdfff) ||
+    (code >= 0xf900 && code <= 0xfdcf) ||
+    (code >= 0xfdf0 && code <= 0xfffd)
+  );
+};
+const isIdentStart = (c) => /^[a-z_]$/i.test(c) || isNonAsciiIdentCodePoint(c);
 const isIdentCodePoint = (c) => isIdentStart(c) || isDigit(c) || c === '-';
 const isWhitespace = (c) => c === '\n' || c === '\t' || c === ' ';
 const isNonPrintable = (c) => /^[\0-\x08\x0b\x0e-\x1f\x7f]$/.test(c);
