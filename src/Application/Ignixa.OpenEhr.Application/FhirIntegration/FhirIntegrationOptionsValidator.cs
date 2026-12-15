@@ -1,0 +1,163 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Collections.Frozen;
+using System.Globalization;
+
+namespace Ignixa.OpenEhr.Application.FhirIntegration;
+
+/// <summary>
+/// Validates <see cref="FhirIntegrationOptions"/> (ruling 7). Every failure is reported, in option order: the bootstrap
+/// path, then each tenant entry by its index, its fields in declaration order and its security labels by their index.
+/// A message names the option (<c>Tenants[i].Field</c>, <c>Tenants[i].CarriedSecurityLabels[k]</c>) and the rule, and
+/// never quotes a configured value: a URL or a label can carry a credential or an internal host name.
+/// </summary>
+public static class FhirIntegrationOptionsValidator
+{
+    // The openEHR terminology's "setting" group (openEHR_RM/en/openehr_terminology.xml): code -> English rubric.
+    internal static readonly FrozenDictionary<string, string> SettingRubrics = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["225"] = "home",
+        ["227"] = "emergency care",
+        ["228"] = "primary medical care",
+        ["229"] = "primary nursing care",
+        ["230"] = "primary allied health care",
+        ["231"] = "midwifery care",
+        ["232"] = "secondary medical care",
+        ["233"] = "secondary nursing care",
+        ["234"] = "secondary allied health care",
+        ["235"] = "complementary health care",
+        ["236"] = "dental care",
+        ["237"] = "nursing home care",
+        ["238"] = "other care",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Returns every failure of <paramref name="options"/>; empty when they are valid.</summary>
+    public static IReadOnlyList<string> Validate(FhirIntegrationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        List<string> failures = [];
+        if (options.BootstrapPath is not null && string.IsNullOrWhiteSpace(options.BootstrapPath))
+        {
+            failures.Add("BootstrapPath: the bootstrap path is blank; leave it unset for none.");
+        }
+
+        // Tenant number -> index of the first entry that configures it.
+        Dictionary<int, int> firstEntry = [];
+        for (int i = 0; i < options.Tenants.Count; i++)
+        {
+            ValidateTenant(options.Tenants[i], Name($"Tenants[{i}]"), i, firstEntry, failures);
+        }
+
+        return failures;
+    }
+
+    private static void ValidateTenant(
+        FhirIntegrationTenantOptions? tenant, string name, int index, Dictionary<int, int> firstEntry, List<string> failures)
+    {
+        if (tenant is null)
+        {
+            failures.Add($"{name}: the tenant entry is not set.");
+            return;
+        }
+
+        if (tenant.TenantId <= 0)
+        {
+            failures.Add($"{name}.TenantId: tenant numbers are positive; tenant 0 is reserved and never addressable.");
+        }
+        else if (!firstEntry.TryAdd(tenant.TenantId, index))
+        {
+            failures.Add(Name($"{name}.TenantId: the tenant is already configured by Tenants[{firstEntry[tenant.TenantId]}]."));
+        }
+
+        ValidateSourceBaseUrl(tenant.SourceBaseUrl, name, failures);
+        ValidateLabels(tenant.CarriedSecurityLabels, name, failures);
+        if (string.IsNullOrWhiteSpace(tenant.ComposerName))
+        {
+            failures.Add($"{name}.ComposerName: the composer name is blank.");
+        }
+
+        if (!IsAsciiLetterPair(tenant.Language, char.IsAsciiLetterLower))
+        {
+            failures.Add($"{name}.Language: the language must be an ISO 639-1 code, two lower-case ASCII letters.");
+        }
+
+        if (!IsAsciiLetterPair(tenant.Territory, char.IsAsciiLetterUpper))
+        {
+            failures.Add($"{name}.Territory: the territory must be an ISO 3166-1 alpha-2 code, two upper-case ASCII letters.");
+        }
+
+        if (tenant.Setting is null || !SettingRubrics.ContainsKey(tenant.Setting))
+        {
+            failures.Add($"{name}.Setting: the setting must be a code of the openEHR terminology's setting group (225, or 227 to 238).");
+        }
+    }
+
+    // Used unchanged as a receipt's source endpoint and a subject's namespace, so it is checked as written: no trimming,
+    // and no query, fragment or user information (a credential) that would become part of either.
+    private static void ValidateSourceBaseUrl(string? url, string name, List<string> failures)
+    {
+        if (url is null)
+        {
+            failures.Add($"{name}.SourceBaseUrl: the source base URL is not set.");
+            return;
+        }
+
+        bool valid = url.Length > 0
+            && !char.IsWhiteSpace(url[0])
+            && !char.IsWhiteSpace(url[^1])
+            && url.IndexOfAny(['?', '#']) < 0
+            && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            && uri.UserInfo.Length == 0;
+        if (!valid)
+        {
+            failures.Add(
+                $"{name}.SourceBaseUrl: the source base URL must be an absolute http or https URL without user information, query, fragment or surrounding white space.");
+        }
+    }
+
+    // A label is matched exactly against a source's meta.security coding, so it is never trimmed; a padded part could
+    // never match a FHIR uri or code, so it is malformed rather than silently inert.
+    private static void ValidateLabels(IList<string> labels, string name, List<string> failures)
+    {
+        Dictionary<string, int> firstEntry = new(StringComparer.Ordinal);
+        for (int k = 0; k < labels.Count; k++)
+        {
+            string label = labels[k];
+            if (!IsWellFormedLabel(label))
+            {
+                failures.Add(Name(
+                    $"{name}.CarriedSecurityLabels[{k}]: a carried security label must be 'system|code': exactly one '|' between a system and a code that are neither empty, white space alone, nor padded with white space."));
+            }
+            else if (!firstEntry.TryAdd(label, k))
+            {
+                failures.Add(Name($"{name}.CarriedSecurityLabels[{k}]: the label is already listed at CarriedSecurityLabels[{firstEntry[label]}]."));
+            }
+        }
+    }
+
+    private static bool IsWellFormedLabel(string? label)
+    {
+        if (label is null)
+        {
+            return false;
+        }
+
+        int separator = label.IndexOf('|', StringComparison.Ordinal);
+        return separator >= 0
+            && label.IndexOf('|', separator + 1) < 0
+            && IsUnpaddedText(label.AsSpan(0, separator))
+            && IsUnpaddedText(label.AsSpan(separator + 1));
+    }
+
+    // Not empty, not white space alone, and neither starting nor ending with white space.
+    private static bool IsUnpaddedText(ReadOnlySpan<char> part) =>
+        part.Length > 0 && !char.IsWhiteSpace(part[0]) && !char.IsWhiteSpace(part[^1]);
+
+    private static bool IsAsciiLetterPair(string? value, Func<char, bool> isLetter) =>
+        value is { Length: 2 } && isLetter(value[0]) && isLetter(value[1]);
+
+    private static string Name(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}
