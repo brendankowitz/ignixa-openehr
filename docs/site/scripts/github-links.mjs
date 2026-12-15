@@ -11,6 +11,10 @@ const GITHUB_ROUTES = ['blob', 'tree', 'edit', 'raw'];
 const URL_PROPERTIES = ['href', 'src'];
 // What a browser strips from a URL attribute before parsing it (HTML "ASCII whitespace").
 const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+// Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` misses although Python
+// counts it as whitespace. A browser's URL parser drops a tab or line feed in a URL and percent-encodes the others, so
+// a link holding one is not the URL as written, whatever it resolves to.
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 
 /** The repository path from the URL path segments after the branch, percent-escapes decoded; undefined if an escape is invalid. */
 function repoPath(segments, kind) {
@@ -88,8 +92,9 @@ export function extractRepoLinks(html) {
 }
 
 /**
- * The links whose target is not on GitHub: a blob, raw or edit link must name a git-tracked file, and a tree link a
- * directory with tracked files under it. Matching is exact, case included, as on GitHub. A bad link is given only by its
+ * The links whose target is not on GitHub: a link holding a control character is refused whatever it resolves to;
+ * otherwise a blob, raw or edit link must name a git-tracked file, and a tree link a directory with tracked files under
+ * it. Matching is exact, case included, as on GitHub. A bad link is given only by its
  * position, its kind and a fixed reason, never by anything derived from its URL, not even its repository path: the
  * result is printed to the public build log, and any part of a URL (path, query or fragment) can hold a token.
  * @param {ReturnType<typeof extractRepoLinks>} links
@@ -97,8 +102,11 @@ export function extractRepoLinks(html) {
  * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', line: number | undefined, column: number | undefined, reason: string }[]}
  */
 export function findBadRepoLinks(links, tracked) {
-  return links.flatMap(({ kind, path, line, column }) => {
+  return links.flatMap(({ url, kind, path, line, column }) => {
     const bad = (reason) => [{ kind, line, column, reason }];
+    if (CONTROL_CHARACTER.test(url)) {
+      return bad('its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes');
+    }
     if (path === undefined) {
       return bad('its path has an invalid percent-escape');
     }

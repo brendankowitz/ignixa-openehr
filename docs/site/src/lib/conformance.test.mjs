@@ -898,6 +898,18 @@ describe('referenceHref', () => {
       assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
   });
+
+  // JS `\s` and trim() miss U+0085 (NEL), which Python's isspace() counts, and the URL parser silently percent-encodes
+  // a C1 control or drops a tab or line feed, so a URL holding any Cc character is not linked as written: it is text.
+  it('gives no link for a URL holding a control character, C1 (U+0085 NEL included) or C0', () => {
+    for (const reference of ['https://example.com/x\x85', 'https://example.com/\x80', 'https://exa\x9fmple.com/', 'https://example.com/a#b\x85', 'http://example.com/?q=\x85', 'https://example.com/\x7f', 'https://example.com/\x01']) {
+      assert.equal(referenceHref(reference, { isTracked: noGit }), null, JSON.stringify(reference));
+    }
+  });
+
+  it('encodes a C1 control in the #anchor of a repository path, so the href holds no raw control character', () => {
+    assert.equal(referenceHref('docs/adr/x.md#a\x85b\x9f', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md#a%C2%85b%C2%9F`);
+  });
 });
 
 describe('evidenceHref', () => {

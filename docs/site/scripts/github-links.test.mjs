@@ -169,6 +169,16 @@ describe('findBadRepoLinks', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/bad%zz.md`), ['its path has an invalid percent-escape']);
   });
 
+  // A browser's URL parser drops a tab or line feed inside a URL and percent-encodes a C1 control (U+0085 NEL, which JS
+  // `\s` misses), so such a link is not the URL as written, even when what it resolves to is tracked. Raw characters:
+  // HTML decodes `&#133;` to U+2026, not to NEL.
+  it('rejects a link holding a control character, C1 or C0, even when the path it resolves to is tracked', () => {
+    const CONTROL = 'its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes';
+    for (const url of [`${REPO}/blob/main/README.md#a\x85`, `${REPO}/blob/main/README.md?q=\x80`, `${REPO}/blob/main/READ\tME.md`, `${RAW}/docs/img.png\x9f`, `//github.com/brendankowitz/ignixa-openehr/tree/main/vendor#\x85`]) {
+      assert.deepEqual(bad(url), [CONTROL], JSON.stringify(url));
+    }
+  });
+
   // check-build prints these to the public build log, so a bad link is given only by its source position, its kind and a
   // fixed reason: nothing derived from the URL, whose path, query or fragment can hold a token.
   it('returns each bad link by position, kind and a fixed reason, never any part of its URL', () => {

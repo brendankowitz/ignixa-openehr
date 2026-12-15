@@ -704,6 +704,7 @@ describe('transformMarkdown links', () => {
       const FRAGMENT_PING = /has a fragment-only URL, which pings the page's own path/;
       const UNICODE_SPACE = /has a URL that starts with a Unicode space/;
       const USERINFO = /has a URL with userinfo \(`@` before the host\); docs must not embed credentials/;
+      const CONTROL = /has an `http:`, `https:` or protocol-relative \(`\/\/`\) URL with a control character \(such as U\+0085 NEL\)/;
       // The diagnostic names the file, the attribute and the reason, and never echoes the value, which can hold
       // credentials or tokens and is written to the build log.
       const rejected = (attribute, url, reason = RELATIVE) => (error) =>
@@ -868,6 +869,23 @@ describe('transformMarkdown links', () => {
         });
       }
 
+      // JS `\s` and trim() miss U+0085 (NEL), which Python's isspace() counts, and a browser's URL parser drops a tab or
+      // line feed inside a URL and percent-encodes a C1 control, so an http(s) URL holding any Cc character is not
+      // judged as written; it is refused. The characters are written raw: `&#133;` decodes to U+2026, not to NEL.
+      for (const [attribute, html, marker] of [
+        ['href', '<a href="https://example.org/MARKER\x85">x</a>', 'MARKER'],
+        ['href', '<a href="https://example.org/\x80MARKER">x</a>', 'MARKER'],
+        ['href', '<a href="https://exam\tple.org/MARKER">x</a>', 'MARKER'],
+        ['href', '<a href="HTTP://example.org/MARKER#a\x9f">x</a>', 'MARKER'],
+        ['src', '<img src="//example.org/MARKER\x85.png">', 'MARKER'],
+        ['srcset', '<img srcset="https://e.com/a.png 1x, https://example.org/MARKER\x85.png 2x">', 'MARKER'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p https://example.org/MARKER\x85">x</a>', 'MARKER'],
+      ]) {
+        it(`rejects an http(s) URL with a control character in ${attribute} (${html.replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`)})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(attribute, marker, CONTROL)(error) && !error.message.includes('example.org'));
+        });
+      }
+
       it('accepts an @ after the host of an http(s) URL, and in a mailto: URL', () => {
         const body = '<a href="https://example.org/@user?by=a@b#c@d">x</a> <a href="mailto:a@b.c">m</a>\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
@@ -1007,6 +1025,30 @@ describe('transformMarkdown links', () => {
         () => transformIn([], '# T\n\n[x](MARKERPATH%zz.md?q=MARKERQ#MARKERF)\n'),
         redacted('docs/guides/g.md:3:1: link target has an invalid percent-escape in its path'),
       );
+    });
+  });
+
+  // An external Markdown URL is copied as written, and a browser drops a tab or line feed in it and percent-encodes a
+  // C1 control (U+0085 NEL, which JS `\s` misses but Python counts as whitespace), so the link is not the URL written.
+  describe('external Markdown URLs with a control character fail, by position and kind only', () => {
+    const CONTROL = 'target is an `http:`, `https:` or protocol-relative (`//`) URL with a control character (such as U+0085 NEL), which a browser drops or percent-encodes, so the link is not the URL as written; remove it';
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|example\.org/.test(error.message);
+
+    for (const [label, markdown, where] of [
+      ['a link', '[x](https://example.org/MARKER\x85)', '3:1: link'],
+      ['a link with a C1 control in its fragment', 'See [x](HTTP://example.org/MARKER#\x9f)', '3:5: link'],
+      ['an autolink', '<https://example.org/MARKER\x85>', '3:1: link'],
+      ['a protocol-relative image', '![i](//example.org/MARKER\x80.png)', '3:1: image'],
+      ['a definition with a tab', '[r]\n\n[r]: <https://exam\tple.org/MARKER>', '5:1: definition'],
+    ]) {
+      it(`rejects ${label}`, () => {
+        assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${CONTROL}`));
+      });
+    }
+
+    it('accepts the same URLs percent-encoded, unchanged', () => {
+      const body = '[x](https://example.org/a%C2%85b) ![i](//example.org/%09.png)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
     });
   });
 

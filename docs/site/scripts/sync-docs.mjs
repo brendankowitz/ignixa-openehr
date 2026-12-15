@@ -72,12 +72,17 @@ const encodePath = (resolved) =>
  */
 function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
   const target = node.url;
-  // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
-  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
-    return target;
-  }
   const { line, column } = node.position.start;
   const fail = (reason) => new Error(`${repoRelativePath}:${line}:${column}: ${node.type} target ${reason}`);
+  // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone, once
+  // an external http(s) URL passes externalUrlProblem.
+  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
+    const problem = externalUrlProblem(target);
+    if (problem !== undefined) {
+      throw fail(`is ${problem}`);
+    }
+    return target;
+  }
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
@@ -231,6 +236,26 @@ const hasHost = (url) => {
 // userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
 // (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
 const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
+// Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` and trim() miss although
+// Python counts it as whitespace. A browser's URL parser drops a tab or line feed inside a URL and percent-encodes the
+// others, so an http(s) URL holding one is not the URL as written, and the checks here would judge another string.
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const CONTROL_IN_URL =
+  'an `http:`, `https:` or protocol-relative (`//`) URL with a control character (such as U+0085 NEL), which a browser drops or percent-encodes, so the link is not the URL as written; remove it';
+// A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so it is checked as one.
+const asAbsolute = (url) => (url.startsWith('//') ? `https:${url}` : url);
+
+/**
+ * Why an external Markdown destination (one with a scheme, or protocol-relative) is refused, as the rest of a sentence
+ * (`... target is <reason>`), or undefined if it passes. Only http(s) URLs are judged; the reason never quotes the URL.
+ */
+function externalUrlProblem(url) {
+  const absolute = asAbsolute(url);
+  if (/^https?:/i.test(absolute) && CONTROL_CHARACTER.test(absolute)) {
+    return CONTROL_IN_URL;
+  }
+  return undefined;
+}
 
 /**
  * Why a URL from a raw HTML `attribute` is refused, as the rest of a sentence (`... attribute has <reason>`), or
@@ -245,7 +270,10 @@ function urlProblem(url, attribute) {
     return 'a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead';
   }
   // A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so its authority is checked as one.
-  const absolute = url.startsWith('//') ? `https:${url}` : url;
+  const absolute = asAbsolute(url);
+  if (/^https?:/i.test(absolute) && CONTROL_CHARACTER.test(absolute)) {
+    return CONTROL_IN_URL;
+  }
   if (/^https?:/i.test(absolute) && !(/^https?:\/\/[^/?#\\\s]/i.test(absolute) && hasHost(absolute))) {
     return 'an `http:`, `https:` or protocol-relative (`//`) URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
   }
@@ -310,7 +338,7 @@ function attributeUrls(attribute, value) {
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
  * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
- * `http:`/`https:` or protocol-relative URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * `http:`/`https:` or protocol-relative URL with a control character, without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
@@ -399,7 +427,7 @@ function linkEdits(text, nodes, context) {
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text
  *   or with GFM strikethrough in its text, has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
- *   trailing slash that is not a directory
+ *   trailing slash that is not a directory, or an external http(s) or protocol-relative destination that externalUrlProblem refuses
  */
 export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;
