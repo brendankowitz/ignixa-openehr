@@ -22,10 +22,20 @@ A single-host stack for trying the server, running the E2E tests and developing 
 
 ## Start
 
-Run from the repository root:
+Run from the repository root. Copy the example env file only if `deploy/.env` does not exist yet, so an existing file
+(and the password in it) is never overwritten, then edit it if you need to:
 
 ```powershell
-cp deploy/.env.example deploy/.env        # then edit deploy/.env if you need to (Copy-Item on PowerShell)
+if (-not (Test-Path deploy/.env)) { Copy-Item deploy/.env.example deploy/.env }
+```
+
+```bash
+[ -f deploy/.env ] || cp deploy/.env.example deploy/.env
+```
+
+Then start the stack:
+
+```powershell
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 ```
 
@@ -112,7 +122,9 @@ creates data in tenants 1 and 2, so use a stack you do not mind writing to.
   reachable from containers and carries every package in `Directory.Packages.props` (a corporate NuGet proxy or
   mirror), then `up -d --build` again.
 - **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
-- **`MSSQL_SA_PASSWORD` is required**: copy `deploy/.env.example` to `deploy/.env`.
+- **`MSSQL_SA_PASSWORD` is required**: `deploy/.env` is missing or has no password. If the file does not exist, copy
+  `deploy/.env.example` to it as in [Start](#start). If it exists, edit it rather than copying the example over it:
+  SQL Server keeps the password it first initialised the volume with, so replacing the file can lock you out.
 - **`config-check` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env`
   breaks the rules above. The message names the variable and never prints its value. `config-check` runs before SQL
   Server, so a rejected value stops the stack before SQL Server initialises its volume; fix `deploy/.env` and `up`
