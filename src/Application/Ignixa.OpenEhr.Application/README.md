@@ -453,3 +453,31 @@ caller's token is thrown). The caller builds the URI and parses the body.
   issue a usable access token.`, `... did not answer within the request timeout.` or `... could not be reached, or
   broke off its response.` No token, secret, header, URL or response text appears in a result, and the client does not
   log.
+
+### Window and history walk (`FhirSyncWindow`, `FhirHistoryWalker`)
+
+- **Window.** `[checkpoint - Overlap, now - Skew]`, or from `InitialStart` when the tenant has no checkpoint; empty
+  (nothing is read) when its end is not after its start. FHIR's `_since` and `_until` are both inclusive, so a version
+  on a bound or in the overlap is read again and receipts make that a no-op. The first page is
+  `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the round-trip format
+  and percent-encoded.
+- **Pages.** Each page (already bounded by the client) is parsed at depth 64 only to check it is a `Bundle` of type
+  `history`, list its entries and find its `next` link. A `next` link is followed only when it is an absolute URL under
+  the tenant's base (`FhirSyncTenant.IsUnderSourceBase`). The walk stops, returning no entries so the run must not
+  advance the checkpoint, on: a page that is not JSON within bounds (`The FHIR source's history page is not JSON within
+  the sync job's bounds.`), not a history Bundle (`The FHIR source's history page is not a history Bundle.`), a refused
+  `next` link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
+  `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), 404 or 410 (`The FHIR
+  source has no system history at its base URL.`), or any client failure (its reason).
+- **Entries.** `POST`, `PUT` and `PATCH` are upserts identified by the resource's `resourceType`, `id`,
+  `meta.versionId` (else the `response.etag` version) and `meta.lastUpdated` (else `response.lastModified`); `DELETE`
+  is identified by `request.url` (`Type/id`), `response.etag` and `response.lastModified`. An entry with another
+  method, an upsert without a resource, or without a valid type name, FHIR id, version id or instant with an offset is
+  skipped and counted with a fixed reason (`A history entry has no valid version id, so it cannot be deduplicated.` and
+  its siblings): without a version a receipt cannot deduplicate it. The resource is passed on as the exact UTF-8 bytes
+  of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
+  ingress.
+- **Order.** History lists the newest version first, so the whole window is held (at most `MaxPagesPerRun ×
+  MaxResponseBytes` bytes) and sorted oldest first: by instant, then version id (numerically when both are digits),
+  stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
+  composition.

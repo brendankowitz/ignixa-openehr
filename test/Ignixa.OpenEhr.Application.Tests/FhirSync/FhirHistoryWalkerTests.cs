@@ -1,0 +1,382 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Text;
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Application.FhirSync;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
+
+/// <summary>
+/// <see cref="FhirHistoryWalker"/> over <see cref="FakeFhirSourceClient"/>: it follows <c>next</c> links under the base
+/// to the end of the window, stops on anything else without completing, and returns the window's usable entries oldest
+/// first.
+/// </summary>
+public sealed class FhirHistoryWalkerTests
+{
+    private const string Base = FhirSyncTestSettings.HttpsSource;
+    private const string Page2 = Base + "/_history?ct=page-2";
+    private const string Page3 = Base + "/_history?ct=page-3";
+    private const string T1 = "2026-03-01T10:00:00.000+00:00";
+    private const string T2 = "2026-03-01T11:00:00.000+00:00";
+    private const string T3 = "2026-03-01T13:00:00.000+01:00";
+
+    private static readonly FhirSyncWindow Window = new(FhirSyncTestSettings.InitialStart, new DateTimeOffset(2026, 12, 15, 4, 4, 36, TimeSpan.Zero));
+
+    private readonly FakeFhirSourceClient _source = new();
+
+    public static TheoryData<string> RefusedNextLinks => new()
+    {
+        "https://elsewhere.example.org/r4/_history?ct=page-2",
+        "https://fhir.example.org/other/_history?ct=page-2",
+        "https://fhir.example.org/r4x/_history?ct=page-2",
+        "http://fhir.example.org/r4/_history?ct=page-2",
+        "https://fhir.example.org:8443/r4/_history?ct=page-2",
+        "https://fhir.example.org/r4/%2e%2e/admin",
+        "_history?ct=page-2",
+        "/r4/_history?ct=page-2",
+        "",
+    };
+
+    public static TheoryData<string> NotHistoryPages => new()
+    {
+        """{"resourceType":"Bundle","type":"searchset","entry":[]}""",
+        """{"resourceType":"Parameters","type":"history"}""",
+        """{"type":"history"}""",
+        """{"resourceType":"Bundle"}""",
+        """[{"resourceType":"Bundle","type":"history"}]""",
+        """{"resourceType":"Bundle","type":"history","entry":{}}""",
+        """{"resourceType":"Bundle","type":"history","link":{"relation":"next","url":"https://fhir.example.org/r4/_history"}}""",
+    };
+
+    [Fact]
+    public async Task GivenAWindowOfTwoPages_WhenWalked_ThenEveryEntryOfBothIsReturned()
+    {
+        Uri first = Window.FirstPageUri(Tenant());
+        _source
+            .Serve(first.AbsoluteUri, Page(Page2, Upsert("Observation", "b", "1", T2)))
+            .Serve(Page2, Page(null, Upsert("Observation", "a", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        FhirHistoryWalk.Completed completed = walk.ShouldBeOfType<FhirHistoryWalk.Completed>();
+        completed.PagesRead.ShouldBe(2);
+        completed.Entries.Select(e => e.LogicalId).ShouldBe(["a", "b"]);
+        completed.Skipped.ShouldBeEmpty();
+        _source.Requested.ShouldBe([first.AbsoluteUri, Page2]);
+    }
+
+    [Fact]
+    public async Task GivenEntriesNewestFirstAcrossPages_WhenWalked_ThenTheyAreOrderedByLastUpdatedThenNumericVersion()
+    {
+        Uri first = Window.FirstPageUri(Tenant());
+        _source
+            .Serve(first.AbsoluteUri, Page(Page2, Upsert("Observation", "a", "10", T3), Upsert("Observation", "a", "9", T3), Upsert("Patient", "p", "2", T2)))
+            .Serve(Page2, Page(null, Upsert("Observation", "c", "b", T1), Upsert("Observation", "c", "a", T1), Upsert("Observation", "a", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => $"{e.ResourceType}/{e.LogicalId}/{e.VersionId}")
+            .ShouldBe(["Observation/a/1", "Observation/c/a", "Observation/c/b", "Patient/p/2", "Observation/a/9", "Observation/a/10"]);
+    }
+
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("POST")]
+    [InlineData("PATCH")]
+    public async Task GivenAnUpsert_WhenWalked_ThenItsIdentityAndItsResourceAsPagedAreReturned(string method)
+    {
+        JsonObject entry = Upsert("Observation", "obs-1.x", "3", T3, method);
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, entry));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        FhirHistoryEntry read = walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.ShouldHaveSingleItem();
+        read.Operation.ShouldBe(FhirHistoryOperation.Upsert);
+        read.ResourceType.ShouldBe("Observation");
+        read.LogicalId.ShouldBe("obs-1.x");
+        read.VersionId.ShouldBe("3");
+        read.LastUpdated.ShouldBe(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+        Encoding.UTF8.GetString(read.Resource.Span).ShouldBe(entry["resource"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task GivenAnUpsertWithoutMetaVersionButWithAnEtag_WhenWalked_ThenTheEtagVersionIsUsed()
+    {
+        JsonObject entry = Upsert("Observation", "a", version: null, lastUpdated: null);
+        entry["response"] = new JsonObject { ["status"] = "200 OK", ["etag"] = "W/\"7\"", ["lastModified"] = T2 };
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, entry));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        FhirHistoryEntry read = walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.ShouldHaveSingleItem();
+        read.VersionId.ShouldBe("7");
+        read.LastUpdated.ShouldBe(new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task GivenADelete_WhenWalked_ThenItsIdentityComesFromTheRequestUrlAndTheResponse()
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, Delete("Observation/a", "W/\"4\"", T2)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        FhirHistoryEntry read = walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.ShouldHaveSingleItem();
+        read.Operation.ShouldBe(FhirHistoryOperation.Delete);
+        (read.ResourceType, read.LogicalId, read.VersionId).ShouldBe(("Observation", "a", "4"));
+        read.LastUpdated.ShouldBe(new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero));
+        read.Resource.IsEmpty.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("no-version", FhirHistoryWalker.SkipNoVersion)]
+    [InlineData("bad-version", FhirHistoryWalker.SkipNoVersion)]
+    [InlineData("no-id", FhirHistoryWalker.SkipNoIdentity)]
+    [InlineData("bad-id", FhirHistoryWalker.SkipNoIdentity)]
+    [InlineData("bad-type", FhirHistoryWalker.SkipNoIdentity)]
+    [InlineData("no-last-updated", FhirHistoryWalker.SkipNoLastUpdated)]
+    [InlineData("bad-last-updated", FhirHistoryWalker.SkipNoLastUpdated)]
+    [InlineData("get", FhirHistoryWalker.SkipMethod)]
+    [InlineData("no-request", FhirHistoryWalker.SkipMethod)]
+    [InlineData("not-an-object", FhirHistoryWalker.SkipMethod)]
+    [InlineData("no-resource", FhirHistoryWalker.SkipNoResource)]
+    [InlineData("delete-no-etag", FhirHistoryWalker.SkipNoVersion)]
+    [InlineData("delete-no-url", FhirHistoryWalker.SkipNoIdentity)]
+    [InlineData("delete-bad-url", FhirHistoryWalker.SkipNoIdentity)]
+    [InlineData("delete-no-last-modified", FhirHistoryWalker.SkipNoLastUpdated)]
+    public async Task GivenAnUnusableEntry_WhenWalked_ThenItIsSkippedWithItsFixedReasonAndTheOthersKept(string malformation, string reason)
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, Upsert("Observation", "kept", "1", T1), Malformed(malformation)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        FhirHistoryWalk.Completed completed = walk.ShouldBeOfType<FhirHistoryWalk.Completed>();
+        completed.Entries.ShouldHaveSingleItem().LogicalId.ShouldBe("kept");
+        completed.Skipped.ShouldBe([reason]);
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedNextLinks))]
+    public async Task GivenANextLinkNotUnderTheBase_WhenWalked_ThenTheWalkStopsWithoutFollowingIt(string next)
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(next, Upsert("Observation", "a", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped(
+            "The FHIR source's next link is not an absolute URL under its configured base URL.", 1));
+        _source.Requested.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotHistoryPages))]
+    public async Task GivenAPageThatIsNotAHistoryBundle_WhenWalked_ThenTheWalkStops(string page)
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, page);
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The FHIR source's history page is not a history Bundle.", 1));
+    }
+
+    [Fact]
+    public async Task GivenAPageThatIsNotJson_WhenWalked_ThenTheWalkStops()
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, "<Bundle/>");
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The FHIR source's history page is not JSON within the sync job's bounds.", 1));
+    }
+
+    [Fact]
+    public async Task GivenAPageDeeperThan64_WhenWalked_ThenTheWalkStops()
+    {
+        string deep = new string('[', 70) + new string(']', 70);
+        _source.Serve(
+            Window.FirstPageUri(Tenant()).AbsoluteUri,
+            """{"resourceType":"Bundle","type":"history","entry":[{"resource":{"resourceType":"Observation","deep":""" + deep + "}}]}");
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped(FhirHistoryWalker.NotJson, 1));
+    }
+
+    [Fact]
+    public async Task GivenMorePagesThanARunReads_WhenWalked_ThenTheWalkStopsAfterTheLastAllowedPage()
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant(maxPages: 2)).AbsoluteUri, Page(Page2, Upsert("Observation", "a", "1", T1)))
+            .Serve(Page2, Page(Page3, Upsert("Observation", "b", "1", T1)))
+            .Serve(Page3, Page(null, Upsert("Observation", "c", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(maxPages: 2), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The history window has more pages than one run reads (MaxPagesPerRun).", 2));
+        _source.Requested.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task GivenExactlyAsManyPagesAsARunReads_WhenWalked_ThenTheWalkCompletes()
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant(maxPages: 2)).AbsoluteUri, Page(Page2, Upsert("Observation", "a", "1", T1)))
+            .Serve(Page2, Page(null, Upsert("Observation", "b", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(maxPages: 2), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().PagesRead.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task GivenAFailedSecondPage_WhenWalked_ThenTheWalkStopsWithTheClientsReason()
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(Page2, Upsert("Observation", "a", "1", T1)))
+            .Serve(new Uri(Page2), new FhirSourceRead.Failed(HttpFhirSourceClient.TimedOut));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped(HttpFhirSourceClient.TimedOut, 2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenNoHistoryEndpoint_WhenWalked_ThenTheWalkStops(bool gone)
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()), gone ? new FhirSourceRead.Gone() : new FhirSourceRead.NotFound());
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The FHIR source has no system history at its base URL.", 1));
+    }
+
+    [Fact]
+    public async Task GivenAnEmptyWindow_WhenWalked_ThenNothingIsRequested()
+    {
+        var empty = new FhirSyncWindow(Window.End, Window.End);
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), empty, CancellationToken.None);
+
+        FhirHistoryWalk.Completed completed = walk.ShouldBeOfType<FhirHistoryWalk.Completed>();
+        completed.Entries.ShouldBeEmpty();
+        completed.PagesRead.ShouldBe(0);
+        _source.Requested.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenACanceledToken_WhenWalked_ThenTheCancellationIsThrown()
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null));
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => Walker().WalkAsync(Tenant(), Window, canceled.Token));
+    }
+
+    private static FhirSyncTenant Tenant(int maxPages = FhirSyncTenantOptions.DefaultMaxPagesPerRun)
+    {
+        FhirSyncTenantOptions options = FhirSyncTestSettings.ValidTenant();
+        options.MaxPagesPerRun = maxPages;
+        return FhirSyncTestSettings.Settings(null, options).Tenants.ShouldHaveSingleItem();
+    }
+
+    private static JsonObject Upsert(string type, string id, string? version, string? lastUpdated, string method = "PUT")
+    {
+        var meta = new JsonObject();
+        if (version is not null)
+        {
+            meta["versionId"] = version;
+        }
+
+        if (lastUpdated is not null)
+        {
+            meta["lastUpdated"] = lastUpdated;
+        }
+
+        return new JsonObject
+        {
+            ["fullUrl"] = $"{Base}/{type}/{id}",
+            ["resource"] = new JsonObject { ["resourceType"] = type, ["id"] = id, ["meta"] = meta, ["status"] = "final" },
+            ["request"] = new JsonObject { ["method"] = method, ["url"] = $"{type}/{id}" },
+            ["response"] = new JsonObject { ["status"] = "200 OK" },
+        };
+    }
+
+    private static JsonObject Delete(string? url, string? etag, string? lastModified)
+    {
+        var request = new JsonObject { ["method"] = "DELETE" };
+        if (url is not null)
+        {
+            request["url"] = url;
+        }
+
+        var response = new JsonObject { ["status"] = "204 No Content" };
+        if (etag is not null)
+        {
+            response["etag"] = etag;
+        }
+
+        if (lastModified is not null)
+        {
+            response["lastModified"] = lastModified;
+        }
+
+        return new JsonObject { ["request"] = request, ["response"] = response };
+    }
+
+    private static JsonNode Malformed(string malformation)
+    {
+        JsonObject entry = Upsert("Observation", "x", "1", T1);
+        JsonObject resource = entry["resource"]!.AsObject();
+        JsonObject meta = resource["meta"]!.AsObject();
+        switch (malformation)
+        {
+            case "no-version": meta.Remove("versionId"); break;
+            case "bad-version": meta["versionId"] = "1 2"; break;
+            case "no-id": resource.Remove("id"); break;
+            case "bad-id": resource["id"] = "a/b"; break;
+            case "bad-type": resource["resourceType"] = "observation"; break;
+            case "no-last-updated": meta.Remove("lastUpdated"); break;
+            case "bad-last-updated": meta["lastUpdated"] = "yesterday"; break;
+            case "get": entry["request"]!["method"] = "GET"; break;
+            case "no-request": entry.Remove("request"); break;
+            case "not-an-object": return JsonValue.Create("entry")!;
+            case "no-resource": entry.Remove("resource"); break;
+            case "delete-no-etag": return Delete("Observation/x", null, T1);
+            case "delete-no-url": return Delete(null, "W/\"1\"", T1);
+            case "delete-bad-url": return Delete("Observation/x/y", "W/\"1\"", T1);
+            case "delete-no-last-modified": return Delete("Observation/x", "W/\"1\"", null);
+            default: throw new ArgumentOutOfRangeException(nameof(malformation), malformation, "Unknown malformation.");
+        }
+
+        return entry;
+    }
+
+    private static string Page(string? next, params JsonNode[] entries)
+    {
+        var links = new JsonArray { new JsonObject { ["relation"] = "self", ["url"] = Base + "/_history" } };
+        if (next is not null)
+        {
+            links.Add(new JsonObject { ["relation"] = "next", ["url"] = next });
+        }
+
+        var entryArray = new JsonArray();
+        foreach (JsonNode entry in entries)
+        {
+            entryArray.Add(entry);
+        }
+
+        return new JsonObject
+        {
+            ["resourceType"] = "Bundle",
+            ["type"] = "history",
+            ["link"] = links,
+            ["entry"] = entryArray,
+        }.ToJsonString();
+    }
+
+    private FhirHistoryWalker Walker() => new(_source);
+}

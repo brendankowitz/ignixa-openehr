@@ -1,0 +1,66 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.FhirSync;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
+
+public sealed class FhirSyncWindowTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 15, 4, 5, 6, TimeSpan.Zero);
+
+    private readonly ManualTimeProvider _time = new(Now);
+
+    [Fact]
+    public void GivenNoCheckpoint_WhenPlanning_ThenTheWindowRunsFromTheInitialStartToNowMinusTheSkew()
+    {
+        FhirSyncWindow window = FhirSyncWindow.Plan(Tenant(), checkpoint: null, _time);
+
+        window.ShouldBe(new FhirSyncWindow(FhirSyncTestSettings.InitialStart, new DateTimeOffset(2026, 12, 15, 4, 4, 36, TimeSpan.Zero)));
+        window.IsEmpty.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenACheckpoint_WhenPlanning_ThenTheWindowStartsTheOverlapBeforeIt()
+    {
+        FhirSyncWindow window = FhirSyncWindow.Plan(Tenant(), new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.Zero), _time);
+
+        window.Start.ShouldBe(new DateTimeOffset(2026, 12, 15, 3, 55, 0, TimeSpan.Zero));
+        window.End.ShouldBe(new DateTimeOffset(2026, 12, 15, 4, 4, 36, TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void GivenAStartNotBeforeTheEnd_WhenPlanning_ThenTheWindowIsEmpty(int secondsPastTheEnd)
+    {
+        FhirSyncTenantOptions options = FhirSyncTestSettings.ValidTenant();
+        options.Overlap = TimeSpan.Zero;
+        FhirSyncTenant tenant = FhirSyncTestSettings.Settings(null, options).Tenants.ShouldHaveSingleItem();
+
+        FhirSyncWindow window = FhirSyncWindow.Plan(tenant, Now - tenant.Skew + TimeSpan.FromSeconds(secondsPastTheEnd), _time);
+
+        window.IsEmpty.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenAWindow_WhenBuildingTheFirstPageUri_ThenItIsTheSystemHistoryOfTheBaseWithEncodedUtcInstantsAndThePageSize()
+    {
+        FhirSyncTenantOptions options = FhirSyncTestSettings.ValidTenant();
+        options.PageSize = 25;
+        FhirSyncTenant tenant = FhirSyncTestSettings.Settings(null, options).Tenants.ShouldHaveSingleItem();
+        var window = new FhirSyncWindow(
+            new DateTimeOffset(2026, 12, 15, 6, 0, 0, 123, TimeSpan.FromHours(2)),
+            new DateTimeOffset(2026, 12, 15, 4, 4, 36, TimeSpan.Zero));
+
+        Uri uri = window.FirstPageUri(tenant);
+
+        uri.AbsoluteUri.ShouldBe(
+            "https://fhir.example.org/r4/_history?_since=2026-12-15T04%3A00%3A00.1230000%2B00%3A00&_until=2026-12-15T04%3A04%3A36.0000000%2B00%3A00&_count=25");
+        tenant.IsUnderSourceBase(uri).ShouldBeTrue();
+    }
+
+    private static FhirSyncTenant Tenant() =>
+        FhirSyncTestSettings.Settings(null, FhirSyncTestSettings.ValidTenant()).Tenants.ShouldHaveSingleItem();
+}
