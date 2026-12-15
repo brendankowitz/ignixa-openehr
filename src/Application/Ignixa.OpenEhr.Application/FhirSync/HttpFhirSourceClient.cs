@@ -154,6 +154,11 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
         // A response the client abandons (over MaxResponseBytes, an error status, a token answer it refuses) closes its
         // connection instead of reading up to 1 MiB more of it to reuse the connection.
         MaxResponseDrainSize = 0,
+
+        // No DistributedContextPropagator: SocketsHttpHandler then leaves its DiagnosticsHandler out of the chain, so the
+        // client sends no trace headers to the source, starts no System.Net.Http activity (whose url.full would carry a
+        // Patient id) and raises no HttpHandlerDiagnosticListener event (whose payload is the request, credentials and all).
+        ActivityHeadersPropagator = null,
         UseProxy = useProxy,
         Proxy = proxy,
     };

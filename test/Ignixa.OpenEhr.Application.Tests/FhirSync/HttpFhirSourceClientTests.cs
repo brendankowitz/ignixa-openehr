@@ -2,6 +2,8 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -432,7 +434,47 @@ public sealed class HttpFhirSourceClientTests
         using SocketsHttpHandler handler = HttpFhirSourceClient.CreateHandler(useProxy, proxy: null);
 
         handler.MaxResponseDrainSize.ShouldBe(0);
+        handler.ActivityHeadersPropagator.ShouldBeNull();
         handler.UseProxy.ShouldBe(useProxy);
+    }
+
+    [Fact]
+    public async Task GivenTracingListenersAndAnAmbientActivity_WhenRead_ThenNoActivityOrDiagnosticEventCarriesTheRequestAndNoTraceHeaderIsSent()
+    {
+        string marker = "p" + Guid.NewGuid().ToString("N");
+        ConcurrentQueue<string> traced = new();
+        using var activities = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name.Contains("System.Net", StringComparison.Ordinal),
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => traced.Enqueue(
+                string.Join(' ', [activity.OperationName, activity.DisplayName, .. activity.TagObjects.Select(t => $"{t.Key}={t.Value}")])),
+        };
+        ActivitySource.AddActivityListener(activities);
+        using IDisposable diagnostics = DiagnosticListener.AllListeners.Subscribe(new Observer<DiagnosticListener>(listener =>
+        {
+            if (listener.Name == "HttpHandlerDiagnosticListener")
+            {
+                listener.Subscribe(new Observer<KeyValuePair<string, object?>>(e =>
+                    traced.Enqueue($"{e.Key} {(e.Value?.GetType().GetProperty("Request")?.GetValue(e.Value) as HttpRequestMessage)?.RequestUri}")));
+            }
+        }));
+        await using var server = new LoopbackHttpServer(_ => StubResponse.Json(200, """{"resourceType":"Patient"}"""));
+        using HttpFhirSourceClient client = Client(server, t =>
+        {
+            t.Auth.Mode = FhirSyncAuthMode.Bearer;
+            t.Auth.BearerToken = BearerToken;
+        });
+        using var ambient = new Activity("sync-run");
+        ambient.Start();
+
+        FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/Patient/{marker}"), CancellationToken.None);
+
+        read.ShouldBeOfType<FhirSourceRead.Succeeded>();
+        traced.Where(t => t.Contains(marker, StringComparison.Ordinal) || t.Contains(Secret, StringComparison.Ordinal)).ShouldBeEmpty();
+        StubRequest request = server.Requests.ShouldHaveSingleItem();
+        request.Headers.ContainsKey("traceparent").ShouldBeFalse();
+        request.Headers.ContainsKey("Request-Id").ShouldBeFalse();
     }
 
     private static Action<FhirSyncTenantOptions> ClientCredentials(LoopbackHttpServer server) => t =>
@@ -484,6 +526,19 @@ public sealed class HttpFhirSourceClientTests
         public Uri GetProxy(Uri destination) => address;
 
         public bool IsBypassed(Uri host) => false;
+    }
+
+    private sealed class Observer<T>(Action<T> onNext) : IObserver<T>
+    {
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+
+        public void OnNext(T value) => onNext(value);
     }
 
     /// <summary>

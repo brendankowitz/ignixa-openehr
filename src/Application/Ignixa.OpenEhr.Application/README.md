@@ -617,6 +617,14 @@ to its contract suite) lands.
 - Proxies: a plaintext request (an `http` source or token endpoint, loopback only) never goes through a proxy, so its
   credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
   it.
+- Tracing: the client's handlers have no `ActivityHeadersPropagator`, so they send no trace headers to the source, start
+  no `System.Net.Http` activity (whose `url.full` would carry a Patient id) and raise no `HttpHandlerDiagnosticListener`
+  event (whose payload is the request, `Authorization` header included). .NET still writes every request to two
+  process-wide EventSources no client can opt out of: `System.Net.Http` (`RequestStart`: the path, so a Patient id;
+  the query is redacted) and, at Verbose, `Private.InternalDiagnostics.System.Net.Http` (the full URL and headers,
+  the bearer token included) with `Private.InternalDiagnostics.System.Net.Sockets` (the raw bytes sent). **The host
+  must not enable those EventSources** (an in-process `EventListener`, or EventPipe/`dotnet-trace` providers) where
+  the sync job runs, or must filter them.
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
   bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
