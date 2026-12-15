@@ -688,7 +688,14 @@ Entries are handled oldest first.
   entry is handled, so a run that stops at an earlier entry (a Patient read's transport failure, say) still counts and
   reports it. It is diagnosed again by every run that reads it (**Known limits**
   below).
-- A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
+- A create or update is first ordered against the stored composition (**Order** above: association, latest version,
+  its `FEEDER_AUDIT` or the job's deletion audit): when a stored version supersedes it, it is **skipped** before
+  anything else is done for it, so before it is converted, before its Patient is read and before any refusal that
+  depends on its subject (a Patient the source no longer has, an EHR no longer linked to its Patient), with nothing
+  read from the source or recorded. A version a newer `$commit` superseded (after a relink and a `$commit` for the new
+  Patient, say) never fails and holds the checkpoint for a Patient or EHR it will never be applied to. The commit
+  orders it again, atomically with its write (**Order** above).
+- Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
   **skipped** with nothing read or recorded.

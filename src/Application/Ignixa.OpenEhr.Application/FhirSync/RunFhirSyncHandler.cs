@@ -51,7 +51,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// of at most <see cref="FhirSyncTenant.MaxPagesPerRun"/> pages, all within <see cref="FhirSyncTenant.RunTimeout"/>.
 /// An entry whose receipt is committed is
 /// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt failed for good in an earlier run is
-/// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is converted on its own first
+/// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is first ordered against the
+/// stored composition (<see cref="FhirSourceCommitter.IsSupersededAsync"/>, the order below): one a stored version
+/// supersedes is <see cref="FhirSyncItemOutcome.Skipped"/> before it is converted, before its Patient is read and before
+/// any refusal that depends on its subject, nothing read or recorded. Otherwise it is converted on its own first
 /// (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
@@ -527,6 +530,17 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private async Task<Step> UpsertAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
+
+        // Ordered first, against the stored composition (a newer version $commit or an earlier run committed, whether or
+        // not the walk holds it): a superseded version is skipped before its conversion, its Patient read and any refusal
+        // that depends on its subject, which may have moved on with the newer version (a relink, then a $commit for the
+        // new Patient), so it never fails and holds the checkpoint for a Patient or EHR it will never be applied to. The
+        // commit orders again, atomically with its write.
+        if (await _committer.IsSupersededAsync(tenant.TenantId, KeyOf(tenant, entry), entry.LastUpdated, cancellationToken).ConfigureAwait(false))
+        {
+            return Step.Done(FhirSyncItemOutcome.Skipped);
+        }
+
         OpenEhrResult<FhirConversion> probe = await _committer
             .ConvertAsync(tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
             .ConfigureAwait(false);

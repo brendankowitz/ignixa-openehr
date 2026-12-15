@@ -86,7 +86,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// a composition API caller can write the same description naming any version and time. When it is any other deletion
 /// (one made through the composition API, which records none, whatever its description), it is the
 /// <c>FEEDER_AUDIT</c> of the version it deleted. A stored version that
-/// is not older supersedes the version being applied: nothing is written and nothing is recorded. When the two cannot be
+/// is not older supersedes the version being applied: nothing is written and nothing is recorded, decided before any
+/// check of the subject (a commit's EHR link, a deletion's Patient), which may have moved on with the newer version;
+/// <see cref="IsSupersededAsync"/> answers the same question without committing. When the two cannot be
 /// ordered, or the stored composition names no readable source version of the resource, the answer is
 /// <see cref="OpenEhrProblem.VersionConflict"/> with <see cref="UnorderedSourceVersion"/> or
 /// <see cref="NoStoredSourceVersion"/>, nothing written. Otherwise the write names the latest version it read as its
@@ -281,6 +283,33 @@ internal sealed class FhirSourceCommitter(
     }
 
     /// <summary>
+    /// Whether the composition associated with <paramref name="version"/>'s resource already stores a source version that
+    /// is not older than <paramref name="version"/> made at <paramref name="lastUpdated"/> (the remarks' order: its latest
+    /// version's <c>FEEDER_AUDIT</c>, or the deletion's own source version for a deletion the sync job made), so an ordered
+    /// commit of it would be superseded. False when there is no association, or when the stored source version is older,
+    /// cannot be ordered against it or cannot be read (the commit then decides). Reads only the store: the FHIR sync job
+    /// asks before it converts or reads anything from the source for the version (a hydration's Patient read) and before
+    /// any refusal that depends on the version's subject, so a version a newer stored one supersedes is skipped rather
+    /// than failed for a Patient or EHR that moved on with the newer version. A version stored after this answer is still
+    /// ordered by the commit itself, atomically with its write.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<bool> IsSupersededAsync(
+        TenantId tenantId, SourceVersionKey version, DateTimeOffset lastUpdated, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        SourceAssociation? association = await _ingestion.GetAssociationAsync(tenantId, version.Resource, cancellationToken).ConfigureAwait(false);
+        if (association is null)
+        {
+            return false;
+        }
+
+        VersionRecord latest = await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false);
+        var entry = new FhirSourceVersion(version.VersionId, lastUpdated);
+        return await OrderAsync(tenantId, latest, version.Resource, entry, cancellationToken).ConfigureAwait(false) == StoredOrder.Superseded;
+    }
+
+    /// <summary>
     /// Applies the deletion of a FHIR resource that <paramref name="receipt"/>, the deletion's version, names (ruling 3,
     /// the FHIR sync job's delete mode): the composition associated with the resource gets a deleted version through the
     /// same planner and committer as a composition delete, committed with the deletion's receipt, the association
@@ -428,19 +457,10 @@ internal sealed class FhirSourceCommitter(
             association = await _ingestion.GetAssociationAsync(source.TenantId, receipt.Resource, cancellationToken).ConfigureAwait(false);
         }
 
-        Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
-        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
-        {
-            return (true, new OpenEhrProblem.Unprocessable([NotPatientLink]));
-        }
-
-        if (association is not null && association.EhrId != linkedEhr)
-        {
-            return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
-        }
-
         // The update follows the latest version read here, which the store checks atomically with the write: a version
-        // committed since then refuses the write and the replan orders this one against it.
+        // committed since then refuses the write and the replan orders this one against it. An ordered commit is ordered
+        // before the subject checks: a version a stored one supersedes is not this commit's to refuse for its Patient or
+        // EHR (they can have moved on with the newer version, a relink followed by a $commit for the new Patient).
         VersionRecord? latest = association is null
             ? null
             : await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
@@ -456,6 +476,17 @@ internal sealed class FhirSourceCommitter(
             {
                 return (true, OrderRefusal(latest, order));
             }
+        }
+
+        Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
+        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+        {
+            return (true, new OpenEhrProblem.Unprocessable([NotPatientLink]));
+        }
+
+        if (association is not null && association.EhrId != linkedEhr)
+        {
+            return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
         }
 
         OpenEhrResult<VersionPlan> planned = association is null

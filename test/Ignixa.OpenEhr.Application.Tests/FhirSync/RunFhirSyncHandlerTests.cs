@@ -978,6 +978,71 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenDollarCommitStoredANewerVersionForARelinkedPatientAndTheWalkHoldsOnlyAnOlderOne_WhenRun_ThenTheOlderIsSkippedWithoutReadingItsPatientAndTheCheckpointAdvances(
+        bool patientExists)
+    {
+        // v1 was synced for p1; the EHR was relinked to p2 and $commit stored v3 for p2. The walk holds only v2, of p1: its
+        // Patient read would answer 404 (patientExists false), or p1, who no longer has the composition's EHR (true, the
+        // committer's EHR refusal). Either would fail v2 and hold the checkpoint until poison, though v3 supersedes it.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        if (!patientExists)
+        {
+            _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.NotFound());
+        }
+
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string[] pages = await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2"))]);
+        _harness.Source.ClearRequested();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await CheckpointAsync()).ShouldBe(view.Window.End);
+        _harness.Source.Requested.ShouldBe(pages);
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenARelinkAndANewerDollarCommitForTheNewPatientWhileAnOlderVersionsPatientIsRead_WhenTheOlderIsCommitted_ThenItIsSkippedAsSupersededRatherThanRefusedForItsEhr()
+    {
+        // The pre-check finds v1 stored (older), so v2's Patient is read; during that read the EHR is relinked to p2 and
+        // $commit stores v3 for p2. The commit orders v2 before its EHR checks: superseded, not refused because p1 no longer
+        // has the composition's EHR.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2"))]);
+        int reads = 0;
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), async () =>
+        {
+            if (reads++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+                (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1")));
+        });
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        reads.ShouldBe(1);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
     [Fact]
     public async Task GivenDeleteModeAndDollarCommitCommittedANewerVersionTheWalkDoesNotHold_WhenAnOlderDeletionIsSynced_ThenItIsSkippedAsSupersededAndTheCompositionStays()
     {
