@@ -704,6 +704,7 @@ describe('transformMarkdown links', () => {
       const FRAGMENT_PING = /has a fragment-only URL, which pings the page's own path/;
       const UNICODE_SPACE = /has a URL that starts with a Unicode space/;
       const USERINFO = /has a URL with userinfo \(`@` before the host\); docs must not embed credentials/;
+      const CONTROL = /has an `http:`, `https:` or protocol-relative \(`\/\/`\) URL with a control character \(such as U\+0085 NEL\)/;
       // The diagnostic names the file, the attribute and the reason, and never echoes the value, which can hold
       // credentials or tokens and is written to the build log.
       const rejected = (attribute, url, reason = RELATIVE) => (error) =>
@@ -845,6 +846,20 @@ describe('transformMarkdown links', () => {
           );
         });
 
+        // A browser reads userinfo after any run of `/` and `\` following an http(s) scheme, none included. These spell
+        // no host right after `//`, so the host check refuses them before the userinfo check is reached.
+        for (const [attribute, html, url] of [
+          ['href', '<a href="https:///user@example.org/x">x</a>', 'https:///user@example.org/x'],
+          ['href', '<a href="https:\\\\user@example.org/x">x</a>', 'https:\\\\user@example.org/x'],
+          ['href', '<a href="https:user:pw@example.org/">x</a>', 'https:user:pw@example.org/'],
+          ['src', '<img src="HTTP:/\\/@example.org/i.png">', 'HTTP:/\\/@example.org/i.png'],
+          ['href', '<a href="///user@example.org/x">x</a>', '///user@example.org/x'],
+        ]) {
+          it(`rejects a non-canonical http(s) URL with userinfo in ${attribute} (${html})`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(attribute, url, NO_HOST)(error) && !/example\.org|user[:@]/.test(error.message));
+          });
+        }
+
       // The diagnostic goes to the build log, so it must not repeat a credential or a query token from the value,
       // whatever the reason for the rejection.
       for (const [reason, html] of [
@@ -865,6 +880,23 @@ describe('transformMarkdown links', () => {
               !error.message.includes('user:') &&
               !error.message.includes('example.org'),
           );
+        });
+      }
+
+      // JS `\s` and trim() miss U+0085 (NEL), which Python's isspace() counts, and a browser's URL parser drops a tab or
+      // line feed inside a URL and percent-encodes a C1 control, so an http(s) URL holding any Cc character is not
+      // judged as written; it is refused. The characters are written raw: `&#133;` decodes to U+2026, not to NEL.
+      for (const [attribute, html, marker] of [
+        ['href', '<a href="https://example.org/MARKER\x85">x</a>', 'MARKER'],
+        ['href', '<a href="https://example.org/\x80MARKER">x</a>', 'MARKER'],
+        ['href', '<a href="https://exam\tple.org/MARKER">x</a>', 'MARKER'],
+        ['href', '<a href="HTTP://example.org/MARKER#a\x9f">x</a>', 'MARKER'],
+        ['src', '<img src="//example.org/MARKER\x85.png">', 'MARKER'],
+        ['srcset', '<img srcset="https://e.com/a.png 1x, https://example.org/MARKER\x85.png 2x">', 'MARKER'],
+        ['ping', '<a href="https://e.com/" ping="https://e.com/p https://example.org/MARKER\x85">x</a>', 'MARKER'],
+      ]) {
+        it(`rejects an http(s) URL with a control character in ${attribute} (${html.replace(/[\x00-\x1f\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`)})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejected(attribute, marker, CONTROL)(error) && !error.message.includes('example.org'));
         });
       }
 
@@ -1007,6 +1039,111 @@ describe('transformMarkdown links', () => {
         () => transformIn([], '# T\n\n[x](MARKERPATH%zz.md?q=MARKERQ#MARKERF)\n'),
         redacted('docs/guides/g.md:3:1: link target has an invalid percent-escape in its path'),
       );
+    });
+
+    it('reports a path percent-encoding cannot write (a lone surrogate) by position and kind only', () => {
+      assert.throws(
+        () => transform('# T\n\n[x](MARKERPATH\uD800.md?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/adr/adr-1.md:3:1: link target has a lone surrogate in its path, which cannot be percent-encoded; fix the path'),
+      );
+    });
+  });
+
+  // A library's own message can quote its input, so a parser failure is reported by location and a fixed reason only.
+  // Deep enough nesting makes the HTML parser throw. (The Markdown parser is iterative: no input found makes it throw.)
+  describe('parser failures never echo the parser message', () => {
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|call stack/.test(error.message);
+
+    it('reports raw HTML the parser fails on by position and a fixed reason', () => {
+      assert.throws(
+        () => transform(`# T\n\n${'<div>'.repeat(10000)}MARKER\n`),
+        redacted('docs/adr/adr-1.md:3:1: the HTML parser failed on this raw HTML (its message is not shown, as it can quote the source)'),
+      );
+    });
+  });
+
+  // An external Markdown URL is copied as written, and a browser drops a tab or line feed in it and percent-encodes a
+  // C1 control (U+0085 NEL, which JS `\s` misses but Python counts as whitespace), so the link is not the URL written.
+  describe('external Markdown URLs with a control character fail, by position and kind only', () => {
+    const CONTROL = 'target is an `http:`, `https:` or protocol-relative (`//`) URL with a control character (such as U+0085 NEL), which a browser drops or percent-encodes, so the link is not the URL as written; remove it';
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|example\.org/.test(error.message);
+
+    for (const [label, markdown, where] of [
+      ['a link', '[x](https://example.org/MARKER\x85)', '3:1: link'],
+      ['a link with a C1 control in its fragment', 'See [x](HTTP://example.org/MARKER#\x9f)', '3:5: link'],
+      ['an autolink', '<https://example.org/MARKER\x85>', '3:1: link'],
+      ['a protocol-relative image', '![i](//example.org/MARKER\x80.png)', '3:1: image'],
+      ['a definition with a tab', '[r]\n\n[r]: <https://exam\tple.org/MARKER>', '5:1: definition'],
+    ]) {
+      it(`rejects ${label}`, () => {
+        assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${CONTROL}`));
+      });
+    }
+
+    it('accepts the same URLs percent-encoded, unchanged', () => {
+      const body = '[x](https://example.org/a%C2%85b) ![i](//example.org/%09.png)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
+    });
+  });
+
+  // Raw HTML already refuses a URL with userinfo: docs have no reason to embed credentials, and such a URL is
+  // phishing-shaped. A Markdown link is copied as written too, so it gets the same rule, by position and kind only.
+  describe('external Markdown URLs with userinfo fail, by position and kind only', () => {
+    const USERINFO = 'target is a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|example\.org/.test(error.message);
+
+    for (const [label, markdown, where] of [
+      ['a link with a user and password', 'See [x](https://MARKERUSER:MARKERPW@example.org/MARKER?q=MARKER#MARKER)', '3:5: link'],
+      ['a link with an empty userinfo', '[x](https://@example.org/MARKER)', '3:1: link'],
+      ['a link with an @ in the userinfo', '[x](HTTP://MARKER@b@example.org/)', '3:1: link'],
+      ['a protocol-relative link', '[x](//MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['an autolink', '<https://MARKERUSER:MARKERPW@example.org/>', '3:1: link'],
+      ['an image', '![i](https://MARKERUSER@example.org/i.png)', '3:1: image'],
+      ['a definition', '[r]\n\n[r]: <https://MARKERUSER@example.org/a b> "t"', '5:1: definition'],
+      // The URL parser skips any run of `/` and `\` after an http(s) scheme, none included, and reads a reference that
+      // starts with two of them as scheme-relative (https here), so each of these has userinfo in a browser.
+      ['a link with three slashes', '[x](https:///MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a link with a backslash', '[x](https:\\\\MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a link with no slash', '[x](https:MARKERUSER:MARKERPW@example.org/)', '3:1: link'],
+      ['a link with mixed slashes and an empty userinfo', '[x](HTTP:/\\\\@example.org/MARKER)', '3:1: link'],
+      ['an autolink with three slashes', '<https:///MARKERUSER@example.org/>', '3:1: link'],
+      ['a scheme-relative link with three slashes', '[x](///MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['a scheme-relative image with a backslash', '![i](/\\MARKERUSER@example.org/i.png)', '3:1: image'],
+      // Markdown turns `\\` into one backslash, so four in the source make a destination that starts with two: a
+      // browser reads that as scheme-relative, so it has userinfo too, though it is not written as a URL.
+      ['a destination starting with two backslashes', '[x](\\\\\\\\MARKERUSER@example.org/MARKER)', '3:1: link'],
+    ]) {
+      it(`rejects ${label}`, () => {
+        assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${USERINFO}`));
+      });
+    }
+
+    it('rejects a destination starting with two backslashes and userinfo even when a tracked file has that name', () => {
+      assert.throws(
+        () => transformIn(['docs/guides/\\\\MARKERUSER@example.org/MARKER'], '# T\n\n[x](\\\\\\\\MARKERUSER@example.org/MARKER)\n'),
+        redacted(`docs/guides/g.md:3:1: link ${USERINFO}`),
+      );
+    });
+
+    // Two backslashes and no userinfo name no credentials, and nothing marks the destination as external, so it stays
+    // what it was: a repository-relative path, which fails as a missing file if git does not track it, and is rewritten
+    // to its blob URL if git does.
+    it('keeps treating a destination of two backslashes and a host, without userinfo, as a repository-relative path', () => {
+      assert.throws(() => transformIn([], '# T\n\n[x](\\\\\\\\host/x)\n'), (error) => error.message.startsWith('docs/guides/g.md:3:1: link target does not exist in the repository'));
+      assert.ok(transformIn(['docs/guides/\\\\host/x'], '# T\n\n[x](\\\\\\\\host/x)\n').includes(`[x](${REPO}/blob/main/docs/guides/%5C%5Chost/x)`));
+    });
+
+    it('leaves a normal relative destination alone', () => {
+      assert.ok(transformIn(['docs/guides/a.md'], '# T\n\n[x](a.md)\n').includes(`[x](${REPO}/blob/main/docs/guides/a.md)`));
+    });
+    it('accepts an @ after the host, a mailto: link and an email autolink, unchanged', () => {
+      const body = '[x](https://example.org/@user?by=a@b#c@d) [m](mailto:a@b.c) <a@b.c> [y](//example.org/@x)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
+    });
+
+    it('accepts an @ after a host written with extra slashes or a backslash, unchanged', () => {
+      const body = '[x](https:///example.org/@x) [y](https:\\\\example.org\\\\@x)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
     });
   });
 
@@ -1450,6 +1587,21 @@ describe('syncDocs', () => {
         await syncWithLink(repoRoot, '../../src/deep');
         page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
         assert.match(page, new RegExp(`\\[t\\]\\(${REPO}/tree/main/src/deep\\)`));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    // A Markdown destination is a URL: a raw # starts the fragment, so a # in a file name is written %23, which the sync
+    // decodes into the path only after splitting off the fragment, and encodes again exactly once.
+    it('links a tracked file whose name holds #, written %23, and reads a raw # as the start of the fragment', async () => {
+      const repoRoot = await fixture();
+      await writeTracked(repoRoot, 'src/a#b.cs', '');
+      try {
+        await syncWithLink(repoRoot, '../../src/a%23b.cs#L3');
+        const page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
+        assert.ok(page.includes(`[t](${REPO}/blob/main/src/a%23b.cs#L3)`), page);
+        await assert.rejects(syncWithLink(repoRoot, '../../src/a#b.cs'), notTracked);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }

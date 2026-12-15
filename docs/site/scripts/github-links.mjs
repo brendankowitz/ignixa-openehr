@@ -2,15 +2,33 @@
 // git tracks. The site's link validator checks only internal links, so without this a renamed or deleted file would
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
+import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { appliesTo, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls } from './sync-docs.mjs';
 
 const OWNER = 'brendankowitz';
 const REPOSITORY = 'ignixa-openehr';
-const BRANCH = 'main';
-/** The github.com routes that show or serve a file or directory of a branch: /{owner}/{repo}/{route}/main/{path}. */
+/** The branch, as GitHub accepts it in a URL: its short name, or its full ref name (its "Raw" button uses the latter). */
+const BRANCH_SPELLINGS = [['main'], ['refs', 'heads', 'main']];
+/** The github.com routes that show or serve a file or directory of a branch: /{owner}/{repo}/{route}/{branch}/{path}. */
 const GITHUB_ROUTES = ['blob', 'tree', 'edit', 'raw'];
 const URL_PROPERTIES = ['href', 'src'];
 // What a browser strips from a URL attribute before parsing it (HTML "ASCII whitespace").
 const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+// Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` misses although Python
+// counts it as whitespace. A browser's URL parser drops a tab or line feed in a URL and percent-encodes the others, so
+// a link holding one is not the URL as written, whatever it resolves to.
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+
+const HTML_PARSER_FAILED = 'the HTML parser failed on this page (its message is not shown, as it can quote the page)';
+
+/** The parsed tree of `html`; a parser failure becomes an error with a fixed message and no cause. */
+function parseHtml(html) {
+  try {
+    return fromHtml(html);
+  } catch {
+    throw new Error(HTML_PARSER_FAILED);
+  }
+}
 
 /** The repository path from the URL path segments after the branch, percent-escapes decoded; undefined if an escape is invalid. */
 function repoPath(segments, kind) {
@@ -25,11 +43,17 @@ function repoPath(segments, kind) {
   }
 }
 
+/** The URL path segments after the branch in `segments`, which start with it; undefined if they name another ref. */
+const afterBranch = (segments) => {
+  const spelling = BRANCH_SPELLINGS.find((branch) => branch.every((segment, i) => segments[i] === segment));
+  return spelling === undefined ? undefined : segments.slice(spelling.length);
+};
+
 /**
  * The link to this repository's main branch that an attribute value resolves to, as a browser reads it: entities are
  * already decoded by the HTML parser, surrounding ASCII whitespace is trimmed, a protocol-relative URL resolves against
- * https, and host, owner and repository compare case-insensitively (GitHub resolves them so). The branch and the path
- * are case-sensitive. Undefined for anything else, including relative links.
+ * https, and host, owner and repository compare case-insensitively (GitHub resolves them so). The branch, written `main`
+ * or `refs/heads/main`, and the path are case-sensitive. Undefined for anything else, including relative links.
  */
 function parseRepoLink(value) {
   const written = value.replace(ASCII_WHITESPACE_AROUND, '');
@@ -49,47 +73,97 @@ function parseRepoLink(value) {
   const host = url.hostname.toLowerCase();
   let kind;
   let segments;
-  if (host === 'github.com' && GITHUB_ROUTES.includes(rest[0]) && rest[1] === BRANCH) {
-    [kind, , ...segments] = rest;
-  } else if (host === 'raw.githubusercontent.com' && rest[0] === BRANCH) {
+  if (host === 'github.com' && GITHUB_ROUTES.includes(rest[0])) {
+    kind = rest[0];
+    segments = afterBranch(rest.slice(1));
+  } else if (host === 'raw.githubusercontent.com') {
     kind = 'raw';
-    segments = rest.slice(1);
-  } else {
+    segments = afterBranch(rest);
+  }
+  if (segments === undefined) {
     return undefined;
   }
-  return { key: url.href, link: { url: written, kind, path: repoPath(segments, kind) } };
+  return { url: written, kind, path: repoPath(segments, kind) };
+}
+
+/** Calls `visit` on every node of `node`'s tree in document order; a <template>'s parsed children live in `content`, not `children`, and cloned into the page they are live. */
+function walk(node, visit) {
+  visit(node);
+  for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
+    walk(child, visit);
+  }
 }
 
 /**
- * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`: GitHub blob, tree,
- * edit and raw pages, and raw.githubusercontent.com files. URLs in text are not links and are ignored.
+ * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`, template content
+ * included: GitHub blob, tree, edit and raw pages, and raw.githubusercontent.com files, with the branch written `main` or
+ * `refs/heads/main`. URLs in text are not links and are ignored. Links are distinct by their attribute value exactly
+ * as the parser gives it, not by the URL it normalizes to: the URL parser percent-encodes or drops a control character,
+ * so a link holding one would otherwise be hidden by an earlier clean link to the same URL, and never checked.
  * @param {string} html a built page
  * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined, line: number | undefined, column: number | undefined }[]}
  *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
  *   or undefined when the URL has an invalid percent-escape, and `line`:`column` where the element holding the first
  *   occurrence starts in `html` (both undefined when the parser supplied that element, so it has no source position)
+ * @throws {Error} with a fixed message and no `cause` when the HTML parser fails: its own message can quote the page, and
+ *   a caller that logs (check-build, via repoLinkProblems) must not print it, so the original error is dropped here
  */
 export function extractRepoLinks(html) {
   const links = new Map();
-  const visit = (node) => {
+  walk(parseHtml(html), (node) => {
     for (const property of URL_PROPERTIES) {
       const value = node.properties?.[property];
-      const parsed = typeof value === 'string' ? parseRepoLink(value) : undefined;
-      if (parsed !== undefined && !links.has(parsed.key)) {
+      const link = typeof value === 'string' && !links.has(value) ? parseRepoLink(value) : undefined;
+      if (link !== undefined) {
         // A parser-supplied element (an implied body) has no source position; the link is still checked.
         const start = node.position?.start;
-        links.set(parsed.key, { ...parsed.link, line: start?.line, column: start?.column });
+        links.set(value, { ...link, line: start?.line, column: start?.column });
       }
     }
-    node.children?.forEach(visit);
-  };
-  visit(fromHtml(html));
+  });
   return [...links.values()];
 }
 
+/** The URLs in a parsed attribute value: `srcset` entries, `ping` tokens (hast splits them), or the one value. */
+function urlsOf(attribute, value) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value];
+}
+
 /**
- * The links whose target is not on GitHub: a blob, raw or edit link must name a git-tracked file, and a tree link a
- * directory with tracked files under it. Matching is exact, case included, as on GitHub. A bad link is given only by its
+ * Every URL-bearing attribute of `html` that holds a URL with userinfo (hasUserinfo), template content included. The
+ * attributes are the ones the sync checks in raw HTML (HTML_URL_ATTRIBUTES), `srcset`/`imagesrcset` by entry and `ping`
+ * by token, so a URL that reached the page by another road (a GFM autolink in prose, a hand-written page) is judged too.
+ * Reported by attribute name and element position only, never by the URL, which can hold credentials.
+ * @param {string} html a built page
+ * @returns {{ attribute: string, line: number | undefined, column: number | undefined }[]}
+ *   in document order, one per attribute however many of its URLs have userinfo; `line`:`column` where the element
+ *   starts (both undefined when the parser supplied it, so it has no source position)
+ * @throws {Error} with a fixed message and no `cause` when the HTML parser fails, as extractRepoLinks does
+ */
+export function findUserinfoUrls(html) {
+  const found = [];
+  walk(parseHtml(html), (node) => {
+    if (node.type !== 'element') {
+      return;
+    }
+    for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
+      const value = node.properties[property];
+      if ((typeof value === 'string' || Array.isArray(value)) && appliesTo(attribute, node.tagName) && urlsOf(attribute, value).some(hasUserinfo)) {
+        const start = node.position?.start;
+        found.push({ attribute, line: start?.line, column: start?.column });
+      }
+    }
+  });
+  return found;
+}
+
+/**
+ * The links whose target is not on GitHub: a link holding a control character is refused whatever it resolves to;
+ * otherwise a blob, raw or edit link must name a git-tracked file, and a tree link a directory with tracked files under
+ * it. Matching is exact, case included, as on GitHub. A bad link is given only by its
  * position, its kind and a fixed reason, never by anything derived from its URL, not even its repository path: the
  * result is printed to the public build log, and any part of a URL (path, query or fragment) can hold a token.
  * @param {ReturnType<typeof extractRepoLinks>} links
@@ -97,8 +171,11 @@ export function extractRepoLinks(html) {
  * @returns {{ kind: 'blob' | 'tree' | 'edit' | 'raw', line: number | undefined, column: number | undefined, reason: string }[]}
  */
 export function findBadRepoLinks(links, tracked) {
-  return links.flatMap(({ kind, path, line, column }) => {
+  return links.flatMap(({ url, kind, path, line, column }) => {
     const bad = (reason) => [{ kind, line, column, reason }];
+    if (CONTROL_CHARACTER.test(url)) {
+      return bad('its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes');
+    }
     if (path === undefined) {
       return bad('its path has an invalid percent-escape');
     }
