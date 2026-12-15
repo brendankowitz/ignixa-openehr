@@ -28,7 +28,7 @@ public sealed class FhirIntegrationOptionsTests : IDisposable
     [Fact]
     public async Task GivenFhirIntegrationSettings_WhenHostStarts_ThenTheApplicationSnapshotsTheBoundValues()
     {
-        await using WebFactory factory = new WebFactory()
+        await using WebFactory factory = BootstrapFolder.Serve(new WebFactory(), 4, 7)
             .WithSetting($"{Section}:BootstrapPath", _bootstrapPath)
             .WithSetting($"{Section}:Tenants:0:TenantId", "4")
             .WithSetting($"{Section}:Tenants:0:SourceBaseUrl", "https://fhir.example.org/r4")
@@ -163,7 +163,7 @@ public sealed class FhirIntegrationOptionsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_bootstrapPath, recursive: true);
 
-    private WebFactory ValidTenant() => new WebFactory()
+    private WebFactory ValidTenant() => BootstrapFolder.Serve(new WebFactory(), 4)
         .WithSetting($"{Section}:BootstrapPath", _bootstrapPath)
         .WithSetting($"{Section}:Tenants:0:TenantId", "4")
         .WithSetting($"{Section}:Tenants:0:SourceBaseUrl", "https://fhir.example.org/r4");

@@ -21,8 +21,16 @@ internal sealed class BootstrapFolder : IDisposable
 
     public string Root { get; } = Directory.CreateTempSubdirectory("ignixa-openehr-p23-bootstrap-").FullName;
 
-    /// <summary>Configures <paramref name="tenantIds"/> as FHIR integration tenants, with this folder as the bootstrap path unless told otherwise.</summary>
-    public WebFactory Configure(WebFactory factory, bool withBootstrapPath, params int[] tenantIds)
+    /// <summary>
+    /// Configures <paramref name="tenantIds"/> as FHIR integration tenants, with this folder as the bootstrap path unless
+    /// told otherwise, and as the tenants the host serves (MultiTenant), since the FHIR integration accepts only served
+    /// tenants.
+    /// </summary>
+    public WebFactory Configure(WebFactory factory, bool withBootstrapPath, params int[] tenantIds) =>
+        ConfigureFhirIntegration(Serve(factory, tenantIds), withBootstrapPath, tenantIds);
+
+    /// <summary>Configures <paramref name="tenantIds"/> as FHIR integration tenants only, leaving tenancy as it is.</summary>
+    public WebFactory ConfigureFhirIntegration(WebFactory factory, bool withBootstrapPath, params int[] tenantIds)
     {
         if (withBootstrapPath)
         {
@@ -34,6 +42,20 @@ internal sealed class BootstrapFolder : IDisposable
             string prefix = string.Create(CultureInfo.InvariantCulture, $"OpenEhr:FhirIntegration:Tenants:{index}");
             factory.WithSetting($"{prefix}:TenantId", tenantIds[index].ToString(CultureInfo.InvariantCulture))
                 .WithSetting($"{prefix}:SourceBaseUrl", SourceBaseUrl);
+        }
+
+        return factory;
+    }
+
+    /// <summary>Makes the host serve exactly <paramref name="tenantIds"/> in MultiTenant mode.</summary>
+    public static WebFactory Serve(WebFactory factory, params int[] tenantIds)
+    {
+        factory.WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant");
+        for (int index = 0; index < tenantIds.Length; index++)
+        {
+            factory.WithSetting(
+                string.Create(CultureInfo.InvariantCulture, $"OpenEhr:Tenancy:Tenants:{index}:TenantId"),
+                tenantIds[index].ToString(CultureInfo.InvariantCulture));
         }
 
         return factory;

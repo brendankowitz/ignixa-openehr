@@ -91,6 +91,48 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         registry.TryGet(new TenantId(4), out _).ShouldBeFalse();
     }
 
+    // A FHIR integration tenant must be one this host serves: its FHIR Connect routes would never resolve, and its
+    // bootstrap would provision templates for a tenant no route reaches. The check runs when the options are first read,
+    // before anything is sent.
+    [Fact]
+    public void GivenAFhirIntegrationTenantTheHostDoesNotServe_WhenHostStarts_ThenStartupFailsNamingTheKeyAndNothingIsSent()
+    {
+        _folder.CopyBloodPressure(11);
+        IMediator mediator = Substitute.For<IMediator>();
+        using WebFactory factory = _folder.ConfigureFhirIntegration(BootstrapFolder.Serve(new WebFactory(), 1), withBootstrapPath: true, 11)
+            .WithContainer(builder => builder.RegisterInstance(mediator).As<IMediator>());
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:FhirIntegration:Tenants[0].TenantId: the tenant is not served by this host.");
+        mediator.ReceivedCalls().ShouldBeEmpty();
+        factory.Logs.Entries.ShouldNotContain(entry => entry.Message.StartsWith("FHIR Connect bootstrap of tenant", StringComparison.Ordinal));
+    }
+
+    // In single-tenant mode the host serves exactly its one tenant (the registry's SingleTenantId); the FHIR Connect routes
+    // are tenant-qualified, so only that tenant can be a FHIR integration tenant.
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    public async Task GivenSingleTenantMode_WhenAFhirIntegrationTenantIsConfigured_ThenOnlyTheServedTenantStarts(int tenantId, bool starts)
+    {
+        _folder.CopyBloodPressure(tenantId);
+        await using WebFactory factory = _folder.ConfigureFhirIntegration(new WebFactory(), withBootstrapPath: true, tenantId)
+            .WithSetting("OpenEhr:Tenancy:Mode", "SingleTenant")
+            .WithSetting("OpenEhr:Tenancy:Tenants:0:TenantId", "1");
+
+        if (starts)
+        {
+            using HttpClient client = factory.CreateClient();
+            factory.Services.GetRequiredService<FhirConnectEngineRegistry>().TryGet(new TenantId(tenantId), out _).ShouldBeTrue();
+        }
+        else
+        {
+            factory.StartupFailure().ShouldContain("OpenEhr:FhirIntegration:Tenants[0].TenantId: the tenant is not served by this host.");
+        }
+    }
+
     // The bootstrap provisions templates into the store, so on SQL Server it must run after the schema deployment; the
     // host runs the lifecycle services' StartingAsync one after another in this order.
     [Fact]

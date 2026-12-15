@@ -139,7 +139,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 - FHIR Connect bootstrap: before the host serves requests (a lifecycle service's `StartingAsync`, after the SQL Server
   schema deployment when that is on), it sends `BootstrapFhirConnectCommand` for every tenant of
-  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. The host starts its
+  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. Every one of those
+  tenants must be served by this host (`OpenEhr:Tenancy`, as the tenant registry reports it; in `SingleTenant` mode only
+  its one tenant): one that is not fails startup, when the options are first read and before anything is sent or
+  provisioned, with `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.` (its routes
+  would never resolve). The host starts its
   services one after another in registration order: the Web host forces `HostOptions.ServicesStartConcurrently` to
   `false` whatever the configuration says (`servicesStartConcurrently` is ignored), because the bootstrap provisions
   templates and must not overlap the schema deployment. Any problem fails
