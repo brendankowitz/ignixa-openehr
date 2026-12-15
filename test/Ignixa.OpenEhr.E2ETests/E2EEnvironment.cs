@@ -52,7 +52,9 @@ internal static class E2EEnvironment
     /// Resolves <paramref name="configured"/> and probes it. Null (the variable is absent) means the default address; any
     /// other value, an empty or whitespace-only one included, must be a usable address or it is a configuration error.
     /// </summary>
-    internal static StackTarget Resolve(string? configured)
+    /// <param name="configured">The configured address, or null when the variable is absent.</param>
+    /// <param name="configureHandler">A test seam: adjusts the probe's handler, for instance to fake a connection failure deterministically.</param>
+    internal static StackTarget Resolve(string? configured, Action<SocketsHttpHandler>? configureHandler = null)
     {
         string text = configured is null ? DefaultBaseUrl : configured.Trim();
 
@@ -67,18 +69,20 @@ internal static class E2EEnvironment
             return new StackTarget(null, null, $"{BaseUrlVariable} is set but is not an absolute http or https URL without user info, query or fragment. Fix it, or unset it to use the default address.");
         }
 
-        return Probe(new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), UriKind.Absolute));
+        return Probe(new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), UriKind.Absolute), configureHandler);
     }
 
     // Discovery is synchronous (the attribute constructor), so this blocks on one short request, once per process.
-    private static StackTarget Probe(Uri root)
+    private static StackTarget Probe(Uri root, Action<SocketsHttpHandler>? configureHandler)
     {
         HttpStatusCode status;
         try
         {
-            // No redirects, and headers only: the status line alone decides, so neither a 3xx to somewhere healthy nor a
-            // body that stalls after a failing status can change the outcome.
-            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            // No redirects, so a 3xx to somewhere healthy cannot count as healthy; no proxy, because the probe asks the
+            // stack the user named and a proxy's answer would misclassify reachability; headers only, so a body that
+            // stalls after a failing status cannot turn it into a timeout (a skip).
+            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+            configureHandler?.Invoke(handler);
             using var http = new HttpClient(handler, disposeHandler: false) { Timeout = ProbeTimeout };
             using HttpResponseMessage response = http
                 .GetAsync(new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live"), HttpCompletionOption.ResponseHeadersRead)

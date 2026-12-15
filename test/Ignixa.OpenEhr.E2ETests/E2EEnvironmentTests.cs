@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Net;
+using System.Net.Sockets;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
@@ -25,10 +26,29 @@ public sealed class E2EEnvironmentTests
         target.FailureReason.ShouldBeNull();
     }
 
-    [Fact]
-    public void GivenUnresolvableHost_WhenResolve_ThenSkips()
+    // The failures below are injected at the connection step, as the network would raise them, so these do not depend on
+    // DNS, a proxy or how this machine answers a closed port.
+    [Theory]
+    [InlineData(SocketError.HostNotFound)]
+    [InlineData(SocketError.NoData)]
+    [InlineData(SocketError.ConnectionRefused)]
+    [InlineData(SocketError.NetworkUnreachable)]
+    [InlineData(SocketError.HostUnreachable)]
+    public void GivenSocketFailureWhileConnecting_WhenResolve_ThenSkips(SocketError error)
     {
-        StackTarget target = E2EEnvironment.Resolve("http://e2e-no-such-host.invalid");
+        StackTarget target = E2EEnvironment.Resolve("http://stack.example:18080", handler => handler.ConnectCallback = (_, _) => throw new SocketException((int)error));
+
+        target.SkipReason.ShouldNotBeNull().ShouldContain("http://stack.example:18080/");
+        target.SkipReason.ShouldContain(E2EEnvironment.BaseUrlVariable);
+        target.FailureReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenNameResolutionFailureWhileConnecting_WhenResolve_ThenSkips()
+    {
+        StackTarget target = E2EEnvironment.Resolve(
+            "http://stack.example:18080",
+            handler => handler.ConnectCallback = (_, _) => throw new HttpRequestException(HttpRequestError.NameResolutionError, "name resolution failed"));
 
         target.SkipReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.BaseUrlVariable);
         target.FailureReason.ShouldBeNull();
