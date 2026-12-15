@@ -87,7 +87,10 @@ openEHR routes' tenancy rules (tenant 0 is never addressable).
 
 - **`$toopenehr` and `$commit` bodies** are passed to the command as the raw request bytes (`ReadOnlyMemory<byte>`):
   the Api must not parse, validate or re-serialize them. The engine reads them within its own bounds (8 MiB raw, 4 MiB
-  compact, depth 64), reporting anything past them as a `limit` issue, never a problem. The FHIR version is the Api's
+  compact, depth 64) and reports anything past them as a `limit` issue. What the caller gets then differs by operation:
+  `$toopenehr` answers 200 with that issue in `outcome` (a pure transform reports what it could not read), while
+  `$commit` answers 422 because the source was not admitted (`The FHIR source was not admitted.` with the limit issue's
+  refusal line), and stores nothing. The FHIR version is the Api's
   to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: only R4 (`4.0`) is accepted, anything else is
   refused by the Api (415 or 400, Bison's choice); the accepted version is passed as `FhirVersion.R4`, unchanged by the
   Application. `templateId` is the required query parameter, passed as given (null or empty is `Invalid`).
@@ -172,7 +175,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
-| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
+| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
@@ -319,7 +322,7 @@ In order:
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
-| Source version already committed, but its receipt's contribution does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
+| Source version already committed and its receipt's contribution found in the requesting Patient's EHR, but it does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one). The order is fixed: the receipt's contribution is looked up in the requesting Patient's EHR first, and one not found there is the 422 above, so this 409 only ever concerns a contribution in that Patient's own EHR (a replayable one whose composition names another Patient in its FEEDER_AUDIT is again the 422) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
 
 An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
@@ -381,7 +384,10 @@ computes from one SHA-256 of (versioned object uid, mapping name, occurrence key
 of `[a-z2-7]`, a valid FHIR id. The `fullUrl` is `urn:uuid:` and an RFC 9562 version 8 UUID (lower-case, hyphenated):
 the first 16 bytes of the digest with the version nibble set to `8` and the variant bits to `10`. Both are the same for
 every revision of a composition and on every request, so a client can update the resources it stored from an earlier
-call, and another entry may reference a resource by its `fullUrl` or by `Type/id`. A COMPOSITION without a uid, or with
+call. Another entry references such a resource by its exact `fullUrl` (`urn:uuid:…`), the interoperable in-Bundle
+reference in R4: a relative `Type/id` does not resolve against a `urn:uuid` `fullUrl`, which has no REST base, so a
+FHIR client cannot resolve it even though the engine itself matches `Type/id` internally (for example to drop references
+to a withheld entry). A COMPOSITION without a uid, or with
 one that is not an OBJECT_VERSION_ID (an inline composition can be either), yields entries with neither an id nor a
 `fullUrl`. The tenant is not hashed (ADR 2612: the uid, the mapping name and the occurrence key): stored uids are UUIDs
 this server mints, so two tenants share one with negligible probability.
