@@ -9,11 +9,12 @@ validates FHIR Connect mapping files and runs them in both directions. The serve
 [operations](/ignixa-openehr/fhir-integration/operations/), `$toopenehr`, `$commit` and `$tofhir`; the sync job is
 planned.
 
-:::note[Planned]
 ADR 2612 builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays the
-FHIR system of record and the openEHR server is the openEHR system of record. Automatic sync, planned, will run one way,
-from Ignixa FHIR to openEHR; openEHR to FHIR runs on demand through `$tofhir`. Mappings are lossy, so every conversion
-reports its fidelity and issues.
+FHIR system of record and the openEHR server is the openEHR system of record. openEHR to FHIR runs on demand through
+`$tofhir`. Mappings are lossy, so every conversion reports its fidelity and issues.
+
+:::note[Planned]
+Automatic sync, which will run one way, from Ignixa FHIR to openEHR, is planned and not implemented.
 :::
 
 | Piece | What it does | Status |
