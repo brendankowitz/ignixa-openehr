@@ -52,10 +52,9 @@ internal sealed partial class FhirConnectBootstrapService(
             return;
         }
 
-        await using AsyncServiceScope scope = scopes.CreateAsyncScope();
         foreach (FhirIntegrationTenant tenant in settings.Tenants.OrderBy(tenant => tenant.TenantId.Value))
         {
-            OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapAsync(scope.ServiceProvider, tenant.TenantId.Value, cancellationToken);
+            OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapAsync(tenant.TenantId.Value, cancellationToken);
             if (!result.IsSuccess)
             {
                 throw new InvalidOperationException($"{Failed(tenant.TenantId.Value)} {Describe(result.Problem)}");
@@ -92,12 +91,15 @@ internal sealed partial class FhirConnectBootstrapService(
     private static string Failed(int tenantId) =>
         string.Create(CultureInfo.InvariantCulture, $"FHIR Connect bootstrap of tenant {tenantId} failed; the host will not start.");
 
-    private async Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(
-        IServiceProvider services, int tenantId, CancellationToken cancellationToken)
+    // One scope per tenant, created and disposed inside the handler: a scoped service that throws when it is disposed is
+    // a bootstrap failure like any other, and cannot replace the fixed exception from a finally block outside it.
+    private async Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(int tenantId, CancellationToken cancellationToken)
     {
         try
         {
-            return await services.GetRequiredService<IMediator>()
+            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+
+            return await scope.ServiceProvider.GetRequiredService<IMediator>()
                 .SendAsync(new BootstrapFhirConnectCommand(new TenantId(tenantId)), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

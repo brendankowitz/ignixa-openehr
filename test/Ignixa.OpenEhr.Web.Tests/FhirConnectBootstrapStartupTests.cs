@@ -183,10 +183,49 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         logged.Message.ShouldNotContain(".cs:line", Case.Insensitive);
     }
 
+    // The bootstrap's scope is disposed inside the redacting handler too: a scoped service that throws on disposal (here
+    // the mediator itself, after a successful bootstrap) fails startup with the fixed text, and its message reaches no log.
+    [Fact]
+    public void GivenAScopedServiceThatThrowsOnDisposal_WhenHostStarts_ThenStartupFailsAndNothingCarriesTheExceptionText()
+    {
+        const string Marker = "Zq7";
+        using WebFactory factory = _folder.Configure(TracingFactory(), withBootstrapPath: false, 3)
+            .WithContainer(builder => builder.Register(_ => new DisposeThrowingMediator()).As<IMediator>().InstancePerLifetimeScope());
+
+        string failure = factory.StartupFailure();
+
+        factory.Logs.Entries.SelectMany(entry => entry.Texts).Where(text => text.Contains(Marker, StringComparison.Ordinal)).ShouldBeEmpty();
+        factory.Logs.Scopes.Where(text => text.Contains(Marker, StringComparison.Ordinal)).ShouldBeEmpty();
+        failure.ShouldBe("InvalidOperationException: FHIR Connect bootstrap of tenant 3 failed; the host will not start.");
+        factory.Logs.Entries.ShouldContain(entry =>
+            entry.Category == "Ignixa.OpenEhr.Web.Composition.FhirConnectBootstrapService"
+            && entry.Level == LogLevel.Error
+            && entry.Message.StartsWith(
+                "FHIR Connect bootstrap of tenant 3 failed; the host will not start. Exception types: System.InvalidOperationException. Stack frames:",
+                StringComparison.Ordinal));
+    }
     private static WebFactory TracingFactory() => new WebFactory()
         .WithSetting("Logging:LogLevel:Default", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.Extensions.Hosting", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.Hosting.Lifetime", "Trace");
+
+    // Bootstraps every tenant without an engine, then fails when its lifetime scope disposes it.
+    private sealed class DisposeThrowingMediator : IMediator, IAsyncDisposable
+    {
+        public Task SendAsync<TCommand>(TCommand command, CancellationToken cancellationToken)
+            where TCommand : ICommand =>
+            Task.CompletedTask;
+
+        public Task<TResponse> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken) =>
+            Task.FromResult((TResponse)(object)new OpenEhrResult<FhirConnectBootstrapView>(FhirConnectBootstrapView.NoEngine));
+
+        public Task PublishAsync<TNotification>(TNotification notification, CancellationToken cancellationToken)
+            where TNotification : INotification =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync() =>
+            throw new InvalidOperationException(@"Could not flush C:\Secret\Zq7Path\scope.");
+    }
 }
