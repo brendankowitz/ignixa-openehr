@@ -51,8 +51,6 @@ internal sealed partial class FhirSource
         var canNamePatient = true;
         foreach (var resource in _resources)
         {
-            var protectedOwner = Protection?.Protecting(resource) is not null;
-            _hasProtectedContent |= protectedOwner;
             foreach (var name in (string[])["subject", "patient"])
             {
                 if (R4Schema.Element(resource.ResourceType, name) is not { } element
@@ -70,7 +68,7 @@ internal sealed partial class FhirSource
                     continue;
                 }
 
-                if (protectedOwner)
+                if (Protection?.Protecting(resource) is not null)
                 {
                     return SubjectCheck.Withheld; // Do not open the supplied subject position.
                 }
@@ -215,7 +213,7 @@ internal sealed partial class FhirSource
         // belong to one merged group. Check its values even if the shared fact was an alias, not an identifier.
         // This checks every group's systems without constructing a second graph or depending on the kind of alias.
         var check = table.CheckMergedIdentifiers();
-        if (check == SubjectCheck.One && !_hasProtectedContent && canNamePatient && !namesUnread)
+        if (check == SubjectCheck.One && canNamePatient && !namesUnread)
         {
             EstablishedSubject = table.PatientAddress(subjects, byFact);
         }

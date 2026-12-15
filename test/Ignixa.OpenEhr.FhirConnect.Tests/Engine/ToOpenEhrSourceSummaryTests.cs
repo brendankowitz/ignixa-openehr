@@ -84,6 +84,27 @@ public class ToOpenEhrSourceSummaryTests
     public void GivenRejectedRootIdentityOrProtectedContent_WhenConverted_ThenNoSummaryIsPublished(string json) =>
         ShouldHaveNoSummary(Convert(json));
 
+    [Theory]
+    [InlineData("\"org\"", false)]
+    [InlineData("7", true)]
+    public void GivenAVisibleSubjectBesideALabelledEntry_WhenPublishing_ThenOnlyAdmittedContentGatesTheSummary(string organizationId, bool expectSummary)
+    {
+        var result = Convert($$$"""
+            {"resourceType":"Bundle","id":"b","entry":[
+              {"resource":{{{Observation}}}},
+              {"resource":{"resourceType":"Organization","id":{{{organizationId}}},"meta":{"security":[{"system":"urn:l","code":"r"}]} } }]}
+            """);
+        if (!expectSummary)
+        {
+            ShouldHaveNoSummary(result);
+            return;
+        }
+
+        result.SourceAdmitted.ShouldBeTrue();
+        result.SourceRoot.ShouldBe(new FhirSourceRoot("Bundle", "b", null));
+        result.Subject.ShouldBeNull(); // The unreadable entry id leaves the Bundle's reference namespace uncertain.
+    }
+
     [Fact]
     public void GivenProtectedEvidence_WhenOnlyItsValuesChange_ThenTheSummaryIsIdentical()
     {
@@ -157,10 +178,16 @@ public class ToOpenEhrSourceSummaryTests
         result.Subject.ShouldBeNull();
     }
 
-    [Fact]
-    public void GivenARefusedSubject_WhenTheTemplateAllowsAContextOnlyComposition_ThenTheCompositionDoesNotImplyAdmission()
+    [Theory]
+    [InlineData("""{"resourceType":"Account","subject":[{"reference":"Patient/a"},{"reference":"Patient/b"}]}""",
+        "Account", "the resources of the source name more than one subject, so none of them is read")]
+    [InlineData("""{"resourceType":"Observation","subject":{"reference":"Patient/p","foo":1}}""",
+        "Observation", "a subject or patient of the source, the resource one names, or an identifier of that resource cannot be read, so one subject is not established and none of the source is read")]
+    public void GivenARefusedSubject_WhenTheTemplateAllowsAContextOnlyComposition_ThenTheCompositionDoesNotImplyAdmission(string json, string path, string reason)
     {
-        var result = Convert("""{"resourceType":"Account","subject":[{"reference":"Patient/a"},{"reference":"Patient/b"}]}""");
+        var result = Convert(json);
+        result.Issues.ShouldContain(issue => issue.Severity == FhirConnectIssueSeverity.Error && issue.Code == FhirConnectIssueCodes.InvalidValue
+            && issue.FhirPath == path && issue.Message == reason);
         result.Value.ShouldNotBeNull();
         ShouldHaveNoSummary(result);
     }

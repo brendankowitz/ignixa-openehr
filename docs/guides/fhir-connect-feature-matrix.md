@@ -456,13 +456,13 @@ All `ToOpenEhr` overloads expose the same three properties on the existing `Fhir
 
 | Property | Meaning |
 |---|---|
-| `SourceAdmitted` | The reader admitted the source and its identity can be reported. False if the source was refused, not examined (for example, template selection failed), or protected content is present. This flag does not change mapping, validation or fidelity. |
+| `SourceAdmitted` | The reader admitted the source and its identity can be reported. False if the source was refused, not examined (for example, template selection failed), or the admitted snapshot contains protected content. This flag does not change mapping, validation or fidelity. |
 | `SourceRoot` | `FhirSourceRoot(ResourceType, LogicalId, VersionId)` from the admitted snapshot. A bare Observation reports `Observation`, never its virtual Bundle; a supplied one-entry Bundle reports `Bundle`, never its first entry. Absent id or `meta.versionId` is null. Admission currently refuses the entire root when either field is malformed or partly rejected; the summary never recovers the original text. |
 | `Subject` | `FhirSubjectIdentity(ResourceType, LogicalId, AbsoluteBase)` only for one established `Patient/id`. A REST base includes its trailing slash. A unique Bundle-local name has a null base, even if an absolute reference reached it through same-base fallback. A contained `#id` has no meaning outside its container and is not published. A URN alone is not a logical id. |
 
 The subject comes from the same version-independent facts as D4, after the merged-identifier backstop succeeds. All literal subjects must share the address; logical-only subjects must corroborate it. A common business identifier alone cannot choose between two literal subjects. No subject evidence, a value-only identifier, an unidentifiable or `NamesUnread` reference, or unresolved disagreement gives no `Subject`. A positive name does not assert that a Patient resource exists: the ten HTEST-authorized MII inputs name a Patient in their REST base without including a Patient entry.
 
-**No-leak rule:** withheld evidence gives `false`, `null`, `null`. This applies even when an unrelated protected entry was never mapped: the engine may still convert eligible siblings, but the result supplies no receipt or linkage identity.
+**No-leak rule:** withheld evidence gives `false`, `null`, `null`. An admitted protected entry suppresses the summary even if it is unrelated and never mapped. A labelled entry that admission drops does not itself suppress the summary: `SourceAdmitted=true` is not a claim that the original Bundle contained no labelled resource.
 
 ### Issue categories (F130)
 

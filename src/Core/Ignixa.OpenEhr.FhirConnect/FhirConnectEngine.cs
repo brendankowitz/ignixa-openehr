@@ -249,10 +249,11 @@ public sealed class FhirConnectEngine
             composition = run.Run(contexts[0], context);
         }
 
+        var root = source.AdmittedRoot();
         return new FhirConnectResult<Composition>(source.HasFatal ? null : composition, source.Fidelity, source.Issues)
         {
-            SourceRoot = source.AdmittedRoot(),
-            Subject = source.EstablishedSubject,
+            SourceRoot = root,
+            Subject = root is null ? null : source.EstablishedSubject,
         };
     }
 

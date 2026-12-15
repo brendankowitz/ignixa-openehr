@@ -35,7 +35,6 @@ internal sealed partial class FhirSource
     private readonly SourceWork _work;
     private readonly Dictionary<(object? Scope, string? Base, string Text), ReferenceLookup> _lookups = [];
     private readonly HashSet<SourceResource> _withheld = new(ReferenceEqualityComparer.Instance);
-    private bool _hasProtectedContent;
     private bool _workSpentReported;
     private int _dereferences;
 
@@ -111,7 +110,7 @@ internal sealed partial class FhirSource
     // root therefore has only whole identity fields; the engine's virtual Bundle is never reported.
     internal FhirSourceRoot? AdmittedRoot()
     {
-        if (IsRefused || _hasProtectedContent)
+        if (IsRefused || (Protection is { } policy && _resources.Exists(resource => policy.Protecting(resource) is not null)))
         {
             return null;
         }
