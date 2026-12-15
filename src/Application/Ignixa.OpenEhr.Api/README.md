@@ -187,7 +187,9 @@ Stopping the host while one runs (Ctrl+C, SIGTERM) cancels the start token: the 
 cancellation of that token, never the one thrown in its own code, and the host logs it under the same event with a
 stack of its own frames only. A fault of the service's own error handling (a log provider that throws, say) fails
 startup with a fixed text, its message unlogged: the schema deployment's usual failure text, or for the bootstrap
-`FHIR Connect bootstrap failed; the host will not start.`, which names no tenant.
+`FHIR Connect bootstrap failed; the host will not start.`, which names no tenant. The fault is logged at Error by the
+service's category (event 4) as `Starting faulted unexpectedly; the host will not start. Exception types: <every type
+in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text.
 
 Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
 runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack

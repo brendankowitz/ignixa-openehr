@@ -41,7 +41,7 @@ internal sealed partial class SqlServerSchemaDeploymentService(
     /// canceled when the start token canceled it.
     /// </remarks>
     public Task StartingAsync(CancellationToken cancellationToken) =>
-        StartupFailure.Surface(DeployAsync(cancellationToken), Failed, cancellationToken);
+        StartupFailure.Surface(DeployAsync(cancellationToken), Failed, logger, cancellationToken);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

@@ -53,7 +53,7 @@ internal sealed partial class FhirConnectBootstrapService(
     /// returned a problem or failed, and canceled when the start token canceled it.
     /// </remarks>
     public Task StartingAsync(CancellationToken cancellationToken) =>
-        StartupFailure.Surface(BootstrapAllAsync(cancellationToken), UnexpectedFailure, cancellationToken);
+        StartupFailure.Surface(BootstrapAllAsync(cancellationToken), UnexpectedFailure, logger, cancellationToken);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

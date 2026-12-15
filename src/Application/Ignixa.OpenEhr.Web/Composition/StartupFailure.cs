@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Errors;
+
 namespace Ignixa.OpenEhr.Web.Composition;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// failure is an <see cref="InvalidOperationException"/> the returned task is faulted with, and a cancellation is a
 /// fresh cancellation of the start token, so the stack trace of what the host awaits starts in framework code.
 /// </remarks>
-internal static class StartupFailure
+internal static partial class StartupFailure
 {
     /// <summary>
     /// Returns a task that completes when <paramref name="start"/> completes with no failure, is canceled with
@@ -23,18 +25,20 @@ internal static class StartupFailure
     /// with an <see cref="InvalidOperationException"/> of fixed text and no inner exception otherwise: the failure
     /// message <paramref name="start"/> returned or, if it faulted or was canceled without the start token (it is
     /// expected to log and return its failures, so only a programmer error gets here), <paramref name="unexpectedFailure"/>.
+    /// A fault is logged to <paramref name="logger"/> as the type of every exception in it, nothing more.
     /// </summary>
     /// <param name="start">The start, returning null when it succeeded and a fixed failure message when it did not.</param>
     /// <param name="unexpectedFailure">The fixed message for a fault of <paramref name="start"/> itself.</param>
+    /// <param name="logger">The starting service's log.</param>
     /// <param name="cancellationToken">The host's start token, which <paramref name="start"/> observes.</param>
-    public static Task Surface(Task<string?> start, string unexpectedFailure, CancellationToken cancellationToken) =>
+    public static Task Surface(Task<string?> start, string unexpectedFailure, ILogger logger, CancellationToken cancellationToken) =>
         start.ContinueWith(
-            completed => Outcome(completed, unexpectedFailure, cancellationToken),
+            completed => Outcome(completed, unexpectedFailure, logger, cancellationToken),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default).Unwrap();
 
-    private static Task Outcome(Task<string?> completed, string unexpectedFailure, CancellationToken cancellationToken)
+    private static Task Outcome(Task<string?> completed, string unexpectedFailure, ILogger logger, CancellationToken cancellationToken)
     {
         switch (completed.Status)
         {
@@ -46,11 +50,31 @@ internal static class StartupFailure
                 // Not the canceled start itself: awaiting it would rethrow the cancellation thrown in our code, frames and all.
                 return cancellationToken.IsCancellationRequested ? Task.FromCanceled(cancellationToken) : Failed(unexpectedFailure);
             default:
-                // Observes the fault, whose text and frames the fixed failure replaces, so it is not reported unobserved.
-                _ = completed.Exception;
+                // Reading Exception observes the fault, so it is not reported unobserved; its text and frames are replaced.
+                LogFault(logger, completed.Exception!);
                 return Failed(unexpectedFailure);
         }
     }
 
     private static Task Failed(string message) => Task.FromException(new InvalidOperationException(message));
+
+    // The fault may be the log failing, so logging it can fail too. That failure is dropped: escaping, it would fault
+    // the task the host awaits with an exception thrown here, frames and all, and startup fails with the fixed text anyway.
+    private static void LogFault(ILogger logger, AggregateException fault)
+    {
+        try
+        {
+            UnexpectedFault(logger, string.Join(", ", fault.InnerExceptions.Select(ExceptionDescription.TypeNames)));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    // Event 4 in the category of the starting service, whose own events are 1 to 3.
+    [LoggerMessage(
+        EventId = 4,
+        Level = LogLevel.Error,
+        Message = "Starting faulted unexpectedly; the host will not start. Exception types: {ExceptionTypes}.")]
+    private static partial void UnexpectedFault(ILogger logger, string exceptionTypes);
 }

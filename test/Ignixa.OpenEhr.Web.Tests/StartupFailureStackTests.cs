@@ -58,6 +58,26 @@ public sealed class StartupFailureStackTests : IDisposable
         ShouldNameNoSourceFile(factory);
     }
 
+    // A fault of a startup service's own error handling (here its failure log throws, once) fails startup with the fixed
+    // text; the fault itself is logged by the service's category as the type of every exception in it, nothing more.
+    [Fact]
+    public void GivenAStartThatFaultsUnexpectedly_WhenHostStarts_ThenTheFaultIsLoggedAsItsTypesOnly()
+    {
+        using WebFactory factory = FailingSchemaDeployment().WithServices(services => services.AddSingleton<ILoggerProvider>(
+            new ErrorThrowingLoggerProvider(SchemaDeploymentCategory, onlyOnce: true)));
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldBe(SchemaDeploymentFailed);
+        RecordedLogEntry logged = factory.Logs.Entries.Where(entry => entry.Category == SchemaDeploymentCategory && entry.EventId.Id == 4)
+            .ShouldHaveSingleItem();
+        logged.Level.ShouldBe(LogLevel.Error);
+        logged.Exception.ShouldBeNull();
+        logged.Message.ShouldBe(
+            "Starting faulted unexpectedly; the host will not start. Exception types: System.AggregateException, System.InvalidOperationException.");
+        ShouldNameNoSourceFile(factory);
+    }
+
     // Stopping the host (Ctrl+C, SIGTERM) while a startup service runs cancels the start token, and the host logs the
     // cancellation it is handed ("Hosting failed to start") with its stack as it logs a failure.
     [Theory]
@@ -123,6 +143,8 @@ public sealed class StartupFailureStackTests : IDisposable
         .WithSetting("Logging:LogLevel:Microsoft.Extensions.Hosting", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.Hosting.Lifetime", "Trace");
 
+    private const string SchemaDeploymentCategory = "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService";
+
     private WebFactory Failing(string scenario)
     {
         switch (scenario)
@@ -131,9 +153,10 @@ public sealed class StartupFailureStackTests : IDisposable
                 return FailingSchemaDeployment();
             case "schema deployment's failure log throws":
                 // A failure of the deployment's own error handling is a fault of the start itself, not a deployment
-                // failure it describes; it fails startup with the same fixed text and its message reaches no log.
-                return FailingSchemaDeployment().WithServices(services => services.AddSingleton<ILoggerProvider>(new ErrorThrowingLoggerProvider(
-                    "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService")));
+                // failure it describes; it fails startup with the same fixed text and its message reaches no log, even
+                // when logging the fault fails as well.
+                return FailingSchemaDeployment().WithServices(services => services.AddSingleton<ILoggerProvider>(
+                    new ErrorThrowingLoggerProvider(SchemaDeploymentCategory, onlyOnce: false)));
             case "bootstrap throws":
                 IMediator mediator = Substitute.For<IMediator>();
                 mediator.SendAsync(Arg.Any<BootstrapFhirConnectCommand>(), Arg.Any<CancellationToken>())
@@ -155,16 +178,20 @@ public sealed class StartupFailureStackTests : IDisposable
         .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;Integrated Security=true;Encrypt=True;Connect Timeout=1")
         .WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
 
-    // Throws, with the marker in its message, when an Error is logged in the given category.
-    private sealed class ErrorThrowingLoggerProvider(string category) : ILoggerProvider
+    // Throws, with the marker in its message, when an Error is logged in the given category: every time, or only the first.
+    private sealed class ErrorThrowingLoggerProvider(string category, bool onlyOnce) : ILoggerProvider
     {
-        public ILogger CreateLogger(string categoryName) => new Logger(categoryName == category);
+        private int _thrown;
+
+        public ILogger CreateLogger(string categoryName) => new Logger(categoryName == category, this);
+
+        private bool ShouldThrow() => !onlyOnce || Interlocked.Exchange(ref _thrown, 1) == 0;
 
         public void Dispose()
         {
         }
 
-        private sealed class Logger(bool throws) : ILogger
+        private sealed class Logger(bool throws, ErrorThrowingLoggerProvider provider) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
@@ -173,7 +200,7 @@ public sealed class StartupFailureStackTests : IDisposable
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             {
-                if (IsEnabled(logLevel))
+                if (IsEnabled(logLevel) && provider.ShouldThrow())
                 {
                     throw new InvalidOperationException($"The log sink failed ({Marker}).");
                 }
