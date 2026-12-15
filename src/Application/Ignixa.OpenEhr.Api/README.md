@@ -615,8 +615,12 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.`
 - **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
   types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
-  application/json.`). Success answers are `application/fhir+json; charset=utf-8` (so `Accept` must allow
-  `application/fhir+json`, else 406); errors are the openEHR error body (`application/json`). Every answer, the reload's
+  application/json.`). Success answers are `application/fhir+json; charset=utf-8` when `Accept` allows
+  `application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and the
+  same bytes as `application/json; charset=utf-8` when it allows `application/json` but not `application/fhir+json` (FHIR
+  R4 treats `application/json` as a JSON format); an `Accept` that allows neither is 406 `The requested media type is not
+  supported; this resource produces application/fhir+json, application/json.` The answer's content type carries no
+  `fhirVersion` parameter either way. Errors are the openEHR error body (`application/json`). Every answer, the reload's
   included, is `Cache-Control: no-store`: they carry patient data.
 - **FHIR version** (all three operations; the server is R4-only). Only R4 is accepted: no `fhirVersion` media type
   parameter, or `4.0`, `4.0.0` or `4.0.1` (quoted or not, every occurrence), is R4, and the `$toopenehr` and `$commit`

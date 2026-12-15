@@ -48,13 +48,13 @@ internal static class FhirConnectEndpoints
     public static void MapFhirConnectEndpoints(this RouteGroupBuilder group)
     {
         group.MapPost("/$toopenehr", ToOpenEhrAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson])
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
             .WithMetadata(OpenEhrNoStoreMetadata.Instance);
         group.MapPost("/$commit", CommitAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson])
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
             .WithMetadata(OpenEhrNoStoreMetadata.Instance);
         group.MapPost("/$tofhir", ToFhirAsync)
-            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson])
+            .WithOpenEhrMediaTypes([FhirConnectContent.FhirJson, Json], [FhirConnectContent.FhirJson, Json])
             .WithMetadata(OpenEhrNoStoreMetadata.Instance);
     }
 
@@ -81,7 +81,7 @@ internal static class FhirConnectEndpoints
 
         ToOpenEhrView view = result.Value;
 
-        return new FhirJsonResult(StatusCodes.Status200OK, writer => FhirConnectParametersJson.Write(writer, view));
+        return new FhirJsonResult(StatusCodes.Status200OK, FhirConnectContent.ResponseContentType(context.Request), writer => FhirConnectParametersJson.Write(writer, view));
     }
 
     // 201 for a new composition, with the openEHR location of the version committed; 200 for an update or a replay.
@@ -115,7 +115,7 @@ internal static class FhirConnectEndpoints
                 OpenEhrLocation.For(context, "ehr", view.EhrId.ToString("D"), "composition", view.VersionUid.ToString());
         }
 
-        return new FhirJsonResult(status, writer => FhirConnectParametersJson.Write(writer, view));
+        return new FhirJsonResult(status, FhirConnectContent.ResponseContentType(context.Request), writer => FhirConnectParametersJson.Write(writer, view));
     }
 
     // The Parameters body is JSON the Api parses, so it is also bounded by the JSON body limit.
@@ -147,7 +147,7 @@ internal static class FhirConnectEndpoints
 
         ToFhirView view = result.Value;
 
-        return new FhirJsonResult(StatusCodes.Status200OK, writer => FhirConnectBundleJson.Write(writer, view));
+        return new FhirJsonResult(StatusCodes.Status200OK, FhirConnectContent.ResponseContentType(context.Request), writer => FhirConnectBundleJson.Write(writer, view));
     }
 
     // The checks of a FHIR source request before its body is read: the FHIR version it asserts, then templateId given at
