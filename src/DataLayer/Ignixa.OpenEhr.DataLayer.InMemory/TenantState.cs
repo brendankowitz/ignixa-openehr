@@ -52,18 +52,19 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
-            CommitResult? failure = CheckEhr(contribution);
+            // The SQL Server store's order. A commit that states a subject (ContributionWrite.ExpectedSubject, F165): the
+            // EHR's existence, then the subject link, then the contribution uid. One that states none keeps the duplicate
+            // contribution uid first, then the EHR's existence. Every other precondition follows.
+            CommitResult? failure = contribution.ExpectedSubject is null
+                ? CheckContributionUid(contribution) ?? CheckEhr(contribution)
+                : CheckEhr(contribution) ?? CheckExpectedSubject(contribution, versions) ?? CheckContributionUid(contribution);
             if (failure is not null)
             {
                 return failure;
             }
 
-            // The contract's order (ContributionWrite.ExpectedSubject): the EHR's existence, then the subject link, then
-            // every other precondition, the contribution uid included.
             ThrowIfBeforeEhrCreation(contribution);
-            failure = CheckExpectedSubject(contribution, versions)
-                ?? CheckContributionUid(contribution)
-                ?? CheckModifiable(contribution, versions);
+            failure = CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;

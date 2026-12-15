@@ -180,6 +180,34 @@ public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContrac
         result.ShouldBe(new CommitResult.EhrNotFound(ehrId));
     }
 
+    // The F165 order applies only to a commit that states a subject: one that states none keeps the duplicate
+    // contribution uid first, so a repeated EHR creation is a uid clash rather than an existing EHR.
+    [Fact]
+    public async Task GivenAnEhrCreatedByAContribution_WhenTheSameCreationIsCommittedAgainWithoutAnExpectedSubject_ThenContributionAlreadyExistsIsReportedBeforeEhrAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite creation = NewEhrWithComposition(ehrId, SubjectA, Guid.NewGuid());
+        await CommitAsync(stores, Tenant1, creation);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, creation, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.ContributionAlreadyExists(creation.Uid));
+    }
+
+    [Fact]
+    public async Task GivenAnEhrCreatedByAContribution_WhenTheSameCreationIsCommittedAgainExpectingItsSubject_ThenEhrAlreadyExistsIsReportedBeforeContributionAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite creation = Expecting(NewEhrWithComposition(ehrId, SubjectA, Guid.NewGuid()), SubjectA);
+        await CommitAsync(stores, Tenant1, creation);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, creation, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrAlreadyExists(ehrId));
+    }
+
     private static ContributionWrite Expecting(ContributionWrite contribution, SubjectKey subject) =>
         contribution with { ExpectedSubject = subject };
 
