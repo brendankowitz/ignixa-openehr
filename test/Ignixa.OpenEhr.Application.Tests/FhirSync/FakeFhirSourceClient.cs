@@ -55,10 +55,12 @@ internal sealed class FakeFhirSourceClient : IFhirSourceClient
 
     /// <summary>
     /// Answers every requested URI that starts with <paramref name="prefix"/> and has no answer of its own, computed from
-    /// the URI (a source that serves whatever window it is asked for).
+    /// the URI (a source that serves whatever window it is asked for). An answer for the same prefix replaces the earlier
+    /// one, as <see cref="Serve(Uri, FhirSourceRead)"/> does for a URI (a source whose history changed between runs).
     /// </summary>
     public FakeFhirSourceClient ServePrefix(string prefix, Func<Uri, FhirSourceRead> answer)
     {
+        _prefixAnswers.RemoveAll(served => string.Equals(served.Prefix, prefix, StringComparison.Ordinal));
         _prefixAnswers.Add((prefix, answer));
         return this;
     }

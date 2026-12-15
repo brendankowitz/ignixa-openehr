@@ -879,6 +879,97 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenARunThatDeletedAResourceAndStoppedBeforeTheCheckpoint_WhenTheRetrysShrunkWindowHoldsALateOlderVersionButNotTheDeletion_ThenTheOlderVersionIsSupersededAndTheCompositionStaysDeleted()
+    {
+        // Run 1 commits v1 (04:02) and applies the deletion v3 (04:04), then stops on a later entry whose Patient read
+        // fails in the network, before the checkpoint moves. v2 (04:03), made between them, becomes visible late: the
+        // retry's window holds four entries, more than one walk reads, so the run shrinks it to [04:02, 04:03:18.3945),
+        // which holds v1 and v2 but not the deletion. v2 must be ordered against the deletion the composition's deleted
+        // version records, not against the v1 it removed, or it would re-create the composition the source deleted.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        _harness.Options.MaxPagesPerRun = 3;
+        _harness.Options.PageSize = 1;
+        _harness.Options.InitialStart = Updated;
+        _harness.ServePatient("p1");
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p9"), new FhirSourceRead.Failed("The FHIR source could not be reached, or broke off its response."));
+        string v1 = Upsert(Observation("bp", "1"));
+        string v2 = Upsert(Observation("bp", "2", minutes: 1));
+        string v3 = Delete("Observation", "bp", "3", minutes: 2);
+        string stopping = Upsert(Observation("bp-x", "9", patient: "p9", minutes: 2));
+        _harness.ServeHistorySource(v1, v3, stopping);
+
+        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+
+        first.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 }));
+        (await CheckpointAsync()).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
+
+        _harness.ServeHistorySource(v1, v2, v3, stopping);
+
+        FhirSyncRunView retry = (await _harness.RunAsync()).Value;
+
+        var shrunk = new FhirSyncWindow(Updated, Updated.AddSeconds(78).AddTicks(3_945_000));
+        retry.ShouldBe(new FhirSyncRunView(
+            Tenant, FhirSyncRunOutcome.Completed, shrunk, 5, FhirSyncCounts.None with { Replayed = 1, Skipped = 1 }, true, null));
+        (await CheckpointAsync()).ShouldBe(shrunk.End);
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
+
+        // A run whose window holds the deletion again (the bounds raised so it is not shrunk) replays it, and v2 is
+        // superseded by it in the walk.
+        _harness.Options.MaxPagesPerRun = 10;
+        _harness.ServePatient("p9");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 2, Skipped = 1, Committed = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
+
+        // The deletion's source version is on its composition version's commit audit, written with the deletion.
+        (await VersionsAsync("bp"))[^1].CommitAudit.Description.ShouldNotBeNull().Value
+            .ShouldBe("FHIR source deletion Observation/bp/_history/3 lastUpdated 2026-12-15T04:04:00.0000000+00:00");
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionTheJobApplied_WhenAVersionNewerThanTheDeletionIsSynced_ThenTheCompositionIsRecreated()
+    {
+        // The source re-created the resource after deleting it: ordered against the deletion's own source version (v2 at
+        // 04:03), v3 (04:05) is newer and follows the deleted version.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Delete("Observation", "bp", "2")]);
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 });
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "3", minutes: 3))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenACompositionDeletedThroughTheCompositionApi_WhenVersionsOlderAndNewerThanTheOneItRemovedAreSynced_ThenTheyAreOrderedAgainstTheRemovedVersion()
+    {
+        // A deletion the job did not make records no source version: the older version is superseded by the version the
+        // deletion removed, and a newer one re-creates the composition, whatever the deletion's time.
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.DeleteCompositionAsync("bp");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(Observation("bp", "3", minutes: 2))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Updated = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2", "DELETED", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
     public async Task GivenDeleteModeAndADeletionAlreadyApplied_WhenReadAgain_ThenItIsReplayed()
     {
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;

@@ -77,17 +77,21 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// Order (the FHIR sync job's commits and deletions, <see cref="CommitConversionAsync"/> with an instant and
 /// <see cref="DeleteAsync"/>; <c>$commit</c> is not ordered): before an attempt plans an update or a deletion of the
 /// associated composition, the composition's stored source version is read from its latest version's
-/// <c>FEEDER_AUDIT</c> (<see cref="FhirSourceFeederAudit.SourceVersionOf"/>; when the latest version is a deletion, from
-/// the version it deleted) and compared with the version being applied (<see cref="FhirSourceVersion"/>: by instant then
-/// version id when both have an instant, else by version id when both are integers). A stored version that is not older
-/// supersedes it: nothing is written and nothing is recorded. When the two cannot be ordered, or the stored composition
-/// names no readable source version of the resource, the answer is <see cref="OpenEhrProblem.VersionConflict"/> with
-/// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written. Otherwise the write names
-/// the latest version it read as its preceding version, which the store checks atomically with the write; a version
-/// committed after the read refuses the write, and the replan reads and compares again. A deletion's own source version
-/// is not stored, so a version newer than the version a deletion deleted but older than the deletion is not recognised
-/// as superseded here: the sync job's walk holds that deletion with its committed receipt whenever it holds the older
-/// version, and skips the older version for it.
+/// <c>FEEDER_AUDIT</c> (<see cref="FhirSourceFeederAudit.SourceVersionOf"/>) and compared with the version being applied
+/// (<see cref="FhirSourceVersion"/>: by instant then version id when both have an instant, else by version id when both
+/// are integers). When the latest version is a deletion the sync job made, the stored source version is the deletion's
+/// own, which <see cref="DeleteAsync"/> records in that version's commit audit description, atomically with the
+/// deletion's receipt (<see cref="FhirSourceDeletionAudit"/>); when it is any other deletion (one made through the
+/// composition API, which records none), it is the <c>FEEDER_AUDIT</c> of the version it deleted. A stored version that
+/// is not older supersedes the version being applied: nothing is written and nothing is recorded. When the two cannot be
+/// ordered, or the stored composition names no readable source version of the resource, the answer is
+/// <see cref="OpenEhrProblem.VersionConflict"/> with <see cref="UnorderedSourceVersion"/> or
+/// <see cref="NoStoredSourceVersion"/>, nothing written. Otherwise the write names the latest version it read as its
+/// preceding version, which the store checks atomically with the write; a version committed after the read refuses the
+/// write, and the replan reads and compares again. So a version older than a deletion the job applied never re-creates
+/// the deleted composition, whether or not the walk holding the version also holds the deletion (a retry whose window was
+/// shrunk can hold the one without the other). A deletion made through the composition API records no source version, so
+/// a version newer than the version it deleted is applied after it.
 /// </para>
 /// <para>
 /// Storage: the concurrency guarantees above hold only when the store enforces both preconditions
@@ -277,8 +281,10 @@ internal sealed class FhirSourceCommitter(
     /// Applies the deletion of a FHIR resource that <paramref name="receipt"/>, the deletion's version, names (ruling 3,
     /// the FHIR sync job's delete mode): the composition associated with the resource gets a deleted version through the
     /// same planner and committer as a composition delete, committed with the deletion's receipt, the association
-    /// unchanged and stated as its precondition (<see cref="IngestionWrite.ExpectedAssociation"/>), and the Patient the
-    /// composition was committed for stated as <see cref="ContributionWrite.ExpectedSubject"/>. A committed receipt is
+    /// unchanged and stated as its precondition (<see cref="IngestionWrite.ExpectedAssociation"/>), the Patient the
+    /// composition was committed for stated as <see cref="ContributionWrite.ExpectedSubject"/>, and the deletion's source
+    /// version (<paramref name="receipt"/>'s version made at <paramref name="lastUpdated"/>) as the deleted version's commit
+    /// audit description (<see cref="FhirSourceDeletionAudit"/>, for the ordering in the remarks). A committed receipt is
     /// <see cref="FhirSourceDeletion.Replayed"/>; a resource without an association is
     /// <see cref="FhirSourceDeletion.NoAssociation"/> and one whose composition's latest version is already a deletion
     /// <see cref="FhirSourceDeletion.AlreadyDeleted"/>, both with nothing written (no receipt without a contribution).
@@ -508,12 +514,17 @@ internal sealed class FhirSourceCommitter(
             ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
 
     // Orders entry, a version of resource, against what the associated composition stores: its latest version's
-    // FEEDER_AUDIT, or, when the latest version is a deletion (which has no content), the FEEDER_AUDIT of the version it
-    // deleted. A deletion's own source version is not stored, so an entry newer than the deleted version but older than the
-    // deletion is not recognised here (see the remarks).
+    // FEEDER_AUDIT; when the latest version is a deletion the sync job made, the deletion's own source version, which its
+    // commit audit records (FhirSourceDeletionAudit); and when it is any other deletion (one made through the composition
+    // API, which records no source version), the FEEDER_AUDIT of the version it deleted.
     private async Task<StoredOrder> OrderAsync(
         TenantId tenantId, VersionRecord latest, SourceResourceKey resource, FhirSourceVersion entry, CancellationToken cancellationToken)
     {
+        if (latest.IsDeleted && FhirSourceDeletionAudit.SourceVersionOf(latest.CommitAudit, resource) is { } deletion)
+        {
+            return Order(deletion, entry);
+        }
+
         VersionRecord? stored = latest;
         if (latest.IsDeleted)
         {
@@ -522,18 +533,17 @@ internal sealed class FhirSourceCommitter(
                 : null;
         }
 
-        if (stored?.Data is not Composition composition || FhirSourceFeederAudit.SourceVersionOf(composition, resource) is not { } version)
-        {
-            return StoredOrder.Unknown;
-        }
-
-        return version.IsOlderThan(entry) switch
-        {
-            true => StoredOrder.Older,
-            false => StoredOrder.Superseded,
-            null => StoredOrder.Unordered,
-        };
+        return stored?.Data is Composition composition && FhirSourceFeederAudit.SourceVersionOf(composition, resource) is { } version
+            ? Order(version, entry)
+            : StoredOrder.Unknown;
     }
+
+    private static StoredOrder Order(FhirSourceVersion stored, FhirSourceVersion entry) => stored.IsOlderThan(entry) switch
+    {
+        true => StoredOrder.Older,
+        false => StoredOrder.Superseded,
+        null => StoredOrder.Unordered,
+    };
 
     private static OpenEhrProblem OrderRefusal(VersionRecord latest, StoredOrder order) =>
         new OpenEhrProblem.VersionConflict(latest.Uid, order == StoredOrder.Unknown ? NoStoredSourceVersion : UnorderedSourceVersion);
@@ -612,8 +622,12 @@ internal sealed class FhirSourceCommitter(
 
         DeletionPin pin = pinned ?? new DeletionPin(subject, latest.Uid);
 
-        // A delete planned from a stored version uid always plans.
-        VersionPlan plan = VersionPlan.CompositionDelete(latest.Uid, AuditInput.Empty).Value;
+        // The deleted version's commit audit records the deletion's own source version, written with its receipt, so a
+        // later version of the resource is ordered against the deletion even when its walk does not hold it. A delete
+        // planned from a stored version uid with this valid description always plans.
+        VersionPlan plan = VersionPlan
+            .CompositionDelete(latest.Uid, new AuditInput(Description: FhirSourceDeletionAudit.Description(receipt.Resource, deletion)))
+            .Value;
         var write = new IngestionWrite(receipt, association, checkpoint: null) { ExpectedAssociation = new AssociationPrecondition(association) };
         OpenEhrResult<ContributionAttempt> attempted = await _committer
             .CommitIngestionAsync(tenantId, systemId, association.EhrId, subject, newEhrStatus: null, plan, write, cancellationToken)

@@ -145,6 +145,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>
+    /// Deletes the composition associated with the Observation <paramref name="id"/> through the composition delete route
+    /// (a writer other than the FHIR paths), without a commit audit description.
+    /// </summary>
+    public async Task DeleteCompositionAsync(string id)
+    {
+        SourceAssociation association = (await Store.GetAssociationAsync(Tenant, new SourceResourceKey(Base, "Observation", id), CancellationToken.None))
+            .ShouldNotBeNull();
+        VersionRecord latest = (await Store.GetLatestVersionAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None))
+            .ShouldNotBeNull();
+        var options = new OpenEhrApplicationOptions();
+        var delete = new DeleteCompositionHandler(Store, Store, Store, new ConfiguredSystemIdProvider(options), options, Time);
+        OpenEhrResult<VersionView> deleted = await delete.HandleAsync(
+            new DeleteCompositionCommand(Tenant, association.EhrId, latest.Uid, AuditInput.Empty), CancellationToken.None);
+        deleted.IsSuccess.ShouldBeTrue(deleted.IsSuccess ? null : deleted.Problem.ToString());
+    }
+
+    /// <summary>
     /// The FHIR source versions of the versions of the composition associated with the Observation <paramref name="id"/>,
     /// oldest first: each <c>FEEDER_AUDIT</c>'s originating item id, <c>DELETED</c> for a deletion and <c>none</c> for a
     /// version without a <c>FEEDER_AUDIT</c>.

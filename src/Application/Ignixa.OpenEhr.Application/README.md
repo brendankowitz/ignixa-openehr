@@ -588,12 +588,20 @@ Entries are handled oldest first.
   per tenant at a time, above):
   - Before an update or a deletion of the associated composition is planned (and again on each replan after a write
     conflict), the composition's stored source version is read from its latest version's `FEEDER_AUDIT` (the
-    originating item id `{type}/{id}/_history/{versionId}` and `originating_system_audit.time`; when the latest version
-    is a deletion, from the version it deleted) and compared with the entry's. Two versions that both have an instant
+    originating item id `{type}/{id}/_history/{versionId}` and `originating_system_audit.time`) and compared with the
+    entry's. When the latest version is a deletion the job applied, the stored source version is the deletion's own:
+    the job writes it, atomically with the deletion's receipt, as that version's commit audit description
+    (`AUDIT_DETAILS.description`), exactly `FHIR source deletion {type}/{id}/_history/{versionId} lastUpdated
+    {instant}`, the instant the deletion's `response.lastModified` in the round-trip format
+    `yyyy-MM-ddTHH:mm:ss.fffffffzzz` (for example `FHIR source deletion Observation/bp/_history/3 lastUpdated
+    2026-12-15T04:04:00.0000000+00:00`). When the latest version is any other deletion (one made through the
+    composition API, whose description is not that form for the resource), it is read from the version it deleted
+    (**Known limits** below). Two versions that both have an instant
     are ordered by instant, then by version id (the walker's order); otherwise by version id when both are integers
     (a `$commit` records no instant). A stored version that is **not older** makes the entry **skipped** as superseded,
     with nothing written or recorded: a newer version `$commit` or an earlier run committed never gets overwritten or
-    deleted, whether or not the window holds it. When the two cannot be ordered the entry **fails** with `The stored
+    deleted, and a version older than a deletion the job applied never re-creates the deleted composition, whether or
+    not the window holds that newer version or deletion. When the two cannot be ordered the entry **fails** with `The stored
     composition's FHIR source version cannot be ordered against this one.`, and when the stored composition names no
     readable source version of the resource (another writer replaced it, or the version in its originating item id is
     not a FHIR id, `[A-Za-z0-9\-.]{1,64}` as the walker reads version ids, whatever its time) with `The stored
@@ -605,11 +613,14 @@ Entries are handled oldest first.
     the same resource in the window has a committed receipt. The receipts of a resource's versions in the window are
     read once per run, newest first and stopping at the first committed one, when its first entry is handled, so this
     costs at most one read per entry of the window; it is not refreshed during the run, which the ordering above makes
-    safe (it only ever skips). A deletion version has no `FEEDER_AUDIT`, so this is what
-    orders an entry against a newer deletion: a version that becomes visible late, or a deletion skipped for want of an
-    association before a newer version created one, read again in the overlap together with the newer version or
-    deletion, never overwrites or deletes it. (A deletion an earlier run applied is always in a window that holds an
-    older version, since its instant lies between that version's and the earlier window's end.)
+    safe (it only ever skips). It orders an entry against a newer deletion that is in the window before any work; the
+    stored deletion's source version (above) does so whether or not the window holds the deletion: a version that
+    becomes visible late, or a deletion skipped for want of an association before a newer version created one, read
+    again in the overlap together with the newer version or deletion, never overwrites or deletes it. (An earlier run's
+    deletion is not always in a later window that holds an older version: a run can apply the deletion and stop before
+    moving the checkpoint, and its retry, finding a late version that makes the window too large, shrinks the window to
+    a span that ends before the deletion; the stored deletion's source version is what keeps that older version from
+    re-creating the composition.)
   - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
     **deferred**: not converted, committed or recorded, and it holds the checkpoint like the failure, so the next run
     reads them again and applies them in order once the older one succeeds. A version whose older version failed for
@@ -644,8 +655,9 @@ Entries are handled oldest first.
   does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
-  version, committed with the deletion's receipt, the association unchanged as its precondition and the Patient the
-  composition was committed for as its subject precondition (**deleted**); a resource with no association, or whose
+  version, committed with the deletion's receipt, the association unchanged as its precondition, the Patient the
+  composition was committed for as its subject precondition, and the deletion's source version as the deleted
+  version's commit audit description (**Order** above) (**deleted**); a resource with no association, or whose
   composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution), and one
   whose composition's stored source version is not older than the deletion is **skipped** as superseded (**Order**
   above; checked before the Patient checks below). That
@@ -792,3 +804,8 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   clock ahead of the source's by more than `Skew` can move the checkpoint past instants the source has not reached
   yet, and the next run's overlap reads back only `Overlap` before the checkpoint, so a host ahead by more than
   `Skew + Overlap` can skip versions for good. A host clock behind the source's only delays versions to a later run.
+- **Deletions made through the composition API.** A composition version deleted through the composition routes (not
+  by the job) records no FHIR source version (its commit audit description is not the job's form), so the job orders a
+  later entry against the version that deletion removed: an entry newer than that version is applied after the
+  deletion (the composition is re-created), whatever the deletion's own time. Only the job's own deletions order
+  entries against the deletion itself.

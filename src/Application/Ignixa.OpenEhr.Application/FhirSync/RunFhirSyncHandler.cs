@@ -77,13 +77,14 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// be ordered against it fails with <see cref="UnorderedError"/>, and one whose stored composition names no readable source
 /// version fails with <see cref="NoSourceVersionError"/>. The write names the composition version it read as its
 /// preceding version, so a <c>$commit</c> landing after the read refuses it atomically and the replan orders again.
-/// Sync commits record the entry's instant in the <c>FEEDER_AUDIT</c> for that comparison. Before any work, a version
-/// without a committed receipt is also skipped as superseded when a newer version of the same resource in the walk has a
-/// committed receipt (<see cref="FhirWalkVersions"/>, which reads each resource's receipts once per run, so the run's
-/// store reads stay linear in its entries): that is the one check that sees a deletion's own version (a
-/// deletion version has no <c>FEEDER_AUDIT</c>), so a version that became visible late, or a deletion skipped for want of
-/// an association before a newer version created one, read again in the overlap with a newer deletion or version, never
-/// overwrites or deletes it. A version of a resource one of whose older versions failed in this run and is
+/// Sync commits record the entry's instant in the <c>FEEDER_AUDIT</c> for that comparison, and sync deletions record the
+/// deletion's source version in the deleted version's commit audit, so a version older than a deletion the job applied is
+/// superseded by it even when the walk does not hold the deletion (a retry whose window was shrunk to end before it).
+/// Before any work, a version without a committed receipt is also skipped as superseded when a newer version of the same
+/// resource in the walk has a committed receipt (<see cref="FhirWalkVersions"/>, which reads each resource's receipts
+/// once per run, so the run's store reads stay linear in its entries): a version that became visible late, or a deletion
+/// skipped for want of an association before a newer version created one, read again in the overlap with a newer
+/// deletion or version, never overwrites or deletes it. A version of a resource one of whose older versions failed in this run and is
 /// still pending is <see cref="FhirSyncItemOutcome.Deferred"/>: nothing is written or recorded, and it holds the
 /// checkpoint like that failure, so the next run reads both again and applies them in order. An older version that
 /// failed for good (poison) defers nothing.
@@ -382,8 +383,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
         // Versions apply in the order they were made: an older version is never applied over a newer one, and a newer one
         // waits while an older one is still to be retried. A newer version of the walk with a committed receipt skips this
-        // one here, before any work (the one check that sees a deletion's own version, which no FEEDER_AUDIT stores); the
-        // committer orders every attempt it plans against the stored composition's source version.
+        // one here, before any work; the committer orders every attempt it plans against the stored composition's source
+        // version (a deletion's own, when the job deleted it).
         if (await versions.IsSupersededAsync(index, cancellationToken).ConfigureAwait(false))
         {
             run.Count(FhirSyncItemOutcome.Skipped);
