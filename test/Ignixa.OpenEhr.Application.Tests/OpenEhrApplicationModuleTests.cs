@@ -36,8 +36,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(23);
-        HandlerInterfaces().Count.ShouldBe(23);
+        requests.Length.ShouldBe(25);
+        HandlerInterfaces().Count.ShouldBe(25);
     }
 
     [Theory]
@@ -100,6 +100,17 @@ public sealed class OpenEhrApplicationModuleTests
 
         settings.ShouldBeSameAs(container.Resolve<FhirSyncSettings>());
         settings.Tenants.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSyncMetrics_ThenOneInstanceOnTheSyncMeterIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSyncMetrics metrics = container.Resolve<FhirSyncMetrics>();
+
+        metrics.ShouldBeSameAs(container.Resolve<FhirSyncMetrics>());
+        metrics.Meter.Name.ShouldBe("Ignixa.OpenEhr.FhirSync");
     }
 
     [Fact]

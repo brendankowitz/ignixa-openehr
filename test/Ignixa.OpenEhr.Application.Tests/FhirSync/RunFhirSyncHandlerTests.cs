@@ -1,0 +1,532 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Diagnostics.Metrics;
+using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
+using NSubstitute;
+using static Ignixa.OpenEhr.Application.Tests.FhirSync.FhirSyncRunHarness;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
+
+public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
+{
+    private static readonly SubjectKey PatientOne = new(Base, "p1");
+
+    private readonly FhirSyncRunHarness _harness = new();
+
+    public Task InitializeAsync() => _harness.BootstrapAsync();
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public async Task GivenAWindowOfThreePages_WhenRun_ThenEveryEntryIsCommittedForItsPatientAndTheCheckpointAdvancesToTheWindowsEnd()
+    {
+        FhirSyncWindow window = await _harness.NextWindowAsync();
+        await _harness.ServeHistoryAsync(
+            [Upsert(Observation("bp-1", "1"))],
+            [Upsert(Observation("bp-2", "1", minutes: 1))],
+            [Upsert(Observation("bp-3", "1", minutes: 2))]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, window, 3, FhirSyncCounts.None with { Committed = 3 }, true, null));
+        (await CheckpointAsync()).ShouldBe(window.End);
+        Guid ehrId = (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldNotBeNull();
+        foreach (string id in (string[])["bp-1", "bp-2", "bp-3"])
+        {
+            (await ReceiptAsync(id, "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+            (await AssociationAsync(id)).ShouldNotBeNull().EhrId.ShouldBe(ehrId);
+        }
+    }
+
+    [Fact]
+    public async Task GivenAWindowAlreadyCommitted_WhenItsEntriesAreReadAgainByTheOverlappingRun_ThenAllAreReplayedWithoutANewVersionOrPatientRead()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.Source.Requested.Clear();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
+        (await VersionsAsync("bp")).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenANewVersionOfACommittedResource_WhenRun_ThenItsCompositionIsUpdated()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 5))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
+        versions.Count.ShouldBe(2);
+        versions[1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/2");
+    }
+
+    [Fact]
+    public async Task GivenTwoVersionsOfAResourceNewestFirstAcrossPages_WhenRun_ThenTheOlderIsCommittedFirstAndTheNewerIsTheLatest()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 5))], [Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1 });
+        (await VersionsAsync("bp"))[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
+            .ShouldBe("Observation/bp/_history/2");
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionOfAnAssociatedResource_WhenRun_ThenItsCompositionIsDeletedWithTheDeletionsReceipt()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Deleted = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
+        versions.Count.ShouldBe(2);
+        versions[1].IsDeleted.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().ShouldSatisfyAllConditions(
+            r => r.State.ShouldBe(ReceiptState.Committed),
+            r => r.ContributionUid.ShouldBe(versions[1].ContributionUid));
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionAlreadyApplied_WhenReadAgain_ThenItIsReplayed()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))], [Delete("Observation", "bp", "2")]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 });
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
+        (await VersionsAsync("bp")).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionOfAResourceWithoutAnAssociation_WhenRun_ThenItIsSkippedWithNothingRecorded()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Delete("Observation", "never-committed", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("never-committed", "2")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenIgnoreModeAndADeletionOfAnAssociatedResource_WhenRun_ThenItIsSkippedAndTheCompositionStays()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenResourcesTheTemplateMapsNothingOf_WhenRun_ThenTheyAreSkippedWithoutAPatientReadOrAnythingStored()
+    {
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1")), Upsert(Patient("p1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 2 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.Count.ShouldBe(1);
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAnEntryWhosePatientTheSourceDoesNotHave_WhenRunUntilItFailsForGood_ThenItHoldsTheCheckpointUntilThenAndIsPoisonAfter()
+    {
+        _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.NotFound());
+
+        // Attempts 1 and 2 of 3: the receipt is pending, so the checkpoint stays and the next run reads the entry again.
+        for (int attempt = 1; attempt < 3; attempt++)
+        {
+            await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
+
+            FhirSyncRunView pending = (await _harness.RunAsync()).Value;
+
+            pending.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+            pending.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+            (await CheckpointAsync()).ShouldBeNull();
+            (await ReceiptAsync("bp", "1")).ShouldBe(new SourceReceipt(Key("bp", "1"), ReceiptState.Pending, attempt, RunFhirSyncHandler.PatientMissingError, null));
+            _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        // Attempt 3: the receipt fails for good and no longer holds the checkpoint.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
+        FhirSyncRunView last = (await _harness.RunAsync()).Value;
+        last.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        last.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "1"))!.State.ShouldBe(ReceiptState.Failed);
+
+        // A later run that reads it again in the overlap skips it as poison, without reading the Patient.
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
+        _harness.Source.Requested.Clear();
+        FhirSyncRunView poison = (await _harness.RunAsync()).Value;
+        poison.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1 });
+        poison.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldHaveSingleItem();
+
+        // The operator finds it in the failed receipts.
+        FailedFhirReceiptsView failed = (await new ListFailedFhirReceiptsHandler(_harness.Integration.Settings, _harness.Store)
+            .HandleAsync(new ListFailedFhirReceiptsQuery(Tenant, 10, After: null), CancellationToken.None)).Value;
+        failed.Receipts.ShouldBe([new FailedFhirReceiptView(Key("bp", "1"), 3, RunFhirSyncHandler.PatientMissingError)]);
+    }
+
+    [Fact]
+    public async Task GivenAFailingEntryAndAGoodOne_WhenRun_ThenTheGoodOneIsCommittedAndTheRunCompletes()
+    {
+        _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.Gone());
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-ghost", "1", patient: "ghost")), Upsert(Observation("bp", "1", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Outcome.ShouldBe(FhirSyncRunOutcome.Completed);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        (await ReceiptAsync("bp", "1"))!.State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenAPatientReadThatIsAnotherResource_WhenRun_ThenTheEntryFailsAndNothingIsCommitted()
+    {
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", servedId: "p2"));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("bp", "1"))!.LastError.ShouldBe(RunFhirSyncHandler.NotThePatientError);
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAPatientReadThatFailsInTheNetwork_WhenRun_ThenTheRunFailsWithTheClientsReasonAndNothingIsRecordedForTheEntry()
+    {
+        const string Reason = "The FHIR source did not answer within the request timeout.";
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.Failed(Reason));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(Reason),
+            v => v.CheckpointAdvanced.ShouldBeFalse());
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAWindowWithMoreEntriesThanThePatientReadBudget_WhenRun_ThenTheRunFailsAfterTheBudgetAndTheNextRunContinues()
+    {
+        _harness.Options.PageSize = 1;
+        _harness.Options.MaxPagesPerRun = 1;
+        _harness.ServePatient("p1");
+        _harness.ServePatient("p2");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))]);
+
+        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+
+        first.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.ReadBudgetSpent),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 }));
+        (await CheckpointAsync()).ShouldBeNull();
+
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))]);
+        FhirSyncRunView second = (await _harness.RunAsync()).Value;
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Replayed = 1 });
+        second.CheckpointAdvanced.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GivenANextLinkToAnotherOrigin_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
+    {
+        FhirSyncWindow window = await _harness.NextWindowAsync();
+        string first = (await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]))[0];
+        _harness.Source.Serve(first, HistoryPage("https://elsewhere.example.org/r4/_history?page=2", Upsert(Observation("bp", "1"))));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Failed, window, 1, FhirSyncCounts.None, false, FhirHistoryWalker.BadNextLink));
+        (await CheckpointAsync()).ShouldBeNull();
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTheSourceCrashesOnPageTwo_WhenRun_ThenTheExceptionPropagatesWithTheCheckpointUnchangedAndACleanRerunCommitsOnce()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1"))], [Upsert(Observation("bp-2", "1", minutes: 1))]);
+        _harness.ServePatient("p1");
+        _harness.Source.Serve(new Uri(PageUri(2)), () => throw new InvalidOperationException("crash"));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => _harness.RunAsync());
+
+        (await CheckpointAsync()).ShouldBeNull();
+        (await ReceiptAsync("bp-1", "1")).ShouldBeNull();
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1"))], [Upsert(Observation("bp-2", "1", minutes: 1))]);
+        FhirSyncRunView rerun = (await _harness.RunAsync()).Value;
+        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 2 });
+        (await VersionsAsync("bp-1")).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenACrashAfterTheFirstEntryWasCommitted_WhenRerun_ThenTheFirstIsReplayedAndTheSecondCommittedOnce()
+    {
+        _harness.ServePatient("p1");
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p2"), () => throw new InvalidOperationException("crash"));
+        string[] page = [Upsert(Observation("bp-1", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))];
+        await _harness.ServeHistoryAsync(page);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => _harness.RunAsync());
+
+        (await CheckpointAsync()).ShouldBeNull();
+        (await ReceiptAsync("bp-1", "1"))!.State.ShouldBe(ReceiptState.Committed);
+        _harness.ServePatient("p2");
+        await _harness.ServeHistoryAsync(page);
+        FhirSyncRunView rerun = (await _harness.RunAsync()).Value;
+        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Replayed = 1 });
+        rerun.CheckpointAdvanced.ShouldBeTrue();
+        (await VersionsAsync("bp-1")).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenAnotherRunAdvancesTheCheckpointDuringThisRun_WhenThisRunEnds_ThenItDoesNotAdvanceItAndSaysWhy()
+    {
+        DateTimeOffset theirs = Updated.AddDays(1);
+        string first = (await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]))[0];
+        string page = HistoryPage(null, Upsert(Observation("bp", "1")));
+        _harness.Source.Serve(new Uri(first), () =>
+        {
+            // The in-memory store completes synchronously.
+            _harness.Store.TryAdvanceCheckpointAsync(Tenant, Base, null, theirs, CancellationToken.None).GetAwaiter().GetResult().ShouldBeTrue();
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(page));
+        });
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+            v => v.Counts.Committed.ShouldBe(1),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.CheckpointMoved));
+        (await CheckpointAsync()).ShouldBe(theirs);
+    }
+
+    [Fact]
+    public async Task GivenARunThatOutlivesItsRunTimeout_WhenRun_ThenTheRunFailsWithTheTimeoutAndTheCheckpointStays()
+    {
+        _harness.Options.RequestTimeout = TimeSpan.FromMilliseconds(50);
+        _harness.Options.RunTimeout = TimeSpan.FromMilliseconds(50);
+        string[] uris = await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1"))], [Upsert(Observation("bp-2", "1"))]);
+        string first = HistoryPage(uris[1], Upsert(Observation("bp-1", "1")));
+        _harness.Source.Serve(new Uri(uris[0]), () =>
+        {
+            // The source is slow: the run's deadline passes before the next page is requested.
+            Thread.Sleep(TimeSpan.FromMilliseconds(500));
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(first));
+        });
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.RunTimedOut),
+            v => v.CheckpointAdvanced.ShouldBeFalse());
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTheCallerCancels_WhenRun_ThenTheCancellationPropagates()
+    {
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(
+            () => _harness.Handler().HandleAsync(new RunFhirSyncCommand(Tenant), canceled.Token));
+
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAWindowThatHoldsNoInstantYet_WhenRun_ThenNothingIsReadAndTheCheckpointStaysUnset()
+    {
+        _harness.Options.InitialStart = _harness.Time.GetUtcNow();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None),
+            v => v.PagesRead.ShouldBe(0),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.EmptyWindow));
+        _harness.Source.Requested.ShouldBeEmpty();
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAUnitOfWorkThatDoesNotEnforceTheCommitPreconditions_WhenRun_ThenRefusedBeforeAnyRead()
+    {
+        IOpenEhrUnitOfWork unsafeUnitOfWork = Substitute.For<IOpenEhrUnitOfWork>();
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.Handler(unitOfWork: unsafeUnitOfWork)
+            .HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot run the FHIR sync job safely."));
+        _harness.Source.Requested.ShouldBeEmpty();
+        await unsafeUnitOfWork.DidNotReceiveWithAnyArgs().CommitAsync(default, null!, null, default);
+    }
+
+    [Fact]
+    public async Task GivenAnIngestionStoreWithoutTheCheckpointPort_WhenRun_ThenRefusedBeforeAnyRead()
+    {
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.Handler(ingestion: ingestion)
+            .HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot run the FHIR sync job safely."));
+        _harness.Source.Requested.ShouldBeEmpty();
+        ingestion.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenADisabledTenant_WhenRun_ThenNotSupportedBeforeAnyRead()
+    {
+        _harness.Options.Enabled = false;
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.RunAsync();
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported(RunFhirSyncHandler.NotEnabled));
+        _harness.Source.Requested.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenATenantWithoutASyncConfiguration_WhenRun_ThenNotSupported()
+    {
+        OpenEhrResult<FhirSyncRunView> result = await _harness.RunAsync(new TenantId(FhirSyncTestSettings.NotIntegratedTenant));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported(RunFhirSyncHandler.NotEnabled));
+    }
+
+    [Fact]
+    public async Task GivenASyncTemplateTheTenantsEngineDoesNotMapTo_WhenRun_ThenInvalidBeforeAnyRead()
+    {
+        _harness.Options.TemplateId = "Not A Template";
+
+        OpenEhrResult<FhirSyncRunView> result = await _harness.RunAsync();
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The templateId is not a template this tenant's FHIR Connect mappings convert to."]);
+        _harness.Source.Requested.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenEntriesOfSeveralOutcomes_WhenRun_ThenEachIsCountedOnTheMeterWithTheTenantAndTheRunDurationIsRecorded()
+    {
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (ReferenceEquals(instrument.Meter, _harness.Metrics.Meter))
+            {
+                l.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => Record(instrument, value, tags));
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => Record(instrument, value, tags));
+        listener.Start();
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(OtherObservation("hr", "1"))]);
+
+        await _harness.RunAsync();
+
+        measurements.Where(m => m.Instrument == "fhir_sync.items")
+            .Select(m => (m.Value, Outcome: m.Tags["outcome"], Tenant: m.Tags["tenant"], m.Tags.Count))
+            .OrderBy(m => (string)m.Outcome!, StringComparer.Ordinal)
+            .ShouldBe([(1d, (object?)"committed", (object?)3, 2), (1d, "skipped", 3, 2)]);
+        (double seconds, Dictionary<string, object?> runTags) = measurements.Where(m => m.Instrument == "fhir_sync.run.duration")
+            .Select(m => (m.Value, m.Tags))
+            .ShouldHaveSingleItem();
+        seconds.ShouldBeGreaterThanOrEqualTo(0);
+        runTags.ShouldBe(new Dictionary<string, object?> { ["tenant"] = 3 });
+
+        void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            Dictionary<string, object?> copy = [];
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                copy[tag.Key] = tag.Value;
+            }
+
+            lock (measurements)
+            {
+                measurements.Add((instrument.Name, value, copy));
+            }
+        }
+    }
+
+    private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    private Task<DateTimeOffset?> CheckpointAsync() => _harness.Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None);
+
+    private Task<SourceReceipt?> ReceiptAsync(string id, string version) =>
+        _harness.Store.GetReceiptAsync(Tenant, Key(id, version), CancellationToken.None);
+
+    private Task<SourceAssociation?> AssociationAsync(string id) =>
+        _harness.Store.GetAssociationAsync(Tenant, new SourceResourceKey(Base, "Observation", id), CancellationToken.None);
+
+    private async Task<IReadOnlyList<VersionRecord>> VersionsAsync(string id)
+    {
+        SourceAssociation association = (await AssociationAsync(id)).ShouldNotBeNull();
+        return await _harness.Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
+    }
+}

@@ -112,10 +112,8 @@ internal sealed class FhirSourceCommitter(
     private const string UnsafeStorage = "This server's storage cannot commit FHIR sources safely.";
     private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
     private const string NotReplayable = "The committed FHIR resource version cannot be replayed.";
+    private const string DeletedEhrNotPatientLink = "The EHR associated with the deleted FHIR resource is not a Patient of this tenant's FHIR source.";
 
-    // The commit is safe only when the store enforces its subject and association preconditions; checked on the unit of
-    // work the committer commits through.
-    private readonly bool _storageEnforcesPreconditions = unitOfWork is IEnforcesCommitPreconditions;
     private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
     private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
     private readonly IIngestionStore _ingestion = ingestion ?? throw new ArgumentNullException(nameof(ingestion));
@@ -127,6 +125,13 @@ internal sealed class FhirSourceCommitter(
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
     private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
 
+    /// <summary>
+    /// Gets whether the unit of work the committer commits through declares <see cref="IEnforcesCommitPreconditions"/>:
+    /// the commit is safe only when the store enforces its subject and association preconditions. When it does not, every
+    /// commit and deletion is <see cref="OpenEhrProblem.NotSupported"/>.
+    /// </summary>
+    public bool StorageEnforcesPreconditions { get; } = unitOfWork is IEnforcesCommitPreconditions;
+
     /// <summary>Converts and commits one FHIR source of <paramref name="tenantId"/>; see the remarks for the rules.</summary>
     /// <param name="tenantId">The tenant whose mappings convert and whose EHR is written.</param>
     /// <param name="body">The source as raw UTF-8 JSON, parsed only by the engine within its bounds.</param>
@@ -137,20 +142,47 @@ internal sealed class FhirSourceCommitter(
     public async Task<OpenEhrResult<CommitFhirView>> CommitAsync(
         TenantId tenantId, ReadOnlyMemory<byte> body, FhirVersion? fhirVersion, string templateId, CancellationToken cancellationToken)
     {
-        if (!_storageEnforcesPreconditions)
+        if (!StorageEnforcesPreconditions)
         {
             return new OpenEhrProblem.NotSupported(UnsafeStorage);
         }
 
-        OpenEhrResult<FhirConversion> converted = await _converter
-            .ConvertAsync(tenantId, body, fhirVersion, templateId, cancellationToken)
+        OpenEhrResult<FhirConversion> converted = await ConvertAsync(tenantId, body, fhirVersion, templateId, cancellationToken)
             .ConfigureAwait(false);
         if (!converted.IsSuccess)
         {
             return converted.Problem;
         }
 
-        FhirConversion conversion = converted.Value;
+        return await CommitConversionAsync(tenantId, converted.Value, identity: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Converts <paramref name="body"/> as <c>$toopenehr</c> does, without committing anything: the conversion step of
+    /// <see cref="CommitAsync"/>, for a caller that inspects the engine's result before committing (the FHIR sync job).
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public Task<OpenEhrResult<FhirConversion>> ConvertAsync(
+        TenantId tenantId, ReadOnlyMemory<byte> body, FhirVersion? fhirVersion, string templateId, CancellationToken cancellationToken) =>
+        _converter.ConvertAsync(tenantId, body, fhirVersion, templateId, cancellationToken);
+
+    /// <summary>
+    /// Commits <paramref name="conversion"/> as <see cref="CommitAsync"/> commits its own. With
+    /// <paramref name="identity"/>, the receipt, association and <c>FEEDER_AUDIT</c> are of that source version rather
+    /// than of the engine's root: the FHIR sync job converts a collection Bundle that holds the history entry's resource
+    /// and its hydrated Patient, whose root (the Bundle) has no identity, and states the entry's identity, which it checked
+    /// against the engine's root of the bare resource. Admission is still the converted source's.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<OpenEhrResult<CommitFhirView>> CommitConversionAsync(
+        TenantId tenantId, FhirConversion conversion, FhirSourceRoot? identity, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(conversion);
+        if (!StorageEnforcesPreconditions)
+        {
+            return new OpenEhrProblem.NotSupported(UnsafeStorage);
+        }
+
         FhirConnectResult<Composition> result = conversion.Result;
         if (!result.SourceAdmitted || result.Value is not { } composition || result.Issues.Any(IsRefusal))
         {
@@ -158,7 +190,7 @@ internal sealed class FhirSourceCommitter(
         }
 
         // An admitted source always has its root (FhirConnectResult.SourceAdmitted is defined by it).
-        FhirSourceRoot root = result.SourceRoot!;
+        FhirSourceRoot root = identity ?? result.SourceRoot!;
         FhirIntegrationTenant tenant = conversion.Tenant;
         if (result.Subject is not { ResourceType: PatientType } patient)
         {
@@ -182,6 +214,41 @@ internal sealed class FhirSourceCommitter(
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
             if (await TryCommitAsync(source, cancellationToken).ConfigureAwait(false) is { } answer)
+            {
+                return answer;
+            }
+        }
+
+        return new OpenEhrProblem.AlreadyExists(Contended);
+    }
+
+    /// <summary>
+    /// Applies the deletion of a FHIR resource that <paramref name="receipt"/>, the deletion's version, names (ruling 3,
+    /// the FHIR sync job's delete mode): the composition associated with the resource gets a deleted version through the
+    /// same planner and committer as a composition delete, committed with the deletion's receipt, the association
+    /// unchanged and stated as its precondition (<see cref="IngestionWrite.ExpectedAssociation"/>), and the subject the
+    /// EHR is linked to stated as <see cref="ContributionWrite.ExpectedSubject"/>. A committed receipt is
+    /// <see cref="FhirSourceDeletion.Replayed"/>; a resource without an association is
+    /// <see cref="FhirSourceDeletion.NoAssociation"/> and one whose composition's latest version is already a deletion
+    /// <see cref="FhirSourceDeletion.AlreadyDeleted"/>, both with nothing written (no receipt without a contribution).
+    /// The associated EHR must be linked to a FHIR Patient of the tenant's source, else
+    /// <see cref="OpenEhrProblem.Unprocessable"/>. Concurrency and storage as for <see cref="CommitAsync"/>: planned again
+    /// at most <see cref="MaxAttempts"/> attempts, then <see cref="OpenEhrProblem.AlreadyExists"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
+        TenantId tenantId, SourceVersionKey receipt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (!StorageEnforcesPreconditions)
+        {
+            return new OpenEhrProblem.NotSupported(UnsafeStorage);
+        }
+
+        string systemId = _systemIds.GetSystemId(tenantId);
+        for (int attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            if (await TryDeleteAsync(tenantId, systemId, receipt, cancellationToken).ConfigureAwait(false) is { } answer)
             {
                 return answer;
             }
@@ -348,6 +415,89 @@ internal sealed class FhirSourceCommitter(
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
         return VersionPlan.CompositionUpdate(association.VersionedObjectUid, latest.Uid, source.Composition, AuditInput.Empty);
+    }
+
+    /// <summary>
+    /// Plans and submits a deletion once, from the receipt read on. Returns the answer, or null when a concurrent writer
+    /// invalidated what this attempt read, so the caller plans again.
+    /// </summary>
+    private async Task<OpenEhrResult<FhirSourceDeletion>?> TryDeleteAsync(
+        TenantId tenantId, string systemId, SourceVersionKey receipt, CancellationToken cancellationToken)
+    {
+        if (await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed })
+        {
+            return FhirSourceDeletion.Replayed;
+        }
+
+        SourceAssociation? association = await _ingestion.GetAssociationAsync(tenantId, receipt.Resource, cancellationToken).ConfigureAwait(false);
+        if (association is null)
+        {
+            return FhirSourceDeletion.NoAssociation;
+        }
+
+        // The deletion follows the association, whatever Patient the resource was about; it applies only to an EHR still
+        // linked to a FHIR Patient of the source the receipt is from, whose link the commit states as its precondition.
+        if (await PatientLinkOfAsync(tenantId, association.EhrId, receipt.Resource.SourceEndpoint, cancellationToken).ConfigureAwait(false)
+            is not { } subject)
+        {
+            return new OpenEhrProblem.Unprocessable([DeletedEhrNotPatientLink]);
+        }
+
+        VersionRecord latest = await _versionedObjects
+            .GetLatestVersionAsync(tenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
+        if (latest.IsDeleted)
+        {
+            return FhirSourceDeletion.AlreadyDeleted;
+        }
+
+        // A delete planned from a stored version uid always plans.
+        VersionPlan plan = VersionPlan.CompositionDelete(latest.Uid, AuditInput.Empty).Value;
+        var write = new IngestionWrite(receipt, association, checkpoint: null) { ExpectedAssociation = new AssociationPrecondition(association) };
+        OpenEhrResult<ContributionAttempt> attempted = await _committer
+            .CommitIngestionAsync(tenantId, systemId, association.EhrId, subject, newEhrStatus: null, plan, write, cancellationToken)
+            .ConfigureAwait(false);
+        if (!attempted.IsSuccess)
+        {
+            // The committer's own read of the composition found a version committed since this attempt's read: a newer
+            // version (NotLatest), or a deletion (Invalid, already deleted), which the next attempt reads.
+            if (attempted.Problem is OpenEhrProblem.NotLatest or OpenEhrProblem.Invalid)
+            {
+                return null;
+            }
+
+            return attempted.Problem;
+        }
+
+        switch (attempted.Value.Result)
+        {
+            case CommitResult.Committed:
+                return FhirSourceDeletion.Deleted;
+            case CommitResult.ReceiptAlreadyCommitted:
+                return FhirSourceDeletion.Replayed;
+            case CommitResult.AssociationConflict or CommitResult.SubjectLinkMismatch or CommitResult.NotLatest or CommitResult.AlreadyDeleted:
+                return null;
+            case var other:
+                return ContributionCommitter.Map(other).Problem;
+        }
+    }
+
+    // The subject EHR ehrId is linked to, when it is a FHIR Patient link (FhirSubjectReference.IsPatientLink) in the
+    // namespace of sourceEndpoint; else null.
+    private async Task<SubjectKey?> PatientLinkOfAsync(TenantId tenantId, Guid ehrId, string sourceEndpoint, CancellationToken cancellationToken)
+    {
+        // An association names an EHR of the tenant, and EHRs are never removed.
+        EhrRecord ehr = await _ehrs.GetAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A source association names an EHR the store does not have.");
+        VersionRecord status = await _reader.GetLatestStatusAsync(tenantId, ehr, cancellationToken).ConfigureAwait(false);
+        var ehrStatus = (EhrStatus)status.Data!;
+        return FhirSubjectReference.IsPatientLink(ehrStatus.Subject)
+            && SubjectKey.TryFromEhrStatus(ehrStatus, out SubjectKey? subject)
+            && subject is not null
+            && string.Equals(subject.Namespace, sourceEndpoint, StringComparison.Ordinal)
+                ? subject
+                : null;
     }
 
     // A committed receipt and its association are written in one commit, and its contribution holds exactly one

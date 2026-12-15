@@ -1,0 +1,172 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Tests.FhirIntegration;
+using Ignixa.OpenEhr.DataLayer.InMemory;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
+
+/// <summary>
+/// The FHIR sync job over the real engine and the in-memory store (<see cref="FhirIntegrationHarness"/>, the blood
+/// pressure template and mappings) and a <see cref="FakeFhirSourceClient"/> that serves history pages built from the
+/// vendored blood pressure Observation. The tenant syncs from <see cref="FhirIntegrationHarness.SourceBaseUrl"/> with
+/// <see cref="Options"/>, which a test may change before <see cref="RunAsync"/>.
+/// </summary>
+internal sealed class FhirSyncRunHarness : IDisposable
+{
+    public const string Base = FhirIntegrationHarness.SourceBaseUrl;
+
+    public static readonly TenantId Tenant = FhirIntegrationHarness.Tenant;
+
+    /// <summary>When the fixture's resources were last updated: inside every window the tests plan.</summary>
+    public static readonly DateTimeOffset Updated = new(2026, 12, 10, 8, 0, 0, TimeSpan.Zero);
+
+    public FhirIntegrationHarness Integration { get; } = new();
+
+    public FakeFhirSourceClient Source { get; } = new();
+
+    public FhirSyncMetrics Metrics { get; } = new();
+
+    public FhirSyncTenantOptions Options { get; } = new()
+    {
+        TenantId = FhirIntegrationHarness.Tenant.Value,
+        InitialStart = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+        TemplateId = FhirIntegrationHarness.BloodPressureTemplateId,
+        MaxAttempts = 3,
+    };
+
+    public InMemoryOpenEhrStore Store => Integration.Store;
+
+    public ManualTimeProvider Time => Integration.Time;
+
+    public Task BootstrapAsync()
+    {
+        Integration.CopyBloodPressure(Tenant);
+        return Integration.BootstrapAsync(Tenant);
+    }
+
+    /// <summary>Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's.</summary>
+    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null)
+    {
+        var options = new OpenEhrApplicationOptions();
+        var committer = new FhirSourceCommitter(
+            Integration.Settings,
+            Integration.Transformer,
+            Time,
+            Store,
+            ingestion ?? Store,
+            Store,
+            Store,
+            Store,
+            unitOfWork ?? Store,
+            new ConfiguredSystemIdProvider(options),
+            options,
+            new TemplateCatalog(Store, options),
+            new TenantCodeMembershipRegistry());
+        return new RunFhirSyncHandler(SyncSettings(), Source, committer, Integration.Registry, ingestion ?? Store, Time, Metrics);
+    }
+
+    public Task<OpenEhrResult<FhirSyncRunView>> RunAsync(TenantId? tenantId = null) =>
+        Handler().HandleAsync(new RunFhirSyncCommand(tenantId ?? Tenant), CancellationToken.None);
+
+    /// <summary>The window the next run plans, from the stored checkpoint and the current time.</summary>
+    public async Task<FhirSyncWindow> NextWindowAsync()
+    {
+        DateTimeOffset? checkpoint = await Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None);
+        SyncSettings().TryGetTenant(Tenant, out FhirSyncTenant? tenant).ShouldBeTrue();
+        return FhirSyncWindow.Plan(tenant!, checkpoint, Time);
+    }
+
+    /// <summary>
+    /// Serves <paramref name="pages"/> as the history of the next window: the first at the window's first page, each
+    /// linking to the next at <c>{Base}/_history?page=n</c>. Returns the URIs of the pages.
+    /// </summary>
+    public async Task<string[]> ServeHistoryAsync(params string[][] pages)
+    {
+        FhirSyncWindow window = await NextWindowAsync();
+        SyncSettings().TryGetTenant(Tenant, out FhirSyncTenant? tenant).ShouldBeTrue();
+        string[] uris = [.. pages.Select((_, i) => i == 0 ? window.FirstPageUri(tenant!).AbsoluteUri : PageUri(i + 1))];
+        for (int i = 0; i < pages.Length; i++)
+        {
+            Source.Serve(uris[i], HistoryPage(i + 1 < pages.Length ? uris[i + 1] : null, pages[i]));
+        }
+
+        return uris;
+    }
+
+    public FakeFhirSourceClient ServePatient(string id) => Source.Serve($"{Base}/Patient/{id}", Patient(id));
+
+    public static string PageUri(int page) => string.Create(CultureInfo.InvariantCulture, $"{Base}/_history?page={page}");
+
+    public static string HistoryPage(string? next, params string[] entries) =>
+        new JsonObject
+        {
+            ["resourceType"] = "Bundle",
+            ["type"] = "history",
+            ["link"] = next is null ? new JsonArray() : new JsonArray(new JsonObject { ["relation"] = "next", ["url"] = next }),
+            ["entry"] = new JsonArray([.. entries.Select(entry => JsonNode.Parse(entry))]),
+        }.ToJsonString();
+
+    /// <summary>The blood pressure Observation <paramref name="id"/> version <paramref name="version"/> of Patient <paramref name="patient"/>.</summary>
+    public static string Observation(string id, string version, string patient = "p1", int minutes = 0) =>
+        WithLastUpdated(FhirIntegrationHarness.BloodPressureObservationWith(id, version, $"Patient/{patient}"), minutes);
+
+    /// <summary>An Observation of a code the blood pressure mappings do not cover.</summary>
+    public static string OtherObservation(string id, string version) =>
+        WithLastUpdated(
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]},"subject":{"reference":"Patient/p1"}}""",
+            minutes: 0);
+
+    public static string Patient(string id, string? servedId = null) =>
+        WithLastUpdated($$"""{"resourceType":"Patient","id":"{{servedId ?? id}}","meta":{"versionId":"1"},"name":[{"family":"Example"}]}""", minutes: 0);
+
+    /// <summary>A history entry that creates or updates <paramref name="resource"/>.</summary>
+    public static string Upsert(string resource) =>
+        new JsonObject
+        {
+            ["request"] = new JsonObject { ["method"] = "PUT", ["url"] = "Observation" },
+            ["response"] = new JsonObject { ["status"] = "200" },
+            ["resource"] = JsonNode.Parse(resource),
+        }.ToJsonString();
+
+    /// <summary>A history entry that deletes <paramref name="type"/>/<paramref name="id"/>, making version <paramref name="version"/>.</summary>
+    public static string Delete(string type, string id, string version) =>
+        new JsonObject
+        {
+            ["request"] = new JsonObject { ["method"] = "DELETE", ["url"] = $"{type}/{id}" },
+            ["response"] = new JsonObject
+            {
+                ["status"] = "204",
+                ["etag"] = $"W/\"{version}\"",
+                ["lastModified"] = Instant(Updated.AddMinutes(30)),
+            },
+        }.ToJsonString();
+
+    public void Dispose()
+    {
+        Metrics.Dispose();
+        Integration.Dispose();
+    }
+
+    private static string WithLastUpdated(string resource, int minutes)
+    {
+        JsonObject json = JsonNode.Parse(resource)!.AsObject();
+        JsonObject meta = json["meta"]?.AsObject() ?? new JsonObject();
+        json.Remove("meta");
+        meta["lastUpdated"] = Instant(Updated.AddMinutes(minutes));
+        json["meta"] = meta;
+        return json.ToJsonString();
+    }
+
+    private static string Instant(DateTimeOffset instant) => instant.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    private FhirSyncSettings SyncSettings() => FhirSyncTestSettings.Settings(Integration.Settings, Options);
+}

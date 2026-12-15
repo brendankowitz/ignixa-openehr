@@ -311,7 +311,8 @@ internal sealed partial class FhirHistoryWalker
 
     private static bool IsTypeName(string type) => TypeNamePattern().IsMatch(type);
 
-    private static bool IsId(string id) => IdPattern().IsMatch(id);
+    /// <summary>Whether <paramref name="id"/> is a FHIR id (the grammar of a logical id and of <c>meta.versionId</c>).</summary>
+    internal static bool IsId(string id) => IdPattern().IsMatch(id);
 
     // A FHIR resource type name: an upper-case letter, then letters.
     [GeneratedRegex(@"\A[A-Z][A-Za-z]{0,63}\z", RegexOptions.CultureInvariant)]

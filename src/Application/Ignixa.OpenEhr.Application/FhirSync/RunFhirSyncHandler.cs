@@ -1,0 +1,441 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.Abstractions;
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.FhirConnect;
+using Ignixa.OpenEhr.Rm;
+using Medino;
+
+namespace Ignixa.OpenEhr.Application.FhirSync;
+
+/// <summary>
+/// Handles <see cref="RunFhirSyncCommand"/>: one run of the FHIR sync job (ADR 2612 §10) for one tenant, reading one
+/// window of its FHIR source's system history and committing it through the same committer as <c>$commit</c>
+/// (<see cref="FhirSourceCommitter"/>).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Refusals, each a problem with a fixed message, checked before anything is read from the store or the source, in this
+/// order: a store whose unit of work does not declare <see cref="IEnforcesCommitPreconditions"/> or whose ingestion store
+/// does not implement <see cref="IIngestionCheckpointStore"/> (the SQL Server store until p22b and p24b) is
+/// <see cref="OpenEhrProblem.NotSupported"/>; so is a tenant without an enabled sync configuration, and one without a
+/// FHIR Connect engine (<c>$commit</c>'s message); a sync <see cref="FhirSyncTenant.TemplateId"/> the tenant's engine
+/// does not map to is <see cref="OpenEhrProblem.Invalid"/> (<c>$commit</c>'s message).
+/// </para>
+/// <para>
+/// The run. The window is planned from the checkpoint of the tenant's source base URL
+/// (<see cref="IIngestionStore.GetCheckpointAsync"/>, the endpoint every receipt of the source names) or the tenant's
+/// initial start (<see cref="FhirSyncWindow.Plan"/>); an empty window reads nothing. <see cref="FhirHistoryWalker"/>
+/// reads every page of it, and its entries are handled oldest first. An entry whose receipt is committed is
+/// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt has failed for good is
+/// <see cref="FhirSyncItemOutcome.Poison"/>, neither attempted again. A create or update is converted on its own first
+/// (a probe): when the engine admits it but the tenant's template maps nothing of it (a composition without content: a
+/// resource of a type or code the mappings do not cover), it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing
+/// recorded, since committing it would file an empty composition. When the engine names a Patient of the tenant's source
+/// as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and the commit converts the
+/// collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>), with the entry's identity as
+/// the receipt (checked against the probe's root); otherwise the probe is committed as it is. The committer's outcome
+/// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
+/// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
+/// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none).
+/// </para>
+/// <para>
+/// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
+/// read that is not that Patient) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
+/// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
+/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. While a failed entry's receipt is still
+/// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
+/// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
+/// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
+/// when the walk stops, a Patient read fails for a reason other than 404 or 410 (the client's fixed reason), the run has
+/// read <c>MaxPagesPerRun × PageSize</c> Patients (the read budget: one Patient per entry of an honest window; the next
+/// run continues, since committed entries are then replayed without a read), the run exceeds
+/// <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. A failed run is
+/// a view rather than a problem: no problem kind fits a source that misbehaves (there is no 502).
+/// </para>
+/// <para>
+/// The checkpoint. A run that handled every entry with no failed entry still pending advances the checkpoint to the
+/// window's end with <see cref="IIngestionCheckpointStore.TryAdvanceCheckpointAsync"/>, expecting the checkpoint it
+/// read at the start; when another run moved it meanwhile, or it is already at or past the window's end, it is not
+/// advanced and the view says why. Any exception or cancellation of the caller propagates before that, leaving the
+/// checkpoint where it was; receipts make the next run's re-read a no-op.
+/// </para>
+/// <para>
+/// Every entry's outcome and the run's duration are recorded on <see cref="FhirSyncMetrics"/>. Holds no state between
+/// runs; as thread-safe as its dependencies.
+/// </para>
+/// </remarks>
+internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, OpenEhrResult<FhirSyncRunView>>
+{
+    public const string NotEnabled = "The FHIR sync job is not configured or not enabled for this tenant.";
+    public const string UnsafeStorage = "This server's storage cannot run the FHIR sync job safely.";
+    public const string EmptyWindow = "The window holds no instant yet, so nothing was read.";
+    public const string PendingFailures = "An entry of the window failed and will be retried, so the checkpoint stays for the next run.";
+    public const string CheckpointMoved = "Another run moved the checkpoint after this run read it.";
+    public const string CheckpointNotBefore = "The checkpoint is already at or after the window's end.";
+    public const string ReadBudgetSpent = "The run read as many Patients as one run may (MaxPagesPerRun × PageSize).";
+    public const string RunTimedOut = "The run took longer than its RunTimeout.";
+    public const string ConfigurationChanged = "The tenant's FHIR Connect configuration changed during the run.";
+
+    public const string NotAdmittedError = "The FHIR resource version was not admitted or could not be converted.";
+    public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
+    public const string PatientMissingError = "The FHIR source has no Patient the resource names (404 or 410).";
+    public const string NotThePatientError = "The FHIR source's answer to the Patient read is not that Patient.";
+    public const string RefusedError = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
+    public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
+    public const string NotModifiableError = "The Patient's EHR is not modifiable.";
+    public const string NotCommittedError = "The FHIR resource version could not be committed.";
+
+    private const string PatientType = "Patient";
+
+    private readonly FhirSyncSettings _settings;
+    private readonly IFhirSourceClient _client;
+    private readonly FhirSourceCommitter _committer;
+    private readonly FhirConnectEngineRegistry _engines;
+    private readonly IIngestionStore _ingestion;
+    private readonly IIngestionCheckpointStore? _checkpoints;
+    private readonly TimeProvider _timeProvider;
+    private readonly FhirSyncMetrics _metrics;
+    private readonly FhirHistoryWalker _walker;
+
+    public RunFhirSyncHandler(
+        FhirSyncSettings settings,
+        IFhirSourceClient client,
+        FhirSourceCommitter committer,
+        FhirConnectEngineRegistry engines,
+        IIngestionStore ingestion,
+        TimeProvider timeProvider,
+        FhirSyncMetrics metrics)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(committer);
+        ArgumentNullException.ThrowIfNull(engines);
+        ArgumentNullException.ThrowIfNull(ingestion);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(metrics);
+        _settings = settings;
+        _client = client;
+        _committer = committer;
+        _engines = engines;
+        _ingestion = ingestion;
+        _checkpoints = ingestion as IIngestionCheckpointStore;
+        _timeProvider = timeProvider;
+        _metrics = metrics;
+        _walker = new FhirHistoryWalker(client);
+    }
+
+    /// <inheritdoc />
+    public async Task<OpenEhrResult<FhirSyncRunView>> HandleAsync(RunFhirSyncCommand request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Refusal(request.TenantId, out FhirSyncTenant? tenant) is { } refusal)
+        {
+            return refusal;
+        }
+
+        long started = _timeProvider.GetTimestamp();
+        var run = new Run(tenant!, _metrics);
+        try
+        {
+            using var timeout = new CancellationTokenSource(tenant!.RunTimeout, _timeProvider);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            try
+            {
+                return await RunAsync(run, _checkpoints!, linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // The run's own deadline, not the caller's cancellation: an expected end of a run, reported as a failed run.
+                return run.Failed(RunTimedOut);
+            }
+        }
+        finally
+        {
+            _metrics.RecordRun(request.TenantId, _timeProvider.GetElapsedTime(started));
+        }
+    }
+
+    private static bool IsRefusal(FhirConnectIssue issue) =>
+        issue.Severity is FhirConnectIssueSeverity.Fatal or FhirConnectIssueSeverity.Error;
+
+    // The probe's root, when the engine admitted the source, must be the history entry's resource; a root without a version
+    // id (a resource whose version the walker took from the etag) takes the entry's.
+    private static bool IsEntry(FhirSourceRoot root, FhirHistoryEntry entry) =>
+        root.ResourceType == entry.ResourceType
+        && root.LogicalId == entry.LogicalId
+        && (root.VersionId is null || root.VersionId == entry.VersionId);
+
+    private static Step ProblemStep(OpenEhrProblem problem) => problem switch
+    {
+        // The refusals were checked before the run; met now, the tenant's engine or template changed under it.
+        OpenEhrProblem.NotSupported or OpenEhrProblem.Invalid => Step.Stop(ConfigurationChanged),
+        OpenEhrProblem.Unprocessable => Step.Fail(RefusedError),
+        OpenEhrProblem.AlreadyExists => Step.Fail(ContendedError),
+        OpenEhrProblem.NotModifiable => Step.Fail(NotModifiableError),
+        _ => Step.Fail(NotCommittedError),
+    };
+
+    private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant)
+    {
+        tenant = null;
+        if (!_committer.StorageEnforcesPreconditions || _checkpoints is null)
+        {
+            return new OpenEhrProblem.NotSupported(UnsafeStorage);
+        }
+
+        if (!_settings.TryGetTenant(tenantId, out tenant) || !tenant.Enabled)
+        {
+            return new OpenEhrProblem.NotSupported(NotEnabled);
+        }
+
+        if (!_engines.TryGet(tenantId, out FhirConnectTenantEngine? engine))
+        {
+            return new OpenEhrProblem.NotSupported(FhirSourceConverter.NotConfigured);
+        }
+
+        return engine.TemplateIds.Contains(tenant.TemplateId) ? null : new OpenEhrProblem.Invalid([FhirSourceConverter.UnknownTemplate]);
+    }
+
+    private async Task<FhirSyncRunView> RunAsync(Run run, IIngestionCheckpointStore checkpoints, CancellationToken cancellationToken)
+    {
+        FhirSyncTenant tenant = run.Tenant;
+        string endpoint = tenant.Source.SourceBaseUrl;
+        DateTimeOffset? checkpoint = await _ingestion.GetCheckpointAsync(tenant.TenantId, endpoint, cancellationToken).ConfigureAwait(false);
+        run.Window = FhirSyncWindow.Plan(tenant, checkpoint, _timeProvider);
+        if (run.Window.IsEmpty)
+        {
+            return run.Completed(advanced: false, EmptyWindow);
+        }
+
+        FhirHistoryWalk walk = await _walker.WalkAsync(tenant, run.Window, cancellationToken).ConfigureAwait(false);
+        if (walk is FhirHistoryWalk.Stopped stopped)
+        {
+            run.PagesRead = stopped.PagesRead;
+            return run.Failed(stopped.Reason);
+        }
+
+        var completed = (FhirHistoryWalk.Completed)walk;
+        run.PagesRead = completed.PagesRead;
+        foreach (string _ in completed.Skipped)
+        {
+            run.Count(FhirSyncItemOutcome.Skipped);
+        }
+
+        foreach (FhirHistoryEntry entry in completed.Entries)
+        {
+            if (await HandleEntryAsync(run, entry, cancellationToken).ConfigureAwait(false) is { } stop)
+            {
+                return run.Failed(stop);
+            }
+        }
+
+        if (run.HasPendingFailure)
+        {
+            return run.Completed(advanced: false, PendingFailures);
+        }
+
+        if (checkpoint is { } reached && run.Window.End <= reached)
+        {
+            return run.Completed(advanced: false, CheckpointNotBefore);
+        }
+
+        bool advanced = await checkpoints
+            .TryAdvanceCheckpointAsync(tenant.TenantId, endpoint, checkpoint, run.Window.End, cancellationToken)
+            .ConfigureAwait(false);
+        return run.Completed(advanced, advanced ? null : CheckpointMoved);
+    }
+
+    // Handles one entry; returns why the run stops, or null to go on.
+    private async Task<string?> HandleEntryAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    {
+        FhirSyncTenant tenant = run.Tenant;
+        if (entry.Operation == FhirHistoryOperation.Delete && tenant.DeleteMode == FhirSyncDeleteMode.Ignore)
+        {
+            run.Count(FhirSyncItemOutcome.Skipped);
+            return null;
+        }
+
+        var key = new SourceVersionKey(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
+        SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+        if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
+        {
+            run.Count(receipt.State == ReceiptState.Committed ? FhirSyncItemOutcome.Replayed : FhirSyncItemOutcome.Poison);
+            return null;
+        }
+
+        Step step = entry.Operation == FhirHistoryOperation.Delete
+            ? await DeleteAsync(tenant, key, cancellationToken).ConfigureAwait(false)
+            : await UpsertAsync(run, entry, cancellationToken).ConfigureAwait(false);
+        if (step.StopReason is { } stop)
+        {
+            return stop;
+        }
+
+        if (step.Error is { } error)
+        {
+            SourceReceipt failed = await _ingestion
+                .RecordFailureAsync(tenant.TenantId, key, error, tenant.MaxAttempts, cancellationToken)
+                .ConfigureAwait(false);
+            run.Count(FhirSyncItemOutcome.Failed);
+            run.HasPendingFailure |= failed.State == ReceiptState.Pending;
+            return null;
+        }
+
+        run.Count(step.Outcome);
+        return null;
+    }
+
+    private async Task<Step> DeleteAsync(FhirSyncTenant tenant, SourceVersionKey key, CancellationToken cancellationToken)
+    {
+        OpenEhrResult<FhirSourceDeletion> deleted = await _committer.DeleteAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+        if (!deleted.IsSuccess)
+        {
+            return ProblemStep(deleted.Problem);
+        }
+
+        return deleted.Value switch
+        {
+            FhirSourceDeletion.Deleted => Step.Done(FhirSyncItemOutcome.Deleted),
+            FhirSourceDeletion.Replayed => Step.Done(FhirSyncItemOutcome.Replayed),
+            _ => Step.Done(FhirSyncItemOutcome.Skipped),
+        };
+    }
+
+    private async Task<Step> UpsertAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    {
+        FhirSyncTenant tenant = run.Tenant;
+        OpenEhrResult<FhirConversion> probe = await _committer
+            .ConvertAsync(tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!probe.IsSuccess)
+        {
+            return ProblemStep(probe.Problem);
+        }
+
+        FhirConnectResult<Composition> result = probe.Value.Result;
+        if (result.SourceRoot is { } root && !IsEntry(root, entry))
+        {
+            return Step.Fail(IdentityMismatchError);
+        }
+
+        if (result.SourceAdmitted && !result.Issues.Any(IsRefusal) && result.Value is { Content: null or [] })
+        {
+            return Step.Done(FhirSyncItemOutcome.Skipped);
+        }
+
+        FhirConversion conversion = probe.Value;
+        if (HydrationPatient(tenant, entry, result) is { } patientId)
+        {
+            if (run.PatientReads == run.PatientReadBudget)
+            {
+                return Step.Stop(ReadBudgetSpent);
+            }
+
+            run.PatientReads++;
+            var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{PatientType}/{patientId}", UriKind.Absolute);
+            FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
+            byte[]? bundle;
+            switch (read)
+            {
+                case FhirSourceRead.Succeeded succeeded:
+                    bundle = FhirHydrationBundle.Create(tenant.Source.SourceBaseUrl, entry, patientId, succeeded.Body);
+                    if (bundle is null)
+                    {
+                        return Step.Fail(NotThePatientError);
+                    }
+
+                    break;
+                case FhirSourceRead.NotFound or FhirSourceRead.Gone:
+                    return Step.Fail(PatientMissingError);
+                case FhirSourceRead.Failed failed:
+                    // The source or the network failed, not the entry: nothing is recorded against it.
+                    return Step.Stop(failed.Reason);
+                default:
+                    throw new InvalidOperationException($"The FHIR source client returned an unknown outcome: {read.GetType().Name}.");
+            }
+
+            OpenEhrResult<FhirConversion> hydrated = await _committer
+                .ConvertAsync(tenant.TenantId, bundle, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!hydrated.IsSuccess)
+            {
+                return ProblemStep(hydrated.Problem);
+            }
+
+            conversion = hydrated.Value;
+        }
+
+        var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);
+        OpenEhrResult<CommitFhirView> committed = await _committer
+            .CommitConversionAsync(tenant.TenantId, conversion, identity, cancellationToken)
+            .ConfigureAwait(false);
+        if (!committed.IsSuccess)
+        {
+            return ProblemStep(committed.Problem);
+        }
+
+        return Step.Done(committed.Value.Outcome switch
+        {
+            CommitFhirOutcome.Created => FhirSyncItemOutcome.Committed,
+            CommitFhirOutcome.Updated => FhirSyncItemOutcome.Updated,
+            CommitFhirOutcome.Replayed => FhirSyncItemOutcome.Replayed,
+            var other => throw new InvalidOperationException($"The committer returned an unknown outcome: {other}."),
+        });
+    }
+
+    // The Patient the engine named as the subject, when it is a Patient of the tenant's source other than the resource
+    // itself, with a FHIR id (so its URL is the source's); else null.
+    private static string? HydrationPatient(FhirSyncTenant tenant, FhirHistoryEntry entry, FhirConnectResult<Composition> result) =>
+        result.Subject is { ResourceType: PatientType } patient
+        && (patient.AbsoluteBase is null || tenant.Source.IsSourceRestBase(patient.AbsoluteBase))
+        && FhirHistoryWalker.IsId(patient.LogicalId)
+        && !(entry.ResourceType == PatientType && entry.LogicalId == patient.LogicalId)
+            ? patient.LogicalId
+            : null;
+
+    private sealed class Run(FhirSyncTenant tenant, FhirSyncMetrics metrics)
+    {
+        private FhirSyncCounts _counts = FhirSyncCounts.None;
+
+        public FhirSyncTenant Tenant { get; } = tenant;
+
+        public FhirSyncWindow Window { get; set; } = new(tenant.InitialStart, tenant.InitialStart);
+
+        public int PagesRead { get; set; }
+
+        // One Patient per entry of an honest window: MaxPagesPerRun pages of at most PageSize entries.
+        public long PatientReadBudget { get; } = (long)tenant.MaxPagesPerRun * tenant.PageSize;
+
+        public long PatientReads { get; set; }
+
+        public bool HasPendingFailure { get; set; }
+
+        public void Count(FhirSyncItemOutcome outcome)
+        {
+            _counts = _counts.Add(outcome);
+            metrics.RecordItem(Tenant.TenantId, outcome);
+        }
+
+        public FhirSyncRunView Completed(bool advanced, string? reason) =>
+            new(Tenant.TenantId, FhirSyncRunOutcome.Completed, Window, PagesRead, _counts, advanced, reason);
+
+        public FhirSyncRunView Failed(string reason) =>
+            new(Tenant.TenantId, FhirSyncRunOutcome.Failed, Window, PagesRead, _counts, CheckpointAdvanced: false, reason);
+    }
+
+    /// <summary>What handling one entry came to: an outcome, a failure to record, or a reason to stop the run.</summary>
+    private readonly record struct Step(FhirSyncItemOutcome Outcome, string? Error, string? StopReason)
+    {
+        public static Step Done(FhirSyncItemOutcome outcome) => new(outcome, null, null);
+
+        public static Step Fail(string error) => new(FhirSyncItemOutcome.Failed, error, null);
+
+        public static Step Stop(string reason) => new(FhirSyncItemOutcome.Failed, null, reason);
+    }
+}

@@ -37,7 +37,8 @@ namespace Ignixa.OpenEhr.Application;
 /// resolved when the container is built, so malformed sync options fail <c>Build()</c> (with its
 /// <see cref="InvalidOperationException"/>, listing every failure, inside Autofac's exception). The
 /// <see cref="HttpFhirSourceClient"/> is the single <see cref="IFhirSourceClient"/>; it owns its HTTP handler (no
-/// redirects, no cookies) and is disposed with the container.
+/// redirects, no cookies) and is disposed with the container. One <see cref="FhirSyncMetrics"/> (the sync job's meter)
+/// is registered unless the host registered its own, and is disposed with the container.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -92,5 +93,8 @@ public sealed class OpenEhrApplicationModule : Module
             .As<IFhirSourceClient>()
             .SingleInstance()
             .IfNotRegistered(typeof(IFhirSourceClient));
+        builder.RegisterType<FhirSyncMetrics>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncMetrics));
     }
 }

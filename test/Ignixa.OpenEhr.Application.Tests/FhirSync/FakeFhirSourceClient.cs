@@ -8,18 +8,21 @@ using Ignixa.OpenEhr.Domain;
 namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
 
 /// <summary>
-/// An <see cref="IFhirSourceClient"/> serving fixed answers by absolute URI and recording every request. A URI it was
-/// not given fails the test.
+/// An <see cref="IFhirSourceClient"/> serving answers by absolute URI and recording every request. A URI it was not
+/// given fails the test. An answer is computed when the URI is requested, so a test can act at that moment (throw, or
+/// change the store as a concurrent writer would).
 /// </summary>
 internal sealed class FakeFhirSourceClient : IFhirSourceClient
 {
-    private readonly Dictionary<string, FhirSourceRead> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<FhirSourceRead>> _answers = new(StringComparer.Ordinal);
 
     public List<string> Requested { get; } = [];
 
-    public FakeFhirSourceClient Serve(Uri uri, FhirSourceRead read)
+    public FakeFhirSourceClient Serve(Uri uri, FhirSourceRead read) => Serve(uri, () => read);
+
+    public FakeFhirSourceClient Serve(Uri uri, Func<FhirSourceRead> answer)
     {
-        _answers[uri.AbsoluteUri] = read;
+        _answers[uri.AbsoluteUri] = answer;
         return this;
     }
 
@@ -30,8 +33,8 @@ internal sealed class FakeFhirSourceClient : IFhirSourceClient
     {
         cancellationToken.ThrowIfCancellationRequested();
         Requested.Add(requestUri.AbsoluteUri);
-        return _answers.TryGetValue(requestUri.AbsoluteUri, out FhirSourceRead? read)
-            ? Task.FromResult(read)
+        return _answers.TryGetValue(requestUri.AbsoluteUri, out Func<FhirSourceRead>? answer)
+            ? Task.FromResult(answer())
             : throw new InvalidOperationException($"The fake source was not given an answer for {requestUri.AbsoluteUri}.");
     }
 }
