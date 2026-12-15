@@ -25,6 +25,9 @@ public sealed class FhirSyncTenantOptions
     /// <summary>The default <see cref="MaxResponseBytes"/>: 8 MiB, the FHIR Connect engine's raw input bound.</summary>
     public const int DefaultMaxResponseBytes = 8 * 1024 * 1024;
 
+    /// <summary>The default <see cref="MaxWindowBytes"/>: 64 MiB.</summary>
+    public const long DefaultMaxWindowBytes = 64L * 1024 * 1024;
+
     /// <summary>The default <see cref="MaxAttempts"/>.</summary>
     public const int DefaultMaxAttempts = 5;
 
@@ -79,13 +82,20 @@ public sealed class FhirSyncTenantOptions
 
     /// <summary>
     /// Gets or sets the most history pages one run reads; positive. A window with more pages stops the run without
-    /// advancing the checkpoint. One run holds the entries of its whole window, at most
-    /// <c>MaxPagesPerRun × MaxResponseBytes</c> bytes.
+    /// advancing the checkpoint. One run holds the entries of its whole window, at most <see cref="MaxWindowBytes"/> of
+    /// pages. A run also reads at most <c>MaxPagesPerRun × PageSize</c> Patients (one per entry of an honest window).
     /// </summary>
     public int MaxPagesPerRun { get; set; } = DefaultMaxPagesPerRun;
 
     /// <summary>Gets or sets the largest response body the sync job reads from the source, in bytes; positive.</summary>
     public int MaxResponseBytes { get; set; } = DefaultMaxResponseBytes;
+
+    /// <summary>
+    /// Gets or sets the most bytes of history pages one run reads, in all; positive. A window whose pages add up to more
+    /// stops the run without advancing the checkpoint, so what a run holds is bounded by this rather than by
+    /// <c>MaxPagesPerRun × MaxResponseBytes</c> (800 MiB with the defaults).
+    /// </summary>
+    public long MaxWindowBytes { get; set; } = DefaultMaxWindowBytes;
 
     /// <summary>Gets or sets the timeout of each request to the source or the token endpoint; positive.</summary>
     public TimeSpan RequestTimeout { get; set; } = DefaultRequestTimeout;

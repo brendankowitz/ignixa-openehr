@@ -230,6 +230,38 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Fact]
+    public async Task GivenPagesThatAddUpToMoreBytesThanARunHolds_WhenWalked_ThenTheWalkStopsAtThePageThatExceedsTheBound()
+    {
+        string first = Page(Page2, Upsert("Observation", "a", "1", T1));
+        string second = Page(Page3, Upsert("Observation", "b", "1", T1));
+        long bound = Encoding.UTF8.GetByteCount(first) + Encoding.UTF8.GetByteCount(second) - 1;
+        _source
+            .Serve(Window.FirstPageUri(Tenant(maxWindowBytes: bound)).AbsoluteUri, first)
+            .Serve(Page2, second)
+            .Serve(Page3, Page(null, Upsert("Observation", "c", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(maxWindowBytes: bound), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The history window is larger than one run holds (MaxWindowBytes).", 2));
+        _source.Requested.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task GivenPagesThatAddUpToExactlyTheBytesARunHolds_WhenWalked_ThenTheWalkCompletes()
+    {
+        string first = Page(Page2, Upsert("Observation", "a", "1", T1));
+        string second = Page(null, Upsert("Observation", "b", "1", T1));
+        long bound = Encoding.UTF8.GetByteCount(first) + Encoding.UTF8.GetByteCount(second);
+        _source
+            .Serve(Window.FirstPageUri(Tenant(maxWindowBytes: bound)).AbsoluteUri, first)
+            .Serve(Page2, second);
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(maxWindowBytes: bound), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Count.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task GivenAFailedSecondPage_WhenWalked_ThenTheWalkStopsWithTheClientsReason()
     {
         _source
@@ -276,10 +308,12 @@ public sealed class FhirHistoryWalkerTests
         await Should.ThrowAsync<OperationCanceledException>(() => Walker().WalkAsync(Tenant(), Window, canceled.Token));
     }
 
-    private static FhirSyncTenant Tenant(int maxPages = FhirSyncTenantOptions.DefaultMaxPagesPerRun)
+    private static FhirSyncTenant Tenant(
+        int maxPages = FhirSyncTenantOptions.DefaultMaxPagesPerRun, long maxWindowBytes = FhirSyncTenantOptions.DefaultMaxWindowBytes)
     {
         FhirSyncTenantOptions options = FhirSyncTestSettings.ValidTenant();
         options.MaxPagesPerRun = maxPages;
+        options.MaxWindowBytes = maxWindowBytes;
         return FhirSyncTestSettings.Settings(null, options).Tenants.ShouldHaveSingleItem();
     }
 

@@ -21,7 +21,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>relation</c> is <c>next</c>. A next link is followed only when it is an absolute URL under the tenant's source
 /// base (<see cref="FhirSyncTenant.IsUnderSourceBase"/>); otherwise, or when the page is not JSON, not a history Bundle,
 /// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
-/// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages. A stopped walk returns
+/// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages, and one whose pages add
+/// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A stopped walk returns
 /// no entries: the run read part of the window only, so it must not advance the checkpoint.
 /// </para>
 /// <para>
@@ -38,8 +39,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Order. A history page lists the newest version first, and later pages hold older versions; committing a resource's
-/// versions newest first would leave an older version as the latest composition. So the whole window is held (at most
-/// <c>MaxPagesPerRun × MaxResponseBytes</c> bytes) and its entries are sorted by instant, then by version id (as
+/// versions newest first would leave an older version as the latest composition. So the whole window is held (its pages add up to at most
+/// <c>MaxWindowBytes</c>, which bounds the entries' bytes) and its entries are sorted by instant, then by version id (as
 /// numbers when both are digits, digits before other ids, otherwise ordinal), stably, so entries that tie keep page
 /// order.
 /// </para>
@@ -50,6 +51,7 @@ internal sealed partial class FhirHistoryWalker
     public const string NotHistory = "The FHIR source's history page is not a history Bundle.";
     public const string BadNextLink = "The FHIR source's next link is not an absolute URL under its configured base URL.";
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
+    public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
     public const string NoHistory = "The FHIR source has no system history at its base URL.";
     public const string SkipMethod = "A history entry is neither a create, an update nor a delete.";
     public const string SkipNoResource = "A history entry that creates or updates a resource carries no resource.";
@@ -85,6 +87,7 @@ internal sealed partial class FhirHistoryWalker
         List<string> skipped = [];
         Uri? next = window.FirstPageUri(tenant);
         int pages = 0;
+        long bytes = 0;
         while (next is not null)
         {
             if (pages == tenant.MaxPagesPerRun)
@@ -94,6 +97,14 @@ internal sealed partial class FhirHistoryWalker
 
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, next, cancellationToken).ConfigureAwait(false);
             pages++;
+            if (read is FhirSourceRead.Succeeded { Body.Length: var length })
+            {
+                bytes += length;
+                if (bytes > tenant.MaxWindowBytes)
+                {
+                    return new FhirHistoryWalk.Stopped(TooManyBytes, pages);
+                }
+            }
             Page page = read switch
             {
                 FhirSourceRead.Succeeded succeeded => ReadPage(succeeded.Body, tenant, entries, skipped),

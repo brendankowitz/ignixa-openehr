@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>Interval</c>, <c>RequestTimeout</c> and <c>RunTimeout</c> are positive and at most 49 days (the longest delay a
 /// .NET timer supports is about 49.7 days), and <c>RunTimeout</c> is at least <c>RequestTimeout</c>; <c>Overlap</c> and
 /// <c>Skew</c> are not negative; <c>InitialStart</c> is set; <c>PageSize</c> is 1 to 1000; <c>MaxPagesPerRun</c>,
-/// <c>MaxResponseBytes</c> and <c>MaxAttempts</c> are positive; <c>DeleteMode</c> and <c>Auth.Mode</c> are defined;
+/// <c>MaxResponseBytes</c>, <c>MaxWindowBytes</c> and <c>MaxAttempts</c> are positive; <c>DeleteMode</c> and <c>Auth.Mode</c> are defined;
 /// <c>TemplateId</c> is not blank. Only the credentials of the configured mode are checked: Bearer needs an RFC 6750
 /// <c>b64token</c> (so it cannot inject a header); ClientCredentials needs an absolute <c>https</c> token endpoint
 /// (<c>http</c> only for a loopback host) without user information or fragment, a client id and a client secret that
@@ -122,6 +122,11 @@ public static partial class FhirSyncOptionsValidator
         if (tenant.MaxResponseBytes < 1)
         {
             failures.Add($"{name}.MaxResponseBytes: the response bound must be positive.");
+        }
+
+        if (tenant.MaxWindowBytes < 1)
+        {
+            failures.Add($"{name}.MaxWindowBytes: the window bound must be positive.");
         }
 
         if (!IsDelay(tenant.RequestTimeout))

@@ -26,6 +26,7 @@ public sealed class FhirSyncTenant
         PageSize = options.PageSize;
         MaxPagesPerRun = options.MaxPagesPerRun;
         MaxResponseBytes = options.MaxResponseBytes;
+        MaxWindowBytes = options.MaxWindowBytes;
         RequestTimeout = options.RequestTimeout;
         RunTimeout = options.RunTimeout;
         MaxAttempts = options.MaxAttempts;
@@ -66,6 +67,9 @@ public sealed class FhirSyncTenant
 
     /// <summary>Gets the largest response body read from the source or the token endpoint, in bytes.</summary>
     public int MaxResponseBytes { get; }
+
+    /// <summary>Gets the most bytes of history pages one run reads, in all.</summary>
+    public long MaxWindowBytes { get; }
 
     /// <summary>Gets the timeout of each request.</summary>
     public TimeSpan RequestTimeout { get; }

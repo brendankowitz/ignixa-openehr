@@ -40,6 +40,7 @@ public sealed class FhirSyncOptionsValidatorTests
         { "page-size-too-large", BadPageSize },
         { "max-pages-zero", "Tenants[0].MaxPagesPerRun: the most pages per run must be positive." },
         { "max-response-bytes-zero", "Tenants[0].MaxResponseBytes: the response bound must be positive." },
+        { "max-window-bytes-zero", "Tenants[0].MaxWindowBytes: the window bound must be positive." },
         { "request-timeout-zero", BadRequestTimeout },
         { "request-timeout-too-long", BadRequestTimeout },
         { "run-timeout-zero", BadRunTimeout },
@@ -247,6 +248,7 @@ public sealed class FhirSyncOptionsValidatorTests
             case "page-size-too-large": tenant.PageSize = 1001; break;
             case "max-pages-zero": tenant.MaxPagesPerRun = 0; break;
             case "max-response-bytes-zero": tenant.MaxResponseBytes = 0; break;
+            case "max-window-bytes-zero": tenant.MaxWindowBytes = 0; break;
             case "request-timeout-zero": tenant.RequestTimeout = TimeSpan.Zero; break;
             case "request-timeout-too-long": tenant.RequestTimeout = TimeSpan.FromDays(50); tenant.RunTimeout = TimeSpan.FromDays(49); break;
             case "run-timeout-zero": tenant.RunTimeout = TimeSpan.Zero; break;

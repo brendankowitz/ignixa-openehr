@@ -395,11 +395,12 @@ as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fideli
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
 `{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.
 
-## FHIR sync job (task 24, in progress)
+## FHIR sync job (Api/Web contract for Bison, task 24)
 
 The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
 its system-level history and commits every resource version through the same committer as `$commit`
-(`FhirSourceCommitter`, which also carries `$commit`'s 501 storage check). This section grows as the job lands.
+(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`; the host schedules
+runs, exports the metrics and serves the failed-receipts listing.
 
 ### Configuration (`OpenEhr:FhirSync`)
 
@@ -418,8 +419,9 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].Skew` | `00:00:30` | not negative: a window ends this long before now |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
 | `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count` |
-| `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. A run holds its whole window, at most `MaxPagesPerRun × MaxResponseBytes` bytes |
+| `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. Also bounds a run's Patient reads: `MaxPagesPerRun × PageSize` |
 | `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound) |
+| `Tenants[i].MaxWindowBytes` | `67108864` | positive; the most bytes of history pages one run reads in all (64 MiB); a larger window stops the run without advancing the checkpoint. A run holds its whole window, so this bounds its memory (without it the bound would be `MaxPagesPerRun × MaxResponseBytes`, 800 MiB with the defaults) |
 | `Tenants[i].RequestTimeout` | `00:00:30` | positive, at most 49 days |
 | `Tenants[i].RunTimeout` | `00:10:00` | positive, at most 49 days, at least `RequestTimeout` |
 | `Tenants[i].MaxAttempts` | `5` | positive; failed attempts after which a source version is failed (poison) |
@@ -467,7 +469,8 @@ caller's token is thrown). The caller builds the URI and parses the body.
   advance the checkpoint, on: a page that is not JSON within bounds (`The FHIR source's history page is not JSON within
   the sync job's bounds.`), not a history Bundle (`The FHIR source's history page is not a history Bundle.`), a refused
   `next` link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
-  `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), 404 or 410 (`The FHIR
+  `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
+  than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`), 404 or 410 (`The FHIR
   source has no system history at its base URL.`), or any client failure (its reason).
 - **Entries.** `POST`, `PUT` and `PATCH` are upserts identified by the resource's `resourceType`, `id`,
   `meta.versionId` (else the `response.etag` version) and `meta.lastUpdated` (else `response.lastModified`); `DELETE`
@@ -477,7 +480,137 @@ caller's token is thrown). The caller builds the URI and parses the body.
   its siblings): without a version a receipt cannot deduplicate it. The resource is passed on as the exact UTF-8 bytes
   of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
   ingress.
-- **Order.** History lists the newest version first, so the whole window is held (at most `MaxPagesPerRun ×
-  MaxResponseBytes` bytes) and sorted oldest first: by instant, then version id (numerically when both are digits),
+- **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
+  `MaxWindowBytes`) and sorted oldest first: by instant, then version id (numerically when both are digits),
   stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
   composition.
+
+### Running the job (`RunFhirSyncCommand`)
+
+`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. Bison's
+`BackgroundService` sends it for every tenant of `FhirSyncSettings.Tenants` whose `Enabled` is true, every `Interval`,
+and **must run at most one run per tenant at a time**: the Application does not serialise runs. Concurrent runs of a
+tenant stay correct (receipts deduplicate entries and the checkpoint moves by compare-and-set, so only one of them
+advances it) but read and convert the same window twice. A run enforces its own `RunTimeout`; the host's token
+cancels it too (shutdown), and that cancellation propagates.
+
+**Refusals** are problems, checked before anything is read from the store or the source, in this order; nothing is
+committed and the checkpoint does not move:
+
+| Problem | HTTP | When | Message |
+| --- | --- | --- | --- |
+| `NotSupported` | 501 | the unit of work does not declare `IEnforcesCommitPreconditions`, or the ingestion store does not implement `IIngestionCheckpointStore` | `This server's storage cannot run the FHIR sync job safely.` |
+| `NotSupported` | 501 | the tenant has no sync entry, or its entry is disabled | `The FHIR sync job is not configured or not enabled for this tenant.` |
+| `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
+| `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
+
+A refused run records no metrics. The host logs the message and tries again on the next interval (a bootstrap or a
+reload may fix the last two).
+
+**The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`),
+`CheckpointAdvanced` and `Reason` (null when the checkpoint advanced, else a fixed sentence).
+
+- `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` unless `Reason` is
+  `The window holds no instant yet, so nothing was read.`, `An entry of the window failed and will be retried, so the
+  checkpoint stays for the next run.`, `Another run moved the checkpoint after this run read it.` or `The checkpoint is
+  already at or after the window's end.`
+- `Failed`: the run stopped part way; the checkpoint did not move, and the next run reads the window again (entries
+  already committed are replayed without a read). `Reason` is the walker's (see above), a Patient read's transport
+  failure (the client's sentence), `The run read as many Patients as one run may (MaxPagesPerRun × PageSize).`,
+  `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect configuration changed during the run.`
+  A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
+- Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
+  moved (it moves last), and receipts make the next run's re-read a no-op.
+
+### Entries
+
+Entries are handled oldest first.
+
+- A source version whose receipt is committed is **replayed**, and one whose receipt has failed for good is
+  **poison**; neither is converted or reads anything.
+- A create or update is first converted on its own. When the engine admits it but the template maps nothing of it (a
+  composition without content: a resource type or code the mappings do not cover, such as the Patients themselves)
+  it is **skipped** with nothing recorded, since committing it would file an empty composition in the Patient's EHR.
+- When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
+  read (one read per entry, within the run's budget) and the commit converts the collection Bundle
+  `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
+  JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
+  entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
+  Otherwise the resource alone is committed. The committer's outcome is **committed** (a new composition),
+  **updated** (the next version of the resource's composition) or **replayed**.
+- A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
+  version, committed with the deletion's receipt, the association unchanged as its precondition and the EHR's Patient
+  link as its subject precondition (**deleted**); a resource with no association, or whose composition is already
+  deleted, is **skipped** with nothing recorded (no receipt without a contribution). The associated EHR must still be
+  linked to a FHIR Patient of the tenant's source.
+- An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`) and counted
+  **failed**; the run goes on. The receipt's `LastError` is one of: `The FHIR resource version was not admitted or could
+  not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
+  Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
+  FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
+  `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
+  not modifiable.` or `The FHIR resource version could not be committed.` (never a problem's or the engine's text).
+  While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed`
+  (after `MaxAttempts` attempts) it no longer holds the checkpoint, and later runs count it **poison**.
+- Entries the walker could not use (no version, no instant, another method) are counted **skipped**.
+
+### Metrics (`FhirSyncMetrics`)
+
+One `System.Diagnostics.Metrics.Meter` named `Ignixa.OpenEhr.FhirSync` (`FhirSyncMetrics.MeterName`), registered as a
+single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemetry, `AddMeter("Ignixa.OpenEhr.FhirSync")`).
+
+| Instrument | Kind | Unit | Tags |
+| --- | --- | --- | --- |
+| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`) |
+| `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
+
+No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,
+failed, or ended by an exception) records its duration.
+
+### Failed receipts (`ListFailedFhirReceiptsQuery`)
+
+For Bison's admin endpoint (its route and JSON are the Api's to choose). `ListFailedFhirReceiptsQuery(TenantId,
+Limit, After)` → `OpenEhrResult<FailedFhirReceiptsView>` lists the tenant's `Failed` receipts of its FHIR source in key
+order (resource type, logical id, version id, each ordinal), one keyset page at a time.
+
+- `Limit`: 1 to 1000, else `Invalid` (400) `The limit must be from 1 to 1000.`
+- `After`: null for the first page, else the previous page's `Next` (a `SourceVersionKey`; its endpoint is always the
+  tenant's `SourceBaseUrl`, so the Api can carry it as resource type, id and version).
+- `FailedFhirReceiptsView`: `Receipts`, each `Key`, `Attempts` and `LastError` (one of the fixed sentences above), and
+  `Next`, set when the page is full (there may be more) and null on the last page.
+- `NotSupported` (501) `This server's storage cannot list FHIR ingestion receipts.` when the ingestion store does not
+  implement `IIngestionReceiptQuery`; `NotSupported` (501) `FHIR Connect is not configured for this tenant.` for a
+  tenant the FHIR integration does not serve.
+
+### Storage
+
+The job needs three things of the store: the commit preconditions (`IEnforcesCommitPreconditions`, as `$commit`), and
+two optional ports in the `Ignixa.OpenEhr.Domain` namespace, which the Application finds on the `IIngestionStore`
+instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterfaces`):
+
+- `IIngestionCheckpointStore.TryAdvanceCheckpointAsync(tenantId, sourceEndpoint, expected, nextCheckpoint)`:
+  compare-and-set under the tenant's lock or in one transaction; true when the stored checkpoint is `expected` (null:
+  unset) and `nextCheckpoint` is later, else false with nothing changed. Contract: `IngestionCheckpointStoreContractTests`.
+- `IIngestionReceiptQuery.ListReceiptsAsync(tenantId, state, sourceEndpoint?, limit, after?)`: receipts of one state,
+  ordinal key order (a SQL store needs a binary collation), exclusive keyset `after`, `limit` 1 to 1000 else
+  `ArgumentOutOfRangeException`. Contract: `IngestionReceiptQueryContractTests`.
+
+They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
+implements both. **The SQL Server store implements neither yet, and does not declare the preconditions either**, so
+with SQL Server every run is refused (501) and the failed-receipts listing answers 501 until p22b (the preconditions)
+and p24b (both ports, each subscribing to its contract suite) land.
+
+### Outbound security (summary)
+
+- Requests go only to URLs under the tenant's `SourceBaseUrl` (https unless the host is loopback): the history pages,
+  each `next` link (absolute, same origin, under the base path, checked canonically) and `Patient/{id}` reads with a
+  validated FHIR id. Redirects are never followed.
+- Bounds: `PageSize` (`_count`), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
+  bound), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
+  and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
+- Credentials (a static bearer token, or client credentials POSTed to an `https` token endpoint, `http` only for
+  loopback, and cached until shortly before expiry) are never logged or echoed; token endpoint answers are bounded
+  and never quoted. Every reason in a result, a receipt or a metric is fixed text.
+- **Memory:** a run holds its whole window (to sort it oldest first), at most `MaxWindowBytes` of pages, plus one
+  Patient read and the Bundle built from it at a time.
