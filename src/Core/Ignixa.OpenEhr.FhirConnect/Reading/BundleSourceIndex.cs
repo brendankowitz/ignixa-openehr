@@ -36,10 +36,11 @@ internal sealed partial class BundleSourceIndex
     private readonly HashSet<(string Key, string? Version)> _duplicates = [];
     private readonly Dictionary<string, string?> _basePrefixes = new(StringComparer.Ordinal);
     private HashSet<string>? _rootedHostClaims;
+    private Dictionary<(string Key, bool BundleLocal), SourceResource>? _protectedClaims;
     private bool _identityUnknown;
 
     /// <summary>Indexes the entries of <paramref name="bundle"/> and sets each readable entry's REST base.</summary>
-    public static BundleSourceIndex Build(SourceResource bundle, SourceDiagnostics diagnostics, string? bareType)
+    public static BundleSourceIndex Build(SourceResource bundle, SourceDiagnostics diagnostics, string? bareType, SourceProtection? protection = null)
     {
         var index = new BundleSourceIndex();
         HashSet<(string Key, string? Version)> read = [];
@@ -53,6 +54,7 @@ internal sealed partial class BundleSourceIndex
             }
 
             var resource = entry.Resource;
+            var protecting = protection?.Protecting(resource);
             var (type, id) = resource is null ? (entry.ClaimedType, entry.ClaimedId) : (resource.ResourceType, resource.Id);
             var target = !entry.FullUrlUnreadable;
             string? serviceBase = null;
@@ -79,7 +81,9 @@ internal sealed partial class BundleSourceIndex
                     (index._rootedHostClaims ??= new(StringComparer.Ordinal)).Add(undotted);
                 }
 
-                var claim = new Claim(target ? resource : null, resource?.VersionId, key);
+                var readable = target && protecting is null ? resource : null;
+                var claim = new Claim(readable, readable?.VersionId, key);
+                index.MarkProtected(key, bundleLocal: false, protecting);
                 Add(index._exact, fullUrl, claim);
                 Add(index._byIdentity, key, claim);
                 if (claim.Resource is not null && !read.Add((key, claim.VersionId)))
@@ -90,7 +94,10 @@ internal sealed partial class BundleSourceIndex
 
             if (type is not null && id is not null && serviceBase is null)
             {
-                Add(index._withoutBase, $"{type}/{id}", new Claim(target ? resource : null, resource?.VersionId, null));
+                var alias = $"{type}/{id}";
+                var readable = target && protecting is null ? resource : null;
+                index.MarkProtected(alias, bundleLocal: true, protecting);
+                Add(index._withoutBase, alias, new Claim(readable, readable?.VersionId, null));
             }
 
             if (resource is not null)
@@ -107,6 +114,16 @@ internal sealed partial class BundleSourceIndex
         }
 
         return index;
+    }
+
+    // Both spellings and the duplicate-version check can consult one canonical identity. Keep its first
+    // protecting resource (or that of a Bundle-local alias), without examining any protected version.
+    private void MarkProtected(string key, bool bundleLocal, SourceResource? protecting)
+    {
+        if (protecting is not null)
+        {
+            (_protectedClaims ??= []).TryAdd((key, bundleLocal), protecting);
+        }
     }
 
     private static (bool Unusable, string? Scope) SubjectOriginOf(string? fullUrl, int entryOrdinal, bool accepted, string? serviceBase,
@@ -196,6 +213,11 @@ internal sealed partial class BundleSourceIndex
         {
             // A no-base fallback that found no claim is not evidence against the URI originally named.
             return ReferenceLookup.Fail(ReferenceFailure.NotFound, uriKey is null ? key : null, uriKey);
+        }
+
+        if (_protectedClaims?.GetValueOrDefault((bundleAlias ?? uriKey!, bundleAlias is not null)) is { } protecting)
+        {
+            return ReferenceLookup.Withheld(protecting);
         }
 
         // An entry that was not read has no known version, so it may be the one meant.

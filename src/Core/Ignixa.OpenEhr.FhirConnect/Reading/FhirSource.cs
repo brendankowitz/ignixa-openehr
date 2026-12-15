@@ -78,7 +78,7 @@ internal sealed partial class FhirSource
             _byViewPath[resource.ViewPath] = resource;
             if (resource.ResourceType == "Bundle")
             {
-                resource.Index = BundleSourceIndex.Build(resource, diagnostics, bareType);
+                resource.Index = BundleSourceIndex.Build(resource, diagnostics, bareType, protection);
             }
         }
     }
@@ -246,13 +246,13 @@ internal sealed partial class FhirSource
                         // Following a reference a protected resource holds would carry its content out of it.
                         return Refuse(protecting, origin);
                     }
-                    else if (Resolve(result, null, branch, origin) is { } target)
+                    else if (Resolve(result, null, branch, origin, out var withheld) is { } target)
                     {
                         next.Add(new(target.Element, branch.Enter(target)));
                     }
-                    else if (_work.Spent)
+                    else if (withheld || _work.Spent)
                     {
-                        return null; // Resolve reported the work limit. Earlier matches are not a complete read.
+                        return null; // A withheld candidate or work limit refuses the whole selector, not just this branch.
                     }
                     else
                     {
@@ -399,8 +399,12 @@ internal sealed partial class FhirSource
     /// reported), and never follows a reference more than <see cref="SourceLimits.MaxReferenceHops"/> hops deep; both
     /// are <c>mapping-limit</c>.
     /// </summary>
-    public SourceResource? Resolve(SourceElement reference, string? expectedType, ReferenceTrail trail, SourceReadOrigin origin)
+    public SourceResource? Resolve(SourceElement reference, string? expectedType, ReferenceTrail trail, SourceReadOrigin origin) =>
+        Resolve(reference, expectedType, trail, origin, out _);
+
+    private SourceResource? Resolve(SourceElement reference, string? expectedType, ReferenceTrail trail, SourceReadOrigin origin, out bool withheld)
     {
+        withheld = false;
         if (++_dereferences > SourceLimits.MaxDereferences)
         {
             if (_dereferences == SourceLimits.MaxDereferences + 1)
@@ -465,6 +469,13 @@ internal sealed partial class FhirSource
             }
 
             var lookup = Locate(reference.Owner, text);
+            if (lookup.WithheldBy is { } protecting)
+            {
+                ReportWithheld(protecting, origin);
+                withheld = true;
+                return null;
+            }
+
             if (lookup.Failure == ReferenceFailure.IncompleteOrigin)
             {
                 RejectResolution(DiagnosticPath(reference), origin);
@@ -837,7 +848,7 @@ internal sealed partial class FhirSource
 
         // The raw index answer can be shared. Its meaning cannot: an incomplete origin may have
         // lost the REST base needed for the same-base fallback. Only a direct fullUrl hit is independent.
-        return origin.IncompleteOrigin && UriIdentity.HasScheme(text) && lookup is not { Target: not null, UriKey: not null }
+        return lookup.WithheldBy is null && origin.IncompleteOrigin && UriIdentity.HasScheme(text) && lookup is not { Target: not null, UriKey: not null }
             ? ReferenceLookup.Fail(ReferenceFailure.IncompleteOrigin)
             : lookup;
     }

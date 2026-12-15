@@ -218,7 +218,7 @@ internal sealed partial class FhirSource
     {
         ReferenceFailure.None or ReferenceFailure.NotFound => false,
         ReferenceFailure.UnsupportedForm or ReferenceFailure.Ambiguous or ReferenceFailure.NotRead
-            or ReferenceFailure.WrongVersion or ReferenceFailure.IdentityUnknown or ReferenceFailure.IncompleteOrigin => true,
+            or ReferenceFailure.WrongVersion or ReferenceFailure.IdentityUnknown or ReferenceFailure.IncompleteOrigin or ReferenceFailure.Withheld => true,
         ReferenceFailure.NoLiteral or ReferenceFailure.WrongType or ReferenceFailure.Cycle => true,
     };
 #pragma warning restore CS8524
@@ -372,7 +372,7 @@ internal sealed partial class FhirSource
                 return null;
             }
 
-            if (source.Protection?.Protecting(lookup.Target) is not null)
+            if (lookup.WithheldBy is not null || source.Protection?.Protecting(lookup.Target) is not null)
             {
                 Failure = SubjectCheck.Withheld;
                 return null; // No alias, type or identifier of the target may influence this decision.

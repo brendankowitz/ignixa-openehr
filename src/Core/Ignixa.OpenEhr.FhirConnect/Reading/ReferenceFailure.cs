@@ -40,4 +40,7 @@ internal enum ReferenceFailure
 
     /// <summary>The origin fullUrl is incomplete and the absolute name has no independent fullUrl hit.</summary>
     IncompleteOrigin,
+
+    /// <summary>A candidate is protected; neither its target nor its version may be used.</summary>
+    Withheld,
 }
