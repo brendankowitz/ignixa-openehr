@@ -64,9 +64,11 @@ services:
       # Loopback only: the sa login must not be reachable from the network.
       - "127.0.0.1:${OPENEHR_SQL_PORT:-14333}:1433"
     healthcheck:
-      # $$ stops compose interpolating; the shell inside the container expands the variable, so the password is not
-      # repeated in this file. -C trusts the container's self-signed certificate (sqlcmd 18 encrypts by default).
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q \"SELECT 1\" >/dev/null"]
+      # $$ stops compose interpolating; the shell inside the container expands the variable. The password reaches sqlcmd
+      # through its SQLCMDPASSWORD environment variable, never as an argument, so it is neither repeated in this file nor
+      # visible in the process list (a process's arguments are visible to other users of a Linux Docker host). -C trusts
+      # the container's self-signed certificate (sqlcmd 18 encrypts by default).
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -Q \"SELECT 1\" >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 20
@@ -88,7 +90,10 @@ services:
       - -c
       - |
         set -eu
-        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" "$$@"; }
+        # The password reaches sqlcmd through SQLCMDPASSWORD (inherited by every sqlcmd below), never as an argument,
+        # so it does not appear in the host's process list.
+        export SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa "$$@"; }
         sql -Q "IF DB_ID(N'$$OPENEHR_SQL_DATABASE') IS NULL CREATE DATABASE [$$OPENEHR_SQL_DATABASE]"
         # After a restart the database persisted in the volume is still recovering when sqlserver first reports
         # healthy, and logins to it fail until it is online. Wait for that, so the server's schema deployment never
