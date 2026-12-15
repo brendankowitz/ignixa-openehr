@@ -58,13 +58,25 @@ internal sealed partial class FhirSource
 
                 // A subject admission dropped (the member, a repetition, or a member of a Reference) would name someone
                 // the check cannot see: one bad repetition would hide every subject of its array.
-                if (_rejections.Reached(resource.Json, name) is not null)
+                var rejected = _rejections.Reached(resource.Json, name) is not null;
+                var key = element.JsonKey("Reference");
+                if (!rejected && !resource.Json.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                if (Protection?.Protecting(resource) is not null)
+                {
+                    return SubjectCheck.Withheld; // Do not open the supplied subject position.
+                }
+
+                if (rejected)
                 {
                     return SubjectCheck.Unreadable;
                 }
 
                 // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
-                var member = resource.Json[element.JsonKey("Reference")];
+                var member = resource.Json[key];
                 IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
                 foreach (var reference in references.OfType<JsonObject>())
                 {
@@ -75,7 +87,7 @@ internal sealed partial class FhirSource
 
                     if (table.Of(resource, reference) is not { } facts || !_work.TrySpend(facts.Length))
                     {
-                        return table.Unreadable ? SubjectCheck.Unreadable : SubjectCheck.TooMuchWork;
+                        return table.Failure;
                     }
 
                     namesUnread |= table.NamesUnread;
@@ -255,8 +267,8 @@ internal sealed partial class FhirSource
 
         public int Count => _kindOf.Count;
 
-        /// <summary>Gets whether a target's identifier was dropped by admission, wholly or in part, so one subject is not established.</summary>
-        public bool Unreadable { get; private set; }
+        /// <summary>Why a fact set could not be built: the budget unless the evidence was specifically unavailable.</summary>
+        public SubjectCheck Failure { get; private set; } = SubjectCheck.TooMuchWork;
 
         /// <summary>
         /// Gets whether the subject <see cref="Of"/> last built names a resource the source supplied that admission did
@@ -279,7 +291,7 @@ internal sealed partial class FhirSource
         }
 
         // The sorted facts of a subject Reference, or null when the work budget or the reference resolutions are spent,
-        // or a target is unreadable (Unreadable).
+        // or the target's evidence is unavailable (Failure).
         public int[]? Of(SourceResource resource, JsonObject reference)
         {
             NamesUnread = false;
@@ -343,7 +355,7 @@ internal sealed partial class FhirSource
         // What a subject literal names, looked up once per lookup scope: its literal fact and what its target is known by,
         // whether it names someone the check cannot establish, and how many facts its target added (charged again on each
         // repetition, so deduplicating lookups saves reference resolutions, not work). Null when the work budget or the reference
-        // resolutions are spent, or a target is unreadable (Unreadable).
+        // resolutions are spent, or the target's evidence is unavailable (Failure).
         private (int[]? Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
         {
             // Do not let URI normalization turn an unidentifiable written name into a hit or global identity.
@@ -358,6 +370,12 @@ internal sealed partial class FhirSource
             if (source.Locate(resource, text, chargeNewSubjectLookup: true) is not { } lookup)
             {
                 return null;
+            }
+
+            if (source.Protection?.Protecting(lookup.Target) is not null)
+            {
+                Failure = SubjectCheck.Withheld;
+                return null; // No alias, type or identifier of the target may influence this decision.
             }
 
             HashSet<int> facts = [];
@@ -475,7 +493,7 @@ internal sealed partial class FhirSource
             // a conflict that only it would show.
             if (source._rejections.Reached(subject.Json, "identifier") is not null)
             {
-                Unreadable = true;
+                Failure = SubjectCheck.Unreadable;
                 return null;
             }
 
@@ -486,7 +504,7 @@ internal sealed partial class FhirSource
             {
                 if (!source._rejections.IsWhole(identifier))
                 {
-                    Unreadable = true;
+                    Failure = SubjectCheck.Unreadable;
                     return null;
                 }
 

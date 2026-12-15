@@ -197,6 +197,10 @@ internal static class FhirSourceReader
 
         switch (read.CheckSubjects())
         {
+            case SubjectCheck.Withheld:
+                diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.ResourceWithheld,
+                    "one subject cannot be established without withheld evidence, so none of the source is read", SourcePath.ForDiagnostics("Bundle.entry", bareType));
+                return FhirSource.Empty(diagnostics, cancellationToken);
             case SubjectCheck.Several:
                 // D4: one conversion reads one person's data. No subject is chosen and no subset is read.
                 diagnostics.AddRefusal(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.InvalidValue, MixedSubjectsMessage,

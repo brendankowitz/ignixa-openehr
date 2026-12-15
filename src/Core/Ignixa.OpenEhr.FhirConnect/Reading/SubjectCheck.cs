@@ -23,4 +23,7 @@ internal enum SubjectCheck
     /// than are retained: a subject it would name is unknown, so one subject is not established.
     /// </summary>
     Unreadable,
+
+    /// <summary>A subject Reference or its target is protected by a label the destination does not carry.</summary>
+    Withheld,
 }
