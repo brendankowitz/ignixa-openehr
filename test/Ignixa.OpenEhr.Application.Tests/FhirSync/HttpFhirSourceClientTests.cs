@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using System.Net;
 using System.Text;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Domain;
@@ -391,6 +392,38 @@ public sealed class HttpFhirSourceClientTests
         server.Requests.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task GivenAProxyAndALoopbackSource_WhenRead_ThenTheTokenAndSourceRequestsGoDirectlyWithTheirCredentials()
+    {
+        var proxy = new FixedProxy(new Uri($"http://127.0.0.1:{LoopbackHttpServer.UnusedPort().ToString(CultureInfo.InvariantCulture)}"));
+        var tokens = new TokenEndpoint(("direct", 3600));
+        await using var server = new LoopbackHttpServer(tokens.Respond);
+        using var client = new HttpFhirSourceClient(Settings(server.Origin, ClientCredentials(server)), _time, proxy);
+
+        FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/_history"), CancellationToken.None);
+
+        read.ShouldBeOfType<FhirSourceRead.Succeeded>();
+        server.Requests.Select(r => $"{r.Method} {r.Target} {r.Authorization}").ShouldBe(["POST /token ", "GET /fhir/_history Bearer direct"]);
+    }
+
+    [Fact]
+    public async Task GivenAProxyAndAnHttpsSource_WhenRead_ThenTheRequestIsTunnelledThroughTheProxyWithoutItsCredentials()
+    {
+        await using var proxyServer = new LoopbackHttpServer(_ => StubResponse.Empty(502));
+        FhirSyncTenantOptions tenant = FhirSyncTestSettings.ValidTenant();
+        tenant.Auth.Mode = FhirSyncAuthMode.Bearer;
+        tenant.Auth.BearerToken = BearerToken;
+        using var client = new HttpFhirSourceClient(
+            FhirSyncTestSettings.Settings(null, tenant), _time, new FixedProxy(new Uri(proxyServer.Origin)));
+
+        FhirSourceRead read = await client.GetAsync(
+            new TenantId(FhirSyncTestSettings.HttpsTenant), new Uri($"{FhirSyncTestSettings.HttpsSource}/_history"), CancellationToken.None);
+
+        read.ShouldBe(new FhirSourceRead.Failed(HttpFhirSourceClient.Unreachable));
+        StubRequest connect = proxyServer.Requests.ShouldHaveSingleItem();
+        (connect.Method, connect.Target, connect.Authorization).ShouldBe(("CONNECT", "fhir.example.org:443", (string?)null));
+    }
+
     private static Action<FhirSyncTenantOptions> ClientCredentials(LoopbackHttpServer server) => t =>
     {
         t.Auth.Mode = FhirSyncAuthMode.ClientCredentials;
@@ -431,6 +464,16 @@ public sealed class HttpFhirSourceClientTests
 
     private HttpFhirSourceClient Client(LoopbackHttpServer server, Action<FhirSyncTenantOptions>? configure = null) =>
         new(Settings(server.Origin, configure), _time);
+
+    /// <summary>A proxy for every destination, loopback included (the client, not the proxy, must decide to go direct).</summary>
+    private sealed class FixedProxy(Uri address) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; }
+
+        public Uri GetProxy(Uri destination) => address;
+
+        public bool IsBypassed(Uri host) => false;
+    }
 
     /// <summary>
     /// A token endpoint at <c>/token</c> issuing the given tokens in order, and a source that answers 200 to a request

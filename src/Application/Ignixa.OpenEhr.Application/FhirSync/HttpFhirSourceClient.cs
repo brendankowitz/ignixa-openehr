@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
 /// The HTTP <see cref="IFhirSourceClient"/>: GETs from each tenant's FHIR source with the tenant's
-/// <see cref="FhirSyncTenant"/> configuration, over one <see cref="HttpClient"/> whose handler it owns.
+/// <see cref="FhirSyncTenant"/> configuration, over two <see cref="HttpClient"/>s whose handlers it owns: one for
+/// <c>https</c>, through the system's proxy, and one for plaintext (loopback) requests, which never uses a proxy.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,7 +24,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="FhirSyncTenant.IsUnderSourceBase"/>), which the settings guarantee uses <c>https</c> unless its host is
 /// loopback. Redirects are never followed (the handler's <c>AllowAutoRedirect</c> is off): any 3xx answer is
 /// <see cref="Redirected"/>, so a credential never travels to another origin and the base check cannot be bypassed.
-/// The handler sends no cookies and asks for no compression, so the byte bound applies to what the source sent.
+/// The handler sends no cookies and asks for no compression, so the byte bound applies to what the source sent. A
+/// plaintext request (the source or the token endpoint on a loopback host) goes straight to it: through a proxy its
+/// credentials (a bearer token, a client secret) would leave the machine unencrypted. An <c>https</c> request may go
+/// through the system's proxy, which only tunnels it (<c>CONNECT</c>) and sees none of it.
 /// </para>
 /// <para>
 /// Bounds. Each request, and each token request, has the tenant's <c>RequestTimeout</c> (a timeout is a typed failure; a
@@ -64,7 +68,8 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     private static readonly TimeSpan TokenRenewalMargin = TimeSpan.FromSeconds(60);
     private static readonly JsonDocumentOptions TokenJsonOptions = new() { MaxDepth = 8 };
 
-    private readonly HttpClient _http;
+    private readonly HttpClient _https;
+    private readonly HttpClient _plaintext;
     private readonly FhirSyncSettings _settings;
     private readonly TimeProvider _timeProvider;
     private readonly ConcurrentDictionary<TenantId, CachedToken> _tokens = new();
@@ -72,14 +77,24 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     /// <summary>Initializes a new instance of the <see cref="HttpFhirSourceClient"/> class.</summary>
     /// <param name="settings">The sync settings of every tenant.</param>
     /// <param name="timeProvider">The clock of the token cache and the request timeouts.</param>
-    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HttpClient owns the handler (disposeHandler: true) and is disposed by Dispose.")]
     public HttpFhirSourceClient(FhirSyncSettings settings, TimeProvider timeProvider)
+        : this(settings, timeProvider, proxy: null)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="HttpFhirSourceClient"/> class.</summary>
+    /// <param name="settings">The sync settings of every tenant.</param>
+    /// <param name="timeProvider">The clock of the token cache and the request timeouts.</param>
+    /// <param name="proxy">The proxy of <c>https</c> requests; null for the system's (<see cref="HttpClient.DefaultProxy"/>). Plaintext requests use none.</param>
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Each HttpClient owns its handler (disposeHandler: true) and is disposed by Dispose.")]
+    internal HttpFhirSourceClient(FhirSyncSettings settings, TimeProvider timeProvider, IWebProxy? proxy)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(timeProvider);
         _settings = settings;
         _timeProvider = timeProvider;
-        _http = new HttpClient(CreateHandler(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        _https = new HttpClient(CreateHandler(useProxy: true, proxy), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        _plaintext = new HttpClient(CreateHandler(useProxy: false, proxy: null), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private enum Failure
@@ -119,15 +134,22 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _https.Dispose();
+        _plaintext.Dispose();
+    }
 
-    private static SocketsHttpHandler CreateHandler() => new()
+    // useProxy false: no proxy at all, whatever the system's settings; true: proxy, or the system's when it is null.
+    private static SocketsHttpHandler CreateHandler(bool useProxy, IWebProxy? proxy) => new()
     {
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.None,
         UseCookies = false,
         PreAuthenticate = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        UseProxy = useProxy,
+        Proxy = proxy,
     };
 
     private static FhirSourceRead SourceRead(Exchange exchange) => exchange.Failure switch
@@ -317,7 +339,9 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         try
         {
-            using HttpResponseMessage response = await _http
+            // Only https may go through a proxy; anything else (the settings allow plaintext for loopback only) goes direct.
+            HttpClient http = request.RequestUri!.Scheme == Uri.UriSchemeHttps ? _https : _plaintext;
+            using HttpResponseMessage response = await http
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
                 .ConfigureAwait(false);
             int status = (int)response.StatusCode;

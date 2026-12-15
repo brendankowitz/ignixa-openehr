@@ -614,6 +614,9 @@ to its contract suite) lands.
   `{SourceBaseUrl}/_history` as written, so only its query differs from the first page's: `;` parameters,
   percent-encoding, dot segments, backslashes and empty segments are refused before anything is sent) and
   `Patient/{id}` reads with a validated FHIR id. Redirects are never followed.
+- Proxies: a plaintext request (an `http` source or token endpoint, loopback only) never goes through a proxy, so its
+  credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
+  it.
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
   bound), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
