@@ -71,9 +71,10 @@ internal static class FhirSourceFeederAudit
     /// The version of <paramref name="resource"/> that <paramref name="composition"/>'s feeder audit names as the one it
     /// was committed from: the audit's <c>originating_system_audit.system_id</c> is the resource's source endpoint and its
     /// one originating item id is a <c>fhir-resource</c> identifier issued by that endpoint whose id is
-    /// <c>{type}/{id}/_history/{versionId}</c> of the resource; with the audit's time when it has one. Null when the audit
-    /// names no such version, or has a time not in <see cref="TimeFormat"/>: a version that cannot be read is never
-    /// guessed.
+    /// <c>{type}/{id}/_history/{versionId}</c> of the resource, the version id a FHIR id
+    /// (<see cref="FhirSourceVersion.IsId"/>, the grammar the sync job reads version ids with); with the audit's time when
+    /// it has one. Null when the audit names no such version, has a version id that is not a FHIR id (even with a valid
+    /// time), or has a time not in <see cref="TimeFormat"/>: a version that cannot be read is never guessed.
     /// </summary>
     public static FhirSourceVersion? SourceVersionOf(Composition composition, SourceResourceKey resource)
     {
@@ -85,8 +86,7 @@ internal static class FhirSourceFeederAudit
             || !string.Equals(item.Issuer, resource.SourceEndpoint, StringComparison.Ordinal)
             || item.Id is not { } id
             || !id.StartsWith(prefix, StringComparison.Ordinal)
-            || id.Length == prefix.Length
-            || id.IndexOf('/', prefix.Length) >= 0)
+            || !FhirSourceVersion.IsId(id[prefix.Length..]))
         {
             return null;
         }

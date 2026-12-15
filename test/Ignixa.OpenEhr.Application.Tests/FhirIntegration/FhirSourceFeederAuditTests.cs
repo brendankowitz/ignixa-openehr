@@ -71,5 +71,31 @@ public sealed class FhirSourceFeederAuditTests
         FhirSourceFeederAudit.SourceVersionOf(new Composition(), Bp).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("1 2")]
+    [InlineData("7*")]
+    [InlineData("a_b")]
+    [InlineData("v\u00e9")]
+    [InlineData("7/8")]
+    [InlineData("")]
+    [InlineData("12345678901234567890123456789012345678901234567890123456789012345")]
+    public void GivenAnAuditWithAValidTimeAndAVersionIdThatIsNotAFhirId_WhenItsSourceVersionIsRead_ThenThereIsNone(string versionId)
+    {
+        // The time alone would order the version; a version id the walker could never have read is not readable either.
+        FeederAudit audit = FhirSourceFeederAudit.Create(Base, "Observation", "bp", "7", "p1", LastUpdated);
+        audit.OriginatingSystemItemIds![0].Id = $"Observation/bp/_history/{versionId}";
+
+        FhirSourceFeederAudit.SourceVersionOf(With(audit), Bp).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenAnAuditWithAVersionIdOfSixtyFourIdCharacters_WhenItsSourceVersionIsRead_ThenItIsRead()
+    {
+        string versionId = new string('a', 60) + "-.Z9";
+        FeederAudit audit = FhirSourceFeederAudit.Create(Base, "Observation", "bp", versionId, "p1", LastUpdated);
+
+        FhirSourceFeederAudit.SourceVersionOf(With(audit), Bp).ShouldNotBeNull().VersionId.ShouldBe(versionId);
+    }
+
     private static Composition With(FeederAudit audit) => new() { FeederAudit = audit };
 }

@@ -582,7 +582,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private static string? HydrationPatient(FhirSyncTenant tenant, FhirHistoryEntry entry, FhirConnectResult<Composition> result) =>
         result.Subject is { ResourceType: PatientType } patient
         && (patient.AbsoluteBase is null || tenant.Source.IsSourceRestBase(patient.AbsoluteBase))
-        && FhirHistoryWalker.IsId(patient.LogicalId)
+        && FhirSourceVersion.IsId(patient.LogicalId)
         && !(entry.ResourceType == PatientType && entry.LogicalId == patient.LogicalId)
             ? patient.LogicalId
             : null;

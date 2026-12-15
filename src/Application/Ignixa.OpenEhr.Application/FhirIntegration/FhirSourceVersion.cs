@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
@@ -18,8 +19,15 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// </remarks>
 /// <param name="VersionId">The version id (<c>meta.versionId</c>).</param>
 /// <param name="LastUpdated">The instant the version was made, or null when it is not known (a <c>$commit</c>).</param>
-internal sealed record FhirSourceVersion(string VersionId, DateTimeOffset? LastUpdated)
+internal sealed partial record FhirSourceVersion(string VersionId, DateTimeOffset? LastUpdated)
 {
+    /// <summary>
+    /// Whether <paramref name="id"/> is a FHIR id: 1 to 64 of letters, digits, <c>-</c> and <c>.</c>, the grammar of a
+    /// logical id and of <c>meta.versionId</c>. The one definition the sync job's walker reads ids with and a stored
+    /// <c>FEEDER_AUDIT</c>'s version is read back with.
+    /// </summary>
+    public static bool IsId(string id) => IdPattern().IsMatch(id);
+
     /// <summary>
     /// Compares two version ids: as numbers when both are digits, digits before any other id, otherwise ordinally. The
     /// tie-break of the sync job's window order, for versions made at the same instant.
@@ -56,4 +64,7 @@ internal sealed record FhirSourceVersion(string VersionId, DateTimeOffset? LastU
 
     private static bool TryParseInteger(string? id, out long number) =>
         long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+
+    [GeneratedRegex(@"\A[A-Za-z0-9\-.]{1,64}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IdPattern();
 }

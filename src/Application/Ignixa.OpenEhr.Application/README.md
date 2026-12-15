@@ -595,8 +595,10 @@ Entries are handled oldest first.
     with nothing written or recorded: a newer version `$commit` or an earlier run committed never gets overwritten or
     deleted, whether or not the window holds it. When the two cannot be ordered the entry **fails** with `The stored
     composition's FHIR source version cannot be ordered against this one.`, and when the stored composition names no
-    readable source version of the resource (another writer replaced it) with `The stored composition names no FHIR
-    source version of this resource to order this one against.`; nothing is overwritten. The write names the
+    readable source version of the resource (another writer replaced it, or the version in its originating item id is
+    not a FHIR id, `[A-Za-z0-9\-.]{1,64}` as the walker reads version ids, whatever its time) with `The stored
+    composition names no FHIR source version of this resource to order this one against.`; nothing is overwritten. The
+    write names the
     composition version it read as its preceding version, so a `$commit` landing after that read makes the store
     refuse the write, and the replan reads and compares again.
   - A version without a committed receipt is also **skipped** as superseded, before any work, when a newer version of

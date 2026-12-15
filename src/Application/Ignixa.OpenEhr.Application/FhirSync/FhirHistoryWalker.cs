@@ -322,14 +322,14 @@ internal sealed partial class FhirHistoryWalker
             return SkipNoResource;
         }
 
-        if (String(resource, "resourceType") is not { } type || !IsTypeName(type) || String(resource, "id") is not { } id || !IsId(id))
+        if (String(resource, "resourceType") is not { } type || !IsTypeName(type) || String(resource, "id") is not { } id || !FhirSourceVersion.IsId(id))
         {
             return SkipNoIdentity;
         }
 
         JsonElement meta = Property(resource, "meta");
         string? version = Has(meta, "versionId") ? String(meta, "versionId") : EtagVersion(String(response, "etag"));
-        if (version is null || !IsId(version))
+        if (version is null || !FhirSourceVersion.IsId(version))
         {
             return SkipNoVersion;
         }
@@ -361,7 +361,7 @@ internal sealed partial class FhirHistoryWalker
             return SkipNoIdentity;
         }
 
-        if (EtagVersion(String(response, "etag")) is not { } version || !IsId(version))
+        if (EtagVersion(String(response, "etag")) is not { } version || !FhirSourceVersion.IsId(version))
         {
             return SkipNoVersion;
         }
@@ -389,7 +389,7 @@ internal sealed partial class FhirHistoryWalker
         (type, id) = segments.Length > 1 ? (segments[0], segments[1]) : (string.Empty, string.Empty);
         return (segments.Length == 2 || (segments.Length == 4 && segments[2] == HistoryPath))
             && IsTypeName(type)
-            && IsId(id);
+            && FhirSourceVersion.IsId(id);
     }
 
     // W/"3" or "3" -> 3.
@@ -446,16 +446,9 @@ internal sealed partial class FhirHistoryWalker
 
     private static bool IsTypeName(string type) => TypeNamePattern().IsMatch(type);
 
-    /// <summary>Whether <paramref name="id"/> is a FHIR id (the grammar of a logical id and of <c>meta.versionId</c>).</summary>
-    internal static bool IsId(string id) => IdPattern().IsMatch(id);
-
     // A FHIR resource type name: an upper-case letter, then letters.
     [GeneratedRegex(@"\A[A-Z][A-Za-z]{0,63}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TypeNamePattern();
-
-    // The FHIR id datatype (also the grammar of meta.versionId): 1 to 64 of letters, digits, '-' and '.'.
-    [GeneratedRegex(@"\A[A-Za-z0-9\-.]{1,64}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex IdPattern();
 
     [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+\-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant)]
     private static partial Regex InstantPattern();

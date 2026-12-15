@@ -780,6 +780,24 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenTheAssociatedCompositionsAuditNamesAVersionIdThatIsNotAFhirIdWithAValidTime_WhenANewerVersionIsSynced_ThenTheEntryFailsAndNothingIsWritten()
+    {
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.UpdateCompositionAsync("bp", composition => composition.FeederAudit!.OriginatingSystemItemIds![0].Id = "Observation/bp/_history/1 2");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().LastError
+            .ShouldBe("The stored composition names no FHIR source version of this resource to order this one against.");
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/1 2"]);
+    }
+
+    [Fact]
     public async Task GivenAStoredVersionWithoutAnInstantAndBothVersionIdsIntegers_WhenAnOlderVersionIsSynced_ThenTheyAreOrderedAsNumbers()
     {
         // As strings "9" is after "10"; as numbers it is before, so v9 is superseded.
