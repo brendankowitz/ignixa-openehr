@@ -262,26 +262,20 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenAWindowWithMoreEntriesThanThePatientReadBudget_WhenRun_ThenTheRunFailsAfterTheBudgetAndTheNextRunContinues()
+    public async Task GivenAPageWithMoreEntriesThanThePageSize_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
     {
         _harness.Options.PageSize = 1;
-        _harness.Options.MaxPagesPerRun = 1;
         _harness.ServePatient("p1");
         _harness.ServePatient("p2");
+        FhirSyncWindow window = await _harness.NextWindowAsync();
         await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))]);
 
-        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        first.ShouldSatisfyAllConditions(
-            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
-            v => v.Reason.ShouldBe(RunFhirSyncHandler.ReadBudgetSpent),
-            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 }));
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Failed, window, 1, FhirSyncCounts.None, false, FhirHistoryWalker.TooManyEntries));
         (await CheckpointAsync()).ShouldBeNull();
-
-        await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))]);
-        FhirSyncRunView second = (await _harness.RunAsync()).Value;
-        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Replayed = 1 });
-        second.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp-1", "1")).ShouldBeNull();
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
     }
 
     [Fact]

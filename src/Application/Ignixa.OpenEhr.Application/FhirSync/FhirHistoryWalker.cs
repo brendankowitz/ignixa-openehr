@@ -22,7 +22,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// base (<see cref="FhirSyncTenant.IsUnderSourceBase"/>); otherwise, or when the page is not JSON, not a history Bundle,
 /// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
 /// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages, and one whose pages add
-/// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A stopped walk returns
+/// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A page with more
+/// entries than <see cref="FhirSyncTenant.PageSize"/> stops the walk whatever <c>_count</c> its link asked for, so a run
+/// holds at most <c>MaxPagesPerRun × PageSize</c> entries. A stopped walk returns
 /// no entries: the run read part of the window only, so it must not advance the checkpoint.
 /// </para>
 /// <para>
@@ -56,6 +58,7 @@ internal sealed partial class FhirHistoryWalker
     public const string BadNextLink = "The FHIR source's next link is not an absolute URL under its configured base URL.";
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
     public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
+    public const string TooManyEntries = "A history page has more entries than the sync job asks for (PageSize).";
     public const string NoHistory = "The FHIR source has no system history at its base URL.";
     public const string EntryFailed = "A history entry reports that the FHIR source failed, so the window cannot be read completely.";
     public const string SkipMethod = "A history entry is neither a create, an update nor a delete.";
@@ -162,6 +165,12 @@ internal sealed partial class FhirHistoryWalker
 
             if (entryArray is { } array)
             {
+                // The page's own _count, or a continuation link's, does not raise the cap: PageSize bounds every page.
+                if (array.GetArrayLength() > tenant.PageSize)
+                {
+                    return Page.Stop(TooManyEntries);
+                }
+
                 foreach (JsonElement entry in array.EnumerateArray())
                 {
                     if (ReportsFailure(Property(entry, "response")))

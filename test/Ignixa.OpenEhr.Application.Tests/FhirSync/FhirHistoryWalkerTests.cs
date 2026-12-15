@@ -337,6 +337,43 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Fact]
+    public async Task GivenAPageWithMoreEntriesThanThePageSize_WhenWalked_ThenTheWalkStops()
+    {
+        _source.Serve(
+            Window.FirstPageUri(Tenant(pageSize: 1)).AbsoluteUri,
+            Page(null, Upsert("Observation", "a", "1", T1), Upsert("Observation", "b", "1", T2)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(pageSize: 1), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("A history page has more entries than the sync job asks for (PageSize).", 1));
+    }
+
+    [Fact]
+    public async Task GivenAContinuationPageWithMoreEntriesThanThePageSize_WhenWalked_ThenTheWalkStopsWhateverItsCountAsks()
+    {
+        const string Continuation = Base + "/_history?ct=page-2&_count=1000";
+        _source
+            .Serve(Window.FirstPageUri(Tenant(pageSize: 1)).AbsoluteUri, Page(Continuation, Upsert("Observation", "a", "1", T1)))
+            .Serve(Continuation, Page(null, Upsert("Observation", "b", "1", T1), Upsert("Observation", "c", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(pageSize: 1), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped(FhirHistoryWalker.TooManyEntries, 2));
+    }
+
+    [Fact]
+    public async Task GivenPagesOfExactlyThePageSize_WhenWalked_ThenTheWalkCompletes()
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant(pageSize: 2)).AbsoluteUri, Page(Page2, Upsert("Observation", "a", "1", T1), Upsert("Observation", "b", "1", T1)))
+            .Serve(Page2, Page(null, Upsert("Observation", "c", "1", T1), Upsert("Observation", "d", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(pageSize: 2), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Count.ShouldBe(4);
+    }
+
+    [Fact]
     public async Task GivenAFailedSecondPage_WhenWalked_ThenTheWalkStopsWithTheClientsReason()
     {
         _source
@@ -384,11 +421,14 @@ public sealed class FhirHistoryWalkerTests
     }
 
     private static FhirSyncTenant Tenant(
-        int maxPages = FhirSyncTenantOptions.DefaultMaxPagesPerRun, long maxWindowBytes = FhirSyncTenantOptions.DefaultMaxWindowBytes)
+        int maxPages = FhirSyncTenantOptions.DefaultMaxPagesPerRun,
+        long maxWindowBytes = FhirSyncTenantOptions.DefaultMaxWindowBytes,
+        int pageSize = FhirSyncTenantOptions.DefaultPageSize)
     {
         FhirSyncTenantOptions options = FhirSyncTestSettings.ValidTenant();
         options.MaxPagesPerRun = maxPages;
         options.MaxWindowBytes = maxWindowBytes;
+        options.PageSize = pageSize;
         return FhirSyncTestSettings.Settings(null, options).Tenants.ShouldHaveSingleItem();
     }
 

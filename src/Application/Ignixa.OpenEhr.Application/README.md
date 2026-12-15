@@ -424,7 +424,7 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].Overlap` | `00:05:00` | not negative: a window starts this long before the checkpoint, and receipts make the re-read a no-op |
 | `Tenants[i].Skew` | `00:00:30` | not negative: a window ends this long before now |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
-| `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count` |
+| `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count`; also a cap: a page with more entries stops the run without advancing the checkpoint, whatever `_count` a `next` link asks for |
 | `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. Also bounds a run's Patient reads: `MaxPagesPerRun × PageSize` |
 | `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound) |
 | `Tenants[i].MaxWindowBytes` | `67108864` | positive; the most bytes of history pages one run reads in all (64 MiB); a larger window stops the run without advancing the checkpoint. A run holds its whole window, so this bounds its memory (without it the bound would be `MaxPagesPerRun × MaxResponseBytes`, 800 MiB with the defaults) |
@@ -612,7 +612,7 @@ to its contract suite) lands.
 - Requests go only to URLs under the tenant's `SourceBaseUrl` (https unless the host is loopback): the history pages,
   each `next` link (absolute, same origin, under the base path, checked canonically) and `Patient/{id}` reads with a
   validated FHIR id. Redirects are never followed.
-- Bounds: `PageSize` (`_count`), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
+- Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
   bound), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
 - Credentials (a static bearer token, or client credentials POSTed to an `https` token endpoint, `http` only for
