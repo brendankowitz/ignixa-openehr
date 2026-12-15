@@ -40,7 +40,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <para>
 /// Receipt and association (rulings 4 and 10): when the source root has a logical id and a version id, the receipt of
 /// that source version is read first, and a committed one is replayed (<see cref="CommitFhirOutcome.Replayed"/>: the
-/// composition version its contribution committed, nothing written). Otherwise the resource's association decides:
+/// composition version its contribution committed, nothing written) when that contribution is in the EHR linked to this
+/// request's Patient; otherwise (the version was committed for another Patient, or its EHR was relinked since) the answer
+/// is Unprocessable and nothing of the commit is returned. Otherwise the resource's association decides:
 /// none creates a new versioned COMPOSITION; one in the subject's EHR updates its composition (the next version of its
 /// latest, change type modification); one in another EHR is Unprocessable. The commit records the receipt and the
 /// association with the association read as its precondition. A root without a logical id or version id commits a new
@@ -81,6 +83,7 @@ public sealed class CommitFhirHandler(
     private const string NoSubject = "The FHIR source names no Patient subject.";
     private const string OtherServer = "The FHIR source's Patient belongs to another FHIR server.";
     private const string OtherEhr = "The FHIR resource is already associated with another EHR.";
+    private const string OtherPatient = "The FHIR resource version was committed for another Patient.";
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
     private const string Contended = "Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.";
 
@@ -293,7 +296,10 @@ public sealed class CommitFhirHandler(
     }
 
     // A committed receipt and its association are written in one commit, and its contribution holds exactly one
-    // COMPOSITION version, the one that commit made.
+    // COMPOSITION version, the one that commit made. The receipt's contribution, not the resource's present association
+    // (which a later writer can move), is the durable target. Contribution uids are unique in the tenant, so the
+    // contribution is in the EHR now linked to this request's Patient exactly when the source version was committed for
+    // that Patient (and the EHR is still theirs); otherwise nothing of it is returned.
     private async Task<OpenEhrResult<CommitFhirView>?> ReplayAsync(CommitSource source, SourceVersionKey receipt, CancellationToken cancellationToken)
     {
         SourceReceipt? stored = await _ingestion.GetReceiptAsync(source.TenantId, receipt, cancellationToken).ConfigureAwait(false);
@@ -302,14 +308,17 @@ public sealed class CommitFhirHandler(
             return null;
         }
 
-        SourceAssociation association = await _ingestion.GetAssociationAsync(source.TenantId, receipt.Resource, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A committed ingestion receipt's resource has no association.");
-        ContributionRecord contribution = await _contributions
-            .GetAsync(source.TenantId, association.EhrId, contributionUid, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A committed ingestion receipt's contribution is not in its resource's EHR.");
+        Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
+        ContributionRecord? contribution = linkedEhr is { } ehrId
+            ? await _contributions.GetAsync(source.TenantId, ehrId, contributionUid, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (contribution is null)
+        {
+            return new OpenEhrProblem.Unprocessable([OtherPatient]);
+        }
+
         ObjectVersionId version = contribution.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).Uid;
-        return View(source, association.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true);
+        return View(source, contribution.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true);
     }
 
     private static CommitFhirView View(CommitSource source, Guid ehrId, ObjectVersionId version, CommitFhirOutcome outcome, bool receiptRecorded) =>

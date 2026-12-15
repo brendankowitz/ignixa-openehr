@@ -6,6 +6,7 @@ using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -225,6 +226,40 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
             v => v.VersionUid.Value.ShouldBe(first.VersionUid.Value),
             v => v.ReceiptRecorded.ShouldBeTrue(),
             v => v.Warnings.ShouldBeEmpty());
+        _unitOfWork.Commits.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenACommittedSourceVersion_WhenTheSameVersionIsCommittedForAnotherPatient_ThenUnprocessableAndNothingOfTheFirstPatientIsReturnedOrWritten(bool otherPatientHasAnEhr)
+    {
+        Returns(Summary());
+        await HandleAsync();
+        Guid? otherEhr = otherPatientHasAnEhr ? (await CreatePatientEhrAsync(isModifiable: true, patient: "p2")).EhrId : null;
+        Returns(Summary(patient: "p2"));
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync();
+
+        Errors(result).ShouldBe(["The FHIR resource version was committed for another Patient."]);
+        _unitOfWork.Commits.Count.ShouldBe(1);
+        (await _harness.Store.FindEhrIdAsync(Tenant, new SubjectKey(SourceBaseUrl, "p2"), CancellationToken.None)).ShouldBe(otherEhr);
+    }
+
+    [Fact]
+    public async Task GivenACommittedSourceVersionWhoseResourceAssociationMovedToAnotherEhr_WhenCommittedAgain_ThenReplayedFromTheOriginalContribution()
+    {
+        Returns(Summary());
+        CommitFhirView first = (await HandleAsync()).Value;
+        Guid elsewhere = await MoveAssociationToAnotherEhrAsync();
+
+        CommitFhirView again = (await HandleAsync()).Value;
+
+        (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None))!.EhrId.ShouldBe(elsewhere);
+        again.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(CommitFhirOutcome.Replayed),
+            v => v.EhrId.ShouldBe(first.EhrId),
+            v => v.VersionUid.Value.ShouldBe(first.VersionUid.Value));
         _unitOfWork.Commits.Count.ShouldBe(1);
     }
 
@@ -611,7 +646,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         return version.Data.ShouldBeOfType<Composition>();
     }
 
-    private async Task<EhrView> CreatePatientEhrAsync(bool isModifiable)
+    private async Task<EhrView> CreatePatientEhrAsync(bool isModifiable, string patient = Patient)
     {
         var options = new OpenEhrApplicationOptions();
         var create = new CreateEhrHandler(_harness.Store, _harness.Store, _harness.Store, new ConfiguredSystemIdProvider(options), options, _harness.Time);
@@ -619,11 +654,28 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         {
             ArchetypeNodeId = "openEHR-EHR-EHR_STATUS.generic.v1",
             Name = new DvText { Value = "EHR Status" },
-            Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, Patient),
+            Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, patient),
             IsQueryable = true,
             IsModifiable = isModifiable,
         };
         return (await create.HandleAsync(new CreateEhrCommand(Tenant, status, AuditInput.Empty), CancellationToken.None)).Value;
+    }
+
+    // Another writer (not $commit, which refuses to move an association) commits a later version of the resource into a
+    // new EHR of another Patient, directly through the store, so the resource's association now names that EHR.
+    private async Task<Guid> MoveAssociationToAnotherEhrAsync()
+    {
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await _harness.Store.CommitAsync(
+            Tenant, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), new SubjectKey(SourceBaseUrl, "p9"), OpenEhrTestRm.At(0)), null, CancellationToken.None);
+        CommitResult moved = await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, OpenEhrTestRm.At(1)),
+            new IngestionWrite(Receipt("9"), new SourceAssociation(ResourceKey, ehrId, compositionUid), checkpoint: null),
+            CancellationToken.None);
+        moved.ShouldBeOfType<CommitResult.Committed>();
+        return ehrId;
     }
 
     // A direct EHR_STATUS update (not through the recorded unit of work) that links the EHR to another Patient.

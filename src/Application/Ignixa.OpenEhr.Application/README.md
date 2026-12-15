@@ -209,12 +209,16 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
    linked as for `$toopenehr`.
 4. Receipt (rulings 4 and 10), when the source root has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
-   composition version that commit made, nothing written. Otherwise the resource's association decides: none creates a
-   new versioned COMPOSITION (201); one in the subject's EHR commits the next version of its composition, preceding its
-   latest version, change type modification (200); one in another EHR is 422. The commit records the receipt and the
-   association, with the association read as its precondition (F45). A root without a logical id or version id commits
-   a new COMPOSITION with no receipt or association and the warning `The source has no logical id and version id, so
-   this commit is not idempotent and no receipt was recorded.`: the same request again creates another COMPOSITION.
+   composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
+   resource's present association, which another writer can move), and only when that contribution is in the EHR now
+   linked to this request's Patient: otherwise (the version was committed for another Patient, or that EHR was relinked
+   since) the answer is 422 and none of its identifiers or content is returned. Otherwise the resource's association
+   decides: none creates a new versioned COMPOSITION (201); one in the subject's EHR commits the next version of its
+   composition, preceding its latest version, change type modification (200); one in another EHR is 422. The commit
+   records the receipt and the association, with the association read as its precondition (F45). A root without a
+   logical id or version id commits a new COMPOSITION with no receipt or association and the warning `The source has no
+   logical id and version id, so this commit is not idempotent and no receipt was recorded.`: the same request again
+   creates another COMPOSITION.
 5. Identity: when the root has a logical id, the COMPOSITION's `feeder_audit` is `FEEDER_AUDIT` {
    `originating_system_audit`: `FEEDER_AUDIT_DETAILS` { `system_id`: `SourceBaseUrl` }, `originating_system_item_ids`:
    [`DV_IDENTIFIER` { `issuer`: `SourceBaseUrl`, `id`: `{type}/{id}/_history/{versionId}` (`{type}/{id}` without a
@@ -241,6 +245,7 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |
 | Patient on another FHIR server | `Unprocessable` | 422 | `The FHIR source's Patient belongs to another FHIR server.` |
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
+| Source version already committed, but not to this Patient's EHR | `Unprocessable` | 422 | `The FHIR resource version was committed for another Patient.` |
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
