@@ -24,6 +24,9 @@ public sealed class OpenEhrExceptionMiddlewareTests
 {
     private const string SecretUser = "kiteZq7user";
     private const string ProviderMessage = $"Cannot open database \"ZqDbSecret\" requested by the login. Login failed for user '{SecretUser}'.";
+    private const string PathSecret = "Zq7";
+    private const string OuterMessage = @"Could not read C:\Secret\Zq7Path\patient.json for the request.";
+    private const string InnerMessage = "Could not open /srv/Zq7Inner/opt.xml.";
 
     public static TheoryData<Exception> StoredTemplateFailures => new()
     {
@@ -40,9 +43,23 @@ public sealed class OpenEhrExceptionMiddlewareTests
         new System.Text.EncoderFallbackException("secret-detail"),
     };
 
+    // An exception's message, its inner exceptions' messages and its stack's source file names can carry file-system paths
+    // and request data; a provider given the exception renders all of them.
+    public static TheoryData<Exception, string> UnhandledFailures => new()
+    {
+        {
+            new InvalidOperationException(OuterMessage, new IOException(InnerMessage)),
+            "System.InvalidOperationException, System.IO.IOException"
+        },
+        {
+            new AggregateException(OuterMessage, new IOException(InnerMessage), new InvalidOperationException(OuterMessage, new FileNotFoundException(InnerMessage))),
+            "System.AggregateException, System.IO.IOException, System.InvalidOperationException, System.IO.FileNotFoundException"
+        },
+    };
+
     [Theory]
     [MemberData(nameof(StoredTemplateFailures))]
-    public async Task GivenAStoredTemplateThatNoLongerReads_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLog(Exception failure)
+    public async Task GivenAStoredTemplateThatNoLongerReads_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLogOfItsTypeAndTraceIdOnly(Exception failure)
     {
         DefaultHttpContext context = CreateContext();
         var logger = new RecordingLogger();
@@ -52,7 +69,44 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         context.Response.StatusCode.ShouldBe(500);
         ReadBody(context).ShouldBe("""{"message":"A stored template could not be read. Trace id: trace-123","code":500,"errors":[]}""");
-        logger.Levels.ShouldContain(LogLevel.Error);
+        ShouldLogTypesAndTraceIdOnly(logger, "A stored template could not be read", failure.GetType().FullName!);
+    }
+
+    [Theory]
+    [MemberData(nameof(UnhandledFailures))]
+    public async Task GivenAnUnhandledExceptionWithPathsInItsMessages_WhenItEscapesAHandler_ThenTheGeneric500AndAnErrorLogOfItsTypesAndTraceIdOnly(
+        Exception failure, string exceptionTypes)
+    {
+        DefaultHttpContext context = CreateContext();
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        string body = ReadBody(context);
+        body.ShouldBe("""{"message":"An unexpected error occurred. Trace id: trace-123","code":500,"errors":[]}""");
+        body.ShouldNotContain(PathSecret);
+        ShouldLogTypesAndTraceIdOnly(logger, "Unhandled exception", exceptionTypes);
+    }
+
+    // Rethrown as itself, the failure would be logged with its text by the server; it is replaced by an exception of fixed
+    // text and no inner exception, which still aborts the started response.
+    [Theory]
+    [MemberData(nameof(UnhandledFailures))]
+    public async Task GivenResponseAlreadyStarted_WhenAnExceptionWithPathsInItsMessagesEscapes_ThenAFixedExceptionIsThrownAndTheLogHasItsTypesAndTraceIdOnly(
+        Exception failure, string exceptionTypes)
+    {
+        DefaultHttpContext context = CreateContext();
+        context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature());
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        InvalidOperationException thrown = await Should.ThrowAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
+
+        thrown.Message.ShouldBe("An unhandled exception occurred after the response started; trace id trace-123.");
+        thrown.InnerException.ShouldBeNull();
+        ShouldLogTypesAndTraceIdOnly(logger, "Unhandled exception after the response started", exceptionTypes);
     }
 
     [Theory]
@@ -169,20 +223,6 @@ public sealed class OpenEhrExceptionMiddlewareTests
         logger.Levels.ShouldNotContain(LogLevel.Critical);
     }
 
-    [Fact]
-    public async Task GivenResponseAlreadyStarted_WhenHandlerThrows_ThenRethrows()
-    {
-        DefaultHttpContext context = CreateContext();
-        context.Features.Set<IHttpResponseFeature>(new StartedResponseFeature());
-        var middleware = new OpenEhrExceptionMiddleware(
-            _ => throw new InvalidOperationException("late failure"),
-            NullLogger<OpenEhrExceptionMiddleware>.Instance);
-
-        InvalidOperationException thrown = await Should.ThrowAsync<InvalidOperationException>(() => middleware.InvokeAsync(context));
-
-        thrown.Message.ShouldBe("late failure");
-    }
-
     // A provider's message can name the login, database or server, as can the messages of exceptions wrapping it. None
     // reaches the log or the body: the log line is fixed, with the trace id, the type of every exception in the chain
     // (inner and aggregated ones included, outermost first) and the database exceptions' error codes.
@@ -285,6 +325,21 @@ public sealed class OpenEhrExceptionMiddlewareTests
         logger.Entries.ShouldAllBe(entry => !entry.Message.Contains(SecretUser, StringComparison.OrdinalIgnoreCase));
     }
 
+    // The one Error entry names the trace id and the type of every exception in the chain, and lists the frames of each as
+    // method signatures; no message, exception object or source file name reaches any logged text.
+    private static void ShouldLogTypesAndTraceIdOnly(RecordingLogger logger, string prefix, string exceptionTypes)
+    {
+        (LogLevel level, string message, Exception? exception) = logger.Entries.ShouldHaveSingleItem();
+        level.ShouldBe(LogLevel.Error);
+        exception.ShouldBeNull();
+        message.ShouldStartWith($"{prefix}; trace id trace-123. Exception types: {exceptionTypes}. Stack frames:");
+        message.ShouldContain("   at Ignixa.OpenEhr.Api.Errors.OpenEhrExceptionMiddleware.InvokeAsync(HttpContext context)");
+        IReadOnlyDictionary<string, string?> state = logger.States.ShouldHaveSingleItem();
+        state["TraceId"].ShouldBe("trace-123");
+        state["ExceptionTypes"].ShouldBe(exceptionTypes);
+        logger.Texts.ShouldAllBe(text => !text.Contains(PathSecret, StringComparison.OrdinalIgnoreCase) && !text.Contains(".cs:line", StringComparison.Ordinal));
+    }
+
     private static DefaultHttpContext CreateContext()
     {
         var context = new DefaultHttpContext { TraceIdentifier = "trace-123" };
@@ -334,10 +389,22 @@ public sealed class OpenEhrExceptionMiddlewareTests
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <summary>Each entry's structured state values (what a structured exporter records), keyed by placeholder.</summary>
+        public List<IReadOnlyDictionary<string, string?>> States { get; } = [];
+
+        /// <summary>Every message, exception text and state value logged, for asserting that none carries a value.</summary>
+        public IEnumerable<string> Texts =>
+            Entries.SelectMany(entry => new[] { entry.Message, entry.Exception?.ToString() })
+                .Concat(States.SelectMany(state => state.Values))
+                .OfType<string>();
+
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             Levels.Add(logLevel);
             Entries.Add((logLevel, formatter(state, exception), exception));
+            States.Add(state is IEnumerable<KeyValuePair<string, object?>> values
+                ? values.ToDictionary(value => value.Key, value => value.Value?.ToString())
+                : new Dictionary<string, string?>());
         }
     }
 

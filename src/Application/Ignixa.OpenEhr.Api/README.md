@@ -94,8 +94,17 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
   same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
   with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation. The
-  schema deployment logs its failures with the same description (`ExceptionDescription`). Other unexpected exceptions
-  are logged with the exception, as before.
+  schema deployment logs its failures with the same description (`ExceptionDescription`).
+- Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
+  and request data, and a provider given the exception renders them all, with source file names when symbols are
+  deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
+  types: <every type in the chain, outermost first>. Stack frames:` followed, for each exception in the chain, by its
+  type and its frames as method signatures (`   at Type.Method(ParameterType name)`, no file names or line numbers);
+  a stored template that no longer reads is logged the same way, starting `A stored template could not be read`. No
+  message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
+  exception after the response started` and the middleware throws an `InvalidOperationException` of fixed text (`An
+  unhandled exception occurred after the response started; trace id <id>.`) with no inner exception, which aborts the
+  response. After a client abort the exception propagates as itself, with no Error entry from the middleware.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
@@ -568,9 +577,11 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side (a database
-failure as its types and error numbers only; see the logging note under [Configuration](#configuration)). A stored template
-that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side as their types,
+trace id and stack frames, never their messages (a database failure as its types and error numbers only; see the
+logging notes under [Configuration](#configuration)). A stored template
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error the
+same way; the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
 well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of

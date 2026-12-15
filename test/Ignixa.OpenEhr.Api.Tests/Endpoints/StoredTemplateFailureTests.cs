@@ -50,9 +50,10 @@ public sealed class StoredTemplateFailureTests
         (string _, LogLevel _, string message, Exception? exception) = logs.Entries
             .Where(entry => entry.Category == typeof(OpenEhrExceptionMiddleware).FullName && entry.Level == LogLevel.Error)
             .ShouldHaveSingleItem();
-        exception.ShouldBeOfType<StoredTemplateUnparseableException>();
+        exception.ShouldBeNull();
+        message.ShouldStartWith("A stored template could not be read; trace id ");
+        message.ShouldContain($". Exception types: {typeof(StoredTemplateUnparseableException).FullName}. Stack frames:");
         message.ShouldNotContain(Marker);
-        exception.ToString().ShouldNotContain(Marker);
     }
 
     // The template store the composition commit's template lookup reads: every id has the broken OPT.

@@ -13,9 +13,12 @@ namespace Ignixa.OpenEhr.Api.Errors;
 
 /// <summary>
 /// Outermost Api middleware: turns exceptions into openEHR error bodies. It never writes an exception message, type
-/// or stack trace to the response; those go to the log only, except for a database failure (a <see cref="DbException"/>
-/// anywhere in the exception's chain), whose messages can name the server, database or login: it is logged as its types
-/// and error numbers only (<see cref="ExceptionDescription"/>), and never leaves this middleware as itself.
+/// or stack trace to the response, and never logs an exception's messages or the exception itself (a provider would
+/// render every message and, with symbols deployed, source file names): a failure is logged as the type of every
+/// exception in its chain, its stack frames as method signatures and, for a database failure (a <see cref="DbException"/>
+/// anywhere in the chain, whose messages can name the server, database or login), its error numbers instead of the frames
+/// (<see cref="ExceptionDescription"/>). Once the response has started, a failure never leaves this middleware as itself,
+/// since the server logs what escapes.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -44,8 +47,13 @@ public sealed class OpenEhrExceptionMiddleware(
         {
             if (context.Response.HasStarted)
             {
-                logger.LogError(exception, "Unhandled exception after the response started; trace id {TraceId}.", context.TraceIdentifier);
-                throw;
+                string traceId = context.TraceIdentifier;
+                logger.LogError(
+                    "Unhandled exception after the response started; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                    traceId,
+                    ExceptionDescription.TypeNames(exception),
+                    ExceptionDescription.StackFrames(exception));
+                throw new InvalidOperationException($"An unhandled exception occurred after the response started; trace id {traceId}.");
             }
 
             await WriteErrorAsync(context, exception);
@@ -107,7 +115,11 @@ public sealed class OpenEhrExceptionMiddleware(
         // would quote the OPT. Other XML or encoder failures are no evidence of a stored template and are unexpected.
         if (exception is StoredTemplateUnparseableException or StoredTemplateUnencodableException)
         {
-            logger.LogError(exception, "A stored template could not be read; trace id {TraceId}.", context.TraceIdentifier);
+            logger.LogError(
+                "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                context.TraceIdentifier,
+                ExceptionDescription.TypeNames(exception),
+                ExceptionDescription.StackFrames(exception));
 
             return OpenEhrErrors.WriteAsync(
                 context,
@@ -116,7 +128,11 @@ public sealed class OpenEhrExceptionMiddleware(
                 context.RequestAborted);
         }
 
-        logger.LogError(exception, "Unhandled exception; trace id {TraceId}.", context.TraceIdentifier);
+        logger.LogError(
+            "Unhandled exception; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+            context.TraceIdentifier,
+            ExceptionDescription.TypeNames(exception),
+            ExceptionDescription.StackFrames(exception));
 
         return WriteUnexpectedErrorAsync(context);
     }
