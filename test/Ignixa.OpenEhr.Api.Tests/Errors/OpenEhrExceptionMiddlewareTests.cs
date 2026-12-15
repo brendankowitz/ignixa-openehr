@@ -57,6 +57,20 @@ public sealed class OpenEhrExceptionMiddlewareTests
         },
     };
 
+    // What a failure after a client abort typically is (a reset connection, a cancellation), with values in its messages.
+    public static TheoryData<Exception, string> ClientAbortFailures => new()
+    {
+        { new IOException(OuterMessage, new IOException(InnerMessage)), "System.IO.IOException, System.IO.IOException" },
+        {
+            new OperationCanceledException(OuterMessage, new IOException(InnerMessage)),
+            "System.OperationCanceledException, System.IO.IOException"
+        },
+        {
+            new TaskCanceledException(OuterMessage, new TimeoutException(InnerMessage)),
+            "System.Threading.Tasks.TaskCanceledException, System.TimeoutException"
+        },
+    };
+
     [Theory]
     [MemberData(nameof(StoredTemplateFailures))]
     public async Task GivenAStoredTemplateThatNoLongerReads_WhenItEscapesAHandler_ThenAFixed500AndAnErrorLogOfItsTypeAndTraceIdOnly(Exception failure)
@@ -206,21 +220,37 @@ public sealed class OpenEhrExceptionMiddlewareTests
         context.Response.ContentType.ShouldBe("application/json; charset=utf-8");
     }
 
-    [Fact]
-    public async Task GivenAnyExceptionAfterClientAbort_WhenInvoked_ThenPropagatesWithoutBodyOrErrorLog()
+    // A client that has gone away gets no body and no Error entry, whatever the failure. Left as itself, the failure would be
+    // logged by the server with its messages; it leaves as a cancellation of the request without it, and only its types and
+    // the trace id are logged, at Debug. A cancellation is replaced too: its message and inner exceptions can carry values
+    // as well as any other's.
+    [Theory]
+    [MemberData(nameof(UnhandledFailures))]
+    [MemberData(nameof(ClientAbortFailures))]
+    public async Task GivenAnExceptionWithPathsInItsMessagesAfterClientAbort_WhenItEscapesAHandler_ThenACancellationWithoutItPropagatesAndOnlyItsTypesAreLogged(
+        Exception failure, string exceptionTypes)
     {
         DefaultHttpContext context = CreateContext();
         using var cts = new CancellationTokenSource();
         context.RequestAborted = cts.Token;
         await cts.CancelAsync();
         var logger = new RecordingLogger();
-        var middleware = new OpenEhrExceptionMiddleware(_ => throw new IOException("connection reset by peer"), logger);
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
 
-        await Should.ThrowAsync<IOException>(() => middleware.InvokeAsync(context));
+        // Shouldly's ThrowAsync reports a cancelled task as a TaskCanceledException of its own; the exception itself is needed.
+        Exception? escaped = await Record.ExceptionAsync(() => middleware.InvokeAsync(context));
 
+        OperationCanceledException thrown = escaped.ShouldBeAssignableTo<OperationCanceledException>()!;
+        thrown.ShouldNotBeSameAs(failure);
+        thrown.InnerException.ShouldBeNull();
+        thrown.ToString().ShouldNotContain(PathSecret, Case.Insensitive);
+        thrown.CancellationToken.ShouldBe(cts.Token);
         context.Response.Body.Length.ShouldBe(0);
-        logger.Levels.ShouldNotContain(LogLevel.Error);
-        logger.Levels.ShouldNotContain(LogLevel.Critical);
+        (LogLevel level, string message, Exception? exception) = logger.Entries.ShouldHaveSingleItem();
+        level.ShouldBe(LogLevel.Debug);
+        exception.ShouldBeNull();
+        message.ShouldBe($"The request was aborted during a failure; trace id trace-123. Exception types: {exceptionTypes}.");
+        logger.Texts.ShouldAllBe(text => !text.Contains(PathSecret, StringComparison.OrdinalIgnoreCase));
     }
 
     // A provider's message can name the login, database or server, as can the messages of exceptions wrapping it. None
@@ -314,8 +344,9 @@ public sealed class OpenEhrExceptionMiddlewareTests
         var logger = new RecordingLogger();
         var middleware = new OpenEhrExceptionMiddleware(_ => throw new ProviderException(18456), logger);
 
-        OperationCanceledException thrown = await Should.ThrowAsync<OperationCanceledException>(() => middleware.InvokeAsync(context));
+        Exception? escaped = await Record.ExceptionAsync(() => middleware.InvokeAsync(context));
 
+        OperationCanceledException thrown = escaped.ShouldBeAssignableTo<OperationCanceledException>()!;
         thrown.ToString().ShouldNotContain(SecretUser, Case.Insensitive);
         thrown.InnerException.ShouldBeNull();
         thrown.CancellationToken.ShouldBe(cts.Token);

@@ -17,8 +17,10 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// render every message and, with symbols deployed, source file names): a failure is logged as the type of every
 /// exception in its chain, its stack frames as method signatures and, for a database failure (a <see cref="DbException"/>
 /// anywhere in the chain, whose messages can name the server, database or login), its error numbers instead of the frames
-/// (<see cref="ExceptionDescription"/>). Once the response has started, a failure never leaves this middleware as itself,
-/// since the server logs what escapes.
+/// (<see cref="ExceptionDescription"/>). No failure leaves this middleware as itself, since the server logs what escapes:
+/// after a client abort (whatever the failure, a cancellation included) it leaves as a fresh
+/// <see cref="OperationCanceledException"/> of the request, with no body and only a Debug entry of its types and the trace
+/// id; once the response has started, as an <see cref="InvalidOperationException"/> of fixed text without an inner one.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -39,11 +41,21 @@ public sealed class OpenEhrExceptionMiddleware(
         {
             await next(context);
         }
+        catch (Exception exception) when (IsClientAbort(context))
+        {
+            // Whatever leaves this middleware is logged by the server with its message and inner exceptions, a cancellation's
+            // included, so a failure leaves as a fresh cancellation of the request without it (no body, no Error entry).
+            logger.LogDebug(
+                "The request was aborted during a failure; trace id {TraceId}. Exception types: {ExceptionTypes}.",
+                context.TraceIdentifier,
+                ExceptionDescription.TypeNames(exception));
+            throw new OperationCanceledException(context.RequestAborted);
+        }
         catch (Exception exception) when (ExceptionDescription.InvolvesDatabase(exception))
         {
             await HandleDatabaseFailureAsync(context, exception);
         }
-        catch (Exception exception) when (!IsClientAbort(context))
+        catch (Exception exception)
         {
             if (context.Response.HasStarted)
             {
@@ -63,18 +75,11 @@ public sealed class OpenEhrExceptionMiddleware(
     // A client that has gone away cannot receive an error body, whatever the failure looks like (cancellation, I/O reset).
     private static bool IsClientAbort(HttpContext context) => context.RequestAborted.IsCancellationRequested;
 
-    // Whatever the failure leaves as is logged by the server with its message and inner exceptions, so it does not leave
-    // as itself: when the client has gone it leaves as a cancellation of the request (no body, no Error entry, as for any
-    // failure then), and once the response has started as an exception of fixed text without an inner one, which aborts
-    // the response.
+    // Whatever the failure leaves as is logged by the server with its message and inner exceptions, so once the response
+    // has started it leaves as an exception of fixed text without an inner one, which aborts the response.
     private Task HandleDatabaseFailureAsync(HttpContext context, Exception exception)
     {
         string traceId = context.TraceIdentifier;
-        if (IsClientAbort(context))
-        {
-            throw new OperationCanceledException(context.RequestAborted);
-        }
-
         string exceptionTypes = ExceptionDescription.TypeNames(exception);
         string errorNumbers = ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors);
         if (context.Response.HasStarted)
