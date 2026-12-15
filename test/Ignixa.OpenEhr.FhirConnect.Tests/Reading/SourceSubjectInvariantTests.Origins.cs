@@ -25,6 +25,10 @@ public partial class SourceSubjectInvariantTests
                 yield return new Example(Layout.Flat, Address.Shared, true, first,
                     new Visit("o2", patient, Mode.Relative, 0) { OriginMetadata = metadata }) { MustRefuse = true };
             }
+
+            // A direct absolute hit needs no evidence from the visit's origin.
+            yield return new Example(Layout.Flat, Address.Shared, true, first with { Form = Mode.Absolute },
+                new("o2", Person.Alice, Mode.Identifier, 0)) { MustRead = true };
         }
 
         var random = new Random(12011);

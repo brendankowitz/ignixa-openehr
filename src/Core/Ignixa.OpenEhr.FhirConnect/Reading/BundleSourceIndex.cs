@@ -100,7 +100,7 @@ internal sealed partial class BundleSourceIndex
                 resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target && !resource.IncompleteOrigin, serviceBase, subjectBases);
                 if (target)
                 {
-                    resource.ServiceBase = serviceBase;
+                    resource.ServiceBase = resource.IncompleteOrigin ? null : serviceBase;
                     resource.FullUrl = entry.FullUrl;
                 }
             }

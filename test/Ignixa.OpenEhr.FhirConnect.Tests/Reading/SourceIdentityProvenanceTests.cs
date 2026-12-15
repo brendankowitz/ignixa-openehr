@@ -60,4 +60,20 @@ public class SourceIdentityProvenanceTests
         origins.ShouldAllBe(origin => origin.Unusable && origin.Scope != null);
         origins[0].Scope.ShouldNotBe(origins[1].Scope);
     }
+
+    [Theory]
+    [InlineData("""{"id":5}""")]
+    [InlineData("false")]
+    public void GivenIncompleteOrigin_WhenReadingRelativeReference_ThenTheReadIsRejected(string metadata)
+    {
+        var source = SourceFixture.Read($$$"""
+            {"resourceType":"Bundle","entry":[{"fullUrl":"https://example.org/Observation/o","_fullUrl":{{{metadata}}},
+                "resource":{"resourceType":"Observation","id":"o","contained":[{"resourceType":"Observation","id":"inner","focus":[{"reference":"Patient/p"}]}]}}]}
+            """);
+        var focus = source.Entries.Single().Contained.Single().Element;
+        var query = source.Compile("focus.resolve()", SourceFixture.Origin).ShouldNotBeNull();
+        source.Evaluate(query, focus, new SourceScope(focus, focus), ReferenceTrail.Empty, SourceFixture.Origin,
+            out var status, out _, out _).ShouldNotBeNull().ShouldBeEmpty();
+        status.ShouldBe(SourceReadStatus.RejectedData);
+    }
 }

@@ -442,8 +442,7 @@ internal sealed partial class FhirSource
 
             if (!_rejections.IsWhole(fragment))
             {
-                _rejectedReach ??= path;
-                ReportRejectedReach(path, path, origin);
+                RejectResolution(path, origin);
                 return null;
             }
         }
@@ -455,6 +454,13 @@ internal sealed partial class FhirSource
             if (!_work.TrySpend(1 + ((text.Length + (reference.Owner.ServiceBase?.Length ?? 0)) / 1024)))
             {
                 ReportWorkSpent(DiagnosticPath(reference), origin);
+                return null;
+            }
+
+            // A missing fullUrl permits Bundle-local lookup; an incomplete one is not evidence of absence.
+            if (reference.Owner.IncompleteOrigin && !text.StartsWith('#') && !UriIdentity.HasScheme(text))
+            {
+                RejectResolution(DiagnosticPath(reference), origin);
                 return null;
             }
 
@@ -472,6 +478,12 @@ internal sealed partial class FhirSource
 
         Diagnostics.Add(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, FhirConnectIssueCodes.UnresolvedReference, Message(failure), DiagnosticPath(reference), Fidelity.Unmapped, origin);
         return null;
+    }
+
+    private void RejectResolution(string path, SourceReadOrigin origin)
+    {
+        _rejectedReach ??= path;
+        ReportRejectedReach(path, path, origin);
     }
 
     /// <summary>
