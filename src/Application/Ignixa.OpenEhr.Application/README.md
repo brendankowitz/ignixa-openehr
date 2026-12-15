@@ -66,36 +66,113 @@ any other CLR type is a programmer error and throws. The optional meta `_execute
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
 
-## FHIR integration
+## FHIR Connect operations (Api contract for Bison, task 23)
 
-Configuration is `FhirIntegrationOptions` (`OpenEhr:FhirIntegration`), snapshotted and validated into
-`FhirIntegrationSettings` when the container is built. Each served tenant gets at most one FHIR Connect engine, held by
-the single `FhirConnectEngineRegistry` and replaced atomically.
+The built-in FHIR integration (ADR 2612) as the Api serves it. Every operation is a Medino request whose handler returns
+an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the result with the Application's static writer
+(the Api never builds FHIR JSON itself), or maps the problem with the table below.
+
+### Routes and content
+
+| Operation | Route | Medino request | Success | Writer |
+| --- | --- | --- | --- | --- |
+| `$toopenehr` | `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | `ToOpenEhrCommand` | 200 | `FhirConnectParametersJson.Write(writer, ToOpenEhrView)` |
+| `$commit` | `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | `CommitFhirCommand` | 201 (`Created`), 200 (`Updated`, `Replayed`) | `FhirConnectParametersJson.Write(writer, CommitFhirView)` |
+| `$tofhir` | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200 | `FhirConnectBundleJson.Write(writer, ToFhirView)` |
+| reload | the admin endpoint (Bison's route) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) |
+
+Responses are `application/fhir+json` (FHIR R4). The writers write one JSON value to a `Utf8JsonWriter`; on a writer
+exception the partial document must be discarded (it cannot occur for a view the handler made). `tenantId` follows the
+openEHR routes' tenancy rules (tenant 0 is never addressable).
+
+- **`$toopenehr` and `$commit` bodies** are passed to the command as the raw request bytes (`ReadOnlyMemory<byte>`):
+  the Api must not parse, validate or re-serialize them. The engine reads them within its own bounds (8 MiB raw, 4 MiB
+  compact, depth 64), reporting anything past them as a `limit` issue, never a problem. The FHIR version is the Api's
+  to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: only R4 (`4.0`) is accepted, anything else is
+  refused by the Api (415 or 400, Bison's choice); the accepted version is passed as `FhirVersion.R4`, unchanged by the
+  Application. `templateId` is the required query parameter, passed as given (null or empty is `Invalid`).
+- **`$tofhir` body** is an IG `Parameters` resource, which the Api reads within its JSON body limit
+  (`OpenEhrApiOptions.MaxJsonBodyBytes`) and maps to `ToFhirQuery(tenantId, compositionJson, ehrId, uid,
+  patientSupplied)`: `composition` (`valueString`, the COMPOSITION as canonical openEHR JSON) to `CompositionJson`;
+  `ehr_id` (`valueString`) to `EhrId`, read as the openEHR routes read `{ehr_id}` (`EhrRouteParameters.Uuid`, 400
+  `ehr_id is not a UUID.`); `uid` (`valueString`), **an Ignixa extension of the IG** that names a stored composition by
+  its versioned object uid (the latest version) or a version uid (that version), checked as the composition read's
+  `{uid_based_id}` (`EhrRouteParameters.UidBased`) and passed as text; and `patientSupplied` true when a `patient`
+  parameter is present in any form. A parameter that is absent is null. Unknown or repeated parameters are the Api's to
+  refuse (400). The Application decides everything else, including that exactly one source is given.
+
+### Problems
+
+| Problem | HTTP | Returned by |
+| --- | --- | --- |
+| `Invalid` | 400 | every operation |
+| `EhrNotFound` | 404 | `$tofhir` |
+| `NotFound` | 404 | `$tofhir` |
+| `NotModifiable` | 409 | `$commit` |
+| `AlreadyExists` | 409 | `$commit` |
+| `Unprocessable` | 422 | `$commit` (never answered 400 here: these routes have no ITS-REST response set to follow) |
+| `NotSupported` | 501 | every operation: the tenant has no FHIR Connect engine |
+
+`VersionConflict`, `NotLatest` and `ServiceUnavailable` are never returned (a stale version inside `$commit` is planned
+again, see below). Each problem's message and errors are fixed text that never quotes the request, the source, an OPT
+or a mapping file. The rows list what a consistent store can produce; `$commit` can also pass on the committer's
+answers to an inconsistent one (`EhrNotFound`, `NotFound`, `Invalid` for a kind mismatch), mapped the same way.
+
+### Configuration (`OpenEhr:FhirIntegration`)
+
+Bison binds the section to `FhirIntegrationOptions`; `OpenEhrApplicationModule` snapshots and validates it into
+`FhirIntegrationSettings` when the container is built, so malformed configuration fails `Build()` with an
+`InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
+`Tenants[i].CarriedSecurityLabels[k]`) and rule, never a configured value. The defaults serve no tenant.
+
+| Field | Rule |
+| --- | --- |
+| `BootstrapPath` | optional (null for none); not blank when set |
+| `Tenants[i].TenantId` | positive, each tenant at most once |
+| `Tenants[i].SourceBaseUrl` | required: absolute `http`/`https`, no user information, query, fragment or surrounding white space; used unchanged as the receipt endpoint and the EHR subject namespace |
+| `Tenants[i].CarriedSecurityLabels` | `system\|code` strings: one `\|`, both parts non-empty and unpadded, each at most once; matched exactly |
+| `Tenants[i].ComposerName` | not blank (default `Ignixa openEHR FHIR integration`) |
+| `Tenants[i].Language` | ISO 639-1, two lower-case ASCII letters (default `en`); must be a language of the tenant's templates |
+| `Tenants[i].Territory` | ISO 3166-1 alpha-2, two upper-case ASCII letters (default `US`) |
+| `Tenants[i].Setting` | an openEHR `setting` code, `225` or `227` to `238` (default `238`, other care) |
+
+Each served tenant gets at most one FHIR Connect engine, held by the single `FhirConnectEngineRegistry` and replaced
+atomically: a request keeps the engine it read for its whole run.
 
 ### Bootstrap and reload (`BootstrapFhirConnectCommand`)
 
-The host sends `BootstrapFhirConnectCommand(tenantId)` for every tenant of `FhirIntegrationSettings.Tenants` before it
-serves requests, and fails startup on any problem; the admin reload endpoint sends the same command for one tenant, and
-a problem then keeps the engine in place. It reads `{BootstrapPath}/{tenantId}/templates/*.opt` (top level only, at most
-1,000 files and 64 MiB together, strict UTF-8, no links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the
-FHIR Connect loader's own bounds). Every OPT is checked and the mappings loaded before anything is stored; each OPT the
+Ruling 8 calls the reload request `ReloadFhirConnectCommand`; the one request that serves both startup and reload is
+`BootstrapFhirConnectCommand(tenantId)`. The host sends it for every tenant of `FhirIntegrationSettings.Tenants` before
+it serves requests, and fails startup on any problem; the admin reload endpoint sends it for one tenant, and a problem
+then keeps the engine in place. It reads `{BootstrapPath}/{tenantId}/templates/*.opt` (top level only, at most 1,000
+files and 64 MiB together, strict UTF-8, no links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
+Connect loader's own bounds). Every OPT is checked and the mappings loaded before anything is stored; each OPT the
 tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text (ordinal) is
-unchanged. The engine maps to the bootstrapped templates a loaded root context names.
+unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
+tenant, the result of the one that started last wins.
 
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
-| Engine installed | (none: `FhirConnectBootstrapView`, counts only) | 200 | |
+| Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
 | No `BootstrapPath`, or no `{tenantId}` folder | (none: `EngineRegistered` false; the tenant has no engine) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | No `templates` or `mappings` folder, a link, a bound exceeded, not UTF-8, not an OPT (`line L, position P`), two files with one template id and different text, a stored template with different text, an upload refusal | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
 | A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
 
+### Issues in responses
+
+All three operations report the engine's issues as one OperationOutcome, one issue per engine issue in the engine's
+order, rendered by one helper: the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-issue-category`
+(`valueCode` `configuration`, `source-data`, `limit` or `unclassified`); the engine's severity (`fatal`, `error`,
+`warning`); the FHIR issue type of the category (`not-supported`, `invalid`, `too-costly`, `processing`); `details`
+with the engine code (system `http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) and the engine's fixed message as
+`text`; `expression` with the issue's FHIR path when it has one; and `location` with a mapping-file JSON pointer when
+it has one. The engine reports a conversion lossless exactly when it has no issues.
+
 ### `$toopenehr` (`ToOpenEhrCommand`)
 
-`ToOpenEhrCommand(tenantId, body, fhirVersion, templateId)`: `body` is the raw request bytes (never parsed outside the
-engine, which bounds them: 8 MiB raw, 4 MiB compact, depth 64); `fhirVersion` is what the Api asserted (R4, else the Api
-answers 400/415 itself) and is passed on unchanged; `templateId` is the required query parameter. A pure transform:
+`ToOpenEhrCommand(TenantId, ReadOnlyMemory<byte> Body, FhirVersion? FhirVersion, string TemplateId)`. A pure transform:
 nothing is stored and no EHR is touched. The COMPOSITION metadata comes from the tenant's configuration (composer
 name, language, territory, setting); its entries' subject is `PARTY_SELF`, given an external reference (namespace the
 tenant's `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` with the Patient's logical id, type `PERSON`) only when the engine
@@ -104,25 +181,21 @@ template, or the composition builder refuses the composition (a fatal `template-
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
-| Converted, with or without issues | (none: `ToOpenEhrView`) | 200 | Parameters, written by `FhirConnectParametersJson.Write` |
+| Converted, with or without issues | (none: `ToOpenEhrView`) | 200 | Parameters |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId` | `Invalid` | 400 | `The templateId parameter is required.` |
 | `templateId` not among the engine's templates (ordinal) | `Invalid` | 400 | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
 
-The Parameters carry `composition` (`valueString`, canonical openEHR JSON) when there is one, `fidelity` (`valueCode`)
-always, `outcome` (an OperationOutcome) when there are issues, and `sourceAdmitted` (`valueBoolean`) when known. Each
-issue has the category extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-issue-category`
-(`configuration`, `source-data`, `limit`, `unclassified`), the engine's severity, the FHIR issue type of its category
-(`not-supported`, `invalid`, `too-costly`, `processing`), `details` with the engine code (system
-`http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) and the engine's fixed message, `expression` with the FHIR path
-when there is one, and `location` with a mapping-file JSON pointer when there is one.
+The Parameters carry `composition` (`valueString`, canonical openEHR JSON) when there is one, `fidelity` (`valueCode`
+`lossless`, `lossy` or `unmapped`) always, `outcome` (the OperationOutcome) when there are issues, and `sourceAdmitted`
+(`valueBoolean`) when the engine reports admission.
 
 ### `$commit` (`CommitFhirCommand`)
 
-`CommitFhirCommand(tenantId, body, fhirVersion, templateId)`, with the same inputs as `$toopenehr`, converts the source
-the same way and commits the COMPOSITION to the EHR of the source's Patient through the composition routes' planning,
-RM validation, template gate (fail-closed for value-set references without a tenant provider) and committer
-(`CommitFhirHandler`). In order:
+`CommitFhirCommand(TenantId, ReadOnlyMemory<byte> Body, FhirVersion? FhirVersion, string TemplateId)`, with the same
+inputs as `$toopenehr`, converts the source the same way and commits the COMPOSITION to the EHR of the source's Patient
+through the composition routes' planning, RM validation, template gate (fail-closed for value-set references without a
+tenant provider) and committer (`CommitFhirHandler`). In order:
 
 1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
 2. Admission (ruling 6): the engine reported a source summary, the source is admitted, and no issue is fatal or an
@@ -154,10 +227,11 @@ RM validation, template gate (fail-closed for value-set references without a ten
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
-| Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters, written by `FhirConnectParametersJson.Write` |
-| Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | as above |
+| Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
+| Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | Parameters |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
+| The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
 | No source summary | `Unprocessable` | 422 | `The FHIR source could not be confirmed as admitted.` |
 | Source not admitted | `Unprocessable` | 422 | `The FHIR source was not admitted.` |
 | A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal issue ({code}).` / `The conversion reported an error issue ({code}).` |
@@ -167,15 +241,66 @@ RM validation, template gate (fail-closed for value-set references without a ten
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
+| A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
 
 An admission refusal names each issue by its severity and engine code alone: an issue's FHIR path can be the mapping's
 own `with.fhir` text and its message can quote the mapping file, so neither is repeated in the problem (the engine
 issues are not otherwise returned on a refusal). The 409 for exhausted retries is `AlreadyExists` because it maps to 409
 on every endpoint and needs no `ETag`; `VersionConflict` would have needed a latest version uid and maps to 412 on routes
-with `If-Match`.
+with `If-Match`. A `Location` header for 201 is the Api's choice (the composition's openEHR URL can be built from
+`EhrId` and `VersionUid`).
 
 The Parameters carry `ehr_id` (`valueString`), `composition_uid` (`valueString`, the version uid; for a replay the one
 the earlier commit made), `status` (`valueCode` `created`, `updated` or `replayed`), `receiptRecorded`
 (`valueBoolean`), `fidelity` (`valueCode`) and, when there are issues or warnings, `outcome`: an OperationOutcome with
-each engine issue as for `$toopenehr`, then each warning as an issue of severity `warning`, code `informational` and the
-warning as `details.text`. A replay reports the fidelity and issues of this request's conversion.
+each engine issue, then each warning as an issue of severity `warning`, code `informational` and the warning as
+`details.text`. A replay reports the fidelity and issues of this request's conversion.
+
+### `$tofhir` (`ToFhirQuery`)
+
+`ToFhirQuery(TenantId, string? CompositionJson, Guid? EhrId, string? Uid, bool PatientSupplied)` converts one
+COMPOSITION to an R4 collection Bundle with the tenant's engine (ruling 9; `ConversionOptions.Default`). It writes
+nothing. The template is the COMPOSITION's `archetype_details.template_id`. In order:
+
+1. A `patient` parameter is refused (F154: Core will take it later).
+2. The tenant must have an engine; this is checked before the other parameters, as for `$toopenehr`.
+3. Exactly one source: `composition` alone, or `ehr_id` and `uid` together.
+4. An inline composition is at most 8 MiB in UTF-8 (`ToFhirHandler.MaxCompositionUtf8Bytes`), then read as canonical
+   openEHR JSON for a COMPOSITION (`OpenEhrJson`, depth 256); a syntax error is named by its line and position
+   (1-based, the position in UTF-8 bytes) alone, and any other reading failure (another RM type, an unknown
+   attribute) by the fixed sentence alone, since the reader's message can quote the input. It is converted as read: its
+   RM validity is not checked.
+5. A stored composition is read exactly as `GET /ehr/{ehr_id}/composition/{uid_based_id}` reads it
+   (`GetCompositionHandler`), so the EHR is looked up first and the uid rules are that route's (strict hyphenated
+   UUIDs, a `uuid::extension` uid is not found); a deleted composition is not found, since it has no content.
+6. The template must be one the tenant's engine maps to (ordinal).
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Converted, with or without issues | (none: `ToFhirView`) | 200 | Bundle |
+| `patient` given | `Invalid` | 400 | `The patient parameter is not supported.` |
+| Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| Not exactly one source | `Invalid` | 400 | `Give either the composition parameter, or both the ehr_id and uid parameters.` |
+| Inline composition over 8 MiB | `Invalid` | 400 | `The composition parameter is larger than 8388608 UTF-8 bytes.` |
+| Inline composition not canonical JSON for a COMPOSITION | `Invalid` | 400 | `The composition parameter is not canonical JSON for a COMPOSITION (line L, position P).` (no position when there is none) |
+| `uid` neither a version uid nor a versioned object uid | `Invalid` | 400 | `The uid parameter is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).` |
+| `ehr_id` not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no composition with the uid | `NotFound` | 404 | `The EHR has no composition with this uid.` (or the version read's equivalent) |
+| The composition is deleted | `NotFound` | 404 | `The composition with this uid is deleted.` |
+| The COMPOSITION names no template | `Invalid` | 400 | `The composition names no template (archetype_details.template_id).` |
+| The template is not among the engine's templates | `Invalid` | 400 | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
+
+**Resource ids.** Each top-level resource gets the id `DeterministicFhirResourceIds` computes: the lower-case RFC 4648
+base32 text, without padding, of the SHA-256 of (versioned object uid, mapping name, occurrence key), each as UTF-8
+prefixed with its 4-byte big-endian length. Ids are 52 characters of `[a-z2-7]`, valid FHIR ids, and the same for every
+revision of a composition and on every request, so a client can update the resources it stored from an earlier call.
+A COMPOSITION without a uid, or with one that is not an OBJECT_VERSION_ID (an inline composition can be either), yields
+resources without ids. The tenant is not hashed (ADR 2612: the uid, the mapping name and the occurrence key): stored
+uids are UUIDs this server mints, so two tenants share one with negligible probability. Entries have no `fullUrl`.
+
+**Bundle.** The engine's collection Bundle, unchanged, plus, when the conversion has issues, one last entry
+`{"resource": OperationOutcome}` (the IG allows an OperationOutcome entry). The OperationOutcome carries the fidelity
+as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fidelity` (`valueCode` `lossy` or
+`unmapped`; an R4 Bundle cannot carry extensions) and the issues as above, so a Bundle without one is lossless. When
+the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
+`{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.

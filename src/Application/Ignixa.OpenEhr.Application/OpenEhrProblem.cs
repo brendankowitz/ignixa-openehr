@@ -15,12 +15,15 @@ namespace Ignixa.OpenEhr.Application;
 /// <remarks>
 /// <para>
 /// The status depends on the endpoint as well as the case, because the same store outcome means different things to a
-/// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base.
+/// request with an <c>If-Match</c> precondition and to one without. Endpoints are relative to the tenant's openEHR base,
+/// except the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c>), which are relative to
+/// <c>/tenant/{tenantId}/fhir-connect</c>, and the FHIR Connect reload, whose admin route is the Api's.
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
-/// there. Every write of an EHR, EHR_STATUS, composition or contribution can also meet a collision of a server-generated
-/// uid (EHR id, versioned object uid, contribution uid) with an existing one, which is <see cref="AlreadyExists"/>: 409
-/// like the collisions the rows name. Only the AQL endpoints return <see cref="NotSupported"/> and
-/// <see cref="ServiceUnavailable"/>. The <c>versioned_composition</c> routes always carry the versioned object uid, so
+/// there. Every write of an EHR, EHR_STATUS, composition or contribution (a FHIR <c>$commit</c> included) can also meet a
+/// collision of a server-generated uid (EHR id, versioned object uid, contribution uid) with an existing one, which is
+/// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. Only the AQL endpoints and the FHIR Connect
+/// operations return <see cref="NotSupported"/>, and only the AQL endpoints return <see cref="ServiceUnavailable"/>.
+/// The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
 /// <para>
@@ -328,6 +331,47 @@ namespace Ignixa.OpenEhr.Application;
 /// refused to admit the query now; retry later): 503.
 /// </description>
 /// </item>
+/// <item>
+/// <term><c>POST $toopenehr?templateId=...</c> (FHIR Connect)</term>
+/// <description>
+/// 200 with the Parameters (<c>ToOpenEhrView</c>), also when the engine reports issues or produced no COMPOSITION.
+/// <see cref="NotSupported"/> (the tenant has no FHIR Connect engine): 501. <see cref="Invalid"/> (no
+/// <c>templateId</c>, or one the tenant's engine does not map to): 400.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST $commit?templateId=...</c> (FHIR Connect)</term>
+/// <description>
+/// 201 with the Parameters (<c>CommitFhirView</c>) when a new composition was created, 200 when the associated one was
+/// updated or a committed receipt was replayed. <see cref="NotSupported"/>: 501, and <see cref="Invalid"/> (the
+/// <c>templateId</c>): 400, as for <c>$toopenehr</c>. <see cref="Unprocessable"/> (the source is not confirmed as
+/// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
+/// the resource is associated with another EHR, or the COMPOSITION breaks an RM rule or its template): 422, never
+/// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
+/// composition's latest version is the last version number, <c>int.MaxValue</c>): 400. <see cref="AlreadyExists"/>
+/// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
+/// <see cref="VersionConflict"/>): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST $tofhir</c> (FHIR Connect)</term>
+/// <description>
+/// 200 with the Bundle (<c>ToFhirView</c>), also when the engine reports issues or produced no Bundle.
+/// <see cref="Invalid"/> (a <c>patient</c> parameter): 400, before anything else. <see cref="NotSupported"/> (the tenant
+/// has no FHIR Connect engine): 501. <see cref="Invalid"/> (not exactly one source, an inline composition over its size
+/// limit or not canonical JSON for a COMPOSITION, a malformed <c>uid</c>, a COMPOSITION that names no template or one
+/// the tenant's engine does not map to): 400. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// composition with the uid, including a <c>uuid::extension</c> uid, or the composition is deleted): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term>FHIR Connect reload (the Api's admin route; <c>BootstrapFhirConnectCommand</c>)</term>
+/// <description>
+/// 200 with the counts (<c>FhirConnectBootstrapView</c>), also when the tenant has no bootstrap folder.
+/// <see cref="NotSupported"/> (the FHIR integration does not serve the tenant): 501. <see cref="Invalid"/> (a bootstrap
+/// file or mapping is refused; the engine in place is kept): 400.
+/// </description>
+/// </item>
 /// </list>
 /// </remarks>
 public abstract record OpenEhrProblem
@@ -413,13 +457,16 @@ public abstract record OpenEhrProblem
     /// error is prefixed with its <c>versions[i]</c>, except a fixed finding at <c>/</c> about the command's own limits
     /// (its findings' number and characters, its distinct templates), which ends the template check. Request errors found while planning take precedence (see
     /// <see cref="Invalid"/>); the template check runs only for a plan without errors, and the checks that need the
-    /// store's versions only after it, so content errors are never displaced by them.
+    /// store's versions only after it, so content errors are never displaced by them. FHIR <c>$commit</c> also answers
+    /// a source it cannot commit with 422 (not admitted, no Patient subject or one on another FHIR server, a resource
+    /// associated with another EHR), each a fixed sentence.
     /// </summary>
     public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
     /// <summary>
-    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all. HTTP
-    /// 501 on every endpoint.
+    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all, and
+    /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// integration does not serve the tenant or the tenant has no FHIR Connect engine. HTTP 501 on every endpoint.
     /// </summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;
 
