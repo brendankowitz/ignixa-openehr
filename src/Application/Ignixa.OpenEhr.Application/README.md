@@ -703,6 +703,10 @@ Entries are handled oldest first.
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
   deleted FHIR resource's composition got a newer version after the deletion was planned.` and the composition stays.
+  A retry checks both pins after the superseded check and before the ordering refusals: a version that breaks the pin
+  is refused for the relink or as overtaken even when its own source version cannot be read or ordered (a composition
+  API update without a `FEEDER_AUDIT`, say), so the receipt gets the refusal that stands rather than one a later run
+  would not keep.
   Both refusals stand: a `Pending` deletion whose `LastError` is either exact text is refused again with that text,
   without planning or writing, in every later attempt (it is on the receipt, so this survives a crash or restart), even
   when the EHR's link is restored or the audit and the link have come to agree on another Patient, until the deletion is

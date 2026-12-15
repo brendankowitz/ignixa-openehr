@@ -437,6 +437,89 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenADeletionRetryFindingTheEhrRelinkedAndANativeUpdateWithoutASourceVersion_WhenDollarCommitThenRestoresTheAuditForTheNewPatient_ThenEveryRunRefusesItForTheRelinkAndNothingIsDeleted()
+    {
+        // Kite R24b: attempt 1 plans the deletion (v4) for p1 against v1's composition; before its commit the EHR is
+        // relinked to p2 and the composition is updated through the composition API without a FEEDER_AUDIT, so the store
+        // refuses it and attempt 2 finds no readable source version. The pin is checked before that ordering refusal, so
+        // the attempt records the standing relink refusal rather than a refusal a later run would not keep; once $commit
+        // stores v3 for p2 (older than the deletion), the next run must not plan afresh and delete p2's composition.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string deletion = Delete("Observation", "bp", "4");
+        await _harness.ServeHistoryAsync([deletion]);
+        int interleaved = 0;
+        var interleaving = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (interleaved++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+                await _harness.UpdateCompositionAsync("bp", composition => composition.FeederAudit = null);
+            }
+        });
+
+        FhirSyncRunView first = (await _harness.Handler(unitOfWork: interleaving).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        interleaved.ShouldBe(1);
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        next.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "none", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenADeletionRetryFindingANativeUpdateForTheSamePatientWithoutAReadableSourceVersion_WhenDollarCommitThenRestoresTheAudit_ThenEveryRunRefusesItAsOvertakenAndNothingIsDeleted()
+    {
+        // As above without a relink: the native update keeps the Patient (p1) but names a version id that is not a FHIR id.
+        // Attempt 2 finds the pinned Patient and a composition version the deletion was not planned against: the standing
+        // overtaken refusal, checked before the ordering refusal. A later run must not plan afresh against v3's composition.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string deletion = Delete("Observation", "bp", "4");
+        await _harness.ServeHistoryAsync([deletion]);
+        int interleaved = 0;
+        var interleaving = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (interleaved++ == 0)
+            {
+                await _harness.UpdateCompositionAsync(
+                    "bp", composition => composition.FeederAudit!.OriginatingSystemItemIds![0].Id = "Observation/bp/_history/1 2");
+            }
+        });
+
+        FhirSyncRunView first = (await _harness.Handler(unitOfWork: interleaving).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        interleaved.ShouldBe(1);
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.DeletionOvertakenError, null));
+
+        (await _harness.CommitAsync(Observation("bp", "3"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.DeletionOvertakenError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/1 2", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
     public async Task GivenADeletionWhoseCompositionDollarCommitUpdatesWithANewerVersionBeforeItsCommit_WhenTheWriteConflicts_ThenTheReplanSkipsItAsSupersededAndTheNewerCompositionStays()
     {
         // Before the deletion's first commit (planned against v1's composition), $commit updates the composition with v3,

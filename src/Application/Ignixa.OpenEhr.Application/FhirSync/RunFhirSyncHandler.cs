@@ -521,7 +521,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         {
             // The committer refuses a deletion as unprocessable for one reason alone: the composition's EHR is no longer
             // linked to the Patient it was committed for; and as not latest for one reason alone: on a retry, the
-            // composition has a newer version than the one the deletion was planned against.
+            // composition has a newer version than the one the deletion was planned against. On a retry it checks both
+            // before refusing for the order, so a version that breaks the pin gets one of these standing texts.
             return deleted.Problem switch
             {
                 OpenEhrProblem.Unprocessable => Step.Fail(PatientRelinkedError),

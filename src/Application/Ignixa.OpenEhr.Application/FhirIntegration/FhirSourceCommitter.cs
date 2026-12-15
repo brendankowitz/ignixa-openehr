@@ -307,7 +307,11 @@ internal sealed class FhirSourceCommitter(
     /// composition's stored source version is not older than the deletion's (<paramref name="receipt"/>'s version made at
     /// <paramref name="lastUpdated"/>), the answer is <see cref="FhirSourceDeletion.Superseded"/>, and when the two cannot
     /// be ordered or the stored one cannot be read, <see cref="OpenEhrProblem.VersionConflict"/> with
-    /// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written either way.
+    /// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written either way. On a retry
+    /// the pin is checked between the two: a deletion that is not superseded but whose latest version breaks the pin is
+    /// refused for the relink or as overtaken (the refusals the caller keeps on its receipt) rather than for the order, so
+    /// a write that both breaks the pin and hides the stored source version (a composition API update without a
+    /// <c>FEEDER_AUDIT</c>) never leaves a later attempt free to plan afresh.
     /// With <paramref name="refusedBefore"/> (an earlier attempt, in this run or an earlier one, was refused for a relink
     /// or for being overtaken), a deletion those checks do not settle is never planned: the answer is
     /// <see cref="FhirSourceDeletion.Refused"/>, nothing written, so a refusal stands until a newer version supersedes the
@@ -611,6 +615,14 @@ internal sealed class FhirSourceCommitter(
             return (FhirSourceDeletion.Superseded, pinned);
         }
 
+        // A retry checks its pin before any ordering refusal: the pin's refusals stand on the receipt (the sync job keeps
+        // them in every later run), an ordering refusal does not, so a retry that found both and answered the ordering
+        // refusal would leave a later run to plan afresh against whatever Patient and version the store holds by then.
+        if (pinned is not null && PinRefusal(latest, pinned, receipt.Resource.SourceEndpoint) is { } broken)
+        {
+            return (broken, pinned);
+        }
+
         if (order != StoredOrder.Older)
         {
             return (OrderRefusal(latest, order), pinned);
@@ -625,23 +637,13 @@ internal sealed class FhirSourceCommitter(
 
         // The Patient the deletion applies to is the one the composition was committed for (its FEEDER_AUDIT), never the
         // EHR's present link: the EHR must still be linked to exactly that Patient, which the commit states as its
-        // precondition. An EHR relinked to anyone else, seen on any attempt, is refused rather than adopted; and so is,
-        // on a retry, a Patient other than the one the first attempt planned for, even when a concurrent writer has since
-        // made the audit and the link agree on it.
+        // precondition. An EHR relinked to anyone else, seen on any attempt, is refused rather than adopted. On a retry
+        // the pin check above has already held the audit's Patient and the composition version to the first attempt's.
         if (latest.Data is not Composition composition
             || FhirSourceFeederAudit.SubjectOf(composition, receipt.Resource.SourceEndpoint) is not { } subject
-            || (pinned is not null && subject != pinned.Patient)
             || !await IsLinkedToPatientAsync(tenantId, association.EhrId, subject, cancellationToken).ConfigureAwait(false))
         {
             return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned);
-        }
-
-        // The deletion applies to the composition version the first attempt planned against. A newer version on a retry
-        // (a $commit of a newer FHIR version, for the same Patient, after that plan) is not this deletion's to delete:
-        // refused, so the newer version's receipt can supersede the deletion on a later run.
-        if (pinned is not null && !string.Equals(latest.Uid.Value, pinned.Version.Value, StringComparison.Ordinal))
-        {
-            return (new OpenEhrProblem.NotLatest(latest.Uid, DeletionOvertaken), pinned);
         }
 
         DeletionPin pin = pinned ?? new DeletionPin(subject, latest.Uid);
@@ -679,6 +681,24 @@ internal sealed class FhirSourceCommitter(
             case var other:
                 return (ContributionCommitter.Map(other).Problem, pin);
         }
+    }
+
+    // Why a retry may not follow latest, the associated composition's latest version (not a deletion), when pinned is what
+    // the first attempt planned against; null when it may. A Patient other than the pinned one in the latest FEEDER_AUDIT
+    // (or none) is the relink refusal, even when a concurrent writer has since made the audit and the EHR's link agree on
+    // it; the pinned Patient on another version (a write the ordering does not supersede the deletion by, or one whose
+    // source version cannot be read or ordered) is the overtaken refusal, so a retry never deletes a version the deletion
+    // was not planned against. The Patient is checked first: a relink followed by a $commit for the new Patient changes both.
+    private static OpenEhrProblem? PinRefusal(VersionRecord latest, DeletionPin pinned, string sourceEndpoint)
+    {
+        if (latest.Data is not Composition composition || FhirSourceFeederAudit.SubjectOf(composition, sourceEndpoint) != pinned.Patient)
+        {
+            return new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]);
+        }
+
+        return string.Equals(latest.Uid.Value, pinned.Version.Value, StringComparison.Ordinal)
+            ? null
+            : new OpenEhrProblem.NotLatest(latest.Uid, DeletionOvertaken);
     }
 
     // Whether the EHR ehrId is linked to exactly the FHIR Patient link of patient: a FHIR Patient link
