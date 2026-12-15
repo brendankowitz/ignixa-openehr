@@ -577,6 +577,22 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAUnitOfWorkThatDoesNotDeclareItEnforcesCommitPreconditions_WhenCommitting_ThenNotSupportedBeforeTheConversionAndNothingIsStored()
+    {
+        // A store that ignored the subject and association preconditions would file the composition under whichever
+        // Patient a concurrent relink left the EHR with, and let two first writers both commit.
+        ReturnsNotAdmitted(composition: true, issues: []);
+        IOpenEhrUnitOfWork unenforced = Substitute.For<IOpenEhrUnitOfWork>();
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body(), Handler(_fake, unenforced));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage cannot commit FHIR sources safely."));
+        _fake.ReceivedCalls().ShouldBeEmpty();
+        unenforced.ReceivedCalls().ShouldBeEmpty();
+        await ShouldHaveStoredNothingAsync();
+    }
+
+    [Fact]
     public async Task GivenATemplateTheTenantsEngineDoesNotMapTo_WhenCommitting_ThenInvalidAsForToOpenEhr()
     {
         OpenEhrResult<CommitFhirView> result = await _handler.HandleAsync(

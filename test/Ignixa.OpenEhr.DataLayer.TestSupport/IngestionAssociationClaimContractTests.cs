@@ -18,7 +18,8 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// writers of one resource race. Every store must enforce the precondition; a DataLayer subscribes (subclasses this
 /// suite) once its store does, and every test then fails if it does not. A DataLayer whose store does not enforce it
 /// yet does not subclass it, so it runs none of these tests rather than passing them vacuously: this repository uses
-/// xUnit 2, which has no runtime skip. The SQL Server store subscribes when it enforces the precondition (p22b).
+/// xUnit 2, which has no runtime skip. The SQL Server store subscribes when it enforces the precondition (p22b), and its
+/// unit of work then declares <see cref="IEnforcesCommitPreconditions"/>, which this suite checks.
 /// </summary>
 public abstract class IngestionAssociationClaimContractTests : OpenEhrStoreContractTestBase
 {
@@ -27,6 +28,14 @@ public abstract class IngestionAssociationClaimContractTests : OpenEhrStoreContr
 
     /// <summary>Gets the number of first writers racing in each round (at least 2).</summary>
     protected virtual int ParallelCommits => 32;
+
+    [Fact]
+    public async Task GivenAStoreThatEnforcesThePrecondition_WhenItsUnitOfWorkIsInspected_ThenItDeclaresIt()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+
+        stores.UnitOfWork.ShouldBeAssignableTo<IEnforcesCommitPreconditions>();
+    }
 
     [Fact]
     public async Task GivenNoAssociation_WhenTheFirstWriterExpectsNone_ThenItIsCommittedAndAssociated()

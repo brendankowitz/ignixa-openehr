@@ -344,7 +344,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <description>
 /// 201 with the Parameters (<c>CommitFhirView</c>) when a new composition was created, 200 when the associated one was
 /// updated or a committed receipt was replayed. <see cref="NotSupported"/>: 501, and <see cref="Invalid"/> (the
-/// <c>templateId</c>): 400, as for <c>$toopenehr</c>. <see cref="Unprocessable"/> (the source is not confirmed as
+/// <c>templateId</c>): 400, as for <c>$toopenehr</c>; also <see cref="NotSupported"/> (501, before anything else) when the
+/// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesCommitPreconditions</c>).
+/// <see cref="Unprocessable"/> (the source is not confirmed as
 /// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
 /// the resource is associated with another EHR, or the COMPOSITION breaks an RM rule or its template): 422, never
 /// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
@@ -466,7 +468,9 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all, and
     /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
-    /// integration does not serve the tenant or the tenant has no FHIR Connect engine. HTTP 501 on every endpoint.
+    /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
+    /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
+    /// <c>IEnforcesCommitPreconditions</c>). HTTP 501 on every endpoint.
     /// </summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;
 

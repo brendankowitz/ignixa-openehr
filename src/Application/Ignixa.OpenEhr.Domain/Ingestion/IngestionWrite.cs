@@ -49,9 +49,10 @@ public sealed record IngestionWrite
     /// Every store must enforce a stated precondition atomically with the commit, with the same isolation as the receipt
     /// check: on a mismatch it returns <see cref="Storage.CommitResult.AssociationConflict"/> and applies nothing. The
     /// opt-in <c>IngestionAssociationClaimContractTests</c> suite of the DataLayer test support is that obligation's
-    /// test, and a store enforces the precondition once it subscribes to that suite. A store that has not subscribed yet
-    /// (the SQL Server store until it does) ignores the precondition, so a writer that relies on it must run against a
-    /// subscribed store.
+    /// test, and a store enforces the precondition once it subscribes to that suite. A store either declares that it
+    /// enforces it (its unit of work is <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store
+    /// that has not subscribed yet (the SQL Server store until it does) would ignore it, so the application states it
+    /// only to a unit of work that declares the capability and refuses the operations that rely on it otherwise.
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// Set to a precondition whose expected association is for a different resource than <see cref="Receipt"/>.

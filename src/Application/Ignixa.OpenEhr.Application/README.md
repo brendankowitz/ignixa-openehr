@@ -111,7 +111,7 @@ openEHR routes' tenancy rules (tenant 0 is never addressable).
 | `NotModifiable` | 409 | `$commit` |
 | `AlreadyExists` | 409 | `$commit` |
 | `Unprocessable` | 422 | `$commit` (never answered 400 here: these routes have no ITS-REST response set to follow) |
-| `NotSupported` | 501 | every operation: the tenant has no FHIR Connect engine |
+| `NotSupported` | 501 | every operation: the tenant has no FHIR Connect engine; `$commit` also when the storage does not enforce its commit preconditions |
 
 `VersionConflict`, `NotLatest` and `ServiceUnavailable` are never returned (a stale version inside `$commit` is planned
 again, see below). Each problem's message and errors are fixed text that never quotes the request, the source, an OPT
@@ -271,12 +271,17 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
    the EHR by as its precondition (`ContributionWrite.ExpectedSubject`), so a relinked EHR never receives the
    composition. This relies on the store enforcing `IngestionWrite.ExpectedAssociation` and
    `ContributionWrite.ExpectedSubject`: the in-memory store does; the SQL Server store does once it subscribes to the
-   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites (p22b).
+   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites (p22b). A store declares
+   it by its unit of work implementing the Domain's `IEnforcesCommitPreconditions` (both suites check the declaration).
+   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare it (the SQL Server store until
+   p22b), every `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
+   tenant, the `templateId` and the conversion), with nothing read or written.
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
 | Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | Parameters |
+| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesCommitPreconditions`; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |

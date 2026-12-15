@@ -65,6 +65,14 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// as a replay. Every commit states the subject it found the EHR by (<see cref="ContributionWrite.ExpectedSubject"/>),
 /// receipt or not, so the store refuses it rather than file the composition under another Patient.
 /// </para>
+/// <para>
+/// Storage: the concurrency guarantees above hold only when the store enforces both preconditions
+/// (<see cref="ContributionWrite.ExpectedSubject"/> and <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of
+/// work the commit goes through does not declare <see cref="IEnforcesCommitPreconditions"/>, every request is answered
+/// <see cref="OpenEhrProblem.NotSupported"/> (501) with a fixed message before anything else: before the tenant and
+/// <c>templateId</c> checks and the conversion, since no request could be committed safely, and with nothing read or
+/// written.
+/// </para>
 /// </remarks>
 public sealed class CommitFhirHandler(
     FhirIntegrationSettings settings,
@@ -93,7 +101,11 @@ public sealed class CommitFhirHandler(
     private const string OtherPatient = "The FHIR resource version was committed for another Patient.";
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
     private const string Contended = "Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.";
+    private const string UnsafeStorage = "This server's storage cannot commit FHIR sources safely.";
 
+    // The commit is safe only when the store enforces its subject and association preconditions; checked on the unit of
+    // work the committer commits through.
+    private readonly bool _storageEnforcesPreconditions = unitOfWork is IEnforcesCommitPreconditions;
     private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
     private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
     private readonly IIngestionStore _ingestion = ingestion ?? throw new ArgumentNullException(nameof(ingestion));
@@ -106,6 +118,11 @@ public sealed class CommitFhirHandler(
     public async Task<OpenEhrResult<CommitFhirView>> HandleAsync(CommitFhirCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (!_storageEnforcesPreconditions)
+        {
+            return new OpenEhrProblem.NotSupported(UnsafeStorage);
+        }
+
         OpenEhrResult<FhirConversion> converted = await _converter
             .ConvertAsync(request.TenantId, request.Body, request.FhirVersion, request.TemplateId, cancellationToken)
             .ConfigureAwait(false);
