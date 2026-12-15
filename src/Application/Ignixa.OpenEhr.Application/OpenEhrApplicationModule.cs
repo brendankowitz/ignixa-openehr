@@ -26,7 +26,9 @@ namespace Ignixa.OpenEhr.Application;
 /// Autofac's exception) rather than the first write, while a configured provider the host replaced is never built.
 /// Likewise the selected <see cref="FhirIntegrationSettings"/> is resolved when the container is built, so malformed
 /// FHIR integration options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>, listing every
-/// failure, inside Autofac's exception).
+/// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
+/// <see cref="BootstrapFhirConnectHandler"/> fills: the host sends <see cref="BootstrapFhirConnectCommand"/> for each
+/// tenant of the settings before it serves requests.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -61,5 +63,8 @@ public sealed class OpenEhrApplicationModule : Module
             .SingleInstance()
             .IfNotRegistered(typeof(FhirIntegrationSettings));
         builder.RegisterBuildCallback(scope => scope.Resolve<FhirIntegrationSettings>());
+        builder.RegisterType<FhirConnectEngineRegistry>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirConnectEngineRegistry));
     }
 }

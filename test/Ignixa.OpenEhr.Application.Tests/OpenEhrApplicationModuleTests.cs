@@ -34,8 +34,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(19);
-        HandlerInterfaces().Count.ShouldBe(19);
+        requests.Length.ShouldBe(20);
+        HandlerInterfaces().Count.ShouldBe(20);
     }
 
     [Theory]

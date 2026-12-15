@@ -1,0 +1,213 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain.Templates;
+using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
+
+/// <summary>
+/// Ruling 8: <see cref="BootstrapFhirConnectHandler"/> provisions a tenant's bootstrapped OPTs with the upload rules,
+/// loads its mappings and installs one engine per tenant, keeping the installed engine when a reload fails.
+/// </summary>
+public sealed class BootstrapFhirConnectHandlerTests : IDisposable
+{
+    private const string Marker = "Zq7Secret";
+
+    private readonly FhirIntegrationHarness _harness = new();
+
+    public void Dispose() => _harness.Dispose();
+
+    [Fact]
+    public async Task GivenTheBloodPressureFolder_WhenBootstrapped_ThenTheTemplateIsProvisionedAndAnEngineMappingItIsRegistered()
+    {
+        _harness.CopyBloodPressure(Tenant);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(new FhirConnectBootstrapView(
+            EngineRegistered: true, TemplatesProvisioned: 1, TemplatesUnchanged: 0, MappingDocumentsLoaded: 3, MappableTemplates: 1, Warnings: 0));
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? engine).ShouldBeTrue();
+        engine.TemplateIds.ShouldBe([BloodPressureTemplateId]);
+        TemplateRecord? stored = await _harness.Store.GetAsync(Tenant, BloodPressureTemplateId, CancellationToken.None);
+        stored.ShouldNotBeNull().OptXml.ShouldBe(BloodPressureOptText);
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenant_WhenBootstrappedAgainUnchanged_ThenNothingIsProvisionedAndAFreshEngineIsRegistered()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? first).ShouldBeTrue();
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(new FhirConnectBootstrapView(
+            EngineRegistered: true, TemplatesProvisioned: 0, TemplatesUnchanged: 1, MappingDocumentsLoaded: 3, MappableTemplates: 1, Warnings: 0));
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? second).ShouldBeTrue();
+        second.ShouldNotBeSameAs(first);
+        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenantWhoseOptTextChanged_WhenReloaded_ThenInvalidNamingTheFileAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+        _harness.Write(Tenant, "templates/" + BloodPressureOptFile, BloodPressureOptText + $"<!-- {Marker} -->");
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["The OPT file templates/Blood Pressure.opt differs from the tenant's stored template with its template id."]);
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+        (await _harness.Store.GetAsync(Tenant, BloodPressureTemplateId, CancellationToken.None))!.OptXml.ShouldBe(BloodPressureOptText);
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenantWithABrokenMappingFile_WhenReloaded_ThenInvalidWithItsPositionOnlyAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+        _harness.Write(Tenant, "mappings/nested/broken.yml", $"grammar: FHIRConnect/v1.0.0\ntype: model\n  {Marker}: [unclosed\n");
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        IReadOnlyList<string> errors = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
+        errors.ShouldBe(["The mapping file mappings/nested/broken.yml is rejected (line 3, column 12)."]);
+        errors.ShouldAllBe(error => !error.Contains(Marker) && !error.Contains("unclosed") && !error.Contains("grammar"));
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
+    public async Task GivenAFileThatIsNotAnOpt_WhenBootstrapped_ThenInvalidNamingTheFileAndPositionAndNothingIsProvisioned()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        _harness.Write(Tenant, "templates/a-broken.opt", $"<template><{Marker}></template>");
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The OPT file templates/a-broken.opt is not a valid OPT 1.4 document (line 1, position 24)."]);
+        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenTwoOptFilesWithOneTemplateIdButDifferentText_WhenBootstrapped_ThenInvalidNamingBothFiles()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        _harness.Write(Tenant, "templates/copy.opt", BloodPressureOptText + "<!-- other -->");
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The OPT file templates/copy.opt has the template id of templates/Blood Pressure.opt with different text."]);
+        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenMoreOptFilesThanTheBound_WhenBootstrapped_ThenInvalidWithoutReadingThem()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        for (int i = 0; i < 1_000; i++)
+        {
+            _harness.Write(Tenant, $"templates/extra-{i:D4}.opt", string.Empty);
+        }
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The tenant's templates folder holds more than 1000 OPT files."]);
+    }
+
+    [Theory]
+    [InlineData("templates")]
+    [InlineData("mappings")]
+    public async Task GivenATenantFolderWithoutASubfolder_WhenBootstrapped_ThenInvalidNamingIt(string missing)
+    {
+        _harness.CopyBloodPressure(Tenant);
+        Directory.Delete(Path.Combine(_harness.TenantFolder(Tenant), missing), recursive: true);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe([$"The tenant's bootstrap folder has no {missing} folder."]);
+    }
+
+    [Fact]
+    public async Task GivenATenantWithoutABootstrapFolder_WhenBootstrapped_ThenItHasNoEngine()
+    {
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(FhirConnectBootstrapView.NoEngine);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenantWhoseFolderWasRemoved_WhenReloaded_ThenItHasNoEngine()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        Directory.Delete(_harness.TenantFolder(Tenant), recursive: true);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(FhirConnectBootstrapView.NoEngine);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenNoBootstrapPath_WhenBootstrapped_ThenTheTenantHasNoEngine()
+    {
+        using var harness = new FhirIntegrationHarness(withBootstrapPath: false);
+        harness.CopyBloodPressure(Tenant);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await harness.BootstrapAsync(Tenant);
+
+        result.Value.ShouldBe(FhirConnectBootstrapView.NoEngine);
+        harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenABootstrapPathThatDoesNotExist_WhenBootstrapped_ThenInvalid()
+    {
+        Directory.Delete(_harness.Root, recursive: true);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        Directory.CreateDirectory(_harness.Root);
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The FHIR integration bootstrap path does not exist."]);
+    }
+
+    [Fact]
+    public async Task GivenATenantTheIntegrationDoesNotServe_WhenBootstrapped_ThenNotSupported()
+    {
+        _harness.CopyBloodPressure(Unconfigured);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Unconfigured);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("FHIR Connect is not configured for this tenant."));
+        _harness.Registry.TryGet(Unconfigured, out _).ShouldBeFalse();
+        (await _harness.Store.ListAsync(Unconfigured, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenACanceledToken_WhenBootstrapped_ThenCanceledBeforeAnythingIsProvisioned()
+    {
+        _harness.CopyBloodPressure(Tenant);
+
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            _harness.Bootstrap.HandleAsync(new BootstrapFhirConnectCommand(Tenant), new CancellationToken(canceled: true)));
+
+        (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+}
