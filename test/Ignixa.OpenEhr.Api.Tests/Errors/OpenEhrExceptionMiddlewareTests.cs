@@ -254,6 +254,73 @@ public sealed class OpenEhrExceptionMiddlewareTests
         logger.Texts.ShouldAllBe(text => !text.Contains(PathSecret, StringComparison.OrdinalIgnoreCase));
     }
 
+    // Every failure the middleware answers with a body, each logged first under its own line.
+    public static TheoryData<Exception, string> ErrorBodyFailures => new()
+    {
+        { new InvalidOperationException(OuterMessage, new IOException(InnerMessage)), "Unhandled exception; trace id trace-123." },
+        { new ProviderException(18456), "A database operation failed; trace id trace-123." },
+        { UnparseableStoredTemplate(), "A stored template could not be read; trace id trace-123." },
+        { new BadHttpRequestException(OuterMessage, StatusCodes.Status413PayloadTooLarge), "Rejected a malformed request with status 413; trace id trace-123." },
+    };
+
+    // Writing the error body can fail in turn (the body stream fails), with values in the write failure's messages. That
+    // exception leaving the middleware would be logged by the server, and handed to its diagnostic listeners, with its
+    // stack; so it is logged as its types, the trace id and its frames, without the exception, and the request is aborted.
+    [Theory]
+    [MemberData(nameof(ErrorBodyFailures))]
+    public async Task GivenAFailureAnsweredWithABody_WhenWritingTheBodyFails_ThenTheRequestIsAbortedWithoutAnExceptionAndTheWriteFailureIsLoggedWithoutItsText(
+        Exception failure, string firstLine)
+    {
+        DefaultHttpContext context = CreateContext();
+        context.Response.Body = new FailingBody(() => new IOException(OuterMessage, new IOException(InnerMessage)));
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw failure, logger);
+
+        Exception? escaped = await Record.ExceptionAsync(() => middleware.InvokeAsync(context));
+
+        escaped.ShouldBeNull();
+        Lifetime(context).Aborted.ShouldBeTrue();
+        logger.Entries.Count.ShouldBe(2);
+        logger.Entries[0].Message.ShouldStartWith(firstLine);
+        (LogLevel level, string message, Exception? exception) = logger.Entries[1];
+        level.ShouldBe(LogLevel.Error);
+        exception.ShouldBeNull();
+        message.ShouldStartWith("Writing the error response failed; trace id trace-123. Exception types: System.IO.IOException, System.IO.IOException. Stack frames:");
+        logger.Entries.ShouldAllBe(entry => entry.Exception == null);
+        logger.Texts.ShouldAllBe(text => !text.Contains(PathSecret, StringComparison.OrdinalIgnoreCase) && !text.Contains(".cs:line", StringComparison.Ordinal));
+    }
+
+    // A client that goes away while the error body is written gets what any client abort gets: no Error entry for the
+    // write, the client-closed status as nothing was sent, a Debug entry of the types only, and an aborted request.
+    [Fact]
+    public async Task GivenAClientAbortWhileTheErrorBodyIsWritten_WhenTheWriteFails_ThenItIsHandledAsAClientAbort()
+    {
+        DefaultHttpContext context = CreateContext();
+        using var cts = new CancellationTokenSource();
+        context.RequestAborted = cts.Token;
+        context.Response.Body = new FailingBody(() =>
+        {
+            cts.Cancel();
+
+            return new IOException(OuterMessage);
+        });
+        var logger = new RecordingLogger();
+        var middleware = new OpenEhrExceptionMiddleware(_ => throw new InvalidOperationException(OuterMessage), logger);
+
+        Exception? escaped = await Record.ExceptionAsync(() => middleware.InvokeAsync(context));
+
+        escaped.ShouldBeNull();
+        Lifetime(context).Aborted.ShouldBeTrue();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status499ClientClosedRequest);
+        logger.Levels.ShouldBe([LogLevel.Error, LogLevel.Debug]);
+        logger.Entries[0].Message.ShouldStartWith("Unhandled exception; trace id trace-123.");
+        logger.Entries[1].ShouldBe((
+            LogLevel.Debug,
+            "The request was aborted during a failure; trace id trace-123. Exception types: System.IO.IOException.",
+            (Exception?)null));
+        logger.Texts.ShouldAllBe(text => !text.Contains(PathSecret, StringComparison.OrdinalIgnoreCase));
+    }
+
     // A provider's message can name the login, database or server, as can the messages of exceptions wrapping it. None
     // reaches the log or the body: the log line is fixed, with the trace id, the type of every exception in the chain
     // (inner and aggregated ones included, outermost first) and the database exceptions' error codes.
@@ -449,6 +516,44 @@ public sealed class OpenEhrExceptionMiddlewareTests
     private sealed class StartedResponseFeature : HttpResponseFeature
     {
         public override bool HasStarted => true;
+    }
+
+    // A response body whose every write fails with a fresh exception from failure.
+    private sealed class FailingBody(Func<Exception> failure) : Stream
+    {
+        public override bool CanRead => false;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw failure();
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            throw failure();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw failure();
     }
 
     // Records whether the middleware aborted the request (HttpContext.Abort), which a server turns into a reset connection

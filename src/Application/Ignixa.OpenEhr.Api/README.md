@@ -109,7 +109,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   (the symbols are embedded). The middleware calls `HttpContext.Abort()` instead: Kestrel resets an HTTP/1.1
   connection (an RST before the response ends) and an HTTP/2 stream (`RST_STREAM` with `INTERNAL_ERROR`), so a client
   never takes a truncated response for a complete one. Once the response has started, it does so after the Error line
-  above. After a client abort, whatever the failure (database, cancellation or other), it writes no body, sets the
+  above. When writing the error body itself fails (the response body stream fails, the connection drops mid-write), it
+  logs, after the failure's own line, `Writing the error response failed; trace id <id>. Exception types: <every type
+  in the write failure's chain>. Stack frames:` with the write failure's frames as above, at Error and without the
+  exception, and aborts; only the write is guarded, and a client abort during it is handled as below. After a client
+  abort, whatever the failure (database, cancellation or other), it writes no body, sets the
   status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
   Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
   its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before

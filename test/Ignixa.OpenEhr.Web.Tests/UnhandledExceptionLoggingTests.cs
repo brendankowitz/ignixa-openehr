@@ -25,8 +25,9 @@ namespace Ignixa.OpenEhr.Web.Tests;
 // An unexpected failure's messages, and its inner exceptions', can carry file-system paths and request data, and any
 // exception's stack names source files. With every category at Trace, no log entry or scope of the host carries them:
 // the middleware logs the exception types, the trace id and the stack frames as method signatures, and no exception
-// object; when no error body can be written (the response has started, or the client has gone away) it aborts the
-// request instead of letting an exception leave it, so the host has no exception to log or hand to diagnostic listeners.
+// object; when no error body can be written (the response has started, the client has gone away, or writing the body
+// fails) it aborts the request instead of letting an exception leave it, so the host has no exception to log or hand to
+// diagnostic listeners.
 public sealed class UnhandledExceptionLoggingTests
 {
     private const string Secret = "Zq7";
@@ -47,6 +48,16 @@ public sealed class UnhandledExceptionLoggingTests
         { KestrelHttp1, Database },
         { KestrelHttp2, Unhandled },
         { KestrelHttp2, Database },
+    };
+
+    public static TheoryData<string, string, string> ErrorBodyWriteFailures => new()
+    {
+        { "Development", TestServer, Unhandled },
+        { "Production", TestServer, Unhandled },
+        { "Development", TestServer, Database },
+        { "Production", TestServer, Database },
+        { "Production", KestrelHttp1, Unhandled },
+        { "Production", KestrelHttp2, Unhandled },
     };
 
     [Fact]
@@ -219,6 +230,49 @@ public sealed class UnhandledExceptionLoggingTests
         logged.Exception.ShouldBeNull();
         logged.Message.ShouldStartWith("The request was aborted during a failure; trace id ");
         logged.Message.ShouldEndWith(". Exception types: System.InvalidOperationException, System.IO.IOException.");
+    }
+
+    // A failure before the response has started gets an error body, but writing it can fail too (the body stream fails,
+    // the connection drops mid-write), with paths in its message. That write failure leaving the middleware would be
+    // logged by the host and handed to its diagnostic listeners with its stack, as any other; so the middleware logs it as
+    // its types, the trace id and its frames, and aborts the request. With every category at Trace, nothing the host
+    // records carries a stack, a source path or either failure's text, and the client sees the response fail.
+    [Theory]
+    [MemberData(nameof(ErrorBodyWriteFailures))]
+    public async Task GivenEveryCategoryAtTrace_WhenWritingTheErrorBodyFails_ThenTheClientSeesItAbortedAndNothingTheHostRecordsCarriesItOrAStack(
+        string environment, string server, string failure)
+    {
+        int writes = 0;
+        await using WebFactory factory = TracingFactory(environment)
+            .WithServices(services => services.AddSingleton<IStartupFilter>(new ResponseBodyInterceptor((_, _, _) =>
+            {
+                // The endpoint's first write fails before anything is sent; every later one (the error body) fails as well.
+                throw Interlocked.Increment(ref writes) == 1
+                    ? Failure(failure)
+                    : new IOException(@"Could not write C:\Secret\Zq7Path\write.txt.");
+            })));
+        using HttpClient client = CreateClient(factory, server);
+        var diagnostics = new DiagnosticEventRecorder();
+        using IDisposable subscription = factory.Services.GetRequiredService<DiagnosticListener>().Subscribe(diagnostics);
+
+        factory.Logs.Entries.Clear();
+        Exception? clientFailure = await Record.ExceptionAsync(async () =>
+        {
+            using HttpResponseMessage response = await client.GetAsync("/health/live");
+            await response.Content.ReadAsStringAsync();
+        });
+
+        int finished = await factory.Logs.WaitForAsync(entry => entry.Category == Hosting && entry.EventId.Id == 2, 1, TimeSpan.FromSeconds(30));
+        finished.ShouldBe(1);
+        LeakingEntries(factory).ShouldBeEmpty();
+        diagnostics.Exceptions.Select(received => $"{received.Event}: {received.Exception.GetType()}").ShouldBeEmpty();
+        RecordedLogEntry[] logged = [.. factory.Logs.Entries.Where(entry => entry.Category == Middleware && entry.Level == LogLevel.Error)];
+        logged.Select(entry => entry.Exception).ShouldAllBe(exception => exception == null);
+        logged.Length.ShouldBe(2);
+        logged[0].Message.ShouldStartWith(failure == Database ? "A database operation failed; trace id " : "Unhandled exception; trace id ");
+        logged[1].Message.ShouldStartWith("Writing the error response failed; trace id ");
+        logged[1].Message.ShouldContain(". Exception types: System.IO.IOException. Stack frames:");
+        ShouldSeeAFailedResponse(clientFailure, server);
     }
 
     // Aborts the request from the client side, waits until the server sees it on the request's token, then fails.
