@@ -126,8 +126,10 @@ The source is either `composition` (the COMPOSITION as canonical JSON, at most 8
 which name a stored composition; `uid` is an Ignixa extension of the IG. A `patient` parameter is refused (400). The
 template is the composition's `archetype_details.template_id`, which must be one the tenant's engine maps to.
 
-Each top-level resource gets an id and `fullUrl` computed from the versioned object uid, the mapping name and the
-occurrence key, so they are the same on every request and for every revision of the composition. When the conversion
+When the composition's `uid` is a version uid (an `OBJECT_VERSION_ID`), each top-level resource gets an id and
+`fullUrl` computed from the versioned object uid, the mapping name and the occurrence key, so they are the same on every
+request and for every revision of the composition. A composition without a uid, or with a uid that is not an
+`OBJECT_VERSION_ID` (an inline composition can be either), yields entries with neither. When the conversion
 has issues, the Bundle ends with an `OperationOutcome` entry that carries the fidelity. See
 [`$tofhir`](/ignixa-openehr/reference/application/#tofhir-tofhirquery).
 
