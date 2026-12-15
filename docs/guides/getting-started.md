@@ -327,9 +327,7 @@ curl.exe -i "http://localhost:18080/tenant/0/openehr/v1/ehr/$ehrId"
 curl -i "http://localhost:18080/tenant/0/openehr/v1/ehr/$EHR_ID"
 ```
 
-Templates are per tenant too, so a tenant needs its own upload before it can store compositions. The E2E tests (step 10)
-check that tenant 2 does not see tenant 1's template, so do not upload `nested.en.v1` to tenant 2 on a stack you also
-run them against.
+Templates are per tenant too, so a tenant needs its own upload before it can store compositions.
 
 ## 10. Run the tests against the stack
 
@@ -341,8 +339,9 @@ dotnet test test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj
 ```
 
 They read the server address from `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`) and are skipped, not
-failed, when nothing answers `/health/live`. They write data to tenants 1 and 2, so use a stack you do not mind writing
-to. To point them elsewhere:
+failed, when that address cannot be reached. A stack that answers `/health/live` with a non-success status is not
+skipped: the tests run and fail with the URL and status. They write data to tenants 1 and 2 (each run uploads its own
+uniquely named template), so use a stack you do not mind writing to. To point them elsewhere:
 
 ```powershell
 $env:IGNIXA_OPENEHR_E2E_BASEURL = "http://localhost:19090"
