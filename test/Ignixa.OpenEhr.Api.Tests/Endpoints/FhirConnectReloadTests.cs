@@ -192,7 +192,7 @@ public sealed class FhirConnectReloadTests : IDisposable
 
         using HttpResponseMessage response = await client.SendAsync(request);
 
-        await response.ShouldBeOpenEhrErrorAsync(415);
+        (await response.ShouldBeOpenEhrErrorAsync(415)).ShouldBe("This resource accepts no request body.");
     }
 
     [Theory]

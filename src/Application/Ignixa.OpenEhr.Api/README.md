@@ -239,7 +239,10 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
 - Tenant-scoped groups are built with `WithOpenEhrTenantScope(routeQualified)`, which applies the tenant policy, tenant
-  resolution and content negotiation; endpoints added to a group inherit all three.
+  resolution and content negotiation; endpoints added to a group inherit all three. Content negotiation answers a request
+  body of a type the endpoint does not consume 415 `The request content type is not supported; this resource consumes
+  <types>.`, and any request body sent to an endpoint that declares no request content type (the reads, `DELETE`
+  composition, the FHIR Connect reload) 415 `This resource accepts no request body.`
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
   It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the mapped groups
@@ -651,7 +654,7 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   [Problem mapping](#problem-mapping) without a context flag: `Unprocessable` is 422 and `NotSupported` 501 here.
 - **Reload** (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`, `OpenEhrAdmin` policy, see
   [Authentication](#authentication-and-tenant-authorization)) rebuilds the tenant's engine from its bootstrap folder
-  and provisions new templates. It takes no body (a body is 415, as on every endpoint that consumes nothing) and answers
+  and provisions new templates. It takes no body (a body is 415 `This resource accepts no request body.`) and answers
   200 `{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}`
   (`FhirConnectBootstrapView`, counts only). A problem keeps the engine in place: 400 with the bootstrap's fixed sentences
   in `errors[]` (files named relative to the tenant's folder, never the bootstrap path), or 501 for a tenant the FHIR

@@ -71,6 +71,24 @@ public sealed class ContentNegotiationTests
         message.ShouldBe("The request content type is not supported; this resource consumes application/json.");
     }
 
+    // An endpoint that declares no request content type names none: whatever the body's type, it accepts no body.
+    [Theory]
+    [InlineData("GET", "/openehr/v1/ehr/4f2a6c4e-6a43-4c7b-a1c4-0b3f2a1d9e10", "application/json")]
+    [InlineData("GET", "/openehr/v1/definition/template/adl1.4", "text/plain")]
+    [InlineData("DELETE", "/openehr/v1/ehr/4f2a6c4e-6a43-4c7b-a1c4-0b3f2a1d9e10/composition/5b1e9a3d-2c4f-4e8a-9b7d-6f0c1e2d3a4b::ignixa-openehr::1", "application/json")]
+    [InlineData("POST", "/tenant/1/admin/fhir-connect/$reload", "application/json")]
+    public async Task GivenABodyOnAnEndpointThatConsumesNothing_WhenSent_Then415SayingItAcceptsNoBody(string method, string uri, string contentType)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        using HttpRequestMessage request = new(new HttpMethod(method), uri);
+        request.Content = new StringContent("{}", Encoding.UTF8, contentType);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        (await response.ShouldBeOpenEhrErrorAsync(415)).ShouldBe("This resource accepts no request body.");
+    }
+
     [Fact]
     public async Task GivenJsonBodyWithCharset_WhenOptions_ThenOk()
     {

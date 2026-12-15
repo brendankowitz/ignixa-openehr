@@ -23,8 +23,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// The FHIR Connect admin operation under <c>/tenant/{tenantId}/admin/fhir-connect</c>: <c>POST $reload</c> sends
 /// <see cref="BootstrapFhirConnectCommand"/> for the route's tenant, behind the
-/// <see cref="OpenEhrAuthorizationPolicies.Admin"/> policy. It takes no body (a body is 415, as on every endpoint that
-/// consumes nothing). The answer is <see cref="FhirConnectBootstrapView"/>'s counts as a JSON object with camelCase
+/// <see cref="OpenEhrAuthorizationPolicies.Admin"/> policy. It takes no body (a body is 415,
+/// <see cref="OpenEhrContentNegotiationFilter.NoBodyAccepted"/>). The answer is <see cref="FhirConnectBootstrapView"/>'s counts as a JSON object with camelCase
 /// members, <c>no-store</c>; a problem (<c>Invalid</c> 400 with the bootstrap's fixed sentences, <c>NotSupported</c> 501)
 /// keeps the engine in place.
 /// </summary>
