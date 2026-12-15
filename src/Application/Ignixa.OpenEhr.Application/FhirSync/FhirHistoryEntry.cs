@@ -18,8 +18,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="HasForeignFullUrl">
 /// Whether the entry has a <c>fullUrl</c> that is not exactly the source's URL of this resource,
 /// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c>, absolute or relative to
-/// the source's base URL: the entry claims a resource of another server (or another resource), so the run fails it rather
-/// than committing it.
+/// the source's base URL: the entry claims a resource of another server (or another resource), so the run fails it
+/// without committing it or recording anything on the receipt its key names.
 /// </param>
 internal sealed record FhirHistoryEntry(
     FhirHistoryOperation Operation,

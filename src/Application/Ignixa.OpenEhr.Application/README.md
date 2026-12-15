@@ -578,8 +578,8 @@ reload may fix the last two).
 `PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`),
 `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
 or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
-foreign `fullUrl` without recording it, below; independent of `Reason`, so it is there whether or not the checkpoint
-advanced).
+foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
+the checkpoint advanced).
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
   the run read, shrunk or not) unless `Reason` is
@@ -650,21 +650,17 @@ Entries are handled oldest first.
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
 - An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
-  resource, or another resource or version of this source) **fails** with `The history entry's fullUrl is not the FHIR
-  source's URL of its resource.` before anything else is decided for it and before anything is converted, read or
-  written: its receipt stays `Pending`, holding the checkpoint, until it is poison after `MaxAttempts` (the source
-  answers the same every time), so an operator finds it in the failed-receipts listing rather than the job skipping it
-  unseen. Its key names a version of this source it may not be, so it is never **replayed** or **skipped** (not for a
-  committed or failed receipt of that key, not in `Ignore` mode, not as superseded), never **deferred**, defers no newer
-  version of the resource, and is no evidence that supersedes another version (**Order** above). When the key's receipt
-  is already `Committed` or `Failed` nothing can be recorded (the store keeps a committed receipt unchanged, and one
-  failed for good keeps its reason), so the entry counts **poison** (failed for good, holding nothing), in every run
-  that reads it. A standing deletion refusal on the key's receipt is kept (above). When an entry of the same walk whose
-  `fullUrl` is the source's names the same key, that entry governs the receipt: the foreign entry counts **failed**,
-  records nothing and does not hold the checkpoint (whatever the receipt's state), so it never spends the receipt's
-  last attempt and fails it for good before the valid entry is handled; the run view reports it as `ForeignEntryError`
-  (the foreign text), whether or not the checkpoint advanced, and `Reason` is unaffected. A foreign entry whose key no
-  valid entry of the walk names is handled as above.
+  resource, or another resource or version of this source) **fails** before anything else is decided for it and before
+  anything is converted, read or written, and **touches no receipt**: its key names a version of this source it may not
+  be, so recording on that receipt could spend the real version's attempts (with `MaxAttempts` 1, failing it for good
+  before the real version is read, which would then be **skipped**) or replace its `LastError` (a standing deletion
+  refusal, say). So it is never **replayed** or **skipped** (not for a committed or failed receipt of that key, not in
+  `Ignore` mode, not as superseded), never **deferred**, defers no newer version of the resource, and is no evidence
+  that supersedes another version (**Order** above). It counts **failed**, records nothing and does not hold the
+  checkpoint (it has no receipt to retry, and the source answers the same every time); the run view reports it as
+  `ForeignEntryError` (`The history entry's fullUrl is not the FHIR source's URL of its resource.`), whether or not the
+  checkpoint advanced, and `Reason` is unaffected. It is diagnosed again by every run that reads it (**Known limits**
+  below).
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
@@ -713,8 +709,8 @@ Entries are handled oldest first.
   superseded (**Order** above: a newer version in the window with a committed receipt, or a stored source version not
   older than the deletion, even one outside the window) or its receipt becomes `Failed` (poison) after `MaxAttempts`.
   The text is never replaced: a later attempt that fails for any other reason (a stored version it cannot be ordered
-  against or without a readable source version, contention, a `fullUrl` that is not the source's) records the
-  refusal's text again, not its own, so the next attempt still refuses instead of planning afresh.
+  against or without a readable source version, contention) records the refusal's text again, not its own, so the
+  next attempt still refuses instead of planning afresh.
   (A refused deletion that finds nothing left to delete, no association or a composition already deleted, is skipped
   as above, with nothing written.) Other `Pending` deletion failures are retried normally.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
@@ -730,7 +726,7 @@ Entries are handled oldest first.
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
   subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
-  against.`, `The history entry's fullUrl is not the FHIR source's URL of its resource.` or (a deletion) `The deleted FHIR resource's
+  against.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
   composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
@@ -748,14 +744,11 @@ single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemet
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
-stays `Pending` (it will be retried), and an entry with a foreign `fullUrl` whose key a valid entry of the same walk
-names (nothing recorded); `poison` counts the attempt that makes a receipt `Failed`, once per source
-version, so alerting on `poison` alerts once per version that failed for good (a version read again after that is
-`skipped`). The one exception: an entry with a foreign `fullUrl` whose key's receipt is already terminal (`Committed`
-or `Failed`) and that no valid entry of the walk names counts `poison` per occurrence, in every run that reads it: a
-per-run diagnostic of a foreign entry, not a newly poisoned receipt (nothing is recorded, and the receipt is
-unchanged). Failed attempts in all are `failed` + `poison`. `deferred` counts versions left for a later run behind an
-older version of the same resource that is still to be retried.
+stays `Pending` (it will be retried), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
+reads it); `poison` counts the attempt that makes a receipt `Failed`, once per source version, so alerting on `poison`
+alerts once per version that failed for good (a version read again after that is `skipped`). Failed attempts recorded
+on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
+counts versions left for a later run behind an older version of the same resource that is still to be retried.
 
 No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,
 failed, or ended by an exception) records its duration.
@@ -849,3 +842,8 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   later entry against the version that deletion removed: an entry newer than that version is applied after the
   deletion (the composition is re-created), whatever the deletion's own time. Only the job's own deletions order
   entries against the deletion itself.
+- **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
+  not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
+  `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
+  the runs whose overlap still does), after which the job no longer sees it. A host that wants a durable trail logs
+  `ForeignEntryError` with the run.

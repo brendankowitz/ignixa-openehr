@@ -24,9 +24,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// advance it (an empty window, a failed entry that will be retried, another run moved it first).
 /// </param>
 /// <param name="ForeignEntryError">
-/// Null, or the fixed sentence of an entry whose <c>fullUrl</c> is not the source's that failed without being recorded
-/// (a valid entry of the same walk names its source version and governs its receipt, so no receipt carries the failure),
-/// whether or not the checkpoint advanced. It is independent of <paramref name="Reason"/>.
+/// Null, or the fixed sentence of an entry whose <c>fullUrl</c> is not the source's, which the run failed without
+/// recording it (such an entry touches no receipt, so no receipt carries the failure), whether or not the checkpoint
+/// advanced. It is independent of <paramref name="Reason"/>.
 /// </param>
 public sealed record FhirSyncRunView(
     TenantId TenantId,

@@ -141,10 +141,10 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
             v => v.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }),
-            v => v.CheckpointAdvanced.ShouldBeFalse(),
-            v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
-        (await ReceiptAsync("bp", "1")).ShouldBe(new SourceReceipt(
-            Key("bp", "1"), ReceiptState.Pending, 1, "The history entry's fullUrl is not the FHIR source's URL of its resource.", null));
+            v => v.CheckpointAdvanced.ShouldBeTrue(),
+            v => v.Reason.ShouldBeNull(),
+            v => v.ForeignEntryError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource."));
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
         (await AssociationAsync("bp")).ShouldBeNull();
         (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
         _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
@@ -172,7 +172,8 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
-        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource.");
+        view.ForeignEntryError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource.");
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
         (await AssociationAsync("bp")).ShouldBeNull();
     }
 
@@ -228,8 +229,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
         (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
-        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().LastError.ShouldBe("The history entry's fullUrl is not the FHIR source's URL of its resource.");
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
     }
 
     [Fact]
@@ -249,8 +251,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Poison = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Failed = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
+        view.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3", "Observation/bp/_history/4"]);
         (await ReceiptAsync("bp", "3")).ShouldBe(committed);
     }
@@ -266,29 +269,52 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
         view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
-        view.CheckpointAdvanced.ShouldBeFalse();
-        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
     }
 
     [Fact]
-    public async Task GivenAForeignEntrySharingAValidEntrysKeyWithOneAttemptLeft_WhenTheForeignEntrySortsFirst_ThenTheValidEntryCommitsAndTheForeignOneRecordsNothing()
+    public async Task GivenOneAttemptAndAForeignEntryAloneClaimingAKey_WhenRunAndThenTheValidVersionArrives_ThenNoReceiptIsWrittenAndTheValidVersionCommits()
     {
-        // Two runs whose walk holds only another server's entry claiming to be bp v2 record its failure on v2's receipt
-        // (no valid entry of the key in the walk: today's behaviour), leaving one attempt of three. The third walk holds the
-        // same foreign entry (04:02, so it is handled first) and the real bp v2 (04:03). The foreign entry must not spend the
-        // last attempt and fail the receipt for good, which would make the real v2 skipped: the valid entry governs its key.
-        const string ForeignUrl = "https://other.example/fhir/Observation/bp";
+        // Kite R24b: another server's entry claiming to be bp v2, alone in run 1 (no valid entry of the key in the walk),
+        // must not spend the key's only attempt: run 2 then holds the real bp v2, which must commit, not be skipped as a
+        // receipt that failed for good.
+        _harness.Options.MaxAttempts = 1;
         _harness.ServePatient("p1");
-        string foreign = WithFullUrl(Upsert(Observation("bp", "2")), ForeignUrl);
-        await _harness.ServeHistoryAsync([foreign]);
-        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        await _harness.ServeHistoryAsync([WithFullUrl(Upsert(Observation("bp", "2")), "https://other.example/fhir/Observation/bp")]);
+
+        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+
+        first.ShouldSatisfyAllConditions(
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }),
+            v => v.CheckpointAdvanced.ShouldBeTrue(),
+            v => v.Reason.ShouldBeNull(),
+            v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        await _harness.ServeHistoryAsync([foreign]);
-        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
-        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 2, RunFhirSyncHandler.ForeignFullUrlError, null));
-        _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        await _harness.ServeHistoryAsync([foreign, Upsert(Observation("bp", "2", minutes: 1))]);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView second = (await _harness.RunAsync()).Value;
+
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        second.ForeignEntryError.ShouldBeNull();
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
+    }
+
+    [Fact]
+    public async Task GivenAForeignEntrySharingAValidEntrysKeyWithOneAttempt_WhenTheForeignEntrySortsFirst_ThenTheValidEntryCommitsAndTheForeignOneRecordsNothing()
+    {
+        // The walk holds another server's entry claiming to be bp v2 (04:02, so it is handled first) and the real bp v2
+        // (04:03), with one attempt per receipt. The foreign entry must not spend that attempt and fail the receipt for
+        // good, which would make the real v2 skipped.
+        _harness.Options.MaxAttempts = 1;
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([
+            WithFullUrl(Upsert(Observation("bp", "2")), "https://other.example/fhir/Observation/bp"),
+            Upsert(Observation("bp", "2", minutes: 1))]);
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
@@ -338,8 +364,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
-        view.CheckpointAdvanced.ShouldBeFalse();
-        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.ForeignFullUrlError, null));
+        view.CheckpointAdvanced.ShouldBeTrue();
+        view.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
         (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
     }
 
