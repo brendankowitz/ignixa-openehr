@@ -11,7 +11,8 @@ Connect mappings. The design is [ADR 2612](/ignixa-openehr/adr/adr-2612-ignixa-o
 Implemented: the v0.1 openEHR REST endpoints (templates, EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc
 AQL), RM and template validation on every composition create and update, two storage providers, SQL Server and
 in-memory, and the FHIR Connect operations (`$toopenehr`, `$commit`, `$tofhir`) with a per-tenant bootstrap and reload.
-Planned: the sync job from Ignixa FHIR, the docker compose deployment and per-tenant databases. The openEHR conformance (CNF)
+A docker compose reference deployment is in `deploy/`; see [Getting Started](/ignixa-openehr/getting-started/).
+Planned: the sync job from Ignixa FHIR and per-tenant databases. The openEHR conformance (CNF)
 CORE suites run against the server; the latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
 :::
 
@@ -133,4 +134,4 @@ The exact events and categories are in the [Api reference](/ignixa-openehr/refer
 | Sync job from Ignixa FHIR | ADR 2612, decision 10 |
 | Per-tenant connection strings | ADR 2612, decision 6 |
 | A Domain tenant store in place of the configured tenant list | The `ITenantRegistry` seam |
-| docker compose reference deployment (`deploy/`) | ADR 2612, repository layout |
+| Ignixa FHIR in the compose stack | [Getting-started guide, step 12](/ignixa-openehr/guides/getting-started/#12-fhir-integration) |

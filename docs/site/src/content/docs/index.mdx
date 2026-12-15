@@ -19,8 +19,8 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 Implemented: the eight Core SDK libraries, and a server that serves the v0.1 openEHR REST endpoints (templates, EHR,
 EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc AQL) over a SQL Server or in-memory store, validating every
 composition create or update against the RM and its template. The FHIR Connect engine maps in both directions, and the
-server serves the FHIR operations `$toopenehr`, `$commit` and `$tofhir`; the sync job and the docker compose deployment
-are planned. The openEHR conformance (CNF) runner
+server serves the FHIR operations `$toopenehr`, `$commit` and `$tofhir`; the sync job is planned. A docker compose
+reference deployment runs the server on SQL Server. The openEHR conformance (CNF) runner
 runs the CORE suites against the server; its latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
 Each page marks what is implemented and what is planned.
 </Aside>
@@ -85,7 +85,7 @@ The sync job is planned. See
 
 <CardGrid>
   <Card title="Getting Started" icon="rocket">
-    Build from source and run the host locally.
+    Start the docker compose stack, or build from source.
     <LinkCard title="Getting Started" href="/ignixa-openehr/getting-started/" />
   </Card>
   <Card title="Server" icon="laptop">
