@@ -135,9 +135,13 @@ has issues, the Bundle ends with an `OperationOutcome` entry that carries the fi
 
 ## Issues
 
-Every operation reports the engine's issues as one `OperationOutcome`: each issue's category (`configuration`,
-`source-data`, `limit` or `unclassified`), severity and engine code, with a fixed sentence per category. An issue's
-message, FHIR path, openEHR path and mapping name are never written, because they can quote mapping text. See
+A conversion's successful response reports the engine's issues as one `OperationOutcome`, in the `outcome` parameter of
+`$toopenehr` and `$commit` or as the last entry of `$tofhir`'s Bundle. Each issue carries its category
+(`configuration`, `source-data`, `limit` or `unclassified`), its severity and a fixed sentence per category, plus its
+engine code only when that code is one of the fixed `FhirConnectIssueCodes`; any other code is left out. A `$commit`
+refused at admission is different: it answers 422 with the [openEHR error body](/ignixa-openehr/server/errors/), one
+fixed line per reason, and does not otherwise return the engine's issues. An issue's message, FHIR path, openEHR path
+and mapping name are never written, because they can quote mapping text. See
 [Issues in responses](/ignixa-openehr/reference/application/#issues-in-responses).
 
 ## Bootstrap and reload
