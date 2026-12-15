@@ -56,8 +56,9 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
             builder.RegisterModule<InMemoryDataLayerModule>();
         }
 
-        // After the schema deployment: the host runs the lifecycle services' StartingAsync in registration order, and the
-        // bootstrap provisions templates into the store.
+        // After the schema deployment: the bootstrap provisions templates into the store. The host runs the lifecycle
+        // services' StartingAsync in registration order, one after another, because AddOpenEhrServer forces
+        // HostOptions.ServicesStartConcurrently to false; registration order alone is not a dependency.
         builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
     }
 

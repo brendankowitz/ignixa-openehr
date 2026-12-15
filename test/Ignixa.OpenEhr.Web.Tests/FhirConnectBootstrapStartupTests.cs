@@ -3,7 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using Autofac;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -12,6 +14,7 @@ using Medino;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 
@@ -108,6 +111,49 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
     }
 
     public void Dispose() => _folder.Dispose();
+
+    // The bootstrap provisions templates into the store, so on SQL Server it must start only once the schema deployment
+    // has finished, even when the configuration asks the host to start its services concurrently.
+    [Theory]
+    [InlineData("true")]
+    [InlineData(null)]
+    public async Task GivenASlowSchemaDeployment_WhenHostStarts_ThenTheBootstrapStartsOnlyAfterItFinished(string? concurrently)
+    {
+        bool deployed = false;
+        ConcurrentQueue<bool> deployedWhenBootstrapped = new();
+        IMediator mediator = Substitute.For<IMediator>();
+        mediator.SendAsync(Arg.Any<BootstrapFhirConnectCommand>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                deployedWhenBootstrapped.Enqueue(Volatile.Read(ref deployed));
+                return Task.FromResult(new OpenEhrResult<FhirConnectBootstrapView>(FhirConnectBootstrapView.NoEngine));
+            });
+        WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: false, 3)
+            .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
+            .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;Integrated Security=true;Encrypt=True;Connect Timeout=1")
+            .WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true")
+            .WithContainer(builder =>
+            {
+                builder.RegisterInstance(mediator).As<IMediator>();
+                builder.RegisterInstance<SchemaDeployment>(async (_, cancellationToken) =>
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                    Volatile.Write(ref deployed, true);
+                });
+            });
+        if (concurrently is not null)
+        {
+            factory.WithSetting("servicesStartConcurrently", concurrently);
+        }
+
+        await using (factory)
+        {
+            using HttpClient client = factory.CreateClient();
+
+            deployedWhenBootstrapped.ShouldBe([true]);
+            factory.Services.GetRequiredService<IOptions<HostOptions>>().Value.ServicesStartConcurrently.ShouldBeFalse();
+        }
+    }
 
     // A failure inside the bootstrap (the store, the file system, the mediator) can carry operational paths in its message
     // and inner exceptions. Startup still fails, but neither the failure nor any log entry, state value or scope of any

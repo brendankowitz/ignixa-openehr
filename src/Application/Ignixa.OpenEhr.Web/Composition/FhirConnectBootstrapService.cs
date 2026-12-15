@@ -17,10 +17,12 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <see cref="BootstrapFhirConnectCommand"/> per tenant, in turn.
 /// </summary>
 /// <remarks>
-/// It runs in <see cref="StartingAsync"/>, which the host awaits for every lifecycle service, one after another in
-/// registration order, before it starts any hosted service, the web server among them: no request is served before
-/// every engine is installed. <see cref="OpenEhrServerModule"/> registers it after the SQL Server schema deployment, so
-/// the templates it provisions find the schema in place. The token is the host's start token. A problem for any tenant
+/// It runs in <see cref="StartingAsync"/>, which the host awaits for every lifecycle service before it starts any hosted
+/// service, the web server among them: no request is served before every engine is installed.
+/// <see cref="OpenEhrServerModule"/> registers it after the SQL Server schema deployment and
+/// <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/> makes the host start its services one after
+/// another in registration order (<see cref="HostOptions.ServicesStartConcurrently"/> false, whatever the configuration
+/// says), so the templates it provisions find the schema in place. The token is the host's start token. A problem for any tenant
 /// fails startup (fail fast) with an <see cref="InvalidOperationException"/> naming the tenant and the problem's fixed
 /// text: the bootstrap's messages name files only relative to the tenant's folder and never quote a file or the
 /// bootstrap path. No tenants: nothing is sent.

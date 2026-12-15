@@ -139,7 +139,10 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 - FHIR Connect bootstrap: before the host serves requests (a lifecycle service's `StartingAsync`, after the SQL Server
   schema deployment when that is on), it sends `BootstrapFhirConnectCommand` for every tenant of
-  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. Any problem fails
+  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. The host starts its
+  services one after another in registration order: the Web host forces `HostOptions.ServicesStartConcurrently` to
+  `false` whatever the configuration says (`servicesStartConcurrently` is ignored), because the bootstrap provisions
+  templates and must not overlap the schema deployment. Any problem fails
   startup with `FHIR Connect bootstrap of tenant <id> failed; the host will not start.` followed by the problem's fixed
   sentences (files named relative to the tenant's folder, never the bootstrap path). An exception from the bootstrap
   (the store, the file system) fails startup too, with `FHIR Connect bootstrap of tenant <id> failed; the host will not
