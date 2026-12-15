@@ -99,6 +99,48 @@ describe('extractRepoLinks', () => {
     assert.deepEqual(withoutPosition(`<img src="${REPO}/raw/main/docs/img.png">`), [{ url: `${REPO}/raw/main/docs/img.png`, kind: 'raw', path: 'docs/img.png' }]);
   });
 
+  // GitHub resolves the full ref name of the branch too, and its own "Raw" button links raw.githubusercontent.com so.
+  it('finds links that name the branch as refs/heads/main, in every route and on raw.githubusercontent.com', () => {
+    const html = `<a href="${REPO}/blob/refs/heads/main/README.md">a</a>
+      <a href="${REPO}/tree/refs/heads/main/vendor/">b</a>
+      <a href="${REPO}/edit/refs/heads/main/docs/site/src/content/docs/conformance.mdx">c</a>
+      <img src="${REPO}/raw/refs/heads/main/docs/img.png">
+      <img src="https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/main/docs/img.png">
+      <a href="${REPO}/tree/refs/heads/main">root</a>`;
+    assert.deepEqual(
+      withoutPosition(html).map(({ kind, path }) => ({ kind, path })),
+      [
+        { kind: 'blob', path: 'README.md' },
+        { kind: 'tree', path: 'vendor' },
+        { kind: 'edit', path: 'docs/site/src/content/docs/conformance.mdx' },
+        { kind: 'raw', path: 'docs/img.png' },
+        { kind: 'raw', path: 'docs/img.png' },
+        { kind: 'tree', path: '.' },
+      ],
+    );
+  });
+
+  it('ignores refs of other branches or kinds, and the full ref name in another case', () => {
+    const html = `<a href="${REPO}/blob/refs/heads/dev/README.md">a</a>
+      <a href="${REPO}/blob/refs/tags/main/README.md">b</a>
+      <a href="${REPO}/blob/refs/heads/Main/README.md">c</a>
+      <img src="https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/dev/docs/img.png">`;
+    assert.deepEqual(withoutPosition(html), []);
+  });
+
+  // A <template>'s parsed content is a separate fragment (hast `content`), not its children; it can still be cloned
+  // into the page, so its links are checked too, nested templates included.
+  it('finds links inside template content, nested templates included, with their positions', () => {
+    const html = `<template>\n  <a href="${REPO}/blob/main/README.md">a</a>\n  <template><img src="${RAW}/docs/img.png"></template>\n</template>`;
+    assert.deepEqual(
+      extractRepoLinks(html).map(({ kind, path, line, column }) => ({ kind, path, line, column })),
+      [
+        { kind: 'blob', path: 'README.md', line: 2, column: 3 },
+        { kind: 'raw', path: 'docs/img.png', line: 3, column: 13 },
+      ],
+    );
+  });
+
   it('compares the host, owner and repository case-insensitively, as GitHub resolves them, and accepts http', () => {
     const html = `<a href="https://GitHub.COM/BrendanKowitz/Ignixa-OpenEHR/blob/main/README.md">a</a>
       <img src="HTTPS://Raw.GitHubUserContent.com/brendankowitz/ignixa-openehr/main/docs/img.png">
@@ -152,6 +194,16 @@ describe('findBadRepoLinks', () => {
   it('rejects a path git does not track', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/vendor/openehr-bmm/GONE.md`), [NOT_A_FILE]);
     assert.deepEqual(bad(`${REPO}/edit/main/docs/site/src/content/docs/adr/index.md`), [NOT_A_FILE]);
+  });
+
+  it('checks a link that names the branch as refs/heads/main, or sits in template content, like any other', () => {
+    assert.deepEqual(bad(`${REPO}/blob/refs/heads/main/GONE.md`), [NOT_A_FILE]);
+    assert.deepEqual(bad(`https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/main/docs/gone.png`), [NOT_A_FILE]);
+    assert.deepEqual(bad(`${REPO}/tree/refs/heads/main/README.md`), [NOT_A_DIRECTORY]);
+    assert.deepEqual(
+      findBadRepoLinks(extractRepoLinks(`<template><a href="${REPO}/blob/main/GONE.md">x</a></template>`), tracked),
+      [{ kind: 'blob', line: 1, column: 11, reason: NOT_A_FILE }],
+    );
   });
 
   it('matches case exactly, as GitHub does', () => {
