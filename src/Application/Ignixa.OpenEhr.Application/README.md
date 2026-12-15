@@ -81,21 +81,35 @@ an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the resul
 | `$tofhir` | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200 | `FhirConnectBundleJson.Write(writer, ToFhirView)` |
 | reload | the admin endpoint (Bison's route) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) |
 
-Responses are `application/fhir+json` (FHIR R4). The writers write one JSON value to a `Utf8JsonWriter`; on a writer
+Success answers are `application/fhir+json; charset=utf-8` (FHIR R4) when the request's `Accept` allows
+`application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and
+the same bytes as `application/json; charset=utf-8` (R4 also defines it as a FHIR JSON format) when `Accept` allows
+`application/json` but not `application/fhir+json`; an `Accept` that allows neither (for example `application/xml`, or
+both types at q=0) is 406 `The requested media type is not supported; this resource produces application/fhir+json,
+application/json.` (`FhirConnectContent.ResponseContentType`, the Api's content negotiation filter). Request bodies
+must be `application/fhir+json` or `application/json`, otherwise 415. The writers write one JSON value to a
+`Utf8JsonWriter`; on a writer
 exception the partial document must be discarded (it cannot occur for a view the handler made). `tenantId` follows the
 openEHR routes' tenancy rules (tenant 0 is never addressable).
 
+- **Body cap (all three operations).** The Api reads each body within `OpenEhrApiOptions.MaxFhirConnectBodyBytes`
+  (`OpenEhr:Api:MaxFhirConnectBodyBytes`): default 8,388,608 bytes (8 MiB, the engine's raw bound), accepted range 1 to
+  104,857,600 bytes (100 MiB), anything else failing host start. It is enforced at the transport, so a body past it,
+  chunked ones included, is refused before anything reaches the Application with 413 `Payload Too Large`; the server's
+  own request body limit, when lower, applies instead, with the same answer.
 - **`$toopenehr` and `$commit` bodies** are passed to the command as the raw request bytes (`ReadOnlyMemory<byte>`):
-  the Api must not parse, validate or re-serialize them. The engine reads them within its own bounds (8 MiB raw, 4 MiB
-  compact, depth 64) and reports anything past them as a `limit` issue. What the caller gets then differs by operation:
+  the Api must not parse, validate or re-serialize them. Within that cap, the engine reads them within its own bounds
+  (8 MiB raw, 4 MiB compact, depth 64) and   reports anything past them as a `limit` issue (raising the cap above 8 MiB does not let the engine read more). What
+  the caller gets then differs by operation:
   `$toopenehr` answers 200 with that issue in `outcome` (a pure transform reports what it could not read), while
   `$commit` answers 422 because the source was not admitted (`The FHIR source was not admitted.` with the limit issue's
   refusal line), and stores nothing. The FHIR version is the Api's
-  to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: only R4 (`4.0`) is accepted, anything else is
-  refused by the Api (415 or 400, Bison's choice); the accepted version is passed as `FhirVersion.R4`, unchanged by the
+  to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: no parameter, or `4.0`, `4.0.0` or `4.0.1`
+  (quoted or not, every occurrence), is R4; anything else is 415 (`FhirConnectContent.UnsupportedFhirVersion`), checked
+  before the body is read; the accepted version is passed as `FhirVersion.R4`, unchanged by the
   Application. `templateId` is the required query parameter, passed as given (null or empty is `Invalid`).
-- **`$tofhir` body** is an IG `Parameters` resource, which the Api reads within its JSON body limit
-  (`OpenEhrApiOptions.MaxJsonBodyBytes`) and maps to `ToFhirQuery(tenantId, compositionJson, ehrId, uid,
+- **`$tofhir` body** is an IG `Parameters` resource, which the Api reads within the lower of the body cap
+  and its JSON body limit (`OpenEhrApiOptions.MaxJsonBodyBytes`, default 10 MiB, range 1 to 100 MiB; 413 past it) and maps to `ToFhirQuery(tenantId, compositionJson, ehrId, uid,
   patientSupplied)`: `composition` (`valueString`, the COMPOSITION as canonical openEHR JSON) to `CompositionJson`;
   `ehr_id` (`valueString`) to `EhrId`, read as the openEHR routes read `{ehr_id}` (`EhrRouteParameters.Uuid`, 400
   `ehr_id is not a UUID.`); `uid` (`valueString`), **an Ignixa extension of the IG** that names a stored composition by
