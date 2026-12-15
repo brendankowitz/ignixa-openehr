@@ -99,8 +99,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// deferred, deferring no newer version, and counted <see cref="FhirSyncItemOutcome.Poison"/> when its key's receipt is
 /// already committed or failed for good (nothing can be recorded then; in every run that reads it). When a valid entry of
 /// the same walk names its key, that entry governs the receipt: the foreign one counts
-/// <see cref="FhirSyncItemOutcome.Failed"/>, records nothing and does not hold the checkpoint, and a run that advances
-/// the checkpoint says so with <see cref="ForeignFullUrlError"/> as its reason. It counts <see cref="FhirSyncItemOutcome.Failed"/>
+/// <see cref="FhirSyncItemOutcome.Failed"/>, records nothing and does not hold the checkpoint, and the run view says so
+/// with <see cref="ForeignFullUrlError"/> as its <see cref="FhirSyncRunView.ForeignEntryError"/>, whether or not the
+/// checkpoint advanced (its <see cref="FhirSyncRunView.Reason"/> is unaffected). It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
 /// that makes it <see cref="ReceiptState.Failed"/> (once per source version); when the store answers with a
 /// <see cref="ReceiptState.Committed"/> receipt (<c>$commit</c> committed the same version meanwhile, and a committed
@@ -330,9 +331,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         bool advanced = await checkpoints
             .TryAdvanceCheckpointAsync(tenant.TenantId, endpoint, checkpoint, run.Window.End, cancellationToken)
             .ConfigureAwait(false);
-
-        // A foreign entry that failed without being recorded (its key is a valid entry's) is seen only here and in the counts.
-        return run.Completed(advanced, !advanced ? CheckpointMoved : run.HasUnrecordedForeignFailure ? ForeignFullUrlError : null);
+        return run.Completed(advanced, advanced ? null : CheckpointMoved);
     }
 
     private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
@@ -476,7 +475,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     // keeps the reason it failed with), so the entry fails for good: poison, holding nothing, in every run that reads it.
     // When the key is also a valid entry's in the same walk (governed), that entry governs the receipt: the foreign one
     // counts failed and records nothing, so it can neither spend the receipt's last attempt (failing it for good, which
-    // would make the valid entry skipped) nor hold the checkpoint; the run view's reason says so when the run advances.
+    // would make the valid entry skipped) nor hold the checkpoint; the run view's ForeignEntryError says so.
     private async Task FailForeignAsync(Run run, SourceVersionKey key, bool governed, CancellationToken cancellationToken)
     {
         if (governed)
@@ -674,10 +673,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         public FhirSyncRunView Completed(bool advanced, string? reason) =>
-            new(Tenant.TenantId, FhirSyncRunOutcome.Completed, Window, PagesRead, _counts, advanced, reason);
+            new(Tenant.TenantId, FhirSyncRunOutcome.Completed, Window, PagesRead, _counts, advanced, reason, ForeignEntryError);
 
         public FhirSyncRunView Failed(string reason) =>
-            new(Tenant.TenantId, FhirSyncRunOutcome.Failed, Window, PagesRead, _counts, CheckpointAdvanced: false, reason);
+            new(Tenant.TenantId, FhirSyncRunOutcome.Failed, Window, PagesRead, _counts, CheckpointAdvanced: false, reason, ForeignEntryError);
+
+        private string? ForeignEntryError => HasUnrecordedForeignFailure ? ForeignFullUrlError : null;
     }
 
     /// <summary>What handling one entry came to: an outcome, a failure to record, or a reason to stop the run.</summary>

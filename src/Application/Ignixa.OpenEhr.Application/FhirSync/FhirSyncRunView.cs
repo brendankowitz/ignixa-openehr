@@ -20,10 +20,13 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="Counts">How many entries ended in each outcome.</param>
 /// <param name="CheckpointAdvanced">Whether the run moved the tenant's checkpoint to the window's end.</param>
 /// <param name="Reason">
-/// Null when the checkpoint advanced, unless an entry whose <c>fullUrl</c> is not the source's failed without being
-/// recorded (a valid entry of the walk names the same source version, and governs its receipt): then the fixed sentence
-/// of that failure. Otherwise a fixed sentence: why the run failed, or why a completed run did not advance it (an empty
-/// window, a failed entry that will be retried, another run moved it first).
+/// Null when the checkpoint advanced; otherwise a fixed sentence: why the run failed, or why a completed run did not
+/// advance it (an empty window, a failed entry that will be retried, another run moved it first).
+/// </param>
+/// <param name="ForeignEntryError">
+/// Null, or the fixed sentence of an entry whose <c>fullUrl</c> is not the source's that failed without being recorded
+/// (a valid entry of the same walk names its source version and governs its receipt, so no receipt carries the failure),
+/// whether or not the checkpoint advanced. It is independent of <paramref name="Reason"/>.
 /// </param>
 public sealed record FhirSyncRunView(
     TenantId TenantId,
@@ -32,4 +35,5 @@ public sealed record FhirSyncRunView(
     int PagesRead,
     FhirSyncCounts Counts,
     bool CheckpointAdvanced,
-    string? Reason);
+    string? Reason,
+    string? ForeignEntryError = null);

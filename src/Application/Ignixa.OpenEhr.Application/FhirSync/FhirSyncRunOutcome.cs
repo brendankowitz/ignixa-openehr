@@ -10,8 +10,9 @@ public enum FhirSyncRunOutcome
 {
     /// <summary>
     /// Every entry of the window was handled (each committed, updated, replayed, deleted, skipped, failed or poison);
-    /// the checkpoint advanced unless <see cref="FhirSyncRunView.Reason"/> says why not (<see cref="FhirSyncRunView.CheckpointAdvanced"/>
-    /// tells which).
+    /// the checkpoint advanced unless <see cref="FhirSyncRunView.Reason"/> says why not. An entry whose <c>fullUrl</c> is
+    /// not the source's that failed without being recorded is reported by <see cref="FhirSyncRunView.ForeignEntryError"/>,
+    /// not by <see cref="FhirSyncRunView.Reason"/>.
     /// </summary>
     Completed,
 

@@ -296,9 +296,34 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
             v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 }),
             v => v.CheckpointAdvanced.ShouldBeTrue(),
-            v => v.Reason.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
+            v => v.Reason.ShouldBeNull(),
+            v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
         (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
+    }
+
+    [Fact]
+    public async Task GivenAnUnrecordedForeignEntryAndAnUnrelatedEntryThatFailsAndHoldsTheCheckpoint_WhenRun_ThenReasonIsTheCheckpointBlockerAndTheForeignEntryIsReportedSeparately()
+    {
+        // A foreign entry and its valid sibling share bp v1's key (the foreign one counts failed, recording nothing), and an
+        // unrelated entry whose Patient is missing fails and holds the checkpoint: no receipt carries the foreign diagnosis,
+        // so the run view must, next to the checkpoint blocker rather than in its place.
+        _harness.ServePatient("p1");
+        _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.NotFound());
+        await _harness.ServeHistoryAsync([
+            WithFullUrl(Upsert(Observation("bp", "1")), "https://other.example/fhir/Observation/bp"),
+            Upsert(Observation("bp", "1", minutes: 1)),
+            Upsert(Observation("bp-ghost", "1", patient: "ghost", minutes: 2))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 2 }),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures),
+            v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
 
     [Fact]

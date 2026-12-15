@@ -33,7 +33,8 @@ public enum FhirSyncItemOutcome
     /// <summary>
     /// The attempt failed and was recorded on the source version's receipt, which stays pending: a later run tries it
     /// again (tag <c>failed</c>). An entry whose <c>fullUrl</c> is not the source's, when a valid entry of the same walk
-    /// names its source version, counts failed with nothing recorded (the valid entry governs the receipt).
+    /// names its source version, counts failed with nothing recorded (the valid entry governs the receipt); the run view
+    /// reports it as <see cref="FhirSyncRunView.ForeignEntryError"/>.
     /// </summary>
     Failed,
 

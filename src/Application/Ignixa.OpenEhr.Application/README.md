@@ -576,9 +576,10 @@ reload may fix the last two).
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
 `PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`),
-`CheckpointAdvanced` and `Reason` (null when the checkpoint advanced, else a fixed sentence; a run that advanced it
-after failing an entry with a foreign `fullUrl` without recording it, below, says so with `The history entry's fullUrl
-is not the FHIR source's URL of its resource.`).
+`CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
+or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
+foreign `fullUrl` without recording it, below; independent of `Reason`, so it is there whether or not the checkpoint
+advanced).
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
   the run read, shrunk or not) unless `Reason` is
@@ -661,9 +662,9 @@ Entries are handled oldest first.
   that reads it. A standing deletion refusal on the key's receipt is kept (above). When an entry of the same walk whose
   `fullUrl` is the source's names the same key, that entry governs the receipt: the foreign entry counts **failed**,
   records nothing and does not hold the checkpoint (whatever the receipt's state), so it never spends the receipt's
-  last attempt and fails it for good before the valid entry is handled; a run that then advances the checkpoint says
-  so with the foreign text as its `Reason`. A foreign entry whose key no valid entry of the walk names is handled as
-  above.
+  last attempt and fails it for good before the valid entry is handled; the run view reports it as `ForeignEntryError`
+  (the foreign text), whether or not the checkpoint advanced, and `Reason` is unaffected. A foreign entry whose key no
+  valid entry of the walk names is handled as above.
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
