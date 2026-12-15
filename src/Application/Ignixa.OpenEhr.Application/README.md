@@ -737,7 +737,9 @@ Entries are handled oldest first.
   linked to the Patient its composition was committed for.` and the composition stays. So it does when the store
   refused the write of any attempt because the EHR was not linked to that Patient when it wrote (the subject
   precondition) and the attempts run out: a link that moves away before every write and back before every replan is a
-  relink, never contention after which a later run would plan afresh. The retry is pinned to the
+  relink, never contention after which a later run would plan afresh. Once the store has refused an attempt that way,
+  any later attempt that ends neither in success nor as overtaken (below) fails the same way, whatever its own problem
+  (the EHR made not modifiable after the link was restored, say). The retry is pinned to the
   composition version the first attempt planned against as well: when the Patient still matches but the composition
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The

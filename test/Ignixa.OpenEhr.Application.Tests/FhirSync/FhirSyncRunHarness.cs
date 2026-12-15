@@ -113,13 +113,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// Links the EHR of the Patient <paramref name="from"/> to the Patient <paramref name="to"/> of the same source, by an
     /// EHR_STATUS update straight to the store (as another writer would).
     /// </summary>
-    public async Task RelinkAsync(string from, string to)
+    public Task RelinkAsync(string from, string to) =>
+        UpdateEhrStatusAsync(from, status => status.Subject = FhirSubjectReference.ForPatient(Base, to));
+
+    /// <summary>
+    /// Sets <c>is_modifiable</c> of the EHR of the Patient <paramref name="patient"/>, by an EHR_STATUS update straight to
+    /// the store (as another writer would): an EHR that is not modifiable refuses every composition change.
+    /// </summary>
+    public Task SetModifiableAsync(string patient, bool isModifiable) =>
+        UpdateEhrStatusAsync(patient, status => status.IsModifiable = isModifiable);
+
+    private async Task UpdateEhrStatusAsync(string patient, Action<EhrStatus> change)
     {
-        Guid ehrId = (await Store.FindEhrIdAsync(Tenant, new SubjectKey(Base, from), CancellationToken.None)).ShouldNotBeNull();
+        Guid ehrId = (await Store.FindEhrIdAsync(Tenant, new SubjectKey(Base, patient), CancellationToken.None)).ShouldNotBeNull();
         EhrRecord ehr = (await Store.GetAsync(Tenant, ehrId, CancellationToken.None)).ShouldNotBeNull();
         VersionRecord status = (await Store.GetLatestVersionAsync(Tenant, ehrId, ehr.EhrStatusUid, CancellationToken.None)).ShouldNotBeNull();
         var data = (EhrStatus)status.Data!;
-        data.Subject = FhirSubjectReference.ForPatient(Base, to);
+        change(data);
         var options = new OpenEhrApplicationOptions();
         var update = new UpdateEhrStatusHandler(Store, Store, Store, new ConfiguredSystemIdProvider(options), options, Time);
         (await update.HandleAsync(new UpdateEhrStatusCommand(Tenant, ehrId, status.Uid, data, AuditInput.Empty), CancellationToken.None))

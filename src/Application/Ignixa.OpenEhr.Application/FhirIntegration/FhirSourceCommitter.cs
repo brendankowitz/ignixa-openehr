@@ -349,7 +349,9 @@ internal sealed class FhirSourceCommitter(
     /// then <see cref="OpenEhrProblem.AlreadyExists"/>, unless the store refused any of them because the EHR was not linked
     /// to the Patient when it wrote (<see cref="CommitResult.SubjectLinkMismatch"/>): then the answer is the relink refusal
     /// (<see cref="OpenEhrProblem.Unprocessable"/>), so a link that moves away before every write and back before every
-    /// replan leaves the refusal that stands, not contention after which a later attempt would plan afresh.
+    /// replan leaves the refusal that stands, not contention after which a later attempt would plan afresh. Likewise, once
+    /// the store has refused an attempt that way, a later attempt's answer that is neither a success nor the overtaken
+    /// refusal (any problem: the EHR locked meanwhile, say, or an ordering refusal) is the relink refusal.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
@@ -372,15 +374,20 @@ internal sealed class FhirSourceCommitter(
                 .ConfigureAwait(false);
             if (answer is not null)
             {
-                return answer;
+                // An attempt the store refused because the EHR was not linked to the pinned Patient when it wrote saw the
+                // relink: any later answer but a success or the overtaken pin refusal (which stands already) is the relink
+                // refusal, so a problem after the link was restored (the EHR locked, say) never leaves a later run to plan
+                // afresh.
+                return linkMismatched && !answer.IsSuccess && answer.Problem is not OpenEhrProblem.NotLatest { Message: DeletionOvertaken }
+                    ? new OpenEhrProblem.Unprocessable([DeletedEhrRelinked])
+                    : answer;
             }
 
             linkMismatched |= mismatched;
         }
 
-        // The store refused an attempt because the EHR was not linked to the pinned Patient when it wrote: a link that keeps
-        // moving away before each write and back before each replan is still a relink, so the refusal that stands is the
-        // relink's, never contention a later run would plan afresh after.
+        // Every attempt ran out the same way: a link that keeps moving away before each write and back before each replan is
+        // still a relink, so the refusal that stands is the relink's, never contention a later run would plan afresh after.
         return linkMismatched
             ? new OpenEhrProblem.Unprocessable([DeletedEhrRelinked])
             : new OpenEhrProblem.AlreadyExists(Contended);
