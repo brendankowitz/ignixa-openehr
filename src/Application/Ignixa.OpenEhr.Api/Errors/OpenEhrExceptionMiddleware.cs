@@ -13,9 +13,19 @@ namespace Ignixa.OpenEhr.Api.Errors;
 
 /// <summary>
 /// Outermost Api middleware: turns exceptions into openEHR error bodies. It never writes an exception message, type
-/// or stack trace to the response; those go to the log only, except for a database failure (a <see cref="DbException"/>
-/// anywhere in the exception's chain), whose messages can name the server, database or login: it is logged as its types
-/// and error numbers only (<see cref="ExceptionDescription"/>), and never leaves this middleware as itself.
+/// or stack trace to the response, and never logs an exception's messages or the exception itself (a provider would
+/// render every message and, with symbols deployed, source file names): a failure is logged as the type of every
+/// exception in its chain, its stack frames as method signatures and, for a database failure (a <see cref="DbException"/>
+/// anywhere in the chain, whose messages can name the server, database or login), its error numbers instead of the frames
+/// (<see cref="ExceptionDescription"/>). No exception leaves this middleware, not even a fresh one of fixed text: the
+/// server, the developer exception page and the host's diagnostic listeners record what escapes with its stack, whose
+/// frames name source files. When no error body can be written, the request is aborted (<see cref="HttpContext.Abort"/>),
+/// which the server ends as a reset connection or stream, so the client sees a failed response rather than a truncated one:
+/// after a client abort (whatever the failure, a cancellation included) with the client-closed status if nothing was sent
+/// and only a Debug entry of its types and the trace id; once the response has started, after the Error entry; and when
+/// writing the error body itself fails, after an Error entry describing that write failure the same way (types, trace id
+/// and frames), unless the client aborted during the write, which is handled as any client abort. Only the write itself
+/// is guarded; a failure of the logging or header handling around it is not caught.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -36,16 +46,26 @@ public sealed class OpenEhrExceptionMiddleware(
         {
             await next(context);
         }
+        catch (Exception exception) when (IsClientAbort(context))
+        {
+            EndClientAbortedRequest(context, exception);
+        }
         catch (Exception exception) when (ExceptionDescription.InvolvesDatabase(exception))
         {
             await HandleDatabaseFailureAsync(context, exception);
         }
-        catch (Exception exception) when (!IsClientAbort(context))
+        catch (Exception exception)
         {
             if (context.Response.HasStarted)
             {
-                logger.LogError(exception, "Unhandled exception after the response started; trace id {TraceId}.", context.TraceIdentifier);
-                throw;
+                logger.LogError(
+                    "Unhandled exception after the response started; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                    context.TraceIdentifier,
+                    ExceptionDescription.TypeNames(exception),
+                    ExceptionDescription.StackFrames(exception));
+                context.Abort();
+
+                return;
             }
 
             await WriteErrorAsync(context, exception);
@@ -55,18 +75,25 @@ public sealed class OpenEhrExceptionMiddleware(
     // A client that has gone away cannot receive an error body, whatever the failure looks like (cancellation, I/O reset).
     private static bool IsClientAbort(HttpContext context) => context.RequestAborted.IsCancellationRequested;
 
-    // Whatever the failure leaves as is logged by the server with its message and inner exceptions, so it does not leave
-    // as itself: when the client has gone it leaves as a cancellation of the request (no body, no Error entry, as for any
-    // failure then), and once the response has started as an exception of fixed text without an inner one, which aborts
-    // the response.
+    // Nothing can reach the client. An escaping exception, even a cancellation, would reach the host's diagnostic
+    // listeners (and, but for a cancellation, Kestrel's log) with its stack; the request is ended without one.
+    private void EndClientAbortedRequest(HttpContext context, Exception exception)
+    {
+        logger.LogDebug(
+            "The request was aborted during a failure; trace id {TraceId}. Exception types: {ExceptionTypes}.",
+            context.TraceIdentifier,
+            ExceptionDescription.TypeNames(exception));
+        if (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+        }
+
+        context.Abort();
+    }
+
     private Task HandleDatabaseFailureAsync(HttpContext context, Exception exception)
     {
         string traceId = context.TraceIdentifier;
-        if (IsClientAbort(context))
-        {
-            throw new OperationCanceledException(context.RequestAborted);
-        }
-
         string exceptionTypes = ExceptionDescription.TypeNames(exception);
         string errorNumbers = ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors);
         if (context.Response.HasStarted)
@@ -76,7 +103,9 @@ public sealed class OpenEhrExceptionMiddleware(
                 traceId,
                 exceptionTypes,
                 errorNumbers);
-            throw new InvalidOperationException($"A database operation failed after the response started; trace id {traceId}.");
+            context.Abort();
+
+            return Task.CompletedTask;
         }
 
         logger.LogError(
@@ -98,7 +127,7 @@ public sealed class OpenEhrExceptionMiddleware(
         {
             logger.LogDebug("Rejected a malformed request with status {StatusCode}; trace id {TraceId}.", badRequest.StatusCode, context.TraceIdentifier);
 
-            return OpenEhrErrors.WriteAsync(context, badRequest.StatusCode, OpenEhrErrors.GenericMessage(badRequest.StatusCode), context.RequestAborted);
+            return WriteBodyAsync(context, badRequest.StatusCode, OpenEhrErrors.GenericMessage(badRequest.StatusCode));
         }
 
         // A stored operational template that no longer parses (the store holds text upload never accepted, or the parser
@@ -107,24 +136,50 @@ public sealed class OpenEhrExceptionMiddleware(
         // would quote the OPT. Other XML or encoder failures are no evidence of a stored template and are unexpected.
         if (exception is StoredTemplateUnparseableException or StoredTemplateUnencodableException)
         {
-            logger.LogError(exception, "A stored template could not be read; trace id {TraceId}.", context.TraceIdentifier);
+            logger.LogError(
+                "A stored template could not be read; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                context.TraceIdentifier,
+                ExceptionDescription.TypeNames(exception),
+                ExceptionDescription.StackFrames(exception));
 
-            return OpenEhrErrors.WriteAsync(
+            return WriteBodyAsync(
                 context,
                 StatusCodes.Status500InternalServerError,
-                $"A stored template could not be read. Trace id: {context.TraceIdentifier}",
-                context.RequestAborted);
+                $"A stored template could not be read. Trace id: {context.TraceIdentifier}");
         }
 
-        logger.LogError(exception, "Unhandled exception; trace id {TraceId}.", context.TraceIdentifier);
+        logger.LogError(
+            "Unhandled exception; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+            context.TraceIdentifier,
+            ExceptionDescription.TypeNames(exception),
+            ExceptionDescription.StackFrames(exception));
 
         return WriteUnexpectedErrorAsync(context);
     }
 
-    private static Task WriteUnexpectedErrorAsync(HttpContext context) =>
-        OpenEhrErrors.WriteAsync(
-            context,
-            StatusCodes.Status500InternalServerError,
-            $"An unexpected error occurred. Trace id: {context.TraceIdentifier}",
-            context.RequestAborted);
+    private Task WriteUnexpectedErrorAsync(HttpContext context) =>
+        WriteBodyAsync(context, StatusCodes.Status500InternalServerError, $"An unexpected error occurred. Trace id: {context.TraceIdentifier}");
+
+    // Writing the error body can fail in turn (the body stream fails, the client goes away mid-write). That failure cannot
+    // become a body either, and escaping it would hand the host its stack; it is ended like the others without a body.
+    private async Task WriteBodyAsync(HttpContext context, int status, string message)
+    {
+        try
+        {
+            await OpenEhrErrors.WriteAsync(context, status, message, context.RequestAborted);
+        }
+        catch (Exception exception) when (IsClientAbort(context))
+        {
+            EndClientAbortedRequest(context, exception);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(
+                "Writing the error response failed; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
+                context.TraceIdentifier,
+                ExceptionDescription.TypeNames(exception),
+                ExceptionDescription.StackFrames(exception));
+            context.Abort();
+        }
+    }
 }
