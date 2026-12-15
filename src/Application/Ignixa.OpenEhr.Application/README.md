@@ -511,10 +511,10 @@ guarantees below (a resource's versions are applied in the order they were made:
 on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
 one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
 another run had already failed for good. `$commit` is a separate writer the job does not serialise with: a newer
-version `$commit` commits during a run is seen when the run re-reads the newer versions' receipts immediately before
-applying an older one and before each replan of its commit (below), but one committed between that last read and the
-commit's own reads can still be overwritten by the older version (closing that window needs a store precondition,
-parked as C-DOMAIN@2). A run enforces its own `RunTimeout`; the host's token cancels it too
+version `$commit` commits, before or during a run, whether or not the walk holds it, is never overwritten or deleted by
+an older one, because every sync update and deletion is ordered against the composition's stored source version and
+names the composition version it read as its preceding version, which the store checks atomically with the write
+(**Order** below). A run enforces its own `RunTimeout`; the host's token cancels it too
 (shutdown), and that cancellation propagates.
 
 **Refusals** are problems, checked before anything is read from the store or the source, in this order; nothing is
@@ -553,12 +553,25 @@ Entries are handled oldest first.
 
 - **Order.** A resource's versions (same type and id) are applied in the order they were made (this relies on one run
   per tenant at a time, above):
-  - A version without a committed receipt is **skipped** as superseded, with nothing written or recorded, when a newer
-    version of the same resource in the window has a committed receipt, read again immediately before the version is
-    applied and before each replan after a write conflict (a version found committed is not read again in the run: a
-    committed receipt stays committed). So a version that becomes visible late, or a deletion skipped
-    for want of an association before a newer version created one, read again in the overlap, or an older version whose
-    newer version `$commit` committed during the run, never overwrites or deletes the newer composition.
+  - Before an update or a deletion of the associated composition is planned (and again on each replan after a write
+    conflict), the composition's stored source version is read from its latest version's `FEEDER_AUDIT` (the
+    originating item id `{type}/{id}/_history/{versionId}` and `originating_system_audit.time`; when the latest version
+    is a deletion, from the version it deleted) and compared with the entry's. Two versions that both have an instant
+    are ordered by instant, then by version id (the walker's order); otherwise by version id when both are integers
+    (a `$commit` records no instant). A stored version that is **not older** makes the entry **skipped** as superseded,
+    with nothing written or recorded: a newer version `$commit` or an earlier run committed never gets overwritten or
+    deleted, whether or not the window holds it. When the two cannot be ordered the entry **fails** with `The stored
+    composition's FHIR source version cannot be ordered against this one.`, and when the stored composition names no
+    readable source version of the resource (another writer replaced it) with `The stored composition names no FHIR
+    source version of this resource to order this one against.`; nothing is overwritten. The write names the
+    composition version it read as its preceding version, so a `$commit` landing after that read makes the store
+    refuse the write, and the replan reads and compares again.
+  - A version without a committed receipt is also **skipped** as superseded, before any work, when a newer version of
+    the same resource in the window has a committed receipt. A deletion version has no `FEEDER_AUDIT`, so this is what
+    orders an entry against a newer deletion: a version that becomes visible late, or a deletion skipped for want of an
+    association before a newer version created one, read again in the overlap together with the newer version or
+    deletion, never overwrites or deletes it. (A deletion an earlier run applied is always in a window that holds an
+    older version, since its instant lies between that version's and the earlier window's end.)
   - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
     **deferred**: not converted, committed or recorded, and it holds the checkpoint like the failure, so the next run
     reads them again and applies them in order once the older one succeeds. A version whose older version failed for
@@ -576,6 +589,9 @@ Entries are handled oldest first.
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
+  The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
+  `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
+  **Order**; `$commit` records none, so its compositions are unchanged.
   Otherwise the resource alone is converted. A hydrated conversion that is admitted but maps nothing (no content, for
   example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
   so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
@@ -586,7 +602,9 @@ Entries are handled oldest first.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
   version, committed with the deletion's receipt, the association unchanged as its precondition and the Patient the
   composition was committed for as its subject precondition (**deleted**); a resource with no association, or whose
-  composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution). That
+  composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution), and one
+  whose composition's stored source version is not older than the deletion is **skipped** as superseded (**Order**
+  above; checked before the Patient checks below). That
   Patient is the one the composition's latest version's `FEEDER_AUDIT` names, never the EHR's present link, and the
   associated EHR must still be linked to exactly that Patient (a FHIR Patient link: scheme `fhir`, party type `PERSON`,
   namespace the `SourceBaseUrl`, the Patient's id). An EHR relinked to anyone else (seen first, or only on a retry after
@@ -595,9 +613,10 @@ Entries are handled oldest first.
   someone else: the entry fails with `The deleted FHIR resource's EHR is no longer
   linked to the Patient its composition was committed for.` and the composition stays. The retry is pinned to the
   composition version the first attempt planned against as well: when the Patient still matches but the composition
-  has a newer version (a `$commit` of a newer FHIR version of the resource, for the same Patient, after the deletion was
-  planned), the entry fails with `The deleted FHIR resource's composition got a newer version after the deletion was
-  planned.` and the newer composition stays. A later run skips the deletion as superseded once a newer version in the
+  has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
+  resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
+  deleted FHIR resource's composition got a newer version after the deletion was planned.` and the composition stays.
+  A later run skips the deletion as superseded once a newer version in the
   walk has a committed receipt. Until then, a `Pending` deletion with that exact `LastError` fails again without
   planning against the newer composition, even if the newer version is still outside the window. Each refusal counts
   toward `MaxAttempts` as usual. Other `Pending` deletion failures are retried normally.
@@ -612,7 +631,9 @@ Entries are handled oldest first.
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
-  subject the sync job does not read from its source.` or (a deletion) `The deleted FHIR resource's
+  subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
+  ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
+  against.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
   composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no

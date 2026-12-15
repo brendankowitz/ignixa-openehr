@@ -20,6 +20,6 @@ internal enum FhirSourceDeletion
     /// <summary>The associated composition's latest version is already a deletion; nothing was written.</summary>
     AlreadyDeleted = 4,
 
-    /// <summary>A newer version of the resource is committed (the caller's superseded check); nothing was written.</summary>
+    /// <summary>The stored composition's source version is not older than the deletion's; nothing was written.</summary>
     Superseded = 5,
 }

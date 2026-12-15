@@ -53,15 +53,19 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
-/// host's duty; across runners there is no such guarantee). A version without a committed receipt is
-/// <see cref="FhirSyncItemOutcome.Skipped"/> as superseded, with nothing written or recorded, when a newer version of
-/// the same resource in the walk has a committed receipt: a version that became visible late, or a deletion
-/// skipped for want of an association before a newer version created one, read again in the overlap, never overwrites
-/// or deletes the newer composition. The newer versions' receipts are read again immediately before the version is
-/// handled and by the committer before every attempt it plans (the first and each replan after a write conflict), so a
-/// newer version <c>$commit</c> commits during the run supersedes it too (a version found committed is not read again:
-/// a committed receipt stays committed, <see cref="FhirWalkVersions"/>); a <c>$commit</c> landing between that last read
-/// and the attempt's own reads is not seen (closing it needs a store precondition, C-DOMAIN@2). A version of a resource one of whose older versions failed in this run and is
+/// host's duty; across runners there is no such guarantee). The committer orders every create, update and deletion it
+/// plans against what the associated composition stores (<see cref="FhirSourceCommitter"/>'s remarks): a version whose
+/// stored source version is not older, a newer version <c>$commit</c> or an earlier run committed whether or not the walk
+/// holds it, is <see cref="FhirSyncItemOutcome.Skipped"/> as superseded with nothing written or recorded; one that cannot
+/// be ordered against it fails with <see cref="UnorderedError"/>, and one whose stored composition names no readable source
+/// version fails with <see cref="NoSourceVersionError"/>. The write names the composition version it read as its
+/// preceding version, so a <c>$commit</c> landing after the read refuses it atomically and the replan orders again.
+/// Sync commits record the entry's instant in the <c>FEEDER_AUDIT</c> for that comparison. Before any work, a version
+/// without a committed receipt is also skipped as superseded when a newer version of the same resource in the walk has a
+/// committed receipt (<see cref="FhirWalkVersions"/>): that is the one check that sees a deletion's own version (a
+/// deletion version has no <c>FEEDER_AUDIT</c>), so a version that became visible late, or a deletion skipped for want of
+/// an association before a newer version created one, read again in the overlap with a newer deletion or version, never
+/// overwrites or deletes it. A version of a resource one of whose older versions failed in this run and is
 /// still pending is <see cref="FhirSyncItemOutcome.Deferred"/>: nothing is written or recorded, and it holds the
 /// checkpoint like that failure, so the next run reads both again and applies them in order. An older version that
 /// failed for good (poison) defers nothing.
@@ -119,6 +123,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
     public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
+    public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
+    public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
 
     private const string PatientType = "Patient";
 
@@ -211,6 +217,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     {
         // The refusals were checked before the run; met now, the tenant's engine or template changed under it.
         OpenEhrProblem.NotSupported or OpenEhrProblem.Invalid => Step.Stop(ConfigurationChanged),
+
+        // The committer's ordering refusals (FhirSourceCommitter's remarks), each with its fixed text.
+        OpenEhrProblem.VersionConflict { Message: UnorderedError } => Step.Fail(UnorderedError),
+        OpenEhrProblem.VersionConflict { Message: NoSourceVersionError } => Step.Fail(NoSourceVersionError),
         OpenEhrProblem.Unprocessable => Step.Fail(RefusedError),
         OpenEhrProblem.AlreadyExists => Step.Fail(ContendedError),
         OpenEhrProblem.NotModifiable => Step.Fail(NotModifiableError),
@@ -313,10 +323,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
-        // Versions apply in the order they were made: an older version is never applied over a newer one (a late-visible
-        // version, or a deletion skipped before a newer version created the association, read again in the overlap, or a
-        // newer version $commit committed during the run), and a newer one waits while an older one is still to be
-        // retried. Checked here before any work, and by the committer again before every attempt it plans.
+        // Versions apply in the order they were made: an older version is never applied over a newer one, and a newer one
+        // waits while an older one is still to be retried. A newer version of the walk with a committed receipt skips this
+        // one here, before any work (the one check that sees a deletion's own version, which no FEEDER_AUDIT stores); the
+        // committer orders every attempt it plans against the stored composition's source version.
         if (await versions.IsSupersededAsync(index, cancellationToken).ConfigureAwait(false))
         {
             run.Count(FhirSyncItemOutcome.Skipped);
@@ -330,17 +340,14 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
-        Func<CancellationToken, Task<bool>>? isSuperseded = versions.HasNewer(index)
-            ? token => versions.IsSupersededAsync(index, token)
-            : null;
         Step step = entry.Operation switch
         {
             // The committer's version pin lasts one call. This exact stored refusal must prevent a fresh plan
             // against the newer composition while its source version is still outside the walk.
             FhirHistoryOperation.Delete when receipt is { State: ReceiptState.Pending, LastError: DeletionOvertakenError }
                 => Step.Fail(DeletionOvertakenError),
-            FhirHistoryOperation.Delete => await DeleteAsync(tenant, key, isSuperseded, cancellationToken).ConfigureAwait(false),
-            _ => await UpsertAsync(run, entry, isSuperseded, cancellationToken).ConfigureAwait(false),
+            FhirHistoryOperation.Delete => await DeleteAsync(tenant, key, entry.LastUpdated, cancellationToken).ConfigureAwait(false),
+            _ => await UpsertAsync(run, entry, cancellationToken).ConfigureAwait(false),
         };
         if (step.StopReason is { } stop)
         {
@@ -377,11 +384,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         return null;
     }
 
-    private async Task<Step> DeleteAsync(
-        FhirSyncTenant tenant, SourceVersionKey key, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
+    private async Task<Step> DeleteAsync(FhirSyncTenant tenant, SourceVersionKey key, DateTimeOffset lastUpdated, CancellationToken cancellationToken)
     {
         OpenEhrResult<FhirSourceDeletion> deleted = await _committer
-            .DeleteAsync(tenant.TenantId, key, isSuperseded, cancellationToken)
+            .DeleteAsync(tenant.TenantId, key, lastUpdated, cancellationToken)
             .ConfigureAwait(false);
         if (!deleted.IsSuccess)
         {
@@ -404,8 +410,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         };
     }
 
-    private async Task<Step> UpsertAsync(
-        Run run, FhirHistoryEntry entry, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
+    private async Task<Step> UpsertAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
         OpenEhrResult<FhirConversion> probe = await _committer
@@ -481,11 +486,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
         var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);
         OpenEhrResult<CommitFhirView>? committed = await _committer
-            .CommitConversionAsync(tenant.TenantId, conversion, identity, isSuperseded, cancellationToken)
+            .CommitConversionAsync(tenant.TenantId, conversion, identity, entry.LastUpdated, cancellationToken)
             .ConfigureAwait(false);
         if (committed is null)
         {
-            // A newer version of the resource was committed meanwhile (by $commit): superseded, nothing written.
+            // The stored composition's source version is not older (a newer version $commit or an earlier run committed):
+            // superseded, nothing written.
             return Step.Done(FhirSyncItemOutcome.Skipped);
         }
 

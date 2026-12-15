@@ -74,6 +74,22 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// receipt or not, so the store refuses it rather than file the composition under another Patient.
 /// </para>
 /// <para>
+/// Order (the FHIR sync job's commits and deletions, <see cref="CommitConversionAsync"/> with an instant and
+/// <see cref="DeleteAsync"/>; <c>$commit</c> is not ordered): before an attempt plans an update or a deletion of the
+/// associated composition, the composition's stored source version is read from its latest version's
+/// <c>FEEDER_AUDIT</c> (<see cref="FhirSourceFeederAudit.SourceVersionOf"/>; when the latest version is a deletion, from
+/// the version it deleted) and compared with the version being applied (<see cref="FhirSourceVersion"/>: by instant then
+/// version id when both have an instant, else by version id when both are integers). A stored version that is not older
+/// supersedes it: nothing is written and nothing is recorded. When the two cannot be ordered, or the stored composition
+/// names no readable source version of the resource, the answer is <see cref="OpenEhrProblem.VersionConflict"/> with
+/// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written. Otherwise the write names
+/// the latest version it read as its preceding version, which the store checks atomically with the write; a version
+/// committed after the read refuses the write, and the replan reads and compares again. A deletion's own source version
+/// is not stored, so a version newer than the version a deletion deleted but older than the deletion is not recognised
+/// as superseded here: the sync job's walk holds that deletion with its committed receipt whenever it holds the older
+/// version, and skips the older version for it.
+/// </para>
+/// <para>
 /// Storage: the concurrency guarantees above hold only when the store enforces both preconditions
 /// (<see cref="ContributionWrite.ExpectedSubject"/> and <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of
 /// work the commit goes through does not declare <see cref="IEnforcesCommitPreconditions"/>, every request is answered
@@ -100,6 +116,18 @@ internal sealed class FhirSourceCommitter(
 {
     /// <summary>The most times one source is planned and submitted.</summary>
     public const int MaxAttempts = 3;
+
+    /// <summary>
+    /// Why an ordered commit or deletion (the FHIR sync job's) is refused when the stored composition's FHIR source version
+    /// and the one being applied cannot be ordered (no instant on one of them, and a version id that is not an integer).
+    /// </summary>
+    public const string UnorderedSourceVersion = "The stored composition's FHIR source version cannot be ordered against this one.";
+
+    /// <summary>
+    /// Why an ordered commit or deletion (the FHIR sync job's) is refused when the stored composition's <c>FEEDER_AUDIT</c>
+    /// names no readable version of the resource (a composition another writer changed, for example).
+    /// </summary>
+    public const string NoStoredSourceVersion = "The stored composition names no FHIR source version of this resource to order this one against.";
 
     private const string PatientType = "Patient";
     private const string NotAdmitted = "The FHIR source was not admitted.";
@@ -155,9 +183,9 @@ internal sealed class FhirSourceCommitter(
             return converted.Problem;
         }
 
-        // Without a superseded check the answer is never "superseded" (null).
-        return await CommitConversionAsync(tenantId, converted.Value, identity: null, isSuperseded: null, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A commit without a superseded check was answered as superseded.");
+        // Without an instant the commit is not ordered, so the answer is never "superseded" (null).
+        return await CommitConversionAsync(tenantId, converted.Value, identity: null, lastUpdated: null, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("An unordered commit was answered as superseded.");
     }
 
     /// <summary>
@@ -176,21 +204,29 @@ internal sealed class FhirSourceCommitter(
     /// and its hydrated Patient, whose root (the Bundle) has no identity, and states the entry's identity, which it checked
     /// against the engine's root of the bare resource. Admission is still the converted source's.
     /// </summary>
-    /// <param name="isSuperseded">
-    /// Asked before every attempt plans (the first, and each replan after a concurrent writer invalidated an attempt):
-    /// when it answers true, a newer version of the source resource is committed, so nothing is written and the answer is
-    /// null. The FHIR sync job passes one so an older version is never applied over a newer one another writer
-    /// (<c>$commit</c>) committed during its run; null asks nothing (and the answer is never null).
+    /// <param name="lastUpdated">
+    /// The instant the FHIR sync job's history entry says the version was made (it requires an
+    /// <paramref name="identity"/> with a logical id and a version id). With it the commit is ordered: before every attempt
+    /// plans an update (the first, and each replan after a concurrent writer invalidated an attempt), the associated
+    /// composition's stored source version is compared with this one (see the remarks), and when it is not older the
+    /// answer is null with nothing written; the <c>FEEDER_AUDIT</c> records the instant. Null (<c>$commit</c>) orders
+    /// nothing, and the answer is never null.
     /// </param>
+    /// <exception cref="ArgumentException"><paramref name="lastUpdated"/> is given without an identity's logical id and version id.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<CommitFhirView>?> CommitConversionAsync(
         TenantId tenantId,
         FhirConversion conversion,
         FhirSourceRoot? identity,
-        Func<CancellationToken, Task<bool>>? isSuperseded,
+        DateTimeOffset? lastUpdated,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(conversion);
+        if (lastUpdated is not null && identity is not { LogicalId.Length: > 0, VersionId.Length: > 0 })
+        {
+            throw new ArgumentException("An ordered commit needs the source version's logical id and version id.", nameof(identity));
+        }
+
         if (!StorageEnforcesPreconditions)
         {
             return new OpenEhrProblem.NotSupported(UnsafeStorage);
@@ -216,22 +252,19 @@ internal sealed class FhirSourceCommitter(
         }
 
         string sourceBaseUrl = tenant.SourceBaseUrl;
-        Prepare(composition, sourceBaseUrl, patient.LogicalId, root);
+        Prepare(composition, sourceBaseUrl, patient.LogicalId, root, lastUpdated);
         var source = new CommitSource(
             tenantId,
             _systemIds.GetSystemId(tenantId),
             new SubjectKey(sourceBaseUrl, patient.LogicalId),
             ReceiptKey(sourceBaseUrl, root),
+            lastUpdated is { } instant ? new FhirSourceVersion(root.VersionId!, instant) : null,
             composition,
             conversion);
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
-            if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
-            {
-                return null;
-            }
-
-            if (await TryCommitAsync(source, cancellationToken).ConfigureAwait(false) is { } answer)
+            (bool done, OpenEhrResult<CommitFhirView>? answer) = await TryCommitAsync(source, cancellationToken).ConfigureAwait(false);
+            if (done)
             {
                 return answer;
             }
@@ -259,17 +292,19 @@ internal sealed class FhirSourceCommitter(
     /// anyone else, even when both now agree on that other Patient (a relink followed by a <c>$commit</c> for the new
     /// Patient), so a retry never deletes a composition committed for another Patient. That attempt pins the composition
     /// version it planned against too: a later attempt that still finds the pinned Patient but a newer latest version (a
-    /// <c>$commit</c> of a newer FHIR version, whose committed receipt supersedes the deletion when a later walk reads it) is
-    /// <see cref="OpenEhrProblem.NotLatest"/> with one fixed message and nothing written, so a retry never deletes a
-    /// version the deletion was not planned against.
+    /// write the ordering below does not supersede the deletion by) is <see cref="OpenEhrProblem.NotLatest"/> with one fixed
+    /// message and nothing written, so a retry never deletes a version the deletion was not planned against.
+    /// The deletion is ordered (the remarks' rule) before every attempt plans, before the Patient checks: when the
+    /// composition's stored source version is not older than the deletion's (<paramref name="receipt"/>'s version made at
+    /// <paramref name="lastUpdated"/>), the answer is <see cref="FhirSourceDeletion.Superseded"/>, and when the two cannot
+    /// be ordered or the stored one cannot be read, <see cref="OpenEhrProblem.VersionConflict"/> with
+    /// <see cref="UnorderedSourceVersion"/> or <see cref="NoStoredSourceVersion"/>, nothing written either way.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
-    /// then <see cref="OpenEhrProblem.AlreadyExists"/>. <paramref name="isSuperseded"/> is asked before every attempt
-    /// plans, as for <see cref="CommitConversionAsync"/>: when it answers true the answer is
-    /// <see cref="FhirSourceDeletion.Superseded"/>, with nothing written.
+    /// then <see cref="OpenEhrProblem.AlreadyExists"/>.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
-        TenantId tenantId, SourceVersionKey receipt, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
+        TenantId tenantId, SourceVersionKey receipt, DateTimeOffset lastUpdated, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (!StorageEnforcesPreconditions)
@@ -278,15 +313,11 @@ internal sealed class FhirSourceCommitter(
         }
 
         string systemId = _systemIds.GetSystemId(tenantId);
+        var deletion = new FhirSourceVersion(receipt.VersionId, lastUpdated);
         DeletionPin? pinned = null;
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
-            if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
-            {
-                return FhirSourceDeletion.Superseded;
-            }
-
-            (OpenEhrResult<FhirSourceDeletion>? answer, pinned) = await TryDeleteAsync(tenantId, systemId, receipt, pinned, cancellationToken)
+            (OpenEhrResult<FhirSourceDeletion>? answer, pinned) = await TryDeleteAsync(tenantId, systemId, receipt, deletion, pinned, cancellationToken)
                 .ConfigureAwait(false);
             if (answer is not null)
             {
@@ -326,13 +357,13 @@ internal sealed class FhirSourceCommitter(
 
     // The engine's uid, if any, is dropped: the committer assigns the version uid, and an update's content must otherwise
     // name the object being updated.
-    private static void Prepare(Composition composition, string sourceBaseUrl, string patient, FhirSourceRoot root)
+    private static void Prepare(Composition composition, string sourceBaseUrl, string patient, FhirSourceRoot root, DateTimeOffset? lastUpdated)
     {
         FhirSubjectReference.LinkEntries(composition, sourceBaseUrl, patient);
         composition.Uid = null;
         if (root is { LogicalId.Length: > 0 })
         {
-            composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId, patient);
+            composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId, patient, lastUpdated);
         }
     }
 
@@ -351,17 +382,18 @@ internal sealed class FhirSourceCommitter(
     }
 
     /// <summary>
-    /// Plans and submits the commit once, from the receipt read on. Returns the answer, or null when a concurrent writer
-    /// invalidated what this attempt read, so the caller plans again.
+    /// Plans and submits the commit once, from the receipt read on. Done with the answer; done without one when the commit
+    /// is ordered and the stored composition's source version is not older (superseded); or not done when a concurrent
+    /// writer invalidated what this attempt read, so the caller plans again.
     /// </summary>
-    private async Task<OpenEhrResult<CommitFhirView>?> TryCommitAsync(CommitSource source, CancellationToken cancellationToken)
+    private async Task<(bool Done, OpenEhrResult<CommitFhirView>? Answer)> TryCommitAsync(CommitSource source, CancellationToken cancellationToken)
     {
         SourceAssociation? association = null;
         if (source.Receipt is { } receipt)
         {
             if (await ReplayAsync(source, receipt, cancellationToken).ConfigureAwait(false) is { } replay)
             {
-                return replay;
+                return (true, replay);
             }
 
             association = await _ingestion.GetAssociationAsync(source.TenantId, receipt.Resource, cancellationToken).ConfigureAwait(false);
@@ -370,25 +402,46 @@ internal sealed class FhirSourceCommitter(
         Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
         if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
         {
-            return new OpenEhrProblem.Unprocessable([NotPatientLink]);
+            return (true, new OpenEhrProblem.Unprocessable([NotPatientLink]));
         }
 
         if (association is not null && association.EhrId != linkedEhr)
         {
-            return new OpenEhrProblem.Unprocessable([OtherEhr]);
+            return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
         }
 
-        OpenEhrResult<VersionPlan> planned = await PlanAsync(source, association, cancellationToken).ConfigureAwait(false);
+        // The update follows the latest version read here, which the store checks atomically with the write: a version
+        // committed since then refuses the write and the replan orders this one against it.
+        VersionRecord? latest = association is null
+            ? null
+            : await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
+        if (latest is not null && source.Ordered is { } entry)
+        {
+            StoredOrder order = await OrderAsync(source.TenantId, latest, source.Receipt!.Resource, entry, cancellationToken).ConfigureAwait(false);
+            if (order == StoredOrder.Superseded)
+            {
+                return (true, null);
+            }
+
+            if (order != StoredOrder.Older)
+            {
+                return (true, OrderRefusal(latest, order));
+            }
+        }
+
+        OpenEhrResult<VersionPlan> planned = association is null
+            ? VersionPlan.NewComposition(source.Composition, AuditInput.Empty)
+            : VersionPlan.CompositionUpdate(association.VersionedObjectUid, latest!.Uid, source.Composition, AuditInput.Empty);
         if (!planned.IsSuccess)
         {
-            return planned.Problem;
+            return (true, planned.Problem);
         }
 
         VersionPlan plan = planned.Value;
         if (await _templateGate.CheckAsync(source.TenantId, source.SystemId, [plan], label: null, cancellationToken).ConfigureAwait(false)
             is { Count: > 0 } findings)
         {
-            return new OpenEhrProblem.Unprocessable(findings);
+            return (true, new OpenEhrProblem.Unprocessable(findings));
         }
 
         Guid ehrId = linkedEhr ?? Guid.NewGuid();
@@ -414,48 +467,71 @@ internal sealed class FhirSourceCommitter(
             // The committer's own read of the associated composition found a version committed since this attempt's read.
             if (attempted.Problem is OpenEhrProblem.VersionConflict)
             {
-                return null;
+                return (false, null);
             }
 
-            return attempted.Problem;
+            return (true, attempted.Problem);
         }
 
         switch (attempted.Value.Result)
         {
             case CommitResult.Committed:
                 VersionWrite committed = attempted.Value.Writes.Single(w => w.Kind == VersionedObjectKind.Composition);
-                return View(
+                return (true, View(
                     source,
                     ehrId,
                     committed.Uid,
                     await ReadCompositionAsync(source.TenantId, ehrId, committed.Uid, cancellationToken).ConfigureAwait(false),
                     association is null ? CommitFhirOutcome.Created : CommitFhirOutcome.Updated,
-                    receiptRecorded: write is not null);
+                    receiptRecorded: write is not null));
             case CommitResult.ReceiptAlreadyCommitted:
-                return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt.");
+                return (true, await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt."));
             case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.SubjectLinkMismatch or CommitResult.VersionConflict:
-                return null;
+                return (false, null);
             case var other:
-                return ContributionCommitter.Map(other).Problem;
+                return (true, ContributionCommitter.Map(other).Problem);
         }
     }
 
     // An association names a composition of its EHR, which is never removed; its latest version (even a deletion) is the
-    // one the update follows.
-    private async Task<OpenEhrResult<VersionPlan>> PlanAsync(CommitSource source, SourceAssociation? association, CancellationToken cancellationToken)
-    {
-        if (association is null)
-        {
-            return VersionPlan.NewComposition(source.Composition, AuditInput.Empty);
-        }
-
-        VersionRecord latest = await _versionedObjects
-            .GetLatestVersionAsync(source.TenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
+    // one an update or a deletion follows.
+    private async Task<VersionRecord> GetLatestAsync(TenantId tenantId, SourceAssociation association, CancellationToken cancellationToken) =>
+        await _versionedObjects
+            .GetLatestVersionAsync(tenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
-        return VersionPlan.CompositionUpdate(association.VersionedObjectUid, latest.Uid, source.Composition, AuditInput.Empty);
+
+    // Orders entry, a version of resource, against what the associated composition stores: its latest version's
+    // FEEDER_AUDIT, or, when the latest version is a deletion (which has no content), the FEEDER_AUDIT of the version it
+    // deleted. A deletion's own source version is not stored, so an entry newer than the deleted version but older than the
+    // deletion is not recognised here (see the remarks).
+    private async Task<StoredOrder> OrderAsync(
+        TenantId tenantId, VersionRecord latest, SourceResourceKey resource, FhirSourceVersion entry, CancellationToken cancellationToken)
+    {
+        VersionRecord? stored = latest;
+        if (latest.IsDeleted)
+        {
+            stored = latest.PrecedingVersionUid is { } deleted
+                ? await _versionedObjects.GetVersionAsync(tenantId, latest.EhrId, deleted, cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+
+        if (stored?.Data is not Composition composition || FhirSourceFeederAudit.SourceVersionOf(composition, resource) is not { } version)
+        {
+            return StoredOrder.Unknown;
+        }
+
+        return version.IsOlderThan(entry) switch
+        {
+            true => StoredOrder.Older,
+            false => StoredOrder.Superseded,
+            null => StoredOrder.Unordered,
+        };
     }
+
+    private static OpenEhrProblem OrderRefusal(VersionRecord latest, StoredOrder order) =>
+        new OpenEhrProblem.VersionConflict(latest.Uid, order == StoredOrder.Unknown ? NoStoredSourceVersion : UnorderedSourceVersion);
 
     /// <summary>
     /// Plans and submits a deletion once, from the receipt read on. Returns the answer, or null when a concurrent writer
@@ -463,7 +539,7 @@ internal sealed class FhirSourceCommitter(
     /// the next attempt (<paramref name="pinned"/>, or the ones this attempt planned against when none were pinned yet).
     /// </summary>
     private async Task<(OpenEhrResult<FhirSourceDeletion>? Answer, DeletionPin? Pinned)> TryDeleteAsync(
-        TenantId tenantId, string systemId, SourceVersionKey receipt, DeletionPin? pinned, CancellationToken cancellationToken)
+        TenantId tenantId, string systemId, SourceVersionKey receipt, FhirSourceVersion deletion, DeletionPin? pinned, CancellationToken cancellationToken)
     {
         if (await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed })
         {
@@ -476,13 +552,23 @@ internal sealed class FhirSourceCommitter(
             return (FhirSourceDeletion.NoAssociation, pinned);
         }
 
-        VersionRecord latest = await _versionedObjects
-            .GetLatestVersionAsync(tenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
+        VersionRecord latest = await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false);
         if (latest.IsDeleted)
         {
             return (FhirSourceDeletion.AlreadyDeleted, pinned);
+        }
+
+        // Ordered before the Patient checks: a composition whose stored source version is not older than the deletion (a
+        // newer version $commit committed, whatever Patient it is for) is not this deletion's to delete or refuse.
+        StoredOrder order = await OrderAsync(tenantId, latest, receipt.Resource, deletion, cancellationToken).ConfigureAwait(false);
+        if (order == StoredOrder.Superseded)
+        {
+            return (FhirSourceDeletion.Superseded, pinned);
+        }
+
+        if (order != StoredOrder.Older)
+        {
+            return (OrderRefusal(latest, order), pinned);
         }
 
         // The Patient the deletion applies to is the one the composition was committed for (its FEEDER_AUDIT), never the
@@ -638,14 +724,31 @@ internal sealed class FhirSourceCommitter(
             source.Conversion.Result.Issues,
             receiptRecorded ? [] : [NotIdempotent]);
 
-    /// <summary>What every attempt of one source commits.</summary>
+    /// <summary>What every attempt of one source commits; <see cref="Ordered"/> is the version an ordered commit applies.</summary>
     private sealed record CommitSource(
         TenantId TenantId,
         string SystemId,
         SubjectKey Subject,
         SourceVersionKey? Receipt,
+        FhirSourceVersion? Ordered,
         Composition Composition,
         FhirConversion Conversion);
+
+    /// <summary>How the stored composition's source version orders against the version being applied.</summary>
+    private enum StoredOrder
+    {
+        /// <summary>The stored version is older: the version being applied may follow it.</summary>
+        Older,
+
+        /// <summary>The stored version is the same or newer: the version being applied is superseded.</summary>
+        Superseded,
+
+        /// <summary>The two cannot be ordered.</summary>
+        Unordered,
+
+        /// <summary>The stored composition names no readable source version of the resource.</summary>
+        Unknown,
+    }
 
     /// <summary>
     /// What the first attempt of a deletion that planned pinned for every retry: the Patient the composition was committed

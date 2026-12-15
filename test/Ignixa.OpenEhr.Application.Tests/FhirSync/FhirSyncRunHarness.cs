@@ -5,13 +5,16 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Ignixa.Abstractions;
+using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.FhirIntegration;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
@@ -120,6 +123,42 @@ internal sealed class FhirSyncRunHarness : IDisposable
             .IsSuccess.ShouldBeTrue();
     }
 
+    /// <summary>
+    /// Commits a new version of the composition associated with the Observation <paramref name="id"/>, its latest content
+    /// changed by <paramref name="change"/>, through the composition update route (a writer other than the FHIR paths).
+    /// </summary>
+    public async Task UpdateCompositionAsync(string id, Action<Composition> change)
+    {
+        SourceAssociation association = (await Store.GetAssociationAsync(Tenant, new SourceResourceKey(Base, "Observation", id), CancellationToken.None))
+            .ShouldNotBeNull();
+        VersionRecord latest = (await Store.GetLatestVersionAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None))
+            .ShouldNotBeNull();
+        var composition = (Composition)latest.Data!;
+        change(composition);
+        var options = new OpenEhrApplicationOptions();
+        var update = new UpdateCompositionHandler(
+            Store, Store, Store, new ConfiguredSystemIdProvider(options), options, Time, new TemplateCatalog(Store, options), new TenantCodeMembershipRegistry());
+        OpenEhrResult<VersionView> updated = await update.HandleAsync(
+            new UpdateCompositionCommand(Tenant, association.EhrId, association.VersionedObjectUid, latest.Uid, composition, AuditInput.Empty),
+            CancellationToken.None);
+        updated.IsSuccess.ShouldBeTrue(updated.IsSuccess ? null : updated.Problem.ToString());
+    }
+
+    /// <summary>
+    /// The FHIR source versions of the versions of the composition associated with the Observation <paramref name="id"/>,
+    /// oldest first: each <c>FEEDER_AUDIT</c>'s originating item id, <c>DELETED</c> for a deletion and <c>none</c> for a
+    /// version without a <c>FEEDER_AUDIT</c>.
+    /// </summary>
+    public async Task<string[]> SourceVersionsAsync(string id)
+    {
+        SourceAssociation association = (await Store.GetAssociationAsync(Tenant, new SourceResourceKey(Base, "Observation", id), CancellationToken.None))
+            .ShouldNotBeNull();
+        IReadOnlyList<VersionRecord> versions = await Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
+        return [.. versions.Select(v => v.IsDeleted
+            ? "DELETED"
+            : ((Composition)v.Data!).FeederAudit?.OriginatingSystemItemIds?[0].Id ?? "none")];
+    }
+
     /// <summary>The window the next run plans, from the stored checkpoint and the current time.</summary>
     public async Task<FhirSyncWindow> NextWindowAsync()
     {
@@ -197,8 +236,11 @@ internal sealed class FhirSyncRunHarness : IDisposable
             ["resource"] = JsonNode.Parse(resource),
         }.ToJsonString();
 
-    /// <summary>A history entry that deletes <paramref name="type"/>/<paramref name="id"/>, making version <paramref name="version"/>.</summary>
-    public static string Delete(string type, string id, string version) =>
+    /// <summary>
+    /// A history entry that deletes <paramref name="type"/>/<paramref name="id"/>, making version <paramref name="version"/>
+    /// <paramref name="minutes"/> after <see cref="Updated"/>.
+    /// </summary>
+    public static string Delete(string type, string id, string version, int minutes = 1) =>
         new JsonObject
         {
             ["request"] = new JsonObject { ["method"] = "DELETE", ["url"] = $"{type}/{id}" },
@@ -206,7 +248,7 @@ internal sealed class FhirSyncRunHarness : IDisposable
             {
                 ["status"] = "204",
                 ["etag"] = $"W/\"{version}\"",
-                ["lastModified"] = Instant(Updated.AddMinutes(1)),
+                ["lastModified"] = Instant(Updated.AddMinutes(minutes)),
             },
         }.ToJsonString();
 

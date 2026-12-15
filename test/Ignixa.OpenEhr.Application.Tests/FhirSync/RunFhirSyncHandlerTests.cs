@@ -172,12 +172,14 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [Fact]
     public async Task GivenDeleteModeAndTheEhrRelinkedAndTheCompositionRecommittedForTheNewPatientBeforeTheDeletionsCommit_WhenTheDeletionIsRetried_ThenTheCompositionStaysAndTheEntryFails()
     {
+        // $commit's version (3) is older than the deletion (4), so the deletion is not superseded and reaches the Patient
+        // checks; with a newer $commit version it would be skipped as superseded before them.
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
         _harness.ServePatient("p1");
         await _harness.RunAsync();
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "4")]);
         int interleaved = 0;
         var relinking = new InterleavingUnitOfWork(_harness.Store, async () =>
         {
@@ -199,12 +201,41 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         versions[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/3");
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
         view.CheckpointAdvanced.ShouldBeFalse();
-        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
         interleaved.ShouldBe(1);
     }
 
     [Fact]
-    public async Task GivenADeletionOvertakenByAnUpdateForTheSamePatient_WhenRetriedAcrossRuns_ThenTheNewerCompositionStaysUntilAndAfterSupersession()
+    public async Task GivenADeletionWhoseCompositionDollarCommitUpdatesWithANewerVersionBeforeItsCommit_WhenTheWriteConflicts_ThenTheReplanSkipsItAsSupersededAndTheNewerCompositionStays()
+    {
+        // Before the deletion's first commit (planned against v1's composition), $commit updates the composition with v3,
+        // which is not in this walk. The store refuses the deletion as stale; the replan reads v3 and finds it newer.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        int interleaved = 0;
+        var updating = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (interleaved++ == 0)
+            {
+                (await _harness.CommitAsync(Observation("bp", "3", minutes: 4))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: updating).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+        interleaved.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenADeletionOvertakenByAnOlderVersionForTheSamePatient_WhenRetriedAcrossRuns_ThenTheCompositionStaysUntilANewerVersionSupersedesIt()
     {
         const string Overtaken = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
@@ -212,50 +243,46 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.ServePatient("p1");
         DateTimeOffset checkpoint = (await _harness.RunAsync()).Value.Window.End;
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        string deletion = Delete("Observation", "bp", "2");
-        string newer = Observation("bp", "3", minutes: 4);
-        DateTimeOffset newerTime = Updated.AddMinutes(4);
+        string deletion = Delete("Observation", "bp", "5");
         await _harness.ServeHistoryAsync([deletion]);
         int interleaved = 0;
         var updating = new InterleavingUnitOfWork(_harness.Store, async () =>
         {
             // Once, before the first attempt's commit (planned against v1's composition): $commit updates the composition
-            // with v3 for the same Patient, and v3 is not in this walk, so nothing supersedes the deletion. The store
-            // refuses the first attempt as stale; the retry must not delete v3's composition.
+            // with v3, older than the deletion (5), so the replan is not superseded; it finds a composition version the
+            // deletion was not planned against, and must not delete it.
             if (interleaved++ == 0)
             {
-                (await _harness.CommitAsync(newer)).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+                (await _harness.CommitAsync(Observation("bp", "3"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
             }
         });
 
         FhirSyncRunView view = (await _harness.Handler(unitOfWork: updating).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
 
-        IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
-        versions.Count.ShouldBe(2);
-        versions[^1].IsDeleted.ShouldBeFalse();
-        versions[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/3");
+        string[] overtaken = ["Observation/bp/_history/1", "Observation/bp/_history/3"];
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(overtaken);
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
         view.CheckpointAdvanced.ShouldBeFalse();
-        view.Window.End.ShouldBeLessThan(newerTime);
-        newerTime.ShouldBeLessThan(_harness.Time.GetUtcNow());
-        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, Overtaken, null));
+        (await ReceiptAsync("bp", "5")).ShouldBe(new SourceReceipt(Key("bp", "5"), ReceiptState.Pending, 1, Overtaken, null));
         interleaved.ShouldBe(1);
 
-        // v3 is still inside the skew. A fresh run must not plan the pending deletion against it.
+        // A fresh run must not plan the pending deletion against v3's composition.
         _harness.Time.Advance(TimeSpan.FromSeconds(10));
         await _harness.ServeHistoryAsync([deletion]);
 
         FhirSyncRunView next = (await _harness.RunAsync()).Value;
 
-        next.Window.End.ShouldBeLessThan(newerTime);
-        (await VersionsAsync("bp"))[^1].IsDeleted.ShouldBeFalse();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(overtaken);
         next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
         next.CheckpointAdvanced.ShouldBeFalse();
         (await CheckpointAsync()).ShouldBe(checkpoint);
-        var pending = new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 2, Overtaken, null);
-        (await ReceiptAsync("bp", "2")).ShouldBe(pending);
+        var pending = new SourceReceipt(Key("bp", "5"), ReceiptState.Pending, 2, Overtaken, null);
+        (await ReceiptAsync("bp", "5")).ShouldBe(pending);
 
-        // Now v3 is in the walk: its committed receipt supersedes the deletion before a third attempt would poison it.
+        // $commit commits v6, newer than the deletion, which the walk now holds: it supersedes the deletion before a third
+        // attempt would poison it.
+        string newer = Observation("bp", "6", minutes: 4);
+        (await _harness.CommitAsync(newer)).Outcome.ShouldBe(CommitFhirOutcome.Updated);
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([deletion, Upsert(newer)]);
 
@@ -264,10 +291,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         last.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
         last.CheckpointAdvanced.ShouldBeTrue();
         (await CheckpointAsync()).ShouldBe(last.Window.End);
-        (await ReceiptAsync("bp", "2")).ShouldBe(pending);
-        (await VersionsAsync("bp"))[^1].Uid.Value.ShouldBe(versions[^1].Uid.Value);
+        (await ReceiptAsync("bp", "5")).ShouldBe(pending);
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe([.. overtaken, "Observation/bp/_history/6"]);
     }
-
     [Fact]
     public async Task GivenAPendingDeletionRefusedForARelink_WhenTheOriginalPatientLinkIsRestored_ThenTheNextRunDeletesTheComposition()
     {
@@ -394,6 +420,162 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         await ShouldHaveSkippedTheOlderVersionAsync(view);
         commits.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenDollarCommitCommittedANewerVersionTheWalkDoesNotHold_WhenAnOlderVersionIsSynced_ThenItIsSkippedAsSupersededAndTheNewerStaysTheLatest()
+    {
+        // Kite R24 ITEM3: the newer version's receipt is not in the walk, so only the stored composition's own source version
+        // (its FEEDER_AUDIT) can tell that the walk's version is older.
+        string newer = Observation("bp", "3");
+        (await _harness.CommitAsync(newer)).Outcome.ShouldBe(CommitFhirOutcome.Created);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2"))]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3"]);
+
+        // The newer version entering a later window is a replay of what is stored, not a restore.
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2")), Upsert(Observation("bp", "3", minutes: 1))]);
+
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndDollarCommitCommittedANewerVersionTheWalkDoesNotHold_WhenAnOlderDeletionIsSynced_ThenItIsSkippedAsSupersededAndTheCompositionStays()
+    {
+        // Kite R24 ITEM3b.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        (await _harness.CommitAsync(Observation("bp", "3"))).Outcome.ShouldBe(CommitFhirOutcome.Created);
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenDollarCommitCommitsANewerVersionTheWalkDoesNotHoldBetweenTheSyncsReadOfTheLatestVersionAndItsWrite_WhenTheWriteConflicts_ThenTheReplanSkipsItAsSuperseded()
+    {
+        // The barrier is the sync's commit: it has read the composition's latest version (v1) and planned v2 after it, then
+        // $commit commits v3 (not in the walk) before the write. The write's preceding version is stale, so the store refuses
+        // it; the replan reads v3 and finds the walk's version older.
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+        int commits = 0;
+        var interleaving = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (commits++ == 0)
+            {
+                (await _harness.CommitAsync(Observation("bp", "3", minutes: 2))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: interleaving).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+        commits.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenTheAssociatedCompositionsLatestVersionNamesNoFhirSourceVersion_WhenANewerVersionIsSynced_ThenTheEntryFailsAndNothingIsWritten()
+    {
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.UpdateCompositionAsync("bp", composition => composition.FeederAudit = null);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(
+            Key("bp", "2"),
+            ReceiptState.Pending,
+            1,
+            "The stored composition names no FHIR source version of this resource to order this one against.",
+            null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "none"]);
+    }
+
+    [Fact]
+    public async Task GivenAStoredVersionWithoutAnInstantAndBothVersionIdsIntegers_WhenAnOlderVersionIsSynced_ThenTheyAreOrderedAsNumbers()
+    {
+        // As strings "9" is after "10"; as numbers it is before, so v9 is superseded.
+        (await _harness.CommitAsync(Observation("bp", "10"))).Outcome.ShouldBe(CommitFhirOutcome.Created);
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "9"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/10"]);
+    }
+
+    [Fact]
+    public async Task GivenAStoredVersionWithoutAnInstantAndAVersionIdThatIsNotAnInteger_WhenAnotherVersionIsSynced_ThenTheEntryFailsAndNothingIsWritten()
+    {
+        (await _harness.CommitAsync(Observation("bp", "b"))).Outcome.ShouldBe(CommitFhirOutcome.Created);
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "c"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "c")).ShouldBe(new SourceReceipt(
+            Key("bp", "c"),
+            ReceiptState.Pending,
+            1,
+            "The stored composition's FHIR source version cannot be ordered against this one.",
+            null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/b"]);
+    }
+
+    [Fact]
+    public async Task GivenAVersionTheSyncJobCommittedWithItsInstant_WhenAnOlderAndThenANewerVersionTheWalkAloneHoldsAreSynced_ThenTheyAreOrderedByInstant()
+    {
+        // Version ids that are not numbers: only the instants the FEEDER_AUDIT records order them.
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "b", minutes: 1))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "a"))]);
+        FhirSyncRunView older = (await _harness.RunAsync()).Value;
+
+        older.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        (await ReceiptAsync("bp", "a")).ShouldBeNull();
+
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "c", minutes: 2))]);
+        FhirSyncRunView newer = (await _harness.RunAsync()).Value;
+
+        newer.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/b", "Observation/bp/_history/c"]);
+
+        // The instant is the history entry's meta.lastUpdated, in originating_system_audit.time.
+        IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
+        versions.Select(v => DateTimeOffset.Parse(
+                ((Composition)v.Data!).FeederAudit!.OriginatingSystemAudit!.Time!.Value!, CultureInfo.InvariantCulture))
+            .ShouldBe([Updated.AddMinutes(1), Updated.AddMinutes(2)]);
     }
 
     [Fact]

@@ -2,10 +2,10 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 
 namespace Ignixa.OpenEhr.Application.FhirSync;
 
@@ -48,9 +48,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Order. A history page lists the newest version first, and later pages hold older versions; committing a resource's
 /// versions newest first would leave an older version as the latest composition. So the whole window is held (its pages add up to at most
-/// <c>MaxWindowBytes</c>, which bounds the entries' bytes) and its entries are sorted by instant, then by version id (as
-/// numbers when both are digits, digits before other ids, otherwise ordinal), stably, so entries that tie keep page
-/// order.
+/// <c>MaxWindowBytes</c>, which bounds the entries' bytes) and its entries are sorted by instant, then by version id
+/// (<see cref="FhirSourceVersion.CompareVersionIds"/>: as numbers when both are digits, digits before other ids,
+/// otherwise ordinal), stably, so entries that tie keep page order.
 /// </para>
 /// </remarks>
 internal sealed partial class FhirHistoryWalker
@@ -73,7 +73,7 @@ internal sealed partial class FhirHistoryWalker
     private const string HistoryPath = "_history";
 
     private static readonly JsonDocumentOptions PageJsonOptions = new() { MaxDepth = 64 };
-    private static readonly Comparer<string> VersionOrder = Comparer<string>.Create(CompareVersions);
+    private static readonly Comparer<string> VersionOrder = Comparer<string>.Create(FhirSourceVersion.CompareVersionIds);
 
     private readonly IFhirSourceClient _client;
 
@@ -364,19 +364,6 @@ internal sealed partial class FhirHistoryWalker
             && value.TryGetDateTimeOffset(out DateTimeOffset instant)
                 ? instant
                 : null;
-    }
-
-    private static int CompareVersions(string? x, string? y)
-    {
-        bool xIsNumber = long.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out long xNumber);
-        bool yIsNumber = long.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out long yNumber);
-        return (xIsNumber, yIsNumber) switch
-        {
-            (true, true) => xNumber.CompareTo(yNumber),
-            (true, false) => -1,
-            (false, true) => 1,
-            _ => string.CompareOrdinal(x, y),
-        };
     }
 
     // An absent member, or a member of something that is not an object, is Undefined.
