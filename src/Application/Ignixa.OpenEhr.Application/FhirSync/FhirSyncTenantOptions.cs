@@ -81,9 +81,12 @@ public sealed class FhirSyncTenantOptions
     public int PageSize { get; set; } = DefaultPageSize;
 
     /// <summary>
-    /// Gets or sets the most history pages one run reads; positive. A window with more pages stops the run without
-    /// advancing the checkpoint. One run holds the entries of its whole window, at most <see cref="MaxWindowBytes"/> of
-    /// pages. A run also reads at most <c>MaxPagesPerRun × PageSize</c> Patients (one per entry of an honest window).
+    /// Gets or sets the most history pages one walk of a window reads; positive. A window with more pages is shrunk and
+    /// walked again (<see cref="FhirSyncWindow.TryShrink"/>), so a run may walk several times: at most
+    /// <c>1 + ceil(log2(span / FhirSyncWindow.MinimumSpan))</c> walks of at most this many pages each, the span being
+    /// from the checkpoint (or the initial start) to the window's end. One run holds the entries of the window it
+    /// completed, at most <see cref="MaxWindowBytes"/> of pages. A run also reads at most <c>MaxPagesPerRun × PageSize</c>
+    /// Patients (one per entry of an honest window).
     /// </summary>
     public int MaxPagesPerRun { get; set; } = DefaultMaxPagesPerRun;
 
@@ -91,9 +94,9 @@ public sealed class FhirSyncTenantOptions
     public int MaxResponseBytes { get; set; } = DefaultMaxResponseBytes;
 
     /// <summary>
-    /// Gets or sets the most bytes of history pages one run reads, in all; positive. A window whose pages add up to more
-    /// stops the run without advancing the checkpoint, so what a run holds is bounded by this rather than by
-    /// <c>MaxPagesPerRun × MaxResponseBytes</c> (800 MiB with the defaults).
+    /// Gets or sets the most bytes of history pages one walk of a window reads, in all; positive. A window whose pages add
+    /// up to more is shrunk and walked again like one with too many pages, so what a run holds is bounded by this rather
+    /// than by <c>MaxPagesPerRun × MaxResponseBytes</c> (800 MiB with the defaults).
     /// </summary>
     public long MaxWindowBytes { get; set; } = DefaultMaxWindowBytes;
 

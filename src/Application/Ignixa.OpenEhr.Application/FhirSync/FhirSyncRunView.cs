@@ -12,8 +12,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </summary>
 /// <param name="TenantId">The tenant the run was for.</param>
 /// <param name="Outcome">Whether the run handled every entry of its window.</param>
-/// <param name="Window">The window the run read (empty when there was nothing to read yet).</param>
-/// <param name="PagesRead">How many history pages were requested.</param>
+/// <param name="Window">
+/// The window the run read: the planned one, or the one it shrank it to when the planned one did not fit one walk's
+/// bounds (empty when there was nothing to read yet).
+/// </param>
+/// <param name="PagesRead">How many history pages were requested, by every walk of the run.</param>
 /// <param name="Counts">How many entries ended in each outcome.</param>
 /// <param name="CheckpointAdvanced">Whether the run moved the tenant's checkpoint to the window's end.</param>
 /// <param name="Reason">

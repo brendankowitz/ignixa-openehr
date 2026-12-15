@@ -916,6 +916,126 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenABacklogOfMorePagesThanOneRunReads_WhenRunRepeatedly_ThenEveryRunAdvancesTheCheckpointToItsWindowsEndUntilEveryEntryIsCommitted()
+    {
+        // Kite ITEM10: one page per run and one entry per page, so a window holding both entries never fits one run; a
+        // run that always walked the whole window from the checkpoint stopped every time and never moved it.
+        _harness.Options.MaxPagesPerRun = 1;
+        _harness.Options.PageSize = 1;
+        _harness.ServePatient("p1");
+        _harness.ServeHistorySource(Upsert(Observation("bp-a", "1", minutes: -60)), Upsert(Observation("bp-b", "1")));
+        DateTimeOffset? checkpoint = null;
+        int runs = 0;
+
+        while ((await ReceiptAsync("bp-a", "1"))?.State != ReceiptState.Committed || (await ReceiptAsync("bp-b", "1"))?.State != ReceiptState.Committed)
+        {
+            (++runs).ShouldBeLessThanOrEqualTo(20);
+            FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+            view.ShouldSatisfyAllConditions(
+                v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+                v => v.CheckpointAdvanced.ShouldBeTrue(),
+                v => v.Reason.ShouldBeNull());
+            DateTimeOffset reached = (await CheckpointAsync()).ShouldNotBeNull();
+            reached.ShouldBe(view.Window.End);
+            reached.ShouldBeGreaterThan(checkpoint ?? DateTimeOffset.MinValue);
+            checkpoint = reached;
+            _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        // Each run halves its span after the checkpoint until it holds at most one entry, the overlap included.
+        runs.ShouldBe(10);
+        (await VersionsAsync("bp-a")).ShouldHaveSingleItem();
+        (await VersionsAsync("bp-b")).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task GivenAWindowWithMorePagesThanOneRunReads_WhenRun_ThenItsSpanAfterTheCheckpointIsHalvedUntilItFitsAndTheCheckpointIsTheShrunkEnd()
+    {
+        // Both entries are at 04:02 on 15 December: the first window (from 1 December, the initial start, to 04:04:36.789)
+        // holds two pages; its first half, to 02:02:18.3945 on 8 December, holds none.
+        _harness.Options.MaxPagesPerRun = 1;
+        _harness.Options.PageSize = 1;
+        _harness.ServeHistorySource(Upsert(Observation("bp-a", "1")), Upsert(Observation("bp-b", "1")));
+        var shrunk = new FhirSyncWindow(
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 8, 2, 2, 18, TimeSpan.Zero).AddTicks(3_945_000));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, shrunk, 2, FhirSyncCounts.None, true, null));
+        (await CheckpointAsync()).ShouldBe(shrunk.End);
+        _harness.Source.Requested.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task GivenACheckpointWithABacklogJustAfterIt_WhenTheWindowIsShrunk_ThenItsEndIsHalvedTowardTheCheckpointNotTheOverlapsStartAndTheCheckpointAdvances()
+    {
+        // The window runs from 03:56:50 (the checkpoint, 04:01:50, minus the 5-minute overlap) to 04:04:36.789, with
+        // entries at 04:02 and 04:03 and room for one. Its span after the checkpoint, 166.789 s, halves to 04:03:13.3945
+        // (both entries) and then to 04:02:31.69725 (one). Halving toward the window's start instead would end it before
+        // the checkpoint, where completing it could never move the checkpoint.
+        var checkpoint = new DateTimeOffset(2026, 12, 15, 4, 1, 50, TimeSpan.Zero);
+        (await _harness.Store.TryAdvanceCheckpointAsync(Tenant, Base, null, checkpoint, CancellationToken.None)).ShouldBeTrue();
+        _harness.Options.MaxPagesPerRun = 1;
+        _harness.Options.PageSize = 1;
+        _harness.ServePatient("p1");
+        _harness.ServeHistorySource(Upsert(Observation("bp-a", "1")), Upsert(Observation("bp-b", "1", minutes: 1)));
+        var shrunk = new FhirSyncWindow(checkpoint.AddMinutes(-5), new DateTimeOffset(2026, 12, 15, 4, 2, 31, TimeSpan.Zero).AddTicks(6_972_500));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, shrunk, 3, FhirSyncCounts.None with { Committed = 1 }, true, null));
+        (await CheckpointAsync()).ShouldBe(shrunk.End);
+        (await ReceiptAsync("bp-a", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        (await ReceiptAsync("bp-b", "1")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAWindowLargerThanMaxWindowBytes_WhenRun_ThenItIsShrunkUntilItFitsAndTheCheckpointIsTheShrunkEnd()
+    {
+        string first = Upsert(Observation("bp-a", "1"));
+        _harness.Options.MaxWindowBytes = FhirIntegration.FhirIntegrationHarness.Utf8(HistoryPage(null, first)).Length;
+        _harness.ServeHistorySource(first, Upsert(Observation("bp-b", "1")));
+        var shrunk = new FhirSyncWindow(
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 12, 8, 2, 2, 18, TimeSpan.Zero).AddTicks(3_945_000));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, shrunk, 2, FhirSyncCounts.None, true, null));
+        (await CheckpointAsync()).ShouldBe(shrunk.End);
+    }
+
+    [Fact]
+    public async Task GivenMoreEntriesAtOneInstantThanOneRunReads_WhenTheWindowIsShrunkToItsMinimumSpan_ThenTheRunFailsWithTheCheckpointUnchangedAndNothingCommitted()
+    {
+        // The window starts at the entries' instant and spans 156.789 s: halved five times (78.3945, 39.19725, 19.598625,
+        // 9.7993125, then the 5 s minimum rather than 4.89965625) it still holds both, so six walks of one page each.
+        _harness.Options.MaxPagesPerRun = 1;
+        _harness.Options.PageSize = 1;
+        _harness.Options.InitialStart = Updated;
+        _harness.ServePatient("p1");
+        _harness.ServeHistorySource(Upsert(Observation("bp-a", "1")), Upsert(Observation("bp-b", "1")));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(
+            Tenant,
+            FhirSyncRunOutcome.Failed,
+            new FhirSyncWindow(Updated, Updated.AddSeconds(5)),
+            6,
+            FhirSyncCounts.None,
+            false,
+            "The history after the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes."));
+        _harness.Source.Requested.Count.ShouldBe(6);
+        (await CheckpointAsync()).ShouldBeNull();
+        (await ReceiptAsync("bp-a", "1")).ShouldBeNull();
+        (await ReceiptAsync("bp-b", "1")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenANextLinkToAnotherOrigin_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
     {
         FhirSyncWindow window = await _harness.NextWindowAsync();

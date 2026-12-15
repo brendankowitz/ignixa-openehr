@@ -78,13 +78,13 @@ public sealed class FhirSyncTenant
     /// <summary>Gets the FHIR <c>_count</c> of each history page.</summary>
     public int PageSize { get; }
 
-    /// <summary>Gets the most history pages one run reads.</summary>
+    /// <summary>Gets the most history pages one walk of a window reads (a run shrinks a window with more and walks it again).</summary>
     public int MaxPagesPerRun { get; }
 
     /// <summary>Gets the largest response body read from the source or the token endpoint, in bytes.</summary>
     public int MaxResponseBytes { get; }
 
-    /// <summary>Gets the most bytes of history pages one run reads, in all.</summary>
+    /// <summary>Gets the most bytes of history pages one walk of a window reads, in all (a run shrinks a larger window and walks it again).</summary>
     public long MaxWindowBytes { get; }
 
     /// <summary>Gets the timeout of each request.</summary>

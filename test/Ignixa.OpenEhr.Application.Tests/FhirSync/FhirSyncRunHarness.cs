@@ -186,6 +186,36 @@ internal sealed class FhirSyncRunHarness : IDisposable
 
     public FakeFhirSourceClient ServePatient(string id) => Source.Serve($"{Base}/Patient/{id}", Patient(id));
 
+    /// <summary>
+    /// Serves <paramref name="entries"/> as the source's whole system history, whatever window is asked for: a history
+    /// request answers the entries whose instant (<c>meta.lastUpdated</c>, or a deletion's <c>response.lastModified</c>)
+    /// is from its <c>_since</c> to its <c>_until</c>, both inclusive as FHIR's, newest first, <c>_count</c> to a page;
+    /// each page links to the next with the same <c>_since</c>, <c>_until</c> and <c>_count</c> and the page number
+    /// (<c>_page</c>).
+    /// </summary>
+    public void ServeHistorySource(params string[] entries)
+    {
+        (DateTimeOffset Instant, string Entry)[] history = [.. entries.Select(entry => (EntryInstant(entry), entry)).OrderByDescending(e => e.Item1)];
+        Source.ServePrefix($"{Base}/_history?", uri =>
+        {
+            Dictionary<string, string> query = uri.Query.TrimStart('?').Split('&')
+                .Select(parameter => parameter.Split('=', 2))
+                .ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
+            DateTimeOffset since = DateTimeOffset.Parse(query["_since"], CultureInfo.InvariantCulture);
+            DateTimeOffset until = DateTimeOffset.Parse(query["_until"], CultureInfo.InvariantCulture);
+            int count = int.Parse(query["_count"], CultureInfo.InvariantCulture);
+            int page = query.TryGetValue("_page", out string? number) ? int.Parse(number, CultureInfo.InvariantCulture) : 1;
+            string[] window = [.. history.Where(e => since <= e.Instant && e.Instant <= until).Select(e => e.Entry)];
+            string? next = page * count < window.Length
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{Base}/_history?_since={Uri.EscapeDataString(query["_since"])}&_until={Uri.EscapeDataString(query["_until"])}&_count={count}&_page={page + 1}")
+                : null;
+            string json = HistoryPage(next, [.. window.Skip((page - 1) * count).Take(count)]);
+            return new FhirSourceRead.Succeeded(FhirIntegrationHarness.Utf8(json));
+        });
+    }
+
     public static string PageUri(int page) => string.Create(CultureInfo.InvariantCulture, $"{Base}/_history?page={page}");
 
     public static string HistoryPage(string? next, params string[] entries) =>
@@ -269,6 +299,14 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     private static string Instant(DateTimeOffset instant) => instant.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    // A history entry's instant: its resource's meta.lastUpdated, or a deletion's response.lastModified.
+    private static DateTimeOffset EntryInstant(string entry)
+    {
+        JsonNode json = JsonNode.Parse(entry)!;
+        string instant = (json["resource"]?["meta"]?["lastUpdated"] ?? json["response"]!["lastModified"])!.GetValue<string>();
+        return DateTimeOffset.Parse(instant, CultureInfo.InvariantCulture);
+    }
 
     private FhirSyncSettings SyncSettings() => FhirSyncTestSettings.Settings(Integration.Settings, Options);
 

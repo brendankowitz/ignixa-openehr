@@ -106,6 +106,44 @@ public sealed class FhirSyncWindowTests
         window.IsEmpty.ShouldBeTrue();
     }
 
+    [Fact]
+    public void GivenAWindowAndACheckpointAfterItsStart_WhenShrinking_ThenItsStartStaysAndItsSpanAfterTheCheckpointIsHalved()
+    {
+        var checkpoint = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.Zero);
+        var window = new FhirSyncWindow(checkpoint.AddMinutes(-5), checkpoint.AddMinutes(10));
+
+        window.TryShrink(checkpoint, out FhirSyncWindow? shrunk).ShouldBeTrue();
+
+        shrunk.ShouldBe(new FhirSyncWindow(checkpoint.AddMinutes(-5), checkpoint.AddMinutes(5)));
+    }
+
+    [Theory]
+    [InlineData(6, 5)]
+    [InlineData(9, 5)]
+    [InlineData(12, 6)]
+    public void GivenASpanAfterTheFloorOfMoreThanTheMinimum_WhenShrinking_ThenTheShrunkSpanIsHalfOfItButNotLessThanTheMinimum(int seconds, int shrunkSeconds)
+    {
+        var floor = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.Zero);
+
+        new FhirSyncWindow(floor, floor.AddSeconds(seconds)).TryShrink(floor, out FhirSyncWindow? shrunk).ShouldBeTrue();
+
+        shrunk.ShouldNotBeNull().End.ShouldBe(floor.AddSeconds(shrunkSeconds));
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1)]
+    [InlineData(-60)]
+    public void GivenASpanAfterTheFloorOfTheMinimumOrLess_WhenShrinking_ThenItCannotShrink(int seconds)
+    {
+        var floor = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.Zero);
+
+        new FhirSyncWindow(floor.AddMinutes(-5), floor.AddSeconds(seconds)).TryShrink(floor, out FhirSyncWindow? shrunk).ShouldBeFalse();
+
+        shrunk.ShouldBeNull();
+        FhirSyncWindow.MinimumSpan.ShouldBe(TimeSpan.FromSeconds(5));
+    }
+
     private static FhirSyncTenant Tenant() =>
         FhirSyncTestSettings.Settings(null, FhirSyncTestSettings.ValidTenant()).Tenants.ShouldHaveSingleItem();
 }

@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Ignixa.OpenEhr.Application.FhirSync;
@@ -17,6 +18,12 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="End">Where the window ends: now minus the skew.</param>
 public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
 {
+    /// <summary>
+    /// The shortest span after the checkpoint a run shrinks its window to (<see cref="TryShrink"/>): five seconds. A
+    /// window this short that still does not fit one run's bounds fails the run.
+    /// </summary>
+    public static readonly TimeSpan MinimumSpan = TimeSpan.FromSeconds(5);
+
     /// <summary>Gets whether the window holds no instant (<see cref="End"/> is not after <see cref="Start"/>), so a run reads nothing.</summary>
     public bool IsEmpty => End <= Start;
 
@@ -36,6 +43,27 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
         ArgumentNullException.ThrowIfNull(timeProvider);
         DateTimeOffset start = checkpoint is { } reached ? Before(reached, tenant.Overlap) : tenant.InitialStart;
         return new FhirSyncWindow(start, Before(timeProvider.GetUtcNow(), tenant.Skew));
+    }
+
+    /// <summary>
+    /// The window with the same <see cref="Start"/> and half its span after <paramref name="floor"/> (the checkpoint, or
+    /// <see cref="Start"/> when there is none), but at least <see cref="MinimumSpan"/>; false when that span is already
+    /// <see cref="MinimumSpan"/> or less. The start stays, so the overlap before the checkpoint is always read again;
+    /// the end shrinks toward the floor and never reaches it, so a run that completes the shrunk window moves the
+    /// checkpoint past where it was. A window is shrunk at most <c>ceil(log2((End - floor) / MinimumSpan))</c> times.
+    /// </summary>
+    internal bool TryShrink(DateTimeOffset floor, [NotNullWhen(true)] out FhirSyncWindow? shrunk)
+    {
+        TimeSpan span = End - floor;
+        if (span <= MinimumSpan)
+        {
+            shrunk = null;
+            return false;
+        }
+
+        TimeSpan half = span / 2;
+        shrunk = this with { End = floor + (half > MinimumSpan ? half : MinimumSpan) };
+        return true;
     }
 
     /// <summary>

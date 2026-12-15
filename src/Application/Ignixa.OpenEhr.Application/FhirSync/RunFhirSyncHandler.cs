@@ -33,7 +33,18 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// The run. The window is planned from the checkpoint of the tenant's source base URL
 /// (<see cref="IIngestionStore.GetCheckpointAsync"/>, the endpoint every receipt of the source names) or the tenant's
 /// initial start (<see cref="FhirSyncWindow.Plan"/>); an empty window reads nothing. <see cref="FhirHistoryWalker"/>
-/// reads every page of it, and its entries are handled oldest first. An entry whose receipt is committed is
+/// reads every page of it, and its entries are handled oldest first. A window with more pages than
+/// <see cref="FhirSyncTenant.MaxPagesPerRun"/> or more bytes than <see cref="FhirSyncTenant.MaxWindowBytes"/> is not
+/// given up: its span after the checkpoint (after its start when there is none) is halved, down to
+/// <see cref="FhirSyncWindow.MinimumSpan"/>, and walked again until it fits (<see cref="FhirSyncWindow.TryShrink"/>), and
+/// the run goes on with that window, so a backlog larger than one run is caught up over successive runs, each moving the
+/// checkpoint to the end of the window it completed. The start is never moved, so the overlap is always read again: the
+/// overlap and the minimum span together must fit the bounds, else the run fails with <see cref="WindowTooDense"/> and the
+/// operator raises <see cref="FhirSyncTenant.MaxPagesPerRun"/>, <see cref="FhirSyncTenant.PageSize"/> or
+/// <see cref="FhirSyncTenant.MaxWindowBytes"/>. Every walk counts: a run makes at most
+/// <c>1 + ceil(log2((End - floor) / MinimumSpan))</c> walks (37 over the whole range of <see cref="DateTimeOffset"/>), each
+/// of at most <see cref="FhirSyncTenant.MaxPagesPerRun"/> pages, all within <see cref="FhirSyncTenant.RunTimeout"/>.
+/// An entry whose receipt is committed is
 /// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt failed for good in an earlier run is
 /// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is converted on its own first
 /// (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
@@ -87,7 +98,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
 /// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
-/// when the walk stops, a Patient read fails for a reason other than 404 or 410 (the client's fixed reason), the run
+/// when the walk stops (for a reason other than a window too large, or for <see cref="WindowTooDense"/>), a Patient read
+/// fails for a reason other than 404 or 410 (the client's fixed reason), the run
 /// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
 /// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
@@ -95,8 +107,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// The checkpoint. A run that handled every entry with no failed entry still pending and no deferred entry advances the
-/// checkpoint to the
-/// window's end with <see cref="IIngestionCheckpointStore.TryAdvanceCheckpointAsync"/>, expecting the checkpoint it
+/// checkpoint to the end of the window it walked to completion (shrunk or not: only the half-open window
+/// <c>[Start, End)</c> actually read is ever passed) with
+/// <see cref="IIngestionCheckpointStore.TryAdvanceCheckpointAsync"/>, expecting the checkpoint it
 /// read at the start; when another run moved it meanwhile, or it is already at or past the window's end, it is not
 /// advanced and the view says why. Any exception or cancellation of the caller propagates before that, leaving the
 /// checkpoint where it was; receipts make the next run's re-read a no-op.
@@ -116,6 +129,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string CheckpointNotBefore = "The checkpoint is already at or after the window's end.";
     public const string RunTimedOut = "The run took longer than its RunTimeout.";
     public const string ConfigurationChanged = "The tenant's FHIR Connect configuration changed during the run.";
+    public const string WindowTooDense =
+        "The history after the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.";
 
     public const string NotAdmittedError = "The FHIR resource version was not admitted or could not be converted.";
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
@@ -264,15 +279,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return run.Completed(advanced: false, EmptyWindow);
         }
 
-        FhirHistoryWalk walk = await _walker.WalkAsync(tenant, run.Window, cancellationToken).ConfigureAwait(false);
+        FhirHistoryWalk walk = await WalkWithinBoundsAsync(run, checkpoint ?? run.Window.Start, cancellationToken).ConfigureAwait(false);
         if (walk is FhirHistoryWalk.Stopped stopped)
         {
-            run.PagesRead = stopped.PagesRead;
             return run.Failed(stopped.Reason);
         }
 
         var completed = (FhirHistoryWalk.Completed)walk;
-        run.PagesRead = completed.PagesRead;
         foreach (string _ in completed.Skipped)
         {
             run.Count(FhirSyncItemOutcome.Skipped);
@@ -306,6 +319,36 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
     private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
         new(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
+
+    // Walks run.Window; while the walk stops only because the window has more pages or bytes than one run reads, halves
+    // the window's span after floor (the checkpoint, else the window's start) and walks again (FhirSyncWindow.TryShrink),
+    // so a backlog larger than one run is caught up over successive runs, each moving the checkpoint to the end of the
+    // window it completed. Every walk's pages count toward run.PagesRead. A window at the minimum span that still does not
+    // fit stops the run with WindowTooDense.
+    private async Task<FhirHistoryWalk> WalkWithinBoundsAsync(Run run, DateTimeOffset floor, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            FhirHistoryWalk walk = await _walker.WalkAsync(run.Tenant, run.Window, cancellationToken).ConfigureAwait(false);
+            run.PagesRead += walk switch
+            {
+                FhirHistoryWalk.Completed completed => completed.PagesRead,
+                FhirHistoryWalk.Stopped stopped => stopped.PagesRead,
+                _ => throw new InvalidOperationException($"The history walker returned an unknown outcome: {walk.GetType().Name}."),
+            };
+            if (walk is not FhirHistoryWalk.Stopped { Reason: FhirHistoryWalker.TooManyPages or FhirHistoryWalker.TooManyBytes } overflowed)
+            {
+                return walk;
+            }
+
+            if (!run.Window.TryShrink(floor, out FhirSyncWindow? shrunk))
+            {
+                return overflowed with { Reason = WindowTooDense };
+            }
+
+            run.Window = shrunk;
+        }
+    }
 
     // Handles one entry, the walk's entry number index; returns why the run stops, or null to go on. versions answers
     // whether a newer version of the entry's resource in the walk is committed (FhirWalkVersions).
