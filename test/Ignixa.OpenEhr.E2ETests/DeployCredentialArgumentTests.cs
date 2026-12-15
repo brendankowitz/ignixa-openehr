@@ -61,12 +61,100 @@ public sealed partial class DeployCredentialArgumentTests
         => PasswordOption().IsMatch(line)
             || (line.Contains("sqlcmd", StringComparison.OrdinalIgnoreCase) && ConnectionStringPassword().IsMatch(line));
 
-    [Fact]
-    public void GivenCompose_WhenReadSqlcmdCalls_ThenTheyReceiveTheCredentialThroughTheEnvironment()
-    {
-        string compose = File.ReadAllText(RepoFile("deploy", "compose.yaml"));
+    private const string HealthcheckHandoff = "SQLCMDPASSWORD=\\\"$$MSSQL_SA_PASSWORD\\\" ";
+    private const string DbInitExport = "export SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\"";
 
+    [Fact]
+    public void GivenCompose_WhenReadSqlserverHealthcheck_ThenItSetsSqlcmdPasswordFromTheContainerPasswordForItsSqlcmd()
+    {
+        ComposeCredentialHandoff.CheckHealthcheck(RealCompose()).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenCompose_WhenReadDbInitScript_ThenItExportsSqlcmdPasswordFromTheContainerPasswordBeforeUsingSqlcmd()
+    {
+        ComposeCredentialHandoff.CheckDbInit(RealCompose()).ShouldBeNull();
+    }
+
+    // The mutations below are in-memory variants of the real file: each removes or moves one real handoff and must turn
+    // the matching check red, and only that one (each check reads only its own service block).
+    [Fact]
+    public void GivenHealthcheckHandoffRemoved_WhenChecked_ThenOnlyTheHealthcheckCheckFails()
+    {
+        string compose = Mutate(RealCompose(), HealthcheckHandoff, string.Empty);
+
+        ComposeCredentialHandoff.CheckHealthcheck(compose).ShouldNotBeNull();
+        ComposeCredentialHandoff.CheckDbInit(compose).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenDbInitExportRemoved_WhenChecked_ThenOnlyTheDbInitCheckFails()
+    {
+        string compose = Mutate(RealCompose(), DbInitExport, string.Empty);
+
+        ComposeCredentialHandoff.CheckDbInit(compose).ShouldNotBeNull();
+        ComposeCredentialHandoff.CheckHealthcheck(compose).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenOnlyCommentsMentionTheVariable_WhenChecked_ThenBothChecksFail()
+    {
+        string compose = Mutate(Mutate(RealCompose(), HealthcheckHandoff, string.Empty), DbInitExport, string.Empty);
+
+        // The earlier whole-file "contains SQLCMDPASSWORD" check would still pass here: the comments say it.
         compose.ShouldContain("SQLCMDPASSWORD");
+        ComposeCredentialHandoff.CheckHealthcheck(compose).ShouldNotBeNull();
+        ComposeCredentialHandoff.CheckDbInit(compose).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void GivenHealthcheckHandoffOnlyInATrailingComment_WhenChecked_ThenTheHealthcheckCheckFails()
+    {
+        string withoutHandoff = Mutate(RealCompose(), HealthcheckHandoff, string.Empty);
+        string compose = Mutate(withoutHandoff, ">/dev/null\"]", ">/dev/null\"] # SQLCMDPASSWORD=\\\"$$MSSQL_SA_PASSWORD\\\" /opt/mssql-tools18/bin/sqlcmd");
+
+        ComposeCredentialHandoff.CheckHealthcheck(compose).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void GivenDbInitExportOnlyInATrailingComment_WhenChecked_ThenTheDbInitCheckFails()
+    {
+        string compose = Mutate(RealCompose(), DbInitExport, "echo ready # " + DbInitExport);
+
+        ComposeCredentialHandoff.CheckDbInit(compose).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void GivenDbInitExportAfterTheSqlcmdWrapper_WhenChecked_ThenTheDbInitCheckFails()
+    {
+        string withoutExport = Mutate(RealCompose(), DbInitExport, string.Empty);
+        string compose = Mutate(withoutExport, "\"$$@\"; }", "\"$$@\"; }\n        " + DbInitExport);
+
+        ComposeCredentialHandoff.CheckDbInit(compose).ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("# a comment", "")]
+    [InlineData("    # indented comment", "")]
+    [InlineData("run it # trailing comment", "run it")]
+    [InlineData("echo \"a # b\" # real", "echo \"a # b\"")]
+    [InlineData("echo 'a # b'", "echo 'a # b'")]
+    [InlineData("n=$${#MSSQL_SA_PASSWORD}", "n=$${#MSSQL_SA_PASSWORD}")]
+    [InlineData("case x in *[\\;\\'\\\"]*) # note", "case x in *[\\;\\'\\\"]*)")]
+    public void GivenLine_WhenStripComment_ThenOnlyRealCommentsAreRemoved(string line, string expected)
+    {
+        ComposeCredentialHandoff.StripComment(line).ShouldBe(expected);
+    }
+
+    private static string RealCompose() => File.ReadAllText(RepoFile("deploy", "compose.yaml"));
+
+    // Replaces the one occurrence of oldText; a mutation that matched nothing (or several places) would test nothing.
+    private static string Mutate(string text, string oldText, string newText)
+    {
+        int first = text.IndexOf(oldText, StringComparison.Ordinal);
+        first.ShouldBeGreaterThanOrEqualTo(0, $"the mutation target is not in compose.yaml: {oldText}");
+        text.IndexOf(oldText, first + 1, StringComparison.Ordinal).ShouldBe(-1, $"the mutation target occurs more than once: {oldText}");
+        return text.Replace(oldText, newText, StringComparison.Ordinal);
     }
 
     // Lines of every compose file, script and Dockerfile under deploy/, without full-line comments (which may explain
