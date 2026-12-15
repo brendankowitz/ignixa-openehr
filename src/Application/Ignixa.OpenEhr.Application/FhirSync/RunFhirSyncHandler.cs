@@ -68,10 +68,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
 /// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
-/// when the walk stops, a Patient read fails for a reason other than 404 or 410 (the client's fixed reason), the run has
-/// read <c>MaxPagesPerRun × PageSize</c> Patients (the read budget: one Patient per entry of an honest window; the next
-/// run continues, since committed entries are then replayed without a read), the run exceeds
-/// <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. A failed run is
+/// when the walk stops, a Patient read fails for a reason other than 404 or 410 (the client's fixed reason), the run
+/// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
+/// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
+/// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
 /// a view rather than a problem: no problem kind fits a source that misbehaves (there is no 502).
 /// </para>
 /// <para>
@@ -95,7 +95,6 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PendingFailures = "An entry of the window failed and will be retried, so the checkpoint stays for the next run.";
     public const string CheckpointMoved = "Another run moved the checkpoint after this run read it.";
     public const string CheckpointNotBefore = "The checkpoint is already at or after the window's end.";
-    public const string ReadBudgetSpent = "The run read as many Patients as one run may (MaxPagesPerRun × PageSize).";
     public const string RunTimedOut = "The run took longer than its RunTimeout.";
     public const string ConfigurationChanged = "The tenant's FHIR Connect configuration changed during the run.";
 
@@ -427,12 +426,6 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         FhirConversion conversion = probe.Value;
         if (HydrationPatient(tenant, entry, result) is { } patientId)
         {
-            if (run.PatientReads == run.PatientReadBudget)
-            {
-                return Step.Stop(ReadBudgetSpent);
-            }
-
-            run.PatientReads++;
             var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{PatientType}/{patientId}", UriKind.Absolute);
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
             byte[]? bundle;
@@ -509,11 +502,6 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         public FhirSyncWindow Window { get; set; } = new(tenant.InitialStart, tenant.InitialStart);
 
         public int PagesRead { get; set; }
-
-        // One Patient per entry of an honest window: MaxPagesPerRun pages of at most PageSize entries.
-        public long PatientReadBudget { get; } = (long)tenant.MaxPagesPerRun * tenant.PageSize;
-
-        public long PatientReads { get; set; }
 
         public bool HasPendingFailure { get; set; }
 

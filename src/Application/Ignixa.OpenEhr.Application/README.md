@@ -425,7 +425,7 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now (the end itself is excluded: a version at it belongs to the next window) |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
 | `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count`; also a cap: a page with more entries stops the run without advancing the checkpoint, whatever `_count` a `next` link asks for |
-| `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. Also bounds a run's Patient reads: `MaxPagesPerRun × PageSize` |
+| `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. Also bounds a run's Patient reads, which are at most one per walked entry: `MaxPagesPerRun × PageSize` |
 | `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound) |
 | `Tenants[i].MaxWindowBytes` | `67108864` | positive; the most bytes of history pages one run reads in all (64 MiB); a larger window stops the run without advancing the checkpoint. A run holds its whole window, so this bounds its memory (without it the bound would be `MaxPagesPerRun × MaxResponseBytes`, 800 MiB with the defaults) |
 | `Tenants[i].RequestTimeout` | `00:00:30` | positive, at most 49 days |
@@ -464,17 +464,25 @@ caller's token is thrown). The caller builds the URI and parses the body.
 
 ### Window and history walk (`FhirSyncWindow`, `FhirHistoryWalker`)
 
-- **Window.** `[checkpoint - Overlap, now - Skew]`, or from `InitialStart` when the tenant has no checkpoint; empty
-  (nothing is read) when its end is not after its start. FHIR's `_since` and `_until` are both inclusive, so a version
-  on a bound or in the overlap is read again and receipts make that a no-op. The first page is
-  `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the round-trip format
-  and percent-encoded.
+- **Window.** Half-open: `[checkpoint - Overlap, now - Skew)`, or from `InitialStart` when the tenant has no
+  checkpoint; empty (nothing is read) when its end is not after its start. FHIR's `_since` and `_until` are both
+  inclusive, so the walker filters entries locally to `Start <= timestamp < End` (the entry's `meta.lastUpdated`, or a
+  deletion's `response.lastModified`) and drops the rest without counting them: a version at `End` belongs to the next
+  window, which starts at most there. A version in the overlap is read again and receipts make that a no-op. The first
+  page is `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the
+  round-trip format and percent-encoded.
 - **Pages.** Each page (already bounded by the client) is parsed at depth 64 only to check it is a `Bundle` of type
-  `history`, list its entries and find its `next` link. A `next` link is followed only when it is an absolute URL under
-  the tenant's base (`FhirSyncTenant.IsUnderSourceBase`). The walk stops, returning no entries so the run must not
-  advance the checkpoint, on: a page that is not JSON within bounds (`The FHIR source's history page is not JSON within
-  the sync job's bounds.`), not a history Bundle (`The FHIR source's history page is not a history Bundle.`), a refused
-  `next` link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
+  `history`, list its entries and find its `next` link. A `next` link is followed only when it continues the tenant's
+  system history (`FhirSyncTenant.IsHistoryContinuation`): an absolute URL on the source's origin (scheme, host and
+  port compared canonically; no user information) whose path, as written, is exactly `{SourceBaseUrl}/_history`, so
+  only its query differs from the first page's (`;` parameters, percent-encoding, dot segments, backslashes and empty
+  segments are refused). The walk stops, returning no entries so the run must not advance the checkpoint, on: a page
+  that is not JSON within bounds (`The FHIR source's history page is not JSON within the sync job's bounds.`), not a
+  history Bundle (`The FHIR source's history page is not a history Bundle.`), a page with more entries than `PageSize`
+  whatever `_count` its link asked for (`A history page has more entries than the sync job asks for (PageSize).`), an
+  entry whose `response` reports a failure, a `status` that is not 2xx or an `outcome` with an error or fatal issue
+  (`A history entry reports that the FHIR source failed, so the window cannot be read completely.`), a refused `next`
+  link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
   `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
   than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`), 404 or 410 (`The FHIR
   source has no system history at its base URL.`), or any client failure (its reason).
@@ -527,8 +535,8 @@ reload may fix the last two).
   end.`
 - `Failed`: the run stopped part way; the checkpoint did not move, and the next run reads the window again (entries
   already committed are replayed without a read). `Reason` is the walker's (see above), a Patient read's transport
-  failure (the client's sentence), `The run read as many Patients as one run may (MaxPagesPerRun × PageSize).`,
-  `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect configuration changed during the run.`
+  failure (the client's sentence), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
+  configuration changed during the run.`
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
 - Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
   moved (it moves last), and receipts make the next run's re-read a no-op.
@@ -555,7 +563,8 @@ Entries are handled oldest first.
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
   **skipped** with nothing read or recorded.
 - When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
-  read (one read per entry, within the run's budget) and the commit converts the collection Bundle
+  read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
+  `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
@@ -657,7 +666,7 @@ to its contract suite) lands.
   must not enable those EventSources** (an in-process `EventListener`, or EventPipe/`dotnet-trace` providers) where
   the sync job runs, or must filter them.
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
-  bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
+  bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per run, at most `MaxPagesPerRun × PageSize` Patient reads per run (one per walked entry at most), `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
 - Credentials (a static bearer token, or client credentials POSTed to an `https` token endpoint, `http` only for
   loopback, and cached until shortly before expiry) are never logged or echoed; token endpoint answers are bounded
