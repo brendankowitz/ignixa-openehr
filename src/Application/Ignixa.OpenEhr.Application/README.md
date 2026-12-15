@@ -176,7 +176,10 @@ it has one. The engine reports a conversion lossless exactly when it has no issu
 nothing is stored and no EHR is touched. The COMPOSITION metadata comes from the tenant's configuration (composer
 name, language, territory, setting); its entries' subject is `PARTY_SELF`, given an external reference (namespace the
 tenant's `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` with the Patient's logical id, type `PERSON`) only when the engine
-reports the source's Patient, which it does not yet (Core p11b). The tenant's `Language` must be a language of the
+reports the source's Patient, which it does not yet (Core p11b). A Patient named by an absolute reference whose base is
+not `SourceBaseUrl` (ordinal) is on another FHIR server: the entries are left unlinked (a pure transform refuses
+nothing; `$commit` refuses such a source) and the result carries the warning `The source's Patient belongs to another
+FHIR server, so the entries are not linked to it.` The tenant's `Language` must be a language of the
 template, or the composition builder refuses the composition (a fatal `template-constraint` issue at `/name`).
 
 | Outcome | Problem | HTTP | Text |
@@ -187,8 +190,9 @@ template, or the composition builder refuses the composition (a fatal `template-
 | `templateId` not among the engine's templates (ordinal) | `Invalid` | 400 | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
 
 The Parameters carry `composition` (`valueString`, canonical openEHR JSON) when there is one, `fidelity` (`valueCode`
-`lossless`, `lossy` or `unmapped`) always, `outcome` (the OperationOutcome) when there are issues, and `sourceAdmitted`
-(`valueBoolean`) when the engine reports admission.
+`lossless`, `lossy` or `unmapped`) always, `outcome` (the OperationOutcome) when there are issues or warnings (each
+engine issue, then each warning as an issue of severity `warning`, code `informational` and the warning as
+`details.text`), and `sourceAdmitted` (`valueBoolean`) when the engine reports admission.
 
 ### `$commit` (`CommitFhirCommand`)
 

@@ -100,11 +100,40 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
         ToOpenEhrView view = (await HandleAsync()).Value;
 
         view.SourceAdmitted.ShouldBe(true);
+        view.Warnings.ShouldBeEmpty();
         Subjects(view.Composition!).ShouldBe([
             $"PARTY_SELF {SourceBaseUrl}|PERSON|GENERIC_ID fhir p1",
             $"PARTY_SELF {SourceBaseUrl}|PERSON|GENERIC_ID fhir p1",
             "PARTY_RELATED",
         ]);
+    }
+
+    [Fact]
+    public async Task GivenAnAbsolutePatientReferenceToAnotherFhirServer_WhenConverted_ThenTheEntriesAreNotLinkedAndAWarningSaysWhy()
+    {
+        Composition composition = Composition();
+        var summary = new FhirSourceSummary(
+            true, new FhirSourceRoot("Observation", "bp", "2"), new FhirSourceSubject("p1", AbsoluteBase: "https://other.example.org/fhir/" + Marker));
+        Returns(Transformed(composition, summary));
+
+        ToOpenEhrView view = (await HandleAsync()).Value;
+
+        Subjects(view.Composition!).ShouldBe(["PARTY_SELF", "PARTY_SELF", "PARTY_RELATED"]);
+        view.Warnings.ShouldBe(["The source's Patient belongs to another FHIR server, so the entries are not linked to it."]);
+        view.SourceAdmitted.ShouldBe(true);
+    }
+
+    [Fact]
+    public async Task GivenAnAbsolutePatientReferenceToTheSourceServer_WhenConverted_ThenTheEntriesAreLinkedWithoutAWarning()
+    {
+        Composition composition = Composition();
+        var summary = new FhirSourceSummary(true, new FhirSourceRoot("Observation", "bp", "2"), new FhirSourceSubject("p1", AbsoluteBase: SourceBaseUrl));
+        Returns(Transformed(composition, summary));
+
+        ToOpenEhrView view = (await HandleAsync()).Value;
+
+        Subjects(view.Composition!).ShouldAllBe(subject => subject != "PARTY_SELF");
+        view.Warnings.ShouldBeEmpty();
     }
 
     [Fact]

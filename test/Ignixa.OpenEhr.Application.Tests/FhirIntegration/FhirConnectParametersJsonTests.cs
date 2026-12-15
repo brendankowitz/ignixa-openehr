@@ -14,7 +14,8 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// Rulings 5 and 6: <see cref="FhirConnectParametersJson"/> writes a <see cref="ToOpenEhrView"/> as the IG's Parameters,
-/// one OperationOutcome issue per engine issue with its severity, category, code, message and paths.
+/// one OperationOutcome issue per engine issue with its severity, category, code, message and paths, then one per server
+/// warning.
 /// </summary>
 public sealed class FhirConnectParametersJsonTests
 {
@@ -34,6 +35,7 @@ public sealed class FhirConnectParametersJsonTests
                 Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, "unmapped-source", "not mapped", fhirPath: "Observation.status", pointer: string.Empty),
                 Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Unclassified, "ambiguous-template", "several root contexts", fhirPath: null, pointer: "/mappings/3/link"),
             ],
+            ["The source's Patient belongs to another FHIR server, so the entries are not linked to it."],
             SourceAdmitted: false);
 
         string written = Write(view);
@@ -50,7 +52,9 @@ public sealed class FhirConnectParametersJsonTests
             + "{'extension':[" + CategoryExtension + "'source-data'}],'severity':'warning','code':'invalid',"
             + "'details':{'coding':[" + IssueSystem + "'unmapped-source'}],'text':'not mapped'},'expression':['Observation.status']},"
             + "{'extension':[" + CategoryExtension + "'unclassified'}],'severity':'warning','code':'processing',"
-            + "'details':{'coding':[" + IssueSystem + "'ambiguous-template'}],'text':'several root contexts'},'location':['/mappings/3/link']}"
+            + "'details':{'coding':[" + IssueSystem + "'ambiguous-template'}],'text':'several root contexts'},'location':['/mappings/3/link']},"
+            + "{'severity':'warning','code':'informational',"
+            + "'details':{'text':'The source\\u0027s Patient belongs to another FHIR server, so the entries are not linked to it.'}}"
             + "]}},"
             + "{'name':'sourceAdmitted','valueBoolean':false}]}"));
     }
@@ -58,7 +62,7 @@ public sealed class FhirConnectParametersJsonTests
     [Fact]
     public void GivenNoCompositionNoIssuesAndAnUnknownAdmission_WhenWritten_ThenOnlyTheFidelityIsWritten()
     {
-        string written = Write(new ToOpenEhrView(null, Fidelity.Unmapped, [], SourceAdmitted: null));
+        string written = Write(new ToOpenEhrView(null, Fidelity.Unmapped, [], [], SourceAdmitted: null));
 
         written.ShouldBe(Json("{'resourceType':'Parameters','parameter':[{'name':'fidelity','valueCode':'unmapped'}]}"));
     }
@@ -68,7 +72,7 @@ public sealed class FhirConnectParametersJsonTests
     {
         var composition = new Composition { ArchetypeNodeId = "x", Name = new DvText { Value = "y" } };
 
-        string written = Write(new ToOpenEhrView(composition, Fidelity.Lossless, [], SourceAdmitted: true));
+        string written = Write(new ToOpenEhrView(composition, Fidelity.Lossless, [], [], SourceAdmitted: true));
 
         written.ShouldBe(Json(
             "{'resourceType':'Parameters','parameter':["

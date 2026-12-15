@@ -14,8 +14,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// returns, and a <see cref="CommitFhirView"/> as the one <c>$commit</c> returns. The <c>$toopenehr</c> Parameters are
 /// <c>composition</c> (<c>valueString</c>, the COMPOSITION as canonical openEHR JSON) when there is one;
 /// <c>fidelity</c> (<c>valueCode</c> <c>lossless</c>, <c>lossy</c> or <c>unmapped</c>), always, since every conversion
-/// reports its fidelity; <c>outcome</c> (an <c>OperationOutcome</c> resource) when there are issues; and
-/// <c>sourceAdmitted</c> (<c>valueBoolean</c>) when admission is known. String escaping follows the writer's options.
+/// reports its fidelity; <c>outcome</c> (an <c>OperationOutcome</c> resource) when there are issues or server warnings:
+/// each engine issue (see the remarks), then each warning as an issue of severity <c>warning</c>, code
+/// <c>informational</c> and the warning as <c>details.text</c>; and <c>sourceAdmitted</c> (<c>valueBoolean</c>) when
+/// admission is known. String escaping follows the writer's options.
 /// </summary>
 /// <remarks>
 /// <para>Each engine issue is one OperationOutcome issue, in the engine's order:</para>
@@ -66,15 +68,7 @@ public static class FhirConnectParametersJson
         writer.WriteString("name", "fidelity");
         writer.WriteString("valueCode", FidelityCode(view.Fidelity));
         writer.WriteEndObject();
-        if (view.Issues.Count > 0)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("name", "outcome");
-            writer.WritePropertyName("resource");
-            WriteOutcome(writer, view.Issues);
-            writer.WriteEndObject();
-        }
-
+        WriteOutcomeParameter(writer, view.Issues, view.Warnings);
         if (view.SourceAdmitted is { } admitted)
         {
             writer.WriteStartObject();
@@ -117,35 +111,7 @@ public static class FhirConnectParametersJson
         writer.WriteEndObject();
         WriteParameter(writer, "composition", "valueString", OpenEhrJson.Serialize(view.Composition));
         WriteParameter(writer, "fidelity", "valueCode", FidelityCode(view.Fidelity));
-        if (view.Issues.Count + view.Warnings.Count > 0)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("name", "outcome");
-            writer.WritePropertyName("resource");
-            writer.WriteStartObject();
-            writer.WriteString("resourceType", "OperationOutcome");
-            writer.WriteStartArray("issue");
-            foreach (FhirConnectIssue issue in view.Issues)
-            {
-                WriteIssue(writer, issue);
-            }
-
-            foreach (string warning in view.Warnings)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("severity", "warning");
-                writer.WriteString("code", "informational");
-                writer.WriteStartObject("details");
-                writer.WriteString("text", warning);
-                writer.WriteEndObject();
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndArray();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-        }
-
+        WriteOutcomeParameter(writer, view.Issues, view.Warnings);
         writer.WriteStartObject();
         writer.WriteString("name", "sourceAdmitted");
         writer.WriteBoolean("valueBoolean", true);
@@ -170,8 +136,17 @@ public static class FhirConnectParametersJson
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown commit outcome."),
     };
 
-    private static void WriteOutcome(Utf8JsonWriter writer, IReadOnlyList<FhirConnectIssue> issues)
+    // The outcome parameter, when there is anything to report: the engine issues, then the server's own warnings.
+    private static void WriteOutcomeParameter(Utf8JsonWriter writer, IReadOnlyList<FhirConnectIssue> issues, IReadOnlyList<string> warnings)
     {
+        if (issues.Count + warnings.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject();
+        writer.WriteString("name", "outcome");
+        writer.WritePropertyName("resource");
         writer.WriteStartObject();
         writer.WriteString("resourceType", "OperationOutcome");
         writer.WriteStartArray("issue");
@@ -180,7 +155,19 @@ public static class FhirConnectParametersJson
             WriteIssue(writer, issue);
         }
 
+        foreach (string warning in warnings)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("severity", "warning");
+            writer.WriteString("code", "informational");
+            writer.WriteStartObject("details");
+            writer.WriteString("text", warning);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndArray();
+        writer.WriteEndObject();
         writer.WriteEndObject();
     }
 

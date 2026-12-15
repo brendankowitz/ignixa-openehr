@@ -19,7 +19,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <c>PARTY_SELF</c> without a reference, and when the source summary names the Patient, each entry that kept that
 /// subject is then given its reference in the namespace of the tenant's source base URL
 /// (<see cref="FhirSubjectReference.LinkEntries"/>). No summary (the engine does not report one yet), or one without a
-/// Patient, leaves the entries unlinked.
+/// Patient, leaves the entries unlinked. So does a Patient named by an absolute reference whose base is not the tenant's
+/// source base URL (ordinal), which is on another FHIR server and would otherwise be misidentified as the source's
+/// Patient with the same logical id; the view then carries a fixed warning saying so. As a pure transform it refuses
+/// nothing (<c>$commit</c> refuses such a source).
 /// </para>
 /// <para>
 /// Problems, each a fixed message that never echoes the request: a tenant the integration does not serve, or one with no
@@ -32,6 +35,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 public sealed class ToOpenEhrHandler(FhirIntegrationSettings settings, IFhirToOpenEhrTransformer transformer, TimeProvider timeProvider)
     : IRequestHandler<ToOpenEhrCommand, OpenEhrResult<ToOpenEhrView>>
 {
+    private const string OtherServer = "The source's Patient belongs to another FHIR server, so the entries are not linked to it.";
+
     private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
 
     public async Task<OpenEhrResult<ToOpenEhrView>> HandleAsync(ToOpenEhrCommand request, CancellationToken cancellationToken)
@@ -46,11 +51,22 @@ public sealed class ToOpenEhrHandler(FhirIntegrationSettings settings, IFhirToOp
     private static ToOpenEhrView View(FhirConversion conversion)
     {
         Composition? composition = conversion.Result.Value;
-        if (composition is not null && conversion.Summary?.Subject is { } subject)
+        string sourceBaseUrl = conversion.Tenant.SourceBaseUrl;
+        List<string> warnings = [];
+        if (conversion.Summary?.Subject is { } subject)
         {
-            FhirSubjectReference.LinkEntries(composition, conversion.Tenant.SourceBaseUrl, subject.LogicalId);
+            // Only the tenant's source base is a namespace this server links Patients in: a Patient another server holds
+            // would be misidentified as the source's Patient with the same logical id.
+            if (subject.AbsoluteBase is { } absoluteBase && !string.Equals(absoluteBase, sourceBaseUrl, StringComparison.Ordinal))
+            {
+                warnings.Add(OtherServer);
+            }
+            else if (composition is not null)
+            {
+                FhirSubjectReference.LinkEntries(composition, sourceBaseUrl, subject.LogicalId);
+            }
         }
 
-        return new ToOpenEhrView(composition, conversion.Result.Fidelity, conversion.Result.Issues, conversion.Summary?.SourceAdmitted);
+        return new ToOpenEhrView(composition, conversion.Result.Fidelity, conversion.Result.Issues, warnings, conversion.Summary?.SourceAdmitted);
     }
 }

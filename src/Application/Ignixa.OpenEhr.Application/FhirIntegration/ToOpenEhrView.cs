@@ -18,5 +18,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// </param>
 /// <param name="Fidelity">The engine's aggregate fidelity.</param>
 /// <param name="Issues">Every engine issue, in the engine's order.</param>
+/// <param name="Warnings">
+/// The server's own fixed warnings about the result, such as entries left unlinked because the source's Patient is on
+/// another FHIR server.
+/// </param>
 /// <param name="SourceAdmitted">Whether the engine admitted the source; null while the engine does not report it (ruling 1).</param>
-public sealed record ToOpenEhrView(Composition? Composition, Fidelity Fidelity, IReadOnlyList<FhirConnectIssue> Issues, bool? SourceAdmitted);
+public sealed record ToOpenEhrView(
+    Composition? Composition, Fidelity Fidelity, IReadOnlyList<FhirConnectIssue> Issues, IReadOnlyList<string> Warnings, bool? SourceAdmitted);
