@@ -204,14 +204,18 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenDeleteModeAndTheCompositionUpdatedForTheSamePatientBeforeTheDeletionsCommit_WhenTheDeletionIsRetried_ThenTheNewerCompositionStaysAndTheNextRunSupersedesTheDeletion()
+    public async Task GivenADeletionOvertakenByAnUpdateForTheSamePatient_WhenRetriedAcrossRuns_ThenTheNewerCompositionStaysUntilAndAfterSupersession()
     {
+        const string Overtaken = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
         _harness.ServePatient("p1");
-        await _harness.RunAsync();
+        DateTimeOffset checkpoint = (await _harness.RunAsync()).Value.Window.End;
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        string deletion = Delete("Observation", "bp", "2");
+        string newer = Observation("bp", "3", minutes: 4);
+        DateTimeOffset newerTime = Updated.AddMinutes(4);
+        await _harness.ServeHistoryAsync([deletion]);
         int interleaved = 0;
         var updating = new InterleavingUnitOfWork(_harness.Store, async () =>
         {
@@ -220,7 +224,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             // refuses the first attempt as stale; the retry must not delete v3's composition.
             if (interleaved++ == 0)
             {
-                (await _harness.CommitAsync(Observation("bp", "3", minutes: 2))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+                (await _harness.CommitAsync(newer)).Outcome.ShouldBe(CommitFhirOutcome.Updated);
             }
         });
 
@@ -232,17 +236,54 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         versions[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/3");
         view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
         view.CheckpointAdvanced.ShouldBeFalse();
-        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.DeletionOvertakenError, null));
+        view.Window.End.ShouldBeLessThan(newerTime);
+        newerTime.ShouldBeLessThan(_harness.Time.GetUtcNow());
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, Overtaken, null));
         interleaved.ShouldBe(1);
 
-        // The next run reads v3 after the deletion: its committed receipt supersedes the deletion, and v3 is replayed.
-        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2"), Upsert(Observation("bp", "3", minutes: 2))]);
+        // v3 is still inside the skew. A fresh run must not plan the pending deletion against it.
+        _harness.Time.Advance(TimeSpan.FromSeconds(10));
+        await _harness.ServeHistoryAsync([deletion]);
 
         FhirSyncRunView next = (await _harness.RunAsync()).Value;
 
-        next.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        next.Window.End.ShouldBeLessThan(newerTime);
+        (await VersionsAsync("bp"))[^1].IsDeleted.ShouldBeFalse();
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        next.CheckpointAdvanced.ShouldBeFalse();
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        var pending = new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 2, Overtaken, null);
+        (await ReceiptAsync("bp", "2")).ShouldBe(pending);
+
+        // Now v3 is in the walk: its committed receipt supersedes the deletion before a third attempt would poison it.
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion, Upsert(newer)]);
+
+        FhirSyncRunView last = (await _harness.RunAsync()).Value;
+
+        last.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        last.CheckpointAdvanced.ShouldBeTrue();
+        (await CheckpointAsync()).ShouldBe(last.Window.End);
+        (await ReceiptAsync("bp", "2")).ShouldBe(pending);
+        (await VersionsAsync("bp"))[^1].Uid.Value.ShouldBe(versions[^1].Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenAPendingDeletionRefusedForARelink_WhenTheOriginalPatientLinkIsRestored_ThenTheNextRunDeletesTheComposition()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.CommitAsync(Observation("bp", "1"));
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        await ShouldHaveRefusedTheDeletionAsync((await _harness.RunAsync()).Value);
+
+        await _harness.RelinkAsync(from: "p2", to: "p1");
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Deleted = 1 });
         next.CheckpointAdvanced.ShouldBeTrue();
-        (await VersionsAsync("bp")).Count.ShouldBe(2);
+        (await VersionsAsync("bp"))[^1].IsDeleted.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
 
     [Fact]

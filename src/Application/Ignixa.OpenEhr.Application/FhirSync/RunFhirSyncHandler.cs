@@ -49,7 +49,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
 /// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's, and with
 /// <see cref="DeletionOvertakenError"/> when a retry finds a newer composition version than the one the deletion was
-/// planned against).
+/// planned against). Later runs repeat that refusal without replanning while the deletion is pending and not superseded.
 /// </para>
 /// <para>
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
@@ -333,9 +333,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         Func<CancellationToken, Task<bool>>? isSuperseded = versions.HasNewer(index)
             ? token => versions.IsSupersededAsync(index, token)
             : null;
-        Step step = entry.Operation == FhirHistoryOperation.Delete
-            ? await DeleteAsync(tenant, key, isSuperseded, cancellationToken).ConfigureAwait(false)
-            : await UpsertAsync(run, entry, isSuperseded, cancellationToken).ConfigureAwait(false);
+        Step step = entry.Operation switch
+        {
+            // The committer's version pin lasts one call. This exact stored refusal must prevent a fresh plan
+            // against the newer composition while its source version is still outside the walk.
+            FhirHistoryOperation.Delete when receipt is { State: ReceiptState.Pending, LastError: DeletionOvertakenError }
+                => Step.Fail(DeletionOvertakenError),
+            FhirHistoryOperation.Delete => await DeleteAsync(tenant, key, isSuperseded, cancellationToken).ConfigureAwait(false),
+            _ => await UpsertAsync(run, entry, isSuperseded, cancellationToken).ConfigureAwait(false),
+        };
         if (step.StopReason is { } stop)
         {
             return stop;
