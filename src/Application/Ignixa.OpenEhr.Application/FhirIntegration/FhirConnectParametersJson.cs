@@ -57,6 +57,13 @@ public static class FhirConnectParametersJson
         .Select(field => (string)field.GetRawConstantValue()!)
         .ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Whether <paramref name="code"/> is one of the engine's issue codes (the constants of
+    /// <see cref="FhirConnectIssueCodes"/>, ordinal), the closed set of fixed identifiers a response or problem may repeat.
+    /// Any other code may carry mapping text and is left out.
+    /// </summary>
+    internal static bool IsEngineIssueCode(string code) => EngineIssueCodes.Contains(code);
+
     /// <summary>Writes <paramref name="view"/> as one <c>Parameters</c> JSON object.</summary>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The view holds a fidelity, severity or category the engine does not define. The writer then holds a partial
@@ -197,7 +204,7 @@ public static class FhirConnectParametersJson
         writer.WriteString("severity", SeverityCode(issue.Severity));
         writer.WriteString("code", IssueType(issue.Category));
         writer.WriteStartObject("details");
-        if (EngineIssueCodes.Contains(issue.Code))
+        if (IsEngineIssueCode(issue.Code))
         {
             writer.WriteStartArray("coding");
             writer.WriteStartObject();

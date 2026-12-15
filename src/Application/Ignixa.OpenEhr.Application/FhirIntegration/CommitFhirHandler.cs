@@ -27,7 +27,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// are warnings among the issues, which do not block the commit and are returned with it. Otherwise the answer is
 /// <see cref="OpenEhrProblem.Unprocessable"/> listing every reason, each a fixed sentence: the admission sentence, and one
 /// sentence per fatal or error issue naming its severity, its F130 category (as the Parameters writer's category code:
-/// <c>configuration</c>, <c>source-data</c>, <c>limit</c> or <c>unclassified</c>) and its engine code, so the redacted
+/// <c>configuration</c>, <c>source-data</c>, <c>limit</c> or <c>unclassified</c>) and its engine code when the code is
+/// one of the engine's fixed codes (<see cref="FhirConnectParametersJson"/>'s allowlist; any other code
+/// is left out, the sentence keeping severity and category), so the redacted
 /// refusal keeps the structure a client needs to tell a mapping problem from a source problem or a limit (the codes are
 /// the engine's fixed vocabulary; an issue's FHIR path and pointer can be the mapping's own text and its message can
 /// quote the mapping file, so none of them is repeated).
@@ -164,11 +166,19 @@ public sealed class CommitFhirHandler(
         }
 
         // No composition always comes with a fatal issue (FhirConnectResult's invariant), which is listed. Severity,
-        // category and engine code only: see the remarks for why the path, pointer and message are not repeated.
-        errors.AddRange(result.Issues.Where(IsRefusal).Select(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
-            ? $"The conversion reported a fatal {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."
-            : $"The conversion reported an error {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."));
+        // category and engine code only (the code only when it is one of the engine's fixed codes, as in the Parameters):
+        // see the remarks for why the path, pointer and message are not repeated.
+        errors.AddRange(result.Issues.Where(IsRefusal).Select(RefusalError));
         return errors;
+    }
+
+    private static string RefusalError(FhirConnectIssue issue)
+    {
+        string kind = issue.Severity == FhirConnectIssueSeverity.Fatal ? "a fatal" : "an error";
+        string category = FhirConnectParametersJson.CategoryCode(issue.Category);
+        return FhirConnectParametersJson.IsEngineIssueCode(issue.Code)
+            ? $"The conversion reported {kind} {category} issue ({issue.Code})."
+            : $"The conversion reported {kind} {category} issue.";
     }
 
     // The engine's uid, if any, is dropped: the committer assigns the version uid, and an update's content must otherwise

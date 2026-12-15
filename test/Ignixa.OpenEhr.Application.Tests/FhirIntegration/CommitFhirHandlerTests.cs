@@ -108,6 +108,30 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenRefusalIssuesWithCodesOutsideTheEnginesVocabulary_WhenCommitting_ThenEachIsListedBySeverityAndCategoryWithoutItsCode()
+    {
+        ReturnsNotAdmitted(
+            composition: false,
+            issues:
+            [
+                Issue(FhirConnectIssueSeverity.Fatal, "mapping-" + Marker, FhirConnectIssueCategory.Configuration),
+                Issue(FhirConnectIssueSeverity.Error, Marker, FhirConnectIssueCategory.Limit),
+                Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit.ToUpperInvariant(), FhirConnectIssueCategory.SourceData),
+            ]);
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body(), Handler(_fake));
+
+        Errors(result).ShouldBe([
+            NotAdmitted,
+            "The conversion reported a fatal configuration issue.",
+            "The conversion reported an error limit issue.",
+            "The conversion reported an error source-data issue.",
+        ]);
+        string.Concat(Errors(result)).ShouldNotContain(Marker);
+        await ShouldHaveStoredNothingAsync();
+    }
+
+    [Fact]
     public async Task GivenASourceWithALabelTheTenantDoesNotCarry_WhenCommitting_ThenUnprocessableAsNotAdmittedAndNothingIsStored()
     {
         OpenEhrResult<CommitFhirView> result = await HandleAsync(Utf8(BloodPressureObservationWith(securityLabels: "urn:labels|" + Marker)));

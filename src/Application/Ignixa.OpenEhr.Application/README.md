@@ -280,7 +280,7 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
 | Source not admitted | `Unprocessable` | 422 | `The FHIR source was not admitted.` |
-| A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal {category} issue ({code}).` / `The conversion reported an error {category} issue ({code}).`, `{category}` one of `configuration`, `source-data`, `limit`, `unclassified` |
+| A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal {category} issue ({code}).` / `The conversion reported an error {category} issue ({code}).`, `{category}` one of `configuration`, `source-data`, `limit`, `unclassified`; ` ({code})` only when the code is one of `FhirConnectIssueCodes` (the Parameters' allowlist), else `The conversion reported a fatal {category} issue.` / `The conversion reported an error {category} issue.` |
 | No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |
 | Patient on another FHIR server | `Unprocessable` | 422 | `The FHIR source's Patient belongs to another FHIR server.` |
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
@@ -291,7 +291,8 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
 
 An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
-extension) and its engine code, which together are the structured, redacted form of the issue: an issue's FHIR path
+extension) and its engine code when that code is one of `FhirConnectIssueCodes` (the allowlist the Parameters writer
+applies to `details.coding`; any other code is left out), which together are the structured, redacted form of the issue: an issue's FHIR path
 and pointer can be the mapping's own text and its message can quote the mapping file, so none of them is repeated in
 the problem (the engine issues are not otherwise returned on a refusal). The 409 for exhausted retries is
 `AlreadyExists` because it maps to 409 on every endpoint and needs no `ETag`; `VersionConflict` would have needed a
