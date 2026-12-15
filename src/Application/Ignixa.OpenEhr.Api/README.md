@@ -26,12 +26,18 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
     "Compatibility": { "EmbedEhrStatusInEhr": false }
   },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
+  "FhirIntegration": {
+    "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
+    "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
+  },
   "Authentication": {
     "Mode": "JwtBearer",
     "Authority": null,
     "Audience": null,
     "RequireHttpsMetadata": true,
-    "TenantClaim": "tenant_id"
+    "TenantClaim": "tenant_id",
+    "AdminRoleClaim": "roles",
+    "AdminRole": "openehr.admin"
   }
 }
 ```
@@ -54,6 +60,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:Audience` | Expected audience. Required when an Authority is set. |
 | `Authentication:RequireHttpsMetadata` | Must be `true` outside Development. |
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
+| `Authentication:AdminRoleClaim` | Token claim type that lists the caller's roles (default `roles`), read for the admin endpoints (`OpenEhrAdmin`, see [Authentication](#authentication-and-tenant-authorization)). The claim may repeat and each value may hold a space-separated list. Must not be blank in `JwtBearer` mode. |
+| `Authentication:AdminRole` | The role a caller needs for the admin endpoints (default `openehr.admin`), compared as an exact string with each listed role. One value without white space in `JwtBearer` mode (a role holding a space could never be listed); the failure never quotes it. |
 
 - The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
 - Logging request URIs: query strings carry patient and query data. `GET /ehr?subject_id=&subject_namespace=` puts a
@@ -223,6 +231,10 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 
 - `/tenant/{tenantId}/openehr/v1` is always mapped. `/openehr/v1` is mapped only in `SingleTenant` mode and addresses the
   single tenant.
+- The FHIR Connect operations (`/tenant/{tenantId}/fhir-connect/...`) and their admin operation
+  (`/tenant/{tenantId}/admin/fhir-connect/...`) are mapped tenant-qualified only, in every mode: the FHIR integration is
+  configured per tenant, and these routes are not part of the openEHR REST API that `/openehr/v1` stands in for. They use
+  the same tenant scope (see [FHIR Connect](#fhir-connect)).
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
@@ -584,6 +596,64 @@ the Api owns added at the end of `meta`:
   413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
   parameter name or a value.
 
+## FHIR Connect
+
+The built-in FHIR integration (ADR 2612). The contract (Medino requests, outcomes, texts, configuration, bootstrap) is the
+Application README's [FHIR Connect operations](../Ignixa.OpenEhr.Application/README.md#fhir-connect-operations-api-contract-for-bison-task-23);
+this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdminEndpoints`).
+
+| Route | Medino request | Success |
+| --- | --- | --- |
+| `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | `ToOpenEhrCommand` | 200, Parameters (`FhirConnectParametersJson`) |
+| `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | `CommitFhirCommand` | 201 (`Created`, `Location` the composition version's openEHR URL, `/tenant/{tenantId}/openehr/v1/ehr/{ehr_id}/composition/{version_uid}`), 200 (`Updated`, `Replayed`); Parameters |
+| `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200, Bundle (`FhirConnectBundleJson`) |
+| `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | `BootstrapFhirConnectCommand` | 200, `application/json` counts (below) |
+
+- **Tenancy.** The routes are tenant-qualified only, also in `SingleTenant` mode, and use the openEHR routes' tenant scope
+  (`WithOpenEhrTenantScope`): canonical tenant ids (tenant 0 never matches), the `OpenEhrTenantAccess` policy, tenant
+  resolution (404 for a tenant the host does not serve) and the media type filter. A served tenant without a FHIR Connect
+  engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.`
+- **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
+  types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
+  application/json.`). Success answers are `application/fhir+json; charset=utf-8` (so `Accept` must allow
+  `application/fhir+json`, else 406); errors are the openEHR error body (`application/json`). Every answer, the reload's
+  included, is `Cache-Control: no-store`: they carry patient data.
+- **FHIR version** (`$toopenehr`, `$commit`). Only R4 is accepted: no `fhirVersion` media type parameter, or `4.0`,
+  `4.0.0` or `4.0.1` (quoted or not, every occurrence), is R4 and is passed as `FhirVersion.R4`; any other value is 415
+  `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is
+  accepted.`, which never repeats the value. This is checked before the body is read. `$tofhir` does not read
+  `fhirVersion`: the contract asserts a FHIR version only for the source of the other two.
+- **Bodies.** Read within `Api:MaxFhirConnectBodyBytes` at the transport (see [Configuration](#configuration); 413
+  `Payload Too Large`, chunked bodies included); `$tofhir` also within `Api:MaxJsonBodyBytes`, since the Api parses it.
+  The bodies of `$toopenehr` and `$commit` reach the Application byte for byte (a byte order mark and formatting
+  included): never parsed, validated or re-serialized here. The engine reads them within its own bounds (8 MiB raw,
+  4 MiB compact, depth 64): a larger source is a `limit` issue in the `$toopenehr` Parameters (200) and a 422 on
+  `$commit`, so raising the cap above 8 MiB does not let the engine read more.
+- **`templateId`** is passed as given; absent or empty is the Application's 400 `The templateId parameter is required.`
+  Given more than once it is 400 `The templateId parameter must be given at most once.`, before the body is read and
+  before anything is sent.
+- **`$tofhir` Parameters** (`ToFhirParameters`): a JSON object with `resourceType` `Parameters` and an optional
+  `parameter` array of objects with a string `name`. `composition`, `ehr_id` and `uid` need a string `valueString`
+  (`The {name} parameter must have a valueString.`); `ehr_id` is read as the openEHR routes read `{ehr_id}` (`ehr_id is
+  not a UUID.`), `uid` is checked as the composition read's `{uid_based_id}` (`The uid parameter is neither a version uid
+  (uuid::system_id::version) nor a versioned object uid (a UUID).`) and passed as text, and `patient` in any form sets
+  `PatientSupplied`. An absent parameter is null. 400 with a fixed sentence: not JSON, duplicate member names included
+  (`The request body is not valid JSON.`); not that shape (`The request body is not a FHIR Parameters resource.`); a name
+  other than those four, compared exactly (`The Parameters resource has an unknown parameter.`, never naming it); a known
+  one repeated (`The {name} parameter is repeated.`). Other members of the resource and of a parameter are not read. The
+  Application decides the rest (exactly one source, `patient` not supported yet).
+- **Answers.** The Application's writer writes the whole document into a buffer before anything is sent, so a writer
+  failure (which the handlers' views never cause) is the generic 500, never a truncated document. Problems map as in
+  [Problem mapping](#problem-mapping) without a context flag: `Unprocessable` is 422 and `NotSupported` 501 here.
+- **Reload** (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`, `OpenEhrAdmin` policy, see
+  [Authentication](#authentication-and-tenant-authorization)) rebuilds the tenant's engine from its bootstrap folder
+  and provisions new templates. It takes no body (a body is 415, as on every endpoint that consumes nothing) and answers
+  200 `{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}`
+  (`FhirConnectBootstrapView`, counts only). A problem keeps the engine in place: 400 with the bootstrap's fixed sentences
+  in `errors[]` (files named relative to the tenant's folder, never the bootstrap path), or 501 for a tenant the FHIR
+  integration does not configure. Startup sends the same command for every configured tenant (see
+  [Configuration](#configuration)).
+
 ## Headers
 
 Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
@@ -638,6 +708,10 @@ request error (`The request is not valid.`). Each error is a `DV_CODED_TEXT` in 
 written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
 bound their input, such as a contribution's versions).
 
+The FHIR Connect routes map with no context flag, so the table above is exactly the contract's (Application README,
+"FHIR Connect operations"): `Invalid` 400, `EhrNotFound` and `NotFound` 404, `NotModifiable` and `AlreadyExists` 409,
+`Unprocessable` 422 (never 400 there) and `NotSupported` 501.
+
 ## Authentication and tenant authorization
 
 Every endpoint requires an authenticated caller (fallback policy) unless it opts out with `AllowAnonymous` (health,
@@ -653,6 +727,15 @@ Order of outcomes for a tenant-qualified request:
 2. **403** authenticated, but the claim does not name the tenant. Unknown and known tenants are answered alike, so
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
+
+**Admin endpoints** (today the FHIR Connect reload) additionally require the `OpenEhrAdmin` policy: an authenticated
+caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
+`openehr.admin`) among the values of its `AdminRoleClaim` claims (default `roles`; the claim may repeat and each value
+may hold a space-separated list; exact strings). Without the role the caller gets **403** with the fixed
+`You are not authorized to access this resource.`, after the 401 and tenant-claim checks above. In `LocalDemo` the role is
+not required: it is the anonymous local demo and starts only in the Development environment, and the policy's handler
+grants it only when the environment is Development as well, so outside Development the policy is never met without the
+role.
 
 **Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
 sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
