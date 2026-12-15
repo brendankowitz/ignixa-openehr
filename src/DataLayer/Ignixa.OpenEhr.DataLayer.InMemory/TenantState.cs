@@ -41,6 +41,7 @@ internal sealed class TenantState
         lock (_gate)
         {
             ValidateAssociation(contribution, ingestion);
+            ValidateExpectedSubjectLink(contribution);
 
             // Everything the commit reads from the caller's RM objects (the versions' data and audits, the contribution
             // audit) is captured before any precondition is checked, and every check that reads content (the new EHR's
@@ -361,7 +362,9 @@ internal sealed class TenantState
 
     // Like CheckModifiable, the link in effect before this contribution decides: an existing EHR's current link (an
     // EHR_STATUS version in the contribution does not count), or a new EHR's captured status. Compared under the lock, so
-    // a concurrent EHR_STATUS change cannot relink the EHR between this check and the write.
+    // a concurrent EHR_STATUS change cannot relink the EHR between this check and the write. A stated whole link
+    // (C-DOMAIN@2) is compared with the latest EHR_STATUS's link, read from the same stored snapshot as the key, so an EHR
+    // whose subject keeps its key but changes its scheme or party type no longer matches.
     private CommitResult? CheckExpectedSubject(ContributionWrite contribution, List<StoredVersion> versions)
     {
         if (contribution.ExpectedSubject is not { } expected)
@@ -369,10 +372,24 @@ internal sealed class TenantState
             return null;
         }
 
-        SubjectKey? linked = contribution.NewEhr is null
-            ? _subjectByEhr.GetValueOrDefault(contribution.EhrId)
-            : versions[NewEhrStatusIndex(contribution)].Subject;
-        return linked == expected ? null : new CommitResult.SubjectLinkMismatch(contribution.EhrId);
+        StoredVersion status = contribution.NewEhr is null
+            ? _objects[_ehrs[contribution.EhrId].EhrStatusUid].Latest
+            : versions[NewEhrStatusIndex(contribution)];
+        bool matches = status.Subject == expected
+            && (contribution.ExpectedSubjectLink is not { } link || status.SubjectLink == link);
+        return matches ? null : new CommitResult.SubjectLinkMismatch(contribution.EhrId);
+    }
+
+    // C-DOMAIN@2: a stated whole link names the stated key, so the two preconditions can never disagree. A programmer
+    // error, checked before any precondition.
+    private static void ValidateExpectedSubjectLink(ContributionWrite contribution)
+    {
+        if (contribution.ExpectedSubjectLink is { } link && contribution.ExpectedSubject != link.Key)
+        {
+            throw new ArgumentException(
+                "A contribution that states an expected subject link must state its key as the expected subject.",
+                nameof(contribution));
+        }
     }
 
     // Runs before any version of the contribution is looked at, so the status the EHR had before this contribution

@@ -13,8 +13,9 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// <summary>
 /// A version as held in memory. RM payloads (audit and data) are kept as canonical JSON and the version uid as text, so
 /// neither the writer's objects nor a reader's objects can alias stored state: every <see cref="ToRecord"/> call
-/// builds fresh instances. <see cref="EhrIsModifiable"/> (the EHR_STATUS <c>is_modifiable</c>, false for compositions)
-/// and <see cref="Subject"/> (the subject the status names, null for compositions) are read from the stored JSON
+/// builds fresh instances. <see cref="EhrIsModifiable"/> (the EHR_STATUS <c>is_modifiable</c>, false for compositions),
+/// <see cref="Subject"/> (the subject the status names, null for compositions) and <see cref="SubjectLink"/> (its whole
+/// link, <see cref="SubjectLinkIdentity.TryFromEhrStatus"/>; null for compositions) are read from the stored JSON
 /// itself, not from the writer's data object, which the caller may still change: the modifiability check, the subject
 /// uniqueness check and the subject link therefore always agree with the status that is stored. The same snapshot's
 /// root uid must be the version uid (<see cref="From"/>), so the stored content and the version index name one identity.
@@ -32,7 +33,8 @@ internal sealed record StoredVersion(
     DateTimeOffset TimeCommitted,
     string? DataJson,
     bool EhrIsModifiable,
-    SubjectKey? Subject)
+    SubjectKey? Subject,
+    SubjectLinkIdentity? SubjectLink)
 {
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
@@ -72,7 +74,9 @@ internal sealed record StoredVersion(
 
         EhrStatus? status = snapshot as EhrStatus;
         SubjectKey? subject = null;
-        if (status is not null && !SubjectKey.TryFromEhrStatus(status, out subject))
+        SubjectLinkIdentity? link = null;
+        if (status is not null
+            && !(SubjectKey.TryFromEhrStatus(status, out subject) && SubjectLinkIdentity.TryFromEhrStatus(status, out link)))
         {
             throw new ArgumentException(
                 "The EHR_STATUS subject external reference was changed after the write was built and no longer has both a namespace and an id value.",
@@ -92,7 +96,8 @@ internal sealed record StoredVersion(
             write.TimeCommitted,
             dataJson,
             status is { IsModifiable: true },
-            subject);
+            subject,
+            link);
     }
 
     /// <summary>Builds a <see cref="VersionRecord"/> of fresh objects.</summary>

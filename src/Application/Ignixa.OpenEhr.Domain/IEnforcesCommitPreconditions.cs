@@ -22,6 +22,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// ignore them: a commit would then file a composition under whichever subject a concurrent relink left its EHR with, and
 /// two concurrent first writers of one source resource would both commit. A wrapper (a decorator) declares it only when
 /// the unit of work it delegates to does. It is a declaration about a unit of work, not a storage port, so it is not in
-/// the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers.
+/// the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers. The subject
+/// precondition this declares compares the subject key alone; <see cref="IEnforcesSubjectLinkIdentity"/> is the stricter
+/// declaration that the whole link (<see cref="ContributionWrite.ExpectedSubjectLink"/>: key, scheme and party type) is
+/// compared, which FHIR <c>$commit</c> and the FHIR sync job require (C-DOMAIN@2).
 /// </remarks>
 public interface IEnforcesCommitPreconditions : IOpenEhrUnitOfWork;

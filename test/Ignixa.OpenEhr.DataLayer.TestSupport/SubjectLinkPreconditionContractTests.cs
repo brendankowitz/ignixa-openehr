@@ -19,7 +19,9 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// once its store does, and every test then fails if it does not. A DataLayer whose store does not enforce it yet does
 /// not subclass it, so it runs none of these tests rather than passing them vacuously: this repository uses xUnit 2,
 /// which has no runtime skip. A subscribing store's unit of work declares <see cref="IEnforcesCommitPreconditions"/>,
-/// which this suite checks.
+/// which this suite checks. The precondition compares the subject key alone; a store that also compares the link's scheme
+/// and party type (<see cref="ContributionWrite.ExpectedSubjectLink"/>) subscribes to
+/// <see cref="SubjectLinkIdentityPreconditionContractTests"/> too.
 /// </summary>
 public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContractTestBase
 {

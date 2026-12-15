@@ -20,7 +20,7 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// argument, surface through the returned task.
 /// </summary>
 public sealed class InMemoryOpenEhrStore :
-    IEnforcesCommitPreconditions,
+    IEnforcesSubjectLinkIdentity,
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,
