@@ -398,17 +398,36 @@ public sealed class HttpFhirSourceClientTests
     }
 
     [Fact]
-    public async Task GivenAProxyAndALoopbackSource_WhenRead_ThenTheTokenAndSourceRequestsGoDirectlyWithTheirCredentials()
+    public async Task GivenOneRecordingProxyOnBothHandlers_WhenALoopbackSourceIsReadWithClientCredentials_ThenNeitherTheTokenPostNorTheGetConsultsItWhileAnHttpsReadDoes()
     {
-        var proxy = new FixedProxy(new Uri($"http://127.0.0.1:{LoopbackHttpServer.UnusedPort().ToString(CultureInfo.InvariantCulture)}"));
+        // The client hands the proxy to its plaintext handler as well as its https one, so the plaintext path's silence is
+        // its own UseProxy=false, not a proxy that never reached it; the https read shows the proxy did reach the client.
+        await using var proxyServer = new LoopbackHttpServer(_ => StubResponse.Empty(502));
+        var proxy = new RecordingProxy(new Uri(proxyServer.Origin));
         var tokens = new TokenEndpoint(("direct", 3600));
         await using var server = new LoopbackHttpServer(tokens.Respond);
-        using var client = new HttpFhirSourceClient(Settings(server.Origin, ClientCredentials(server)), _time, proxy);
+        FhirSyncTenantOptions loopback = FhirSyncTestSettings.ValidTenant(Tenant);
+        ClientCredentials(server)(loopback);
+        FhirSyncTenantOptions https = FhirSyncTestSettings.ValidTenant();
+        https.Auth.Mode = FhirSyncAuthMode.Bearer;
+        https.Auth.BearerToken = BearerToken;
+        using var client = new HttpFhirSourceClient(
+            FhirSyncTestSettings.Settings(FhirSyncTestSettings.Integration((Tenant, server.Origin + "/fhir")), loopback, https), _time, proxy);
 
         FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/_history"), CancellationToken.None);
 
+        proxy.Consulted.ShouldBeEmpty();
+        proxyServer.Requests.ShouldBeEmpty();
         read.ShouldBeOfType<FhirSourceRead.Succeeded>();
         server.Requests.Select(r => $"{r.Method} {r.Target} {r.Authorization}").ShouldBe(["POST /token ", "GET /fhir/_history Bearer direct"]);
+
+        FhirSourceRead tunnelled = await client.GetAsync(
+            new TenantId(FhirSyncTestSettings.HttpsTenant), new Uri($"{FhirSyncTestSettings.HttpsSource}/_history"), CancellationToken.None);
+
+        tunnelled.ShouldBe(new FhirSourceRead.Failed(HttpFhirSourceClient.Unreachable));
+        proxy.Consulted.ShouldContain($"GetProxy {FhirSyncTestSettings.HttpsSource}/_history");
+        proxy.Consulted.ShouldAllBe(consulted => consulted.EndsWith($" {FhirSyncTestSettings.HttpsSource}/_history", StringComparison.Ordinal));
+        proxyServer.Requests.ShouldHaveSingleItem().Method.ShouldBe("CONNECT");
     }
 
     [Fact]
@@ -419,7 +438,7 @@ public sealed class HttpFhirSourceClientTests
         tenant.Auth.Mode = FhirSyncAuthMode.Bearer;
         tenant.Auth.BearerToken = BearerToken;
         using var client = new HttpFhirSourceClient(
-            FhirSyncTestSettings.Settings(null, tenant), _time, new FixedProxy(new Uri(proxyServer.Origin)));
+            FhirSyncTestSettings.Settings(null, tenant), _time, new RecordingProxy(new Uri(proxyServer.Origin)));
 
         FhirSourceRead read = await client.GetAsync(
             new TenantId(FhirSyncTestSettings.HttpsTenant), new Uri($"{FhirSyncTestSettings.HttpsSource}/_history"), CancellationToken.None);
@@ -526,14 +545,29 @@ public sealed class HttpFhirSourceClientTests
     private HttpFhirSourceClient Client(LoopbackHttpServer server, Action<FhirSyncTenantOptions>? configure = null) =>
         new(Settings(server.Origin, configure), _time);
 
-    /// <summary>A proxy for every destination, loopback included (the client, not the proxy, must decide to go direct).</summary>
-    private sealed class FixedProxy(Uri address) : IWebProxy
+    /// <summary>
+    /// A proxy for every destination, loopback included (the client, not the proxy, must decide to go direct), recording
+    /// every time a handler consults it (<c>IsBypassed</c> or <c>GetProxy</c>, with the destination).
+    /// </summary>
+    private sealed class RecordingProxy(Uri address) : IWebProxy
     {
+        private readonly ConcurrentQueue<string> _consulted = new();
+
         public ICredentials? Credentials { get; set; }
 
-        public Uri GetProxy(Uri destination) => address;
+        public IReadOnlyList<string> Consulted => [.. _consulted];
 
-        public bool IsBypassed(Uri host) => false;
+        public Uri GetProxy(Uri destination)
+        {
+            _consulted.Enqueue($"GetProxy {destination.AbsoluteUri}");
+            return address;
+        }
+
+        public bool IsBypassed(Uri host)
+        {
+            _consulted.Enqueue($"IsBypassed {host.AbsoluteUri}");
+            return false;
+        }
     }
 
     private sealed class Observer<T>(Action<T> onNext) : IObserver<T>

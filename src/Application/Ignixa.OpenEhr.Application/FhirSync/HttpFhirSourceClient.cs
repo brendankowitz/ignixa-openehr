@@ -86,7 +86,11 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     /// <summary>Initializes a new instance of the <see cref="HttpFhirSourceClient"/> class.</summary>
     /// <param name="settings">The sync settings of every tenant.</param>
     /// <param name="timeProvider">The clock of the token cache and the request timeouts.</param>
-    /// <param name="proxy">The proxy of <c>https</c> requests; null for the system's (<see cref="HttpClient.DefaultProxy"/>). Plaintext requests use none.</param>
+    /// <param name="proxy">
+    /// The proxy of <c>https</c> requests; null for the system's (<see cref="HttpClient.DefaultProxy"/>). The plaintext
+    /// handler is given it too but has <c>UseProxy</c> off, so it never consults it: a test can hand both handlers one
+    /// proxy and see that only <c>https</c> requests reach it.
+    /// </param>
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Each HttpClient owns its handler (disposeHandler: true) and is disposed by Dispose.")]
     internal HttpFhirSourceClient(FhirSyncSettings settings, TimeProvider timeProvider, IWebProxy? proxy)
     {
@@ -95,7 +99,7 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
         _settings = settings;
         _timeProvider = timeProvider;
         _https = new HttpClient(CreateHandler(useProxy: true, proxy), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
-        _plaintext = new HttpClient(CreateHandler(useProxy: false, proxy: null), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+        _plaintext = new HttpClient(CreateHandler(useProxy: false, proxy), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private enum Failure
@@ -141,8 +145,8 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
         _plaintext.Dispose();
     }
 
-    // useProxy false: no proxy at all, whatever the system's settings; true: proxy, or the system's when it is null.
-    // Internal for the tests of its configuration.
+    // useProxy false: no proxy at all, whatever the system's settings or proxy (which is then never consulted); true:
+    // proxy, or the system's when it is null. Internal for the tests of its configuration.
     internal static SocketsHttpHandler CreateHandler(bool useProxy, IWebProxy? proxy) => new()
     {
         AllowAutoRedirect = false,
