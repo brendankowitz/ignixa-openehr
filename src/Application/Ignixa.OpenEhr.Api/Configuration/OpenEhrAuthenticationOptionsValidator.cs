@@ -48,6 +48,22 @@ public sealed class OpenEhrAuthenticationOptionsValidator(IHostEnvironment envir
                 "that lists the tenants a caller may access.");
         }
 
+        if (options.Mode == OpenEhrAuthenticationMode.JwtBearer && string.IsNullOrWhiteSpace(options.AdminRoleClaim))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{OpenEhrAuthenticationOptions.SectionName}:AdminRoleClaim must not be empty in JwtBearer mode; it names the token claim " +
+                "that lists a caller's roles.");
+        }
+
+        // Role claim values are split at spaces, so a role holding white space could never be granted.
+        if (options.Mode == OpenEhrAuthenticationMode.JwtBearer
+            && (string.IsNullOrEmpty(options.AdminRole) || options.AdminRole.Any(char.IsWhiteSpace)))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{OpenEhrAuthenticationOptions.SectionName}:AdminRole must be one value without white space in JwtBearer mode; it is " +
+                "the role a caller needs for the admin endpoints.");
+        }
+
         if (!options.RequireHttpsMetadata && !environment.IsDevelopment())
         {
             return ValidateOptionsResult.Fail(

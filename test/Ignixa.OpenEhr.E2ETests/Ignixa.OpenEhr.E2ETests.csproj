@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Client brings Rm and Serialization with it; the tests build and read RM objects through them. -->
+    <ProjectReference Include="..\..\src\Core\Ignixa.OpenEhr.Client\Ignixa.OpenEhr.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Linked, not copied: the vendored files stay the single source (see vendor/*/SOURCE.md). -->
+    <Content Include="..\..\vendor\openehr-cnf-templates\valid_templates\nested\nested.opt" Link="Fixtures\nested.opt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\vendor\openehr-cnf-compositions\compositions\CANONICAL_JSON\nested.en.v1__full_without_links.json" Link="Fixtures\nested.en.v1__full_without_links.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+  </ItemGroup>
+
+</Project>

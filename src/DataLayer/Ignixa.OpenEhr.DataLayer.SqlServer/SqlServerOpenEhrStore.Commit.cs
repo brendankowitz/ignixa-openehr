@@ -18,7 +18,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// <see cref="RunInWriteTransactionAsync{T}"/>): a typed failure is returned before the first write, and anything that
 /// throws rolls the whole contribution back.
 /// </remarks>
-public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
+public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
 {
     private const string VersionedObjectExistsSql =
         """
@@ -200,6 +200,18 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
                     return new CommitResult.ReceiptAlreadyCommitted(ingestion!.Receipt);
                 }
 
+                if (ingestion?.ExpectedAssociation is { } precondition)
+                {
+                    SourceResourceKey key = ingestion.Receipt.Resource;
+                    SourceAssociation? current = await ReadFirstOrDefaultAsync(
+                        transaction, tenantId, SelectAssociationSql, reader => ReadAssociation(reader, key),
+                        ct, ResourceKeyParameters(key));
+                    if (current != precondition.Expected)
+                    {
+                        return new CommitResult.AssociationConflict(current);
+                    }
+                }
+
                 await WriteContributionAsync(transaction, tenantId, contribution, auditJson, versions, ct);
                 if (ingestion is not null)
                 {
@@ -230,8 +242,8 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
     }
 
     /// <summary>
-    /// Checks the contribution's preconditions in the order the port documents, against the stored state only: the
-    /// versions of one contribution are not checked against each other.
+    /// Checks the contribution's preconditions in port order. Only initial EHR creation checks a status from the
+    /// contribution; an existing EHR's latest stored status decides even if this contribution changes it.
     /// </summary>
     private static async Task<CommitResult?> CheckContributionAsync(
         SqlTransaction transaction,
@@ -241,12 +253,10 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         CancellationToken cancellationToken)
     {
         Guid ehrId = contribution.EhrId;
-        if (await ExistsAsync(
-                transaction,
-                tenantId,
-                ContributionExistsSql,
-                cancellationToken,
-                SqlParameters.UniqueIdentifier("@contributionUid", contribution.Uid)))
+        SubjectKey? expectedSubject = contribution.ExpectedSubject;
+        // Keep duplicate-UID precedence for existing callers that do not state a subject precondition.
+        if (expectedSubject is null
+            && await ContributionUidExistsAsync(transaction, tenantId, contribution.Uid, cancellationToken))
         {
             return new CommitResult.ContributionAlreadyExists(contribution.Uid);
         }
@@ -270,6 +280,26 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
             return new CommitResult.EhrNotFound(ehrId);
         }
 
+        EhrStatus? storedStatus = null;
+        if (expectedSubject is not null)
+        {
+            storedStatus = ReadStatusForSubjectCheck(ehr?.StatusJson);
+            bool matches = ehr is null
+                ? InitialEhrStatus(versions).Subject == expectedSubject
+                : storedStatus is not null
+                    && SubjectKey.TryFromEhrStatus(storedStatus, out SubjectKey? currentSubject)
+                    && currentSubject == expectedSubject;
+            if (!matches)
+            {
+                return new CommitResult.SubjectLinkMismatch(ehrId);
+            }
+
+            if (await ContributionUidExistsAsync(transaction, tenantId, contribution.Uid, cancellationToken))
+            {
+                return new CommitResult.ContributionAlreadyExists(contribution.Uid);
+            }
+        }
+
         ThrowIfBeforeEhrCreation(contribution, versions, contribution.NewEhr?.TimeCreated ?? ehr!.TimeCreated);
 
         // The status the EHR had before this contribution decides, even when the contribution changes it; a new EHR has
@@ -277,9 +307,9 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         if (contribution.RequiresModifiableEhr)
         {
             bool modifiable = ehr is null
-                ? versions.Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create).EhrIsModifiable
-                : OpenEhrJson.Deserialize<EhrStatus>(
-                    ehr.StatusJson ?? throw new InvalidOperationException("The EHR has no stored EHR_STATUS data."))
+                ? InitialEhrStatus(versions).EhrIsModifiable
+                : (storedStatus ?? OpenEhrJson.Deserialize<EhrStatus>(
+                    ehr.StatusJson ?? throw new InvalidOperationException("The EHR has no stored EHR_STATUS data.")))
                     .IsModifiable == true;
             if (!modifiable)
             {
@@ -319,6 +349,28 @@ public sealed partial class SqlServerOpenEhrStore : IOpenEhrUnitOfWork
         }
 
         return null;
+    }
+
+    private static Task<bool> ContributionUidExistsAsync(
+        SqlTransaction transaction, TenantId tenantId, Guid contributionUid, CancellationToken cancellationToken) =>
+        ExistsAsync(
+            transaction, tenantId, ContributionExistsSql, cancellationToken,
+            SqlParameters.UniqueIdentifier("@contributionUid", contributionUid));
+
+    private static CapturedVersion InitialEhrStatus(CapturedVersion[] versions) =>
+        versions.Single(v => v.Kind == VersionedObjectKind.EhrStatus && v.Operation == VersionOperation.Create);
+
+    private static EhrStatus? ReadStatusForSubjectCheck(string? statusJson)
+    {
+        try
+        {
+            return statusJson is null ? null : OpenEhrJson.Deserialize<EhrStatus>(statusJson);
+        }
+        catch (OpenEhrJsonException)
+        {
+            // An unreadable status cannot establish the expected link. Do not expose parser details from stored data.
+            return null;
+        }
     }
 
     private static async Task<CommitResult?> CheckVersionAsync(

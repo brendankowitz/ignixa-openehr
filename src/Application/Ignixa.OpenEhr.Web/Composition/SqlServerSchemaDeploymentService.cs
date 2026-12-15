@@ -20,9 +20,11 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// starting without its text reaching any log: SqlClient's messages can name the server, database or user. It is logged
 /// as a fixed message with the type of every exception in its chain and the error numbers of any database exception in
 /// it (for a <see cref="SqlException"/>, one per SQL Server error), as <see cref="ExceptionDescription"/> describes them
-/// and as the Api's exception middleware logs a database failure; it is replaced
-/// by an <see cref="InvalidOperationException"/> with a fixed message and no inner exception, because the host logs the
-/// exception a lifecycle service throws ("Hosting failed to start") with its message and inner exceptions.
+/// and as the Api's exception middleware logs a database failure; it is replaced by an
+/// <see cref="InvalidOperationException"/> with a fixed message and no inner exception, because the host logs the
+/// exception a lifecycle service fails with ("Hosting failed to start") with its message, inner exceptions and stack.
+/// That exception is never thrown, and a cancellation of the start token surfaces as a fresh cancellation of that token
+/// (<see cref="StartupFailure"/>), so the stack the host logs with either names no source file of ours.
 /// </remarks>
 internal sealed partial class SqlServerSchemaDeploymentService(
     OpenEhrSqlServerStorageOptions options,
@@ -34,26 +36,12 @@ internal sealed partial class SqlServerSchemaDeploymentService(
         "OpenEhr:Storage:SqlServer:ApplySchemaOnStartup is true and applying the SQL Server schema failed; the host will not start.";
 
     /// <inheritdoc />
-    /// <exception cref="InvalidOperationException">The deployment failed.</exception>
-    public async Task StartingAsync(CancellationToken cancellationToken)
-    {
-        Deploying(logger);
-        try
-        {
-            await deploy(options.ConnectionString, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            DeploymentFailed(logger, ExceptionDescription.TypeNames(exception), ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors));
-            throw new InvalidOperationException(Failed);
-        }
-
-        Deployed(logger, SchemaDeployer.LatestVersion);
-    }
+    /// <remarks>
+    /// The task is faulted with an <see cref="InvalidOperationException"/> of fixed text when the deployment failed, and
+    /// canceled when the start token canceled it.
+    /// </remarks>
+    public Task StartingAsync(CancellationToken cancellationToken) =>
+        StartupFailure.Surface(DeployAsync(cancellationToken), Failed, logger, cancellationToken);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -69,6 +57,28 @@ internal sealed partial class SqlServerSchemaDeploymentService(
 
     /// <inheritdoc />
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    // Null when the schema is deployed; the fixed failure message, after logging the failure, when it is not.
+    private async Task<string?> DeployAsync(CancellationToken cancellationToken)
+    {
+        Deploying(logger);
+        try
+        {
+            await deploy(options.ConnectionString, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            DeploymentFailed(logger, ExceptionDescription.TypeNames(exception), ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors));
+            return Failed;
+        }
+
+        Deployed(logger, SchemaDeployer.LatestVersion);
+        return null;
+    }
 
     [LoggerMessage(
         EventId = 1,

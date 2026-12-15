@@ -322,6 +322,27 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenAnUnreadableLatestStatus_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosed()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        var subject = new SubjectKey("test-ns", "test-subject");
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, statusUid, subject, TestRm.At(0)));
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.ObjectVersion SET DataJson = N'{}' WHERE ObjectUid = @statusUid;", ("@statusUid", statusUid));
+        ContributionWrite write = TestWrites.UpdateEhrStatus(ehrId, statusUid, 2, subject, TestRm.At(1)) with
+        {
+            ExpectedSubject = subject,
+        };
+
+        CommitResult result = await store.CommitAsync(Tenant, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await store.GetAsync(Tenant, ehrId, write.Uid, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [SqlServerFact]
     public async Task GivenStoredObjectOfAnUnknownKind_WhenRead_ThenTheFixedMessageNamesNoIdentifier()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();

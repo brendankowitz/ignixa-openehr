@@ -5,6 +5,8 @@
 
 using System.Net;
 using Autofac;
+using Ignixa.OpenEhr.Api.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Ignixa.OpenEhr.Api.Tests.Configuration;
@@ -144,6 +146,39 @@ public sealed class StartupValidationTests
         using HttpResponseMessage response = await client.GetAsync("/health/live");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("104857601")]
+    public void GivenAFhirConnectBodyLimitOutOfRange_WhenHostStarts_ThenFailsNamingTheSettingAndItsRange(string value)
+    {
+        using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxFhirConnectBodyBytes", value);
+
+        string message = StartupFailure(factory);
+
+        message.ShouldContain("OpenEhr:Api:MaxFhirConnectBodyBytes must be between 1 and 104857600 bytes.");
+    }
+
+    [Theory]
+    [InlineData("1", 1L)]
+    [InlineData("104857600", 104_857_600L)]
+    [InlineData(null, 8_388_608L)]
+    public async Task GivenAFhirConnectBodyLimitAtItsRangeEndsOrUnset_WhenHostStarts_ThenStartsWithThatLimit(string? value, long expected)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        if (value is not null)
+        {
+            factory.WithSetting("OpenEhr:Api:MaxFhirConnectBodyBytes", value);
+        }
+
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        factory.Services.GetRequiredService<IOptions<OpenEhrApiOptions>>().Value.MaxFhirConnectBodyBytes.ShouldBe(expected);
     }
 
     [Fact]

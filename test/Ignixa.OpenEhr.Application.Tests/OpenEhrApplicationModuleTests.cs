@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -34,8 +35,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(19);
-        HandlerInterfaces().Count.ShouldBe(19);
+        requests.Length.ShouldBe(23);
+        HandlerInterfaces().Count.ShouldBe(23);
     }
 
     [Theory]
@@ -53,6 +54,44 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve<TemplateCatalog>().ShouldBeSameAs(container.Resolve<TemplateCatalog>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheCodeMembershipRegistry_ThenOneEmptyInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        ITenantCodeMembershipRegistry registry = container.Resolve<ITenantCodeMembershipRegistry>();
+
+        registry.ShouldBeSameAs(container.Resolve<ITenantCodeMembershipRegistry>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirConnectServices_ThenOneRegistryAndOneTransformerOverItAreShared()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirConnectEngineRegistry registry = container.Resolve<FhirConnectEngineRegistry>();
+        IFhirToOpenEhrTransformer transformer = container.Resolve<IFhirToOpenEhrTransformer>();
+
+        registry.ShouldBeSameAs(container.Resolve<FhirConnectEngineRegistry>());
+        transformer.ShouldBeOfType<FhirConnectToOpenEhrTransformer>().ShouldBeSameAs(container.Resolve<IFhirToOpenEhrTransformer>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenTheHostsOwnCodeMembershipRegistryRegisteredBeforeTheModule_WhenResolving_ThenItIsKept()
+    {
+        var hostRegistry = new TenantCodeMembershipRegistry();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(hostRegistry).As<ITenantCodeMembershipRegistry>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ITenantCodeMembershipRegistry>().ShouldBeSameAs(hostRegistry);
     }
 
     [Fact]

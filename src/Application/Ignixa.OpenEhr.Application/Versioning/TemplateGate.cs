@@ -23,6 +23,10 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// delete) have nothing to check, and neither has an update whose preceding version is numbered <c>int.MaxValue</c>: it
 /// can never commit, so the committer answers it from the store (see <see cref="OpenEhrProblem"/>), even when its
 /// content would fail the template.
+/// A value-set code reference (<c>ValueSet/$expand?url=...</c>) is decided by the code membership source pinned for the
+/// command's tenant in the <see cref="ITenantCodeMembershipRegistry"/>; a tenant without one is validated fail-closed
+/// (<see cref="ValueSetMembershipPolicy.RequireProvider"/>), so such a code is an <c>unsupported-constraint</c> finding
+/// (F94).
 /// The validator's work is bounded twice: each COMPOSITION within
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>, and all the COMPOSITIONs of one
 /// command (a direct <c>POST</c> or <c>PUT</c>, or a contribution) within one
@@ -88,19 +92,32 @@ internal sealed partial class TemplateGate
     }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly TemplateCatalog _templates;
+    private readonly ITenantCodeMembershipRegistry _codeMemberships;
     private readonly TemplateValidationOptions _perComposition;
     private readonly int _maxWorkUnitsPerCommand;
     private readonly int _maxFindingsPerCommand;
     private readonly int _maxFindingCharactersPerCommand;
     private readonly int _maxTemplatesPerCommand;
 
-    /// <summary>Initializes a new instance of the <see cref="TemplateGate"/> class with the work, finding and template limits of <paramref name="options"/>.</summary>
-    public TemplateGate(TemplateCatalog templates, OpenEhrApplicationOptions options)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TemplateGate"/> class with the work, finding and template limits of
+    /// <paramref name="options"/>, and the tenants' code membership sources of <paramref name="codeMemberships"/>.
+    /// </summary>
+    public TemplateGate(TemplateCatalog templates, ITenantCodeMembershipRegistry codeMemberships, OpenEhrApplicationOptions options)
     {
         ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(codeMemberships);
         ArgumentNullException.ThrowIfNull(options);
         _templates = templates;
-        _perComposition = new TemplateValidationOptions { MaxWorkUnits = options.TemplateValidationMaxWorkUnitsPerComposition };
+        _codeMemberships = codeMemberships;
+
+        // Fail-closed for a tenant without a membership source (F94): a value-set reference is then an unsupported
+        // constraint, never a lexical pass.
+        _perComposition = new TemplateValidationOptions
+        {
+            MaxWorkUnits = options.TemplateValidationMaxWorkUnitsPerComposition,
+            ValueSetMembershipPolicy = ValueSetMembershipPolicy.RequireProvider,
+        };
         _maxWorkUnitsPerCommand = options.TemplateValidationMaxWorkUnitsPerCommand;
         _maxFindingsPerCommand = options.TemplateValidationMaxFindingsPerCommand;
         _maxFindingCharactersPerCommand = options.TemplateValidationMaxFindingCharactersPerCommand;
@@ -139,6 +156,9 @@ internal sealed partial class TemplateGate
     {
         ArgumentNullException.ThrowIfNull(plans);
         var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
+        TemplateValidationOptions validation = _codeMemberships.TryGet(tenantId, out ICodeReferenceMembership? membership)
+            ? _perComposition with { CodeReferenceMembership = membership }
+            : _perComposition;
 
         // Each distinct template id the command names is looked up once, known or not: the catalog caches only known
         // templates, so an unknown one named again would be read from the store again.
@@ -179,7 +199,7 @@ internal sealed partial class TemplateGate
                 }
                 else
                 {
-                    (findings, workLimit) = Validate(composition, template, commandBudget, cancellationToken);
+                    (findings, workLimit) = Validate(composition, template, validation, commandBudget, cancellationToken);
                 }
             }
 
@@ -222,11 +242,15 @@ internal sealed partial class TemplateGate
     }
 
     // The findings of the COMPOSITION against its template, and whether its validation was denied a work charge.
-    private (IReadOnlyList<string> Findings, bool WorkLimit) Validate(
-        Composition composition, OperationalTemplate template, TemplateValidationWorkBudget commandBudget, CancellationToken cancellationToken)
+    private static (IReadOnlyList<string> Findings, bool WorkLimit) Validate(
+        Composition composition,
+        OperationalTemplate template,
+        TemplateValidationOptions validation,
+        TemplateValidationWorkBudget commandBudget,
+        CancellationToken cancellationToken)
     {
         IReadOnlyList<TemplateValidationIssue> issues = TemplateValidator.Validate(
-            commandBudget, composition, template, _perComposition, cancellationToken);
+            commandBudget, composition, template, validation, cancellationToken);
         if (issues.Count == 0)
         {
             return ([], false);

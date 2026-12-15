@@ -46,4 +46,40 @@ public sealed class IngestionTypesTests
 
         write.Association.ShouldBe(association);
     }
+
+    [Fact]
+    public void GivenNoPreconditionStated_WhenIngestionWriteConstructed_ThenExpectedAssociationIsNull()
+    {
+        var write = new IngestionWrite(new SourceVersionKey(new SourceResourceKey("fhir", "Observation", "1"), "1"), null, null);
+
+        write.ExpectedAssociation.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenExpectedAssociationForAnotherResource_WhenSet_ThenThrows()
+    {
+        var receipt = new SourceVersionKey(new SourceResourceKey("fhir", "Observation", "1"), "1");
+        var other = new SourceAssociation(new SourceResourceKey("fhir", "Observation", "2"), Guid.NewGuid(), Guid.NewGuid());
+        var write = new IngestionWrite(receipt, null, null);
+
+        Should.Throw<ArgumentException>(() => new IngestionWrite(receipt, null, null)
+        {
+            ExpectedAssociation = new AssociationPrecondition(other),
+        });
+        Should.Throw<ArgumentException>(() => write with { ExpectedAssociation = new AssociationPrecondition(other) });
+    }
+
+    [Fact]
+    public void GivenExpectedAssociationForTheReceiptResourceOrNone_WhenSet_ThenItIsKept()
+    {
+        var resource = new SourceResourceKey("fhir", "Observation", "1");
+        var current = new SourceAssociation(resource, Guid.NewGuid(), Guid.NewGuid());
+        var write = new IngestionWrite(new SourceVersionKey(resource, "2"), null, null)
+        {
+            ExpectedAssociation = new AssociationPrecondition(current),
+        };
+
+        write.ExpectedAssociation.ShouldBe(new AssociationPrecondition(current));
+        (write with { ExpectedAssociation = AssociationPrecondition.NoneExists }).ExpectedAssociation!.Expected.ShouldBeNull();
+    }
 }

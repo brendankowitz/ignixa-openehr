@@ -31,7 +31,7 @@ public sealed class SystemIdSnapshotTests
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         await ProvisionAsync(First);
         var systemIds = new SequenceSystemIdProvider(First, "system-two");
-        var handler = new CreateCompositionHandler(_app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates);
+        var handler = new CreateCompositionHandler(_app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
 
         OpenEhrResult<VersionView> result = await handler.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, Named(), AuditInput.Empty), CancellationToken.None);
@@ -53,7 +53,7 @@ public sealed class SystemIdSnapshotTests
         await ProvisionAsync(First);
         var systemIds = new SequenceSystemIdProvider(First, "system-two", "system-three");
         var handler = new CommitContributionHandler(
-            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates);
+            _app.Store, _app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(
             new CommitContributionCommand(
@@ -79,7 +79,7 @@ public sealed class SystemIdSnapshotTests
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         await ProvisionAsync("system-two");
         var handler = new CreateCompositionHandler(
-            _app.Store, _app.Store, _app.UnitOfWork, new SequenceSystemIdProvider(First, "system-two"), _app.Options, _app.Time, _app.Templates);
+            _app.Store, _app.Store, _app.UnitOfWork, new SequenceSystemIdProvider(First, "system-two"), _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
 
         OpenEhrResult<VersionView> result = await handler.HandleAsync(
             new CreateCompositionCommand(Tenant, ehr.EhrId, Named(), AuditInput.Empty), CancellationToken.None);
@@ -98,7 +98,7 @@ public sealed class SystemIdSnapshotTests
         VersionView first = await _app.CreateCompositionAsync(Tenant, ehr.EhrId);
         await ProvisionAsync(First, version: 2);
         var systemIds = new SequenceSystemIdProvider(First, "system-two");
-        var handler = new UpdateCompositionHandler(_app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates);
+        var handler = new UpdateCompositionHandler(_app.Store, _app.Store, _app.UnitOfWork, systemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
 
         OpenEhrResult<VersionView> result = await handler.HandleAsync(
             new UpdateCompositionCommand(
