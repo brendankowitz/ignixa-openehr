@@ -47,11 +47,14 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
     /// <summary>Reads <paramref name="body"/>, or the problem with it.</summary>
     public static OpenEhrResult<ToFhirParameters> Read(ReadOnlyMemory<byte> body)
     {
+        (string? Composition, string? EhrId, string? Uid, bool PatientSupplied) texts;
         try
         {
             using JsonDocument document = JsonDocument.Parse(body, DocumentOptions);
-
-            return Read(document.RootElement);
+            if (Walk(document.RootElement, out texts) is { } problem)
+            {
+                return problem;
+            }
         }
         catch (JsonException)
         {
@@ -61,17 +64,21 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
         {
             // JsonDocument decodes a string value or a member name only when it is read: the duplicate-name check of
             // Parse, TryGetProperty, GetString. Text that is not valid Unicode (a lone surrogate escape, a byte that is not
-            // UTF-8) then throws InvalidOperationException, so this one handler covers every decoding point of the walk,
-            // which checks each value's kind before it reads it and throws nothing else of the kind.
+            // UTF-8) then throws InvalidOperationException. Only the parse and the walk run here, and the walk checks each
+            // value's kind before it reads it, so this is a decoding failure; everything after the walk runs outside.
             return Invalid(NotUnicode);
         }
+
+        return FromTexts(texts);
     }
 
     /// <summary>The query for <paramref name="tenantId"/> these parameters make.</summary>
     public ToFhirQuery ToQuery(TenantId tenantId) => new(tenantId, Composition, EhrId, Uid, PatientSupplied);
 
-    private static OpenEhrResult<ToFhirParameters> Read(JsonElement root)
+    // Reads the resource's shape and the known parameters' raw text; nothing but JsonDocument and JsonElement access.
+    private static OpenEhrProblem.Invalid? Walk(JsonElement root, out (string? Composition, string? EhrId, string? Uid, bool PatientSupplied) texts)
     {
+        texts = default;
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("resourceType", out JsonElement resourceType)
             || resourceType.ValueKind != JsonValueKind.String
@@ -82,7 +89,7 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
 
         if (!root.TryGetProperty("parameter", out JsonElement parameters))
         {
-            return new ToFhirParameters(null, null, null, PatientSupplied: false);
+            return null;
         }
 
         if (parameters.ValueKind != JsonValueKind.Array)
@@ -112,25 +119,33 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
             }
         }
 
-        return FromParameters(byName);
-    }
-
-    private static OpenEhrResult<ToFhirParameters> FromParameters(Dictionary<string, JsonElement> byName)
-    {
         if (ValueString(byName, CompositionName, out string? composition) is { } compositionProblem)
         {
             return compositionProblem;
         }
 
-        if (ValueString(byName, EhrIdName, out string? ehrIdText) is { } ehrIdProblem)
+        if (ValueString(byName, EhrIdName, out string? ehrId) is { } ehrIdProblem)
         {
             return ehrIdProblem;
         }
 
-        Guid? ehrId = null;
-        if (ehrIdText is not null)
+        if (ValueString(byName, UidName, out string? uid) is { } uidProblem)
         {
-            OpenEhrResult<Guid> parsed = EhrRouteParameters.Uuid(ehrIdText, EhrIdName);
+            return uidProblem;
+        }
+
+        texts = (composition, ehrId, uid, byName.ContainsKey(PatientName));
+
+        return null;
+    }
+
+    // ehr_id and uid are checked as the openEHR routes check them, on the text the walk read.
+    private static OpenEhrResult<ToFhirParameters> FromTexts((string? Composition, string? EhrId, string? Uid, bool PatientSupplied) texts)
+    {
+        Guid? ehrId = null;
+        if (texts.EhrId is not null)
+        {
+            OpenEhrResult<Guid> parsed = EhrRouteParameters.Uuid(texts.EhrId, EhrIdName);
             if (!parsed.IsSuccess)
             {
                 return parsed.Problem;
@@ -139,19 +154,13 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
             ehrId = parsed.Value;
         }
 
-        if (ValueString(byName, UidName, out string? uid) is { } uidProblem)
-        {
-            return uidProblem;
-        }
-
-        if (uid is not null && !EhrRouteParameters.IsUidBased(uid))
+        if (texts.Uid is not null && !EhrRouteParameters.IsUidBased(texts.Uid))
         {
             return Invalid(UidInvalid);
         }
 
-        return new ToFhirParameters(composition, ehrId, uid, byName.ContainsKey(PatientName));
+        return new ToFhirParameters(texts.Composition, ehrId, texts.Uid, texts.PatientSupplied);
     }
-
     // The valueString of a known parameter (null when the parameter is absent), or the problem when it has none.
     private static OpenEhrProblem.Invalid? ValueString(Dictionary<string, JsonElement> byName, string name, out string? value)
     {
