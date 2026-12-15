@@ -24,11 +24,12 @@ internal static class E2EStack
     public static OpenEhrClient Client(int tenantId) => new(Http, OpenEhrServiceAddress.ForTenant(E2EEnvironment.RequireHealthyBaseUri(), tenantId));
 
     /// <summary>
-    /// Builds the transport every E2E request uses (the SDK clients and raw requests alike). It ignores the system proxy,
-    /// as the health probe does, so the probe and the tests take the same route to the stack.
+    /// Builds the transport every E2E request uses (the SDK clients and raw requests alike). It ignores the system proxy
+    /// and does not follow redirects, as the health probe does, so the probe and the tests take the same route to the
+    /// stack and a redirect cannot move a test's request away from the address it named.
     /// </summary>
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HttpClient owns the handler and disposes it with itself.")]
-    internal static HttpClient CreateHttpClient() => new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(60) };
+    internal static HttpClient CreateHttpClient() => new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
 
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to tenant 1 on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;
