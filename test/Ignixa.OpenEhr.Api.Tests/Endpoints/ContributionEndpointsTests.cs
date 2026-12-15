@@ -499,9 +499,10 @@ public sealed class ContributionEndpointsTests
 
     // Planning (no store state read) lists every error it detects: the nil contribution uid unlabelled, the contribution
     // audit's after "audit: ", then each version's request errors and then each version's content errors after its
-    // "versions[i]: ". Any request error makes it the request message.
+    // "versions[i]: ". Any request error makes it the request message. The content error is on the earlier version, so
+    // taking the versions in order, each with its request and then its content errors, would list them the other way.
     [Fact]
-    public async Task GivenANilUidAnAuditErrorAVersionRequestErrorAndAVersionContentError_WhenPosted_Then400ListingThemInThatOrder()
+    public async Task GivenANilUidAnAuditErrorAVersionContentErrorAndALaterVersionRequestError_WhenPosted_Then400ListingTheRequestErrorFirst()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -510,8 +511,8 @@ public sealed class ContributionEndpointsTests
         string unnamedStatus = """{"_type":"EHR_STATUS","archetype_node_id":"openEHR-EHR-EHR_STATUS.generic.v1","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""";
         string body = Contributions.Body(
             [
-                Contributions.Version(Compositions.Evaluation, $"{Guid.NewGuid():D}::ignixa-openehr::1", Contributions.Audit("249")),
                 Contributions.Update(unnamedStatus, statusUid),
+                Contributions.Version(Compositions.Evaluation, $"{Guid.NewGuid():D}::ignixa-openehr::1", Contributions.Audit("249")),
             ],
             Contributions.Audit("999"),
             uid: "00000000-0000-0000-0000-000000000000");
@@ -524,8 +525,8 @@ public sealed class ContributionEndpointsTests
         [
             "The nil UUID is not a valid contribution uid.",
             "audit: change_type is not an openEHR audit change type.",
-            "versions[0]: A creation (change_type 249) has no preceding_version_uid.",
-            "versions[1]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.",
+            "versions[1]: A creation (change_type 249) has no preceding_version_uid.",
+            "versions[0]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.",
         ]);
     }
 
@@ -562,6 +563,27 @@ public sealed class ContributionEndpointsTests
 
         first.StatusCode.ShouldBe(HttpStatusCode.Created);
         (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The contribution uid is already used in the tenant.");
+    }
+
+    // The templates are checked before the contribution uid: a version whose template the tenant has not is answered with
+    // its content finding even when the uid is already used in the tenant.
+    [Fact]
+    public async Task GivenAContributionUidUsedInTheTenantAndAnUnknownTemplate_WhenPosted_Then400ForTheTemplateRatherThan409()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        string statusUid = await StatusVersionAsync(client, ehrId);
+        using HttpResponseMessage first = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Update(EhrStatuses.Anonymous(), statusUid)], uid: ContributionUid));
+
+        using HttpResponseMessage response = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid));
+
+        first.StatusCode.ShouldBe(HttpStatusCode.Created, await first.Content.ReadAsStringAsync());
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldBe(["versions[0]: /archetype_details/template_id: The composition's template is not known."]);
     }
 
     // The checks against the store take the versions in order and answer the first that fails alone, without a label.
