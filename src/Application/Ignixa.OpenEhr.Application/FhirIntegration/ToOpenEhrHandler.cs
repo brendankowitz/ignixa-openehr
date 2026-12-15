@@ -2,7 +2,6 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
-using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 using Medino;
 
@@ -33,50 +32,25 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 public sealed class ToOpenEhrHandler(FhirIntegrationSettings settings, IFhirToOpenEhrTransformer transformer, TimeProvider timeProvider)
     : IRequestHandler<ToOpenEhrCommand, OpenEhrResult<ToOpenEhrView>>
 {
-    private const string NotConfigured = "FHIR Connect is not configured for this tenant.";
-    private const string TemplateIdRequired = "The templateId parameter is required.";
-    private const string UnknownTemplate = "The templateId is not a template this tenant's FHIR Connect mappings convert to.";
-
-    private readonly FhirIntegrationSettings _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-    private readonly IFhirToOpenEhrTransformer _transformer = transformer ?? throw new ArgumentNullException(nameof(transformer));
-    private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
 
     public async Task<OpenEhrResult<ToOpenEhrView>> HandleAsync(ToOpenEhrCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!_settings.TryGetTenant(request.TenantId, out FhirIntegrationTenant? tenant))
-        {
-            return new OpenEhrProblem.NotSupported(NotConfigured);
-        }
-
-        if (string.IsNullOrEmpty(request.TemplateId))
-        {
-            return new OpenEhrProblem.Invalid([TemplateIdRequired]);
-        }
-
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        ConstructionContext context = tenant.CreateConstructionContext(request.TemplateId, now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond)));
-        FhirToOpenEhrOutcome outcome = await _transformer
-            .TransformAsync(request.TenantId, request.Body, request.FhirVersion, request.TemplateId, context, cancellationToken)
+        OpenEhrResult<FhirConversion> conversion = await _converter
+            .ConvertAsync(request.TenantId, request.Body, request.FhirVersion, request.TemplateId, cancellationToken)
             .ConfigureAwait(false);
-        return outcome switch
-        {
-            FhirToOpenEhrOutcome.Transformed transformed => View(transformed, tenant),
-            FhirToOpenEhrOutcome.NotConfigured => new OpenEhrProblem.NotSupported(NotConfigured),
-            FhirToOpenEhrOutcome.UnknownTemplate => new OpenEhrProblem.Invalid([UnknownTemplate]),
-            _ => throw new InvalidOperationException($"The transformer returned an unknown outcome: {outcome.GetType().Name}."),
-        };
+        return conversion.Map(View);
     }
 
-    private static ToOpenEhrView View(FhirToOpenEhrOutcome.Transformed transformed, FhirIntegrationTenant tenant)
+    private static ToOpenEhrView View(FhirConversion conversion)
     {
-        Composition? composition = transformed.Result.Value;
-        if (composition is not null && transformed.Summary?.Subject is { } subject)
+        Composition? composition = conversion.Result.Value;
+        if (composition is not null && conversion.Summary?.Subject is { } subject)
         {
-            FhirSubjectReference.LinkEntries(composition, tenant.SourceBaseUrl, subject.LogicalId);
+            FhirSubjectReference.LinkEntries(composition, conversion.Tenant.SourceBaseUrl, subject.LogicalId);
         }
 
-        return new ToOpenEhrView(composition, transformed.Result.Fidelity, transformed.Result.Issues, transformed.Summary?.SourceAdmitted);
+        return new ToOpenEhrView(composition, conversion.Result.Fidelity, conversion.Result.Issues, conversion.Summary?.SourceAdmitted);
     }
 }
