@@ -1,0 +1,92 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Globalization;
+using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using NSubstitute;
+using static Ignixa.OpenEhr.Application.Tests.FhirSync.FhirSyncRunHarness;
+
+namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
+
+public sealed class FhirWalkVersionsTests
+{
+    private static readonly SourceResourceKey Bp = new(Base, "Observation", "bp");
+
+    [Fact]
+    public void GivenAWalkOfTenThousandVersionsOfOneResource_WhenIndexed_ThenItsMemoryIsLinearInTheWalk()
+    {
+        SourceVersionKey[] keys = Versions(Bp, 10_000);
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+
+        // The constructor is synchronous, so the current thread's allocations are exactly the index's.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var index = new FhirWalkVersions(ingestion, Tenant, keys);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // A copy of the later versions per entry would be n(n-1)/2 references (about 400 MB here); the keys held once and
+        // an offset per entry stay well under 64 bytes per entry.
+        allocated.ShouldBeLessThan(64L * keys.Length);
+        index.HasNewer(0).ShouldBeTrue();
+        index.HasNewer(keys.Length - 1).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenTheNewestVersionCommitted_WhenEveryOlderVersionAsksInTurn_ThenOneReceiptIsReadForAllOfThem()
+    {
+        SourceVersionKey[] keys = Versions(Bp, 1_000);
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+        ingestion.GetReceiptAsync(Tenant, keys[^1], Arg.Any<CancellationToken>())
+            .Returns(new SourceReceipt(keys[^1], ReceiptState.Committed, 0, null, Guid.NewGuid()));
+        var index = new FhirWalkVersions(ingestion, Tenant, keys);
+
+        for (int entry = 0; entry < keys.Length - 1; entry++)
+        {
+            (await index.IsSupersededAsync(entry, CancellationToken.None)).ShouldBeTrue();
+        }
+
+        // A committed receipt stays committed, so the first answer serves every older version of the resource.
+        ingestion.ReceivedCalls().Count().ShouldBe(1);
+        (await index.IsSupersededAsync(keys.Length - 1, CancellationToken.None)).ShouldBeFalse();
+        ingestion.ReceivedCalls().Count().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenNoNewerVersionCommitted_WhenAskedAgainAfterOneIsCommitted_ThenTheReceiptsAreReadAgainAndTheAnswerIsTrue()
+    {
+        SourceVersionKey[] keys = Versions(Bp, 3);
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+        var index = new FhirWalkVersions(ingestion, Tenant, keys);
+
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeFalse();
+        ingestion.ReceivedCalls().Count().ShouldBe(2);
+
+        // Another writer ($commit) commits the middle version: a negative answer is never kept, so it is seen.
+        ingestion.GetReceiptAsync(Tenant, keys[1], Arg.Any<CancellationToken>())
+            .Returns(new SourceReceipt(keys[1], ReceiptState.Committed, 0, null, Guid.NewGuid()));
+
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeTrue();
+        (await index.IsSupersededAsync(1, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenVersionsOfTwoResourcesInterleaved_WhenOneResourcesNewerVersionIsCommitted_ThenOnlyItsOlderVersionsAreSuperseded()
+    {
+        var hr = new SourceResourceKey(Base, "Observation", "hr");
+        SourceVersionKey[] keys = [new(Bp, "1"), new(hr, "1"), new(Bp, "2"), new(hr, "2")];
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+        ingestion.GetReceiptAsync(Tenant, keys[2], Arg.Any<CancellationToken>())
+            .Returns(new SourceReceipt(keys[2], ReceiptState.Committed, 0, null, Guid.NewGuid()));
+        var index = new FhirWalkVersions(ingestion, Tenant, keys);
+
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeTrue();
+        (await index.IsSupersededAsync(1, CancellationToken.None)).ShouldBeFalse();
+        index.HasNewer(2).ShouldBeFalse();
+        index.HasNewer(3).ShouldBeFalse();
+    }
+
+    private static SourceVersionKey[] Versions(SourceResourceKey resource, int count) =>
+        [.. Enumerable.Range(1, count).Select(v => new SourceVersionKey(resource, v.ToString(CultureInfo.InvariantCulture)))];
+}

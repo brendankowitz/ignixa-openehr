@@ -555,7 +555,8 @@ Entries are handled oldest first.
   per tenant at a time, above):
   - A version without a committed receipt is **skipped** as superseded, with nothing written or recorded, when a newer
     version of the same resource in the window has a committed receipt, read again immediately before the version is
-    applied and before each replan after a write conflict. So a version that becomes visible late, or a deletion skipped
+    applied and before each replan after a write conflict (a version found committed is not read again in the run: a
+    committed receipt stays committed). So a version that becomes visible late, or a deletion skipped
     for want of an association before a newer version created one, read again in the overlap, or an older version whose
     newer version `$commit` committed during the run, never overwrites or deletes the newer composition.
   - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
@@ -693,4 +694,5 @@ to its contract suite) lands.
   loopback, and cached until shortly before expiry) are never logged or echoed; token endpoint answers are bounded
   and never quoted. Every reason in a result, a receipt or a metric is fixed text.
 - **Memory:** a run holds its whole window (to sort it oldest first), at most `MaxWindowBytes` of pages, plus one
-  Patient read and the Bundle built from it at a time.
+  Patient read and the Bundle built from it at a time, and an index of its entries' version keys linear in their
+  number (each resource's keys held once, each entry an offset into them).

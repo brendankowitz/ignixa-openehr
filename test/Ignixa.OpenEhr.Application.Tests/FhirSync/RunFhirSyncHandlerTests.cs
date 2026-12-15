@@ -3,8 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -870,6 +872,26 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
 
+    [Fact]
+    public async Task GivenAWalkOfTwoThousandVersionsOfOneResourceWhoseNewestIsCommitted_WhenRun_ThenEveryOlderVersionIsSupersededWithOneReceiptReadEach()
+    {
+        const int Count = 2_000;
+        _harness.Options.PageSize = 1_000;
+        string[] versions = [.. Enumerable.Range(1, Count).Select(v => Upsert(Observation("bp", v.ToString(CultureInfo.InvariantCulture))))];
+        (await _harness.CommitAsync(Observation("bp", "2000"))).Outcome.ShouldBe(CommitFhirOutcome.Created);
+        await _harness.ServeHistoryAsync(versions[..1_000], versions[1_000..]);
+        var counting = new CountingIngestionStore(_harness.Store);
+
+        FhirSyncRunView view = (await _harness.Handler(ingestion: counting).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = Count - 1, Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+
+        // Each entry's own receipt, and the newest version's once: its committed answer serves every older version.
+        counting.ReceiptReads.ShouldBe(Count + 1);
+        (await VersionsAsync("bp")).ShouldHaveSingleItem();
+    }
+
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
 
     // An answer that waits until `parties` requests are waiting for it, then gives each the JSON (or fails the test after
@@ -959,5 +981,33 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     {
         SourceAssociation association = (await AssociationAsync(id)).ShouldNotBeNull();
         return await _harness.Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
+    }
+
+    // The in-memory store's ingestion and checkpoint ports, counting receipt reads.
+    private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner) : IIngestionStore, IIngestionCheckpointStore
+    {
+        private int _receiptReads;
+
+        public int ReceiptReads => Volatile.Read(ref _receiptReads);
+
+        public Task<SourceReceipt?> GetReceiptAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _receiptReads);
+            return inner.GetReceiptAsync(tenantId, key, cancellationToken);
+        }
+
+        public Task<SourceReceipt> RecordFailureAsync(
+            TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, CancellationToken cancellationToken) =>
+            inner.RecordFailureAsync(tenantId, key, errorMessage, maxAttempts, cancellationToken);
+
+        public Task<SourceAssociation?> GetAssociationAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken) =>
+            inner.GetAssociationAsync(tenantId, key, cancellationToken);
+
+        public Task<DateTimeOffset?> GetCheckpointAsync(TenantId tenantId, string sourceEndpoint, CancellationToken cancellationToken) =>
+            inner.GetCheckpointAsync(tenantId, sourceEndpoint, cancellationToken);
+
+        public Task<bool> TryAdvanceCheckpointAsync(
+            TenantId tenantId, string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint, CancellationToken cancellationToken) =>
+            inner.TryAdvanceCheckpointAsync(tenantId, sourceEndpoint, expected, nextCheckpoint, cancellationToken);
     }
 }
