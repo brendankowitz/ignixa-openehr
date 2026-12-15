@@ -40,6 +40,18 @@ public sealed class E2EEnvironmentTests
     }
 
     [Fact]
+    public void GivenStackSendingNonSuccessHeadersThenStallingTheBody_WhenResolve_ThenDoesNotSkipAndFailsWithUrlAndStatus()
+    {
+        using var stub = new StubHttpServer(HttpStatusCode.ServiceUnavailable, stallBody: true);
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        target.SkipReason.ShouldBeNull();
+        target.UnhealthyReason.ShouldNotBeNull().ShouldContain(stub.Root.ToString());
+        target.UnhealthyReason.ShouldContain("status 503");
+    }
+
+    [Fact]
     public void GivenStackAnsweringOk_WhenResolve_ThenNeitherSkipsNorFails()
     {
         using var stub = new StubHttpServer(HttpStatusCode.OK);

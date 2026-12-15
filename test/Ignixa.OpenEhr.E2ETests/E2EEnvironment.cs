@@ -68,7 +68,10 @@ internal static class E2EEnvironment
         try
         {
             using var http = new HttpClient { Timeout = ProbeTimeout };
-            using HttpResponseMessage response = http.GetAsync(new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live")).GetAwaiter().GetResult();
+            // Headers only: the status line decides, so a body that stalls after a failing status cannot turn it into a timeout (a skip).
+            using HttpResponseMessage response = http.GetAsync(
+                new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live"),
+                HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
             status = response.StatusCode;
         }
         catch (HttpRequestException exception) when (exception.StatusCode is { } answered)

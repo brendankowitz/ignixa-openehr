@@ -8,16 +8,22 @@ using System.Text;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
-/// <summary>A loopback server on an ephemeral port that answers every HTTP request with one fixed status and no body.</summary>
+/// <summary>
+/// A loopback server on an ephemeral port that answers every HTTP request with one fixed status. By default the body is
+/// empty; with <c>stallBody</c> it promises a body in <c>Content-Length</c> and never sends it.
+/// </summary>
 internal sealed class StubHttpServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _stop = new();
     private readonly byte[] _response;
+    private readonly bool _stallBody;
     private readonly Task _serving;
 
-    public StubHttpServer(HttpStatusCode status)
+    public StubHttpServer(HttpStatusCode status, bool stallBody = false)
     {
-        _response = Encoding.ASCII.GetBytes($"HTTP/1.1 {(int)status} {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        _stallBody = stallBody;
+        _response = Encoding.ASCII.GetBytes($"HTTP/1.1 {(int)status} {status}\r\nContent-Length: {(stallBody ? 1024 : 0)}\r\nConnection: close\r\n\r\n");
         _listener.Start();
         Root = new Uri($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}");
         _serving = ServeAsync();
@@ -35,8 +41,10 @@ internal sealed class StubHttpServer : IDisposable
 
     public void Dispose()
     {
+        _stop.Cancel();
         _listener.Dispose();
         _serving.GetAwaiter().GetResult();
+        _stop.Dispose();
     }
 
     private async Task ServeAsync()
@@ -45,7 +53,7 @@ internal sealed class StubHttpServer : IDisposable
         {
             while (true)
             {
-                using TcpClient client = await _listener.AcceptTcpClientAsync();
+                using TcpClient client = await _listener.AcceptTcpClientAsync(_stop.Token);
                 NetworkStream stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 while (await reader.ReadLineAsync() is { Length: > 0 })
@@ -54,11 +62,15 @@ internal sealed class StubHttpServer : IDisposable
                 }
 
                 await stream.WriteAsync(_response);
+                if (_stallBody)
+                {
+                    await Task.Delay(Timeout.Infinite, _stop.Token);
+                }
             }
         }
-        catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException or IOException)
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException or IOException or OperationCanceledException)
         {
-            // The listener was stopped (or the probe hung up): nothing more to serve.
+            // The server was disposed (or the probe hung up): nothing more to serve.
         }
     }
 }
