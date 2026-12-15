@@ -394,3 +394,39 @@ as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fideli
 `unmapped`; an R4 Bundle cannot carry extensions) and the issues as above, so a Bundle without one is lossless. When
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
 `{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.
+
+## FHIR sync job (task 24, in progress)
+
+The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
+its system-level history and commits every resource version through the same committer as `$commit`
+(`FhirSourceCommitter`, which also carries `$commit`'s 501 storage check). This section grows as the job lands.
+
+### Configuration (`OpenEhr:FhirSync`)
+
+The host binds the section to `FhirSyncOptions`; `OpenEhrApplicationModule` validates it against the FHIR integration
+settings and snapshots it into `FhirSyncSettings` when the container is built, so malformed configuration fails
+`Build()` with an `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
+`Tenants[i].Auth.Field`) and rule, never a configured value (tokens and secrets included). The defaults sync no
+tenant. A disabled entry is validated like any other.
+
+| Field | Default | Rule |
+| --- | --- | --- |
+| `Tenants[i].TenantId` | | positive, at most once, and a tenant of `OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must use `https` unless its host is loopback (`localhost` or a loopback IP address) |
+| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant |
+| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days |
+| `Tenants[i].Overlap` | `00:05:00` | not negative: a window starts this long before the checkpoint, and receipts make the re-read a no-op |
+| `Tenants[i].Skew` | `00:00:30` | not negative: a window ends this long before now |
+| `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
+| `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count` |
+| `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. A run holds its whole window, at most `MaxPagesPerRun × MaxResponseBytes` bytes |
+| `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound) |
+| `Tenants[i].RequestTimeout` | `00:00:30` | positive, at most 49 days |
+| `Tenants[i].RunTimeout` | `00:10:00` | positive, at most 49 days, at least `RequestTimeout` |
+| `Tenants[i].MaxAttempts` | `5` | positive; failed attempts after which a source version is failed (poison) |
+| `Tenants[i].DeleteMode` | `Ignore` | `Ignore` or `Delete` |
+| `Tenants[i].TemplateId` | | **required**, not blank: the one template the tenant's sources convert to (v0.1); whether the engine maps to it is checked by each run, since the engine is bootstrapped after startup |
+| `Tenants[i].Auth.Mode` | `None` | `None`, `Bearer` or `ClientCredentials`; only the fields of the configured mode are checked |
+| `Tenants[i].Auth.BearerToken` | | Bearer: an RFC 6750 `b64token` (letters, digits and `-._~+/`, then any `=` padding) |
+| `Tenants[i].Auth.TokenEndpoint` | | ClientCredentials: absolute `https` (`http` only for a loopback host), no user information or fragment |
+| `Tenants[i].Auth.ClientId`, `ClientSecret` | | ClientCredentials: not blank |
+| `Tenants[i].Auth.Scope` | | ClientCredentials: optional, not blank when set |

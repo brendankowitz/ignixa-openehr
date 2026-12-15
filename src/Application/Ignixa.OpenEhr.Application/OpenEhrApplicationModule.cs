@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Templates;
 using Medino;
 
@@ -31,6 +32,10 @@ namespace Ignixa.OpenEhr.Application;
 /// tenant of the settings before it serves requests; and the <see cref="FhirConnectToOpenEhrTransformer"/> over it as
 /// the single <see cref="IFhirToOpenEhrTransformer"/>. The <c>FhirSourceCommitter</c> that <c>$commit</c> and the FHIR
 /// sync job share is registered per dependency, like the handlers, since it holds the unit of work they use.
+/// <see cref="FhirSyncOptions"/> (defaults: the sync job polls no tenant) and the <see cref="FhirSyncSettings"/> snapshot
+/// of them over the FHIR integration settings are registered like the integration's, and the selected settings are
+/// resolved when the container is built, so malformed sync options fail <c>Build()</c> (with its
+/// <see cref="InvalidOperationException"/>, listing every failure, inside Autofac's exception).
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -74,5 +79,12 @@ public sealed class OpenEhrApplicationModule : Module
             .IfNotRegistered(typeof(IFhirToOpenEhrTransformer));
         builder.RegisterType<FhirSourceCommitter>()
             .InstancePerDependency();
+        builder.RegisterType<FhirSyncOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncOptions));
+        builder.RegisterType<FhirSyncSettings>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncSettings));
+        builder.RegisterBuildCallback(scope => scope.Resolve<FhirSyncSettings>());
     }
 }

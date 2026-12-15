@@ -5,6 +5,7 @@
 using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -88,6 +89,34 @@ public sealed class OpenEhrApplicationModuleTests
         FhirSourceCommitter committer = container.Resolve<FhirSourceCommitter>();
 
         committer.ShouldNotBeSameAs(container.Resolve<FhirSourceCommitter>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSyncSettings_ThenOneSnapshotOfTheDefaultsIsSharedAndSyncsNoTenant()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSyncSettings settings = container.Resolve<FhirSyncSettings>();
+
+        settings.ShouldBeSameAs(container.Resolve<FhirSyncSettings>());
+        settings.Tenants.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenInvalidFhirSyncOptions_WhenBuildingTheContainer_ThenBuildThrowsListingTheFailure()
+    {
+        var sync = new FhirSyncOptions();
+        sync.Tenants.Add(new FhirSyncTenantOptions { TenantId = 3 });
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(sync);
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        Exception thrown = Should.Throw<Exception>(() => builder.Build());
+
+        InvalidOperationException invalid = Innermost<InvalidOperationException>(thrown);
+        invalid.Message.ShouldStartWith("The FHIR sync options are invalid:");
+        invalid.Message.ShouldContain("Tenants[0].TenantId: the tenant is not served by the FHIR integration");
     }
 
     [Fact]
@@ -207,6 +236,18 @@ public sealed class OpenEhrApplicationModuleTests
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             found = current as ArgumentException ?? found;
+        }
+
+        return found.ShouldNotBeNull();
+    }
+
+    private static TException Innermost<TException>(Exception exception)
+        where TException : Exception
+    {
+        TException? found = null;
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            found = current as TException ?? found;
         }
 
         return found.ShouldNotBeNull();
