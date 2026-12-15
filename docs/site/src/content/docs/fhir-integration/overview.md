@@ -122,24 +122,11 @@ engine's semantics: variables, mappings, conditions, value preferences, packagin
 
 ### FHIR → openEHR
 
-- **Entry point.** `ToOpenEhr(ResourceJsonNode source, string templateId, ConstructionContext context)` returns a
-  `FhirConnectResult<Composition>`: one composition of the operational template, its fidelity and every issue.
-  Overloads take a `CancellationToken`, and the raw ingress takes `ReadOnlyMemory<byte>` or a `JsonElement` with the
-  asserted `FhirVersion?` and bounds the source's size, depth and value count before it builds a DOM. A host serving
-  untrusted requests, such as `$toopenehr`, uses the raw ingress.
-- **Templates and settings.** The constructor `FhirConnectEngine(repository, converter, templates, settings)` takes the
-  operational templates, which the caller loads, and `ToOpenEhrSettings`: the `ConversionOptions` and the
-  `CarriedSecurityLabels` allow-list. The list is empty by default, so the engine fails closed: a resource is converted
-  only when every security label it has is carried.
-- **Result.** `Value` is null exactly when an issue is fatal, and a composition that fails template validation is never
-  returned. A value that cannot be mapped is omitted with a positioned, value-free issue. The result also reports
-  `SourceAdmitted`, `SourceRoot` and `Subject`, from which `$commit` takes its receipt and its Patient.
+FHIR → openEHR conversion is implemented: the engine maps a FHIR R4 source to a composition of a given template, and
+the server's `$toopenehr` and `$commit` hand it the request body to read within its own bounds (see the
+[Application reference, `$toopenehr`](/ignixa-openehr/reference/application/#toopenehr-toopenehrcommand)). The
+[feature matrix, FHIR → openEHR engine](/ignixa-openehr/guides/fhir-connect-feature-matrix/#fhir--openehr-engine-v01)
+specifies this direction.
 
-The [feature matrix](/ignixa-openehr/guides/fhir-connect-feature-matrix/#fhir--openehr-engine-v01) specifies this
-direction: source reading, targets and construction, limits and known gaps.
-
-**v0.1 coverage.** One R4 vertical slice, blood pressure, in both directions: a blood-pressure composition
-(`COMPOSITION.blood_pressure.v0` with an `OBSERVATION.blood_pressure.v2` entry) to FHIR R4 `Observation`s, and a coded
-R4 blood pressure `Observation`, bare or in a one-entry Bundle, to a composition and back. A second case, a lab result
-(KDS Laborbericht), covers repetition and slots. The ported mapping sets for both slices are vendored; the feature
-matrix lists them, and parity tests run on openFHIR's own KDS Laborbericht mappings in both directions.
+**v0.1 coverage.** The [v0.1 vertical slices](/ignixa-openehr/guides/fhir-connect-feature-matrix/#v01-vertical-slices),
+blood pressure and a lab result (KDS Laborbericht), are listed in the feature matrix with their acceptance tests.
