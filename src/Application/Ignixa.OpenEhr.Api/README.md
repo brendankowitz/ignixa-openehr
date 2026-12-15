@@ -92,9 +92,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   first>. Database error numbers: <numbers>.`, without its message, the exception object, its inner exceptions or its
   stack. The numbers are each `SqlException`'s SQL Server error numbers (the Web host registers a SqlClient
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
-  same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
-  with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation, as for
-  any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
+  same line says `after the response started` and the request is aborted; after a client abort the request is aborted
+  as for any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
 - Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
   and request data, and a provider given the exception renders them all, with source file names when symbols are
   deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
@@ -102,14 +101,25 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   type and its frames as method signatures (`   at Type.Method(ParameterType name)`, no file names or line numbers);
   a stored template that no longer reads is logged the same way, starting `A stored template could not be read`. No
   message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
-  exception after the response started` and the middleware throws an `InvalidOperationException` of fixed text (`An
-  unhandled exception occurred after the response started; trace id <id>.`) with no inner exception, which aborts the
-  response. After a client abort no failure, database or other, leaves the middleware as itself: an escaping
-  non-cancellation failure would be logged by Kestrel or, in Development, the developer exception page with its
-  messages. A cancellation is replaced too, so no downstream diagnostic listener or exporter sees its text. Whatever
-  the failure, the middleware writes no body, logs at Debug only `The request was aborted during a failure; trace id
-  <id>. Exception types: <every type in the chain>.` and throws a fresh `OperationCanceledException` of the request's
-  token, with the default message and no inner exception.
+  exception after the response started` and the request is aborted.
+- A failure that no error body can answer: no exception leaves the middleware, not even a fresh one of fixed text.
+  Kestrel (event 13), the developer exception page in Development (which logs before it checks whether the response
+  has started) and the host's `Microsoft.AspNetCore` diagnostic listener (`Microsoft.AspNetCore.Hosting.UnhandledException`,
+  which telemetry SDKs can record with its stack) would each record it with its stack, whose frames name source files
+  (the symbols are embedded). The middleware calls `HttpContext.Abort()` instead: Kestrel resets an HTTP/1.1
+  connection (an RST before the response ends) and an HTTP/2 stream (`RST_STREAM` with `INTERNAL_ERROR`), so a client
+  never takes a truncated response for a complete one. Once the response has started, it does so after the Error line
+  above. After a client abort, whatever the failure (database, cancellation or other), it writes no body, sets the
+  status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
+  Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
+  its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before
+  anything was sent), and its metrics and traces carry no exception type; the middleware's line, with the trace id, is
+  the record of the failure.
+- What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
+  logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
+  request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger
+  factory), and the diagnostic listener's events still hand the `HttpContext`, path and query included, to any
+  subscriber.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 

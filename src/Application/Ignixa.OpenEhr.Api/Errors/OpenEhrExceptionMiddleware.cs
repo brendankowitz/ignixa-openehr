@@ -17,10 +17,12 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// render every message and, with symbols deployed, source file names): a failure is logged as the type of every
 /// exception in its chain, its stack frames as method signatures and, for a database failure (a <see cref="DbException"/>
 /// anywhere in the chain, whose messages can name the server, database or login), its error numbers instead of the frames
-/// (<see cref="ExceptionDescription"/>). No failure leaves this middleware as itself, since the server logs what escapes:
-/// after a client abort (whatever the failure, a cancellation included) it leaves as a fresh
-/// <see cref="OperationCanceledException"/> of the request, with no body and only a Debug entry of its types and the trace
-/// id; once the response has started, as an <see cref="InvalidOperationException"/> of fixed text without an inner one.
+/// (<see cref="ExceptionDescription"/>). No exception leaves this middleware, not even a fresh one of fixed text: the
+/// server, the developer exception page and the host's diagnostic listeners record what escapes with its stack, whose
+/// frames name source files. When no error body can be written, the request is aborted (<see cref="HttpContext.Abort"/>),
+/// which the server ends as a reset connection or stream, so the client sees a failed response rather than a truncated one:
+/// after a client abort (whatever the failure, a cancellation included) with the client-closed status if nothing was sent
+/// and only a Debug entry of its types and the trace id; once the response has started, after the Error entry.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -43,13 +45,18 @@ public sealed class OpenEhrExceptionMiddleware(
         }
         catch (Exception exception) when (IsClientAbort(context))
         {
-            // Kestrel (or the developer exception page in Development) logs an escaping non-cancellation failure with its messages.
-            // Replacing a failure after an abort also keeps the original text from downstream diagnostic listeners and exporters.
+            // Nothing can reach the client. An escaping exception, even a cancellation, would reach the host's diagnostic
+            // listeners (and, but for a cancellation, Kestrel's log) with its stack; the request is ended without one.
             logger.LogDebug(
                 "The request was aborted during a failure; trace id {TraceId}. Exception types: {ExceptionTypes}.",
                 context.TraceIdentifier,
                 ExceptionDescription.TypeNames(exception));
-            throw new OperationCanceledException(context.RequestAborted);
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+            }
+
+            context.Abort();
         }
         catch (Exception exception) when (ExceptionDescription.InvolvesDatabase(exception))
         {
@@ -59,13 +66,14 @@ public sealed class OpenEhrExceptionMiddleware(
         {
             if (context.Response.HasStarted)
             {
-                string traceId = context.TraceIdentifier;
                 logger.LogError(
                     "Unhandled exception after the response started; trace id {TraceId}. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}",
-                    traceId,
+                    context.TraceIdentifier,
                     ExceptionDescription.TypeNames(exception),
                     ExceptionDescription.StackFrames(exception));
-                throw new InvalidOperationException($"An unhandled exception occurred after the response started; trace id {traceId}.");
+                context.Abort();
+
+                return;
             }
 
             await WriteErrorAsync(context, exception);
@@ -75,8 +83,6 @@ public sealed class OpenEhrExceptionMiddleware(
     // A client that has gone away cannot receive an error body, whatever the failure looks like (cancellation, I/O reset).
     private static bool IsClientAbort(HttpContext context) => context.RequestAborted.IsCancellationRequested;
 
-    // Whatever the failure leaves as is logged by the server with its message and inner exceptions, so once the response
-    // has started it leaves as an exception of fixed text without an inner one, which aborts the response.
     private Task HandleDatabaseFailureAsync(HttpContext context, Exception exception)
     {
         string traceId = context.TraceIdentifier;
@@ -89,7 +95,9 @@ public sealed class OpenEhrExceptionMiddleware(
                 traceId,
                 exceptionTypes,
                 errorNumbers);
-            throw new InvalidOperationException($"A database operation failed after the response started; trace id {traceId}.");
+            context.Abort();
+
+            return Task.CompletedTask;
         }
 
         logger.LogError(
