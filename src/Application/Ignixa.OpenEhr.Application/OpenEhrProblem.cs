@@ -357,9 +357,11 @@ namespace Ignixa.OpenEhr.Application;
 /// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
 /// <see cref="VersionConflict"/>; or a committed receipt's contribution does not hold exactly one composition version
 /// with content, so there is nothing to replay whoever the Patient is: "The committed FHIR resource version cannot be
-/// replayed."): 409. The two receipt answers differ in cause: the wrong-Patient refusal is the request naming a source
-/// version that belongs to another Patient (422, as the other subject refusals), while the unreplayable receipt is a
-/// conflict with what another writer stored, for which there is no server-error problem type (409).
+/// replayed."): 409. The two receipt answers differ in cause and come in a fixed order: the receipt's contribution is
+/// looked up in the requesting Patient's EHR first, and one not found there is the wrong-Patient refusal (422, as the
+/// other subject refusals). Only a contribution found there whose shape cannot be replayed is the 409, a conflict with
+/// what another writer stored, for which there is no server-error problem type; a replayable one whose composition's
+/// FEEDER_AUDIT subject names another Patient is again the 422.
 /// </description>
 /// </item>
 /// <item>
