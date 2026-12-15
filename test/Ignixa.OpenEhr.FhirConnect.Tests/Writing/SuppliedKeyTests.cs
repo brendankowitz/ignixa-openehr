@@ -68,7 +68,7 @@ public class SuppliedKeyTests
     }
 
     [Fact]
-    public void GivenAClrBackedComplexValue_WhenProjectingSuppliedJson_ThenItsUnknownPropertiesAreNotCopied()
+    public void GivenAClrBackedComplexValue_WhenAdding_ThenTheOpaqueValueRefusesTheEntry()
     {
         var session = new WriterSession();
         var builder = new FhirBundleBuilder(session.Issues);
@@ -78,8 +78,9 @@ public class SuppliedKeyTests
             ["subject"] = JsonValue.Create(new { display = "ok", privateKey = new { reference = "Patient/w" } }),
         };
         builder.AddEntry(supplied, WriterSession.Origin);
-        builder.Build()["entry"]![0]!["resource"].ShouldBeJson("""{"resourceType":"Observation","subject":{"display":"ok"}}""");
-        session.SingleIssue().FhirPath.ShouldBe("Observation.subject");
+        // A structured CLR value is opaque: what it serializes to cannot be shown faithful, so it is not projected.
+        builder.Build().ShouldBeJson("""{"resourceType":"Bundle","type":"collection"}""");
+        session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.resource");
     }
 
     [Fact]
@@ -96,5 +97,20 @@ public class SuppliedKeyTests
         member.ShouldBeJson("""{"resourceType":"Observation","status":"final","focus":[{"reference":"Patient/live"}]}""");
         session.Issues.Count(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.FhirPath == "Observation").ShouldBe(1);
         session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.focus.reference").ShouldBe(1);
+    }
+
+    // Toolkit lead e4: removing a pruned Reference from primitive metadata nulls its slot; it never shifts a later
+    // metadata object onto another value of the primitive array.
+    [Theory]
+    [InlineData("""[{"id":"x"},null,{"id":"z","extension":[{"url":"urn:test","valueReference":{"reference":"#missing"}}]}]""", """[{"id":"x"},null,{"id":"z"}]""")]
+    [InlineData("""[{"extension":[{"url":"urn:test","valueReference":{"reference":"#missing"}}]},null,{"id":"z"}]""", """[null,null,{"id":"z"}]""")]
+    public void GivenAlignedPrimitiveMetadata_WhenAReferenceInItIsPruned_ThenLaterMetadataKeepsItsIndex(string metadata, string expected)
+    {
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse($$"""{"resourceType":"Patient","name":[{"given":["a","b","c"],"_given":{{metadata}}}]}""")!.AsObject(), WriterSession.Origin);
+
+        builder.Build()["entry"]![0]!["resource"]!["name"]![0]!["_given"].ShouldBeJson(expected);
+        session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.UnresolvedReference);
     }
 }

@@ -68,6 +68,37 @@ public class CommittedSecurityLabelTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenALabelTarget_WhenAReplacingLinkIsRefused_ThenTheOwnerIsWithheld(bool discarded)
+    {
+        // F51 F-d: a refused replacement under a label is a failed label write, whatever the label held before.
+        var session = new WriterSession();
+        var writer = session.Create("Observation");
+        session.Write(writer, writer.Root, "status", "final");
+        var patient = writer.CreateContained("Patient", WriterSession.Origin).ShouldNotBeNull();
+        session.Write(writer, patient.Root, "active", "true");
+        var label = writer.Resolve(writer.Root, "meta.security", false, LabelOrigin).ShouldNotBeNull();
+        writer.SetPrimitive(writer.Resolve(label, "code", false, LabelOrigin).ShouldNotBeNull(), "R").ShouldBeTrue();
+        var target = writer.Resolve(label, "code", false, LabelOrigin).ShouldNotBeNull();
+        if (discarded)
+        {
+            // A handle below a Reference whose content an earlier replacement discarded reaches nothing that is emitted.
+            var reference = writer.Resolve(label, "extension.value.ofType(Reference)", false, LabelOrigin).ShouldNotBeNull();
+            target = writer.Resolve(reference, "display", false, LabelOrigin).ShouldNotBeNull();
+            writer.SetPrimitive(target, "sample display").ShouldBeTrue();
+            writer.SetReference(reference, patient, replaceContent: true).ShouldBeTrue();
+        }
+
+        writer.SetReference(target, patient, replaceContent: true).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        var withheld = session.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (withheld.MappingName, withheld.Line, withheld.FhirPath).ShouldBe(("label", 17, target.ToString()));
+        withheld.Message.ShouldNotContain("sample display");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void GivenACommittedExtensionOnlySecurityLabel_WhenItsReferenceIsPruned_ThenTheObservationCannotBeEmitted(bool live)

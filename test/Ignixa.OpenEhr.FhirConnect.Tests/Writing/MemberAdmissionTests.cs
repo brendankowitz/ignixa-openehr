@@ -143,6 +143,83 @@ public class MemberAdmissionTests
         session.SingleIssue().FhirPath.ShouldBe("Bundle.entry.fullUrl");
     }
 
+    // Bundle.entry is a publication boundary like contained and extension: a singleton object or a non-object item in
+    // place of the array of wrappers withholds the owner, so a withheld member can never be left behind in it.
+    [Theory]
+    [InlineData("top-level", """{"resource":{"resourceType":"Patient","active":true,"meta":{"security":[{}]}}}""")]
+    [InlineData("contained", """{"resource":{"resourceType":"Patient","active":true,"meta":{"security":[{}]}}}""")]
+    [InlineData("top-level", """{"resource":{"resourceType":"Patient","active":true}}""")]
+    [InlineData("top-level", """[{"resource":{"resourceType":"Patient","active":true}},"not a wrapper"]""")]
+    public void GivenABundleEntryThatIsNotAnArrayOfWrappers_WhenBuilding_ThenNoPartOfItsOwnerIsPublished(string position, string entry)
+    {
+        var inner = $$"""{"resourceType":"Bundle","id":"b","type":"collection","entry":{{entry}}}""";
+        var owner = position == "contained"
+            ? $$"""{"resourceType":"Observation","status":"final","focus":[{"reference":"#b"}],"contained":[{{inner}}]}"""
+            : inner;
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse(owner)!.AsObject(), WriterSession.Origin);
+        builder.AddEntry(new JsonObject { ["resourceType"] = "Device", ["status"] = "active" }, WriterSession.Origin);
+
+        var published = builder.Build();
+
+        published.ToJsonString().ShouldNotContain("Patient");
+        published["entry"]!.AsArray().ShouldHaveSingleItem()!["resource"].ShouldBeJson("""{"resourceType":"Device","status":"active"}""");
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.FhirSchema && i.FhirPath == "Bundle.entry");
+    }
+
+    // Toolkit lead e2: the issue says the entry gets no fullUrl, so a wrapper without a resource (a batch-response
+    // entry) must not publish it either. A valid fullUrl there is kept; it is not an identity.
+    [Theory]
+    [InlineData("\"not a uri\"", false)]
+    [InlineData("\"https://a.example/fhir/Patient/p/_history/1\"", false)]
+    [InlineData("17", false)]
+    [InlineData("\"https://a.example/fhir/Patient/p\"", true)]
+    public void GivenAWrapperWithoutAResource_WhenItsFullUrlIsInvalid_ThenTheFullUrlAndItsMetadataAreNotPublished(string fullUrl, bool valid)
+    {
+        var inner = JsonNode.Parse($$$"""
+            {"resourceType":"Bundle","type":"batch-response","entry":[
+              {"fullUrl":{{{fullUrl}}},"_fullUrl":{"id":"mark"},"response":{"status":"200"}},
+              {"resource":{"resourceType":"Patient","id":"q"},"response":{"status":"201"}}]}
+            """)!.AsObject();
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+
+        var wrappers = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray();
+        wrappers.Count.ShouldBe(2);
+        var wrapper = wrappers[0]!.AsObject();
+        wrapper.ContainsKey("fullUrl").ShouldBe(valid);
+        wrapper.ContainsKey("_fullUrl").ShouldBe(valid);
+        wrapper["response"].ShouldBeJson("""{"status":"200"}""");
+        session.Issues.Count.ShouldBe(valid ? 0 : 1);
+    }
+
+    // Toolkit lead e1: a resource-less wrapper with malformed _fullUrl is omitted; it has no resource, so its URL
+    // never becomes a cleanup identity that could remove an unrelated reference. Duplicate members are no different:
+    // only a wrapper that could hold an entry resource has claims to retire.
+    [Theory]
+    [InlineData("""{"extension":[{}]}""", false, false)]
+    [InlineData("""{"id":"a"},"_fullUrl":{"id":"b"}""", false, false)]
+    [InlineData("""{"id":"a"},"_fullUrl":{"id":"b"}""", true, true)]
+    public void GivenAWrapperWithMalformedFullUrlMetadata_WhenOmitted_ThenOnlyAResourceBearingOneRetiresItsUrl(string metadata, bool hasResource, bool retired)
+    {
+        const string Url = "urn:oid:1.2.3";
+        var resource = hasResource ? ""","resource":{"resourceType":"Patient","id":"p"}""" : string.Empty;
+        var inner = JsonNode.Parse($$$$"""
+            {"resourceType":"Bundle","type":"batch-response","entry":[
+              {"fullUrl":"{{{{Url}}}}","_fullUrl":{{{{metadata}}}},"response":{"status":"200"}{{{{resource}}}}},
+              {"resource":{"resourceType":"Observation","status":"final","subject":{"reference":"{{{{Url}}}}"}}}]}
+            """)!.AsObject();
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(inner, WriterSession.Origin);
+
+        var survivor = builder.Build()["entry"]![0]!["resource"]!["entry"]!.AsArray().ShouldHaveSingleItem()!;
+        survivor["resource"]!.AsObject().ContainsKey("subject").ShouldBe(!retired);
+        session.Issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference).ShouldBe(retired ? 1 : 0);
+    }
+
     [Theory]
     [InlineData("_id")]
     [InlineData("_versionId")]

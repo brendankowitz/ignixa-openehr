@@ -17,6 +17,13 @@ internal sealed partial class BundleFullUrl
 
     public static BundleFullUrl? CleanupOnly(string? claim) => claim is null ? null : new(claim, valid: false);
 
+    /// <summary>
+    /// Returns whether <paramref name="claim"/> is a fullUrl the writer would publish: a well-formed absolute URI as
+    /// written, version-independent (bdl-8) and, for <c>urn:uuid</c> and <c>urn:oid</c>, in their R4 lexical form. The
+    /// FHIR source reader admits a supplied fullUrl by the same rule.
+    /// </summary>
+    public static bool IsValid(string claim) => Parse(claim) is { } uri && FullUrlProblem(claim, uri) is null;
+
     public static BundleFullUrl? Validate(string? claim, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         if (claim is null)
@@ -25,7 +32,7 @@ internal sealed partial class BundleFullUrl
         }
 
         var uri = Parse(claim);
-        var problem = uri is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(uri);
+        var problem = uri is null ? "is not a well-formed absolute URI as written" : FullUrlProblem(claim, uri);
         if (problem is not null)
         {
             issues.Add(WriteFailure.InvalidValue($"the fullUrl {problem}, so the entry gets no fullUrl")
@@ -37,7 +44,7 @@ internal sealed partial class BundleFullUrl
 
     private static Uri? Parse(string text)
     {
-        if (!UriSpellingPattern().IsMatch(text))
+        if (!UriSpellingPattern().IsMatch(text) || !UriIdentity.HasPlainIpLiteral(text))
         {
             return null;
         }
@@ -58,6 +65,11 @@ internal sealed partial class BundleFullUrl
             {
                 parserText = text.Insert(FileScheme.Length, "//");
             }
+
+            // System.Uri decodes %5C and %2F in a file path into separators and then calls the original
+            // ill-formed. They are path data (RFC 3986 §2.2); show the parser another escaped octet instead.
+            parserText = parserText.Replace("%5C", "%25", StringComparison.OrdinalIgnoreCase)
+                .Replace("%2F", "%25", StringComparison.OrdinalIgnoreCase);
         }
 
         if (!Uri.TryCreate(parserText, UriKind.Absolute, out var uri)
@@ -70,13 +82,19 @@ internal sealed partial class BundleFullUrl
         return uri;
     }
 
-    private static string? FullUrlProblem(Uri uri)
+    private static string? FullUrlProblem(string claim, Uri uri)
     {
-        var path = uri.AbsolutePath;
-        if (path.Contains("/_history/", StringComparison.Ordinal))
+        // R4 bdl-8 is fullUrl.contains('/_history/') on the whole text, query and fragment included. An escaped
+        // unreserved character (%5Fhistory, _%68istory) spells the same text; dot segments cannot remove it from
+        // the written spelling. Reserved escapes such as %2F are not separators, so they do not spell it.
+        const string History = "/_history/";
+        if (claim.Contains(History, StringComparison.Ordinal)
+            || UriIdentity.WithCanonicalEscapes(claim).Contains(History, StringComparison.Ordinal))
         {
             return "is version-specific (/_history/), but a fullUrl must be version-independent";
         }
+
+        var path = uri.AbsolutePath;
 
         if (uri.Scheme != "urn")
         {
@@ -95,18 +113,33 @@ internal sealed partial class BundleFullUrl
     [GeneratedRegex(@"\A(?i:urn:oid:)[0-2](\.(0|[1-9][0-9]*))+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex OidUrnPattern();
 
-    // Admission and reference resolution use the same definition of an HTTP(S) REST identity.
-    public static (string Base, string Relative)? RestParts(Uri? uri)
+    // Admission and reference resolution use the same definition of an HTTP(S) REST identity. A query or
+    // fragment, even an empty one, names something other than the resource, so it has no REST identity or base.
+    public static (string Base, string Relative)? RestParts(Uri? uri) =>
+        uri is null || uri.OriginalString.AsSpan().ContainsAny('?', '#') ? null : RestPathParts(uri);
+
+    /// <summary>
+    /// Returns whether the HTTP(S) path of <paramref name="claim"/> names a resource other than <paramref name="relative"/>
+    /// (the entry's <c>Type/id</c>, or null when it has none), even behind a query or fragment. The writer and the FHIR
+    /// source reader both refuse such a fullUrl.
+    /// </summary>
+    public static bool NamesAnotherResource(string claim, string? relative) =>
+        Uri.TryCreate(claim, UriKind.Absolute, out var uri) && RestPathParts(uri) is { } rest && rest.Relative != relative;
+
+    // The REST base and Type/id that an HTTP(S) path names, whatever follows it. Admission refuses a fullUrl
+    // whose path names another resource, even when a query or fragment denies it a REST identity.
+    public static (string Base, string Relative)? RestPathParts(Uri? uri)
     {
         if (uri is null || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return null;
         }
 
+        // The base is compared with UriIdentity.Canonical identities, so its escapes take the same canonical case.
         var path = uri.AbsolutePath;
         var tail = RestfulTailPattern().Match(path);
         return tail.Success && R4Schema.IsConcreteResource(tail.Groups["type"].Value)
-            ? (uri.GetLeftPart(UriPartial.Authority) + path[..(tail.Index + 1)], path[(tail.Index + 1)..]) : null;
+            ? (UriIdentity.WithCanonicalEscapes(uri.GetLeftPart(UriPartial.Authority) + path[..(tail.Index + 1)]), path[(tail.Index + 1)..]) : null;
     }
 
     [GeneratedRegex(@"/(?<type>[A-Z][A-Za-z]+)/[A-Za-z0-9\-\.]{1,64}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]

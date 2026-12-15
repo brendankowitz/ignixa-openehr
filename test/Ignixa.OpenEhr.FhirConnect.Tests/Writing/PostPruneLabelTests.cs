@@ -24,7 +24,8 @@ public class PostPruneLabelTests
             """)!.AsObject(), WriterSession.Origin);
 
         builder.Build().ContainsKey("entry").ShouldBeFalse();
-        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Patient.meta.security");
+        // The nested label moved to the top-level owner (dom-5); pruning changed it there.
+        session.Issues.ShouldContain(i => i.Code == FhirConnectIssueCodes.ResourceWithheld && i.FhirPath == "Observation.meta.security");
     }
 
     [Theory]

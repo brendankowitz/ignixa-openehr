@@ -51,6 +51,24 @@ internal sealed class IssueSink : ICollection<FhirConnectIssue>
 
     public void Clear() => _issues.Clear();
 
+    /// <summary>
+    /// Adds an issue recording a proven skip: the mapping does not apply here, so a label it would write is not required,
+    /// and the armed <see cref="Guard"/> does not fail. Indeterminate applicability must be added with <see cref="Add"/>.
+    /// </summary>
+    public void AddSkip(FhirConnectIssue item)
+    {
+        var guard = Guard;
+        Guard = null;
+        try
+        {
+            Add(item);
+        }
+        finally
+        {
+            Guard = guard;
+        }
+    }
+
     public bool Contains(FhirConnectIssue item) => _issues.Contains(item);
 
     public void CopyTo(FhirConnectIssue[] array, int arrayIndex) => _issues.CopyTo(array, arrayIndex);

@@ -19,6 +19,7 @@ internal static class PathResolver
     {
         failure = default;
         var node = start;
+        var remaining = FhirTargetWriter.MaxJsonContainers - start.EnclosingContainers;
         var index = 0;
         for (; index < steps.Count && steps[index].Kind == PathStepKind.Type; index++)
         {
@@ -45,7 +46,7 @@ internal static class PathResolver
                 }
             }
 
-            node = Step(node, name, requestedType, wheres, createNew && index == steps.Count, out failure);
+            node = Step(node, name, requestedType, wheres, createNew && index == steps.Count, ref remaining, out failure);
             if (node is null)
             {
                 return null;
@@ -55,10 +56,17 @@ internal static class PathResolver
         return node;
     }
 
-    private static WriteNode? Step(WriteNode node, string name, string? requestedType, List<PathStep> wheres, bool createNew, out WriteFailure failure)
+    private static WriteNode? Step(WriteNode node, string name, string? requestedType, List<PathStep> wheres, bool createNew, ref int remaining, out WriteFailure failure)
     {
         if (!TryElement(node, name, out var definitionPath, out var element, out failure))
         {
+            return null;
+        }
+
+        remaining -= element.ContainerCost;
+        if (remaining < 0)
+        {
+            failure = WriteFailure.TooDeep;
             return null;
         }
 
@@ -72,7 +80,8 @@ internal static class PathResolver
         List<Discriminator> discriminators = [];
         foreach (var where in wheres)
         {
-            if (!TryDiscriminator(definitionPath, element, type, where, out var discriminator, out failure))
+            // Each literal branches from this occurrence; it does not consume depth on the main path or other branches.
+            if (!TryDiscriminator(definitionPath, element, type, where, remaining, out var discriminator, out failure))
             {
                 return null;
             }
@@ -153,10 +162,17 @@ internal static class PathResolver
         return true;
     }
 
-    private static bool TryDiscriminator(string ownerDefinitionPath, FhirElement element, string? type, PathStep where, out Discriminator discriminator, out WriteFailure failure)
+    private static bool TryDiscriminator(string ownerDefinitionPath, FhirElement element, string? type, PathStep where, int remaining, out Discriminator discriminator, out WriteFailure failure)
     {
         discriminator = null!;
         failure = default;
+        // Even singleton steps cost one. Reject a branch that cannot fit before constructing its diagnostic text.
+        if (where.WherePath.Count > remaining)
+        {
+            failure = WriteFailure.TooDeep;
+            return false;
+        }
+
         var text = string.Join('.', where.WherePath);
         if (type is null || R4Schema.IsPrimitive(type))
         {
@@ -186,6 +202,13 @@ internal static class PathResolver
             if (step is null || step.IsChoice || step.HoldsResources)
             {
                 failure = WriteFailure.Schema($"where({text}=...): '{name}' is not a non-choice element of {definitionPath}");
+                return false;
+            }
+
+            remaining -= step.ContainerCost;
+            if (remaining < 0)
+            {
+                failure = WriteFailure.TooDeep;
                 return false;
             }
 

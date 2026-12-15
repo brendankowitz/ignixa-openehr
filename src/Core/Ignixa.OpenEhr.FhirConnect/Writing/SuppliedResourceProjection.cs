@@ -12,6 +12,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// <summary>Copies only R4 wire properties, before any admission, label snapshot or reference collection.</summary>
 internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
 {
+    /// <summary>Copies a resource that <see cref="SuppliedWireCheck.Unfit"/> accepted.</summary>
     public JsonObject CopyResource(JsonObject input) => CopyObject(input, null, "Resource", false, out _);
 
     // A null definition denotes a Resource-valued slot: only there is resourceType a discriminator.
@@ -39,7 +40,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 : LocalReferenceIntegrity.StringField(input, "resourceType");
             if (type is null || !R4Schema.IsConcreteResource(type))
             {
-                return (JsonObject)input.DeepClone(); // Admission rejects an unknown/missing resource type.
+                return SuppliedWireCheck.CopyWireNode(input).AsObject(); // Admission rejects an unknown/missing resource type.
             }
 
             definition = path = type;
@@ -87,7 +88,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         {
             if (resource && key == "resourceType")
             {
-                projected = value?.DeepClone();
+                projected = value is null ? null : SuppliedWireCheck.CopyWireNode(value);
                 return true;
             }
 
@@ -105,6 +106,21 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
                 : R4Schema.IsPrimitive(field.Type) ? string.Empty : R4Schema.ChildDefinitionPath(definition!, field.Element, field.Type);
             projected = CopyValue(value, childDefinition, path + "." + key, inMetadata || metadata, out var strippedAll,
                 aligned: metadata && field.Element.IsCollection);
+            if (field.Type == "Narrative" && !SuppliedNarrative.ProvablyLinkFree(projected))
+            {
+                // Reference integrity does not parse XHTML, so a link could outlive the entry it names (parent decision D6).
+                issues.Add(WriteFailure.Schema("supplied narrative that is not shown to be free of links is not published, so it is omitted")
+                    .ToIssue(FhirConnectIssueSeverity.Warning, origin, path + "." + key));
+                if (!repeated)
+                {
+                    projected = null;
+                    return false;
+                }
+
+                projected = new JsonObject(); // Without content, but still a second occurrence for admission to reject.
+                return true;
+            }
+
             // A single unknown-only companion disappears. A repeated known name must reach
             // admission twice, even if neither occurrence has content after projection.
             return repeated || !((inMetadata || metadata) && strippedAll);
@@ -116,8 +132,7 @@ internal sealed class SuppliedResourceProjection(FhirWriteOrigin origin, ICollec
         emptied = false;
         if (value is JsonValue scalar)
         {
-            // A CLR-backed JsonValue can serialize as an object or array; inspect its wire shape.
-            value = scalar.DeepClone();
+            value = SuppliedWireCheck.CopyWireNode(scalar);
         }
 
         if (value is JsonObject obj)

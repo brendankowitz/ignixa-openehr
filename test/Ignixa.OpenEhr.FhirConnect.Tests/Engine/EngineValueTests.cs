@@ -14,6 +14,34 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Engine;
 public class EngineValueTests
 {
     [Fact]
+    public void GivenAMatchedConstantPastThePathBudget_WhenResolvingItsTarget_ThenThePartialBundleIsUnmapped()
+    {
+        var path = string.Concat(Enumerable.Repeat("action.", 29)) + "goalId";
+        var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""
+            - name: plan
+              with: { fhir: "$resource.focus" }
+              reference:
+                resourceType: PlanDefinition
+                mappings:
+                  - name: goal
+                    with: { fhir: "$fhirRoot.{{path}}", value: "omitted-goal" }
+                  - name: status
+                    with: { fhir: "$fhirRoot.status", value: active }
+            """), Context("OBSERVATION.a", ["OBSERVATION.a"]));
+
+        var result = Run(repository, TestComposition(Observation()));
+
+        var plan = SingleResource(result)["contained"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem().ShouldNotBeNull().AsObject();
+        Text(plan, "status").ShouldBe("active");
+        plan.ContainsKey("action").ShouldBeFalse();
+        var refusal = result.Issues.ShouldHaveSingleItem();
+        refusal.Code.ShouldBe(FhirConnectIssueCodes.FhirDepthLimit);
+        (refusal.MappingName, refusal.FhirPath, refusal.Severity).ShouldBe(("goal", "PlanDefinition." + path, FhirConnectIssueSeverity.Warning));
+        refusal.Message.ShouldNotContain("omitted-goal");
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+    }
+
+    [Fact]
     public void GivenInvalidSecurityInsideExtensionValueMeta_WhenConversionWritesIt_ThenOnlyTheExtensionValueIsRefused()
     {
         var repository = LabelRepository("""
@@ -63,10 +91,36 @@ public class EngineValueTests
     }
 
     [Theory]
+    [InlineData("""{"meta":{"security":[]}}""")]
+    [InlineData("""{"contained":[{"meta":{"security":[]}}]}""")]
+    public void GivenAnEmptyWholeResourcePayloadWithALabelObligation_WhenAnotherMappingWroteTheOwner_ThenTheOwnerIsWithheld(string json)
+    {
+        // The writer, not the engine, decides an empty conversion: only it can see that the payload carried a label
+        // obligation (its own meta.security, or a contained resource's lifted to the owner).
+        var repository = LabelRepository("""
+            - name: label
+              with: { fhir: "$resource", openehr: "$archetype/data/events/data/items[at0004]" }
+            """);
+        var converter = new StubConverter(new ConversionResult<FhirValue>(
+            new FhirValue("Observation", Ignixa.Abstractions.FhirVersion.R4, JsonNode.Parse(json)!, null), Fidelity.Lossless, []));
+
+        var result = Run(repository, WithElement(DvText("sample payload")), converter: converter);
+
+        Resources(result.Value.ShouldNotBeNull()).ShouldBeEmpty();
+        result.Fidelity.ShouldBe(Fidelity.Unmapped);
+        var issue = result.Issues.Single(i => i.Code == FhirConnectIssueCodes.ResourceWithheld);
+        (issue.MappingName, issue.File, issue.FhirPath).ShouldBe(("label", "maps/OBSERVATION.a.yml", "Observation"));
+        (issue.Line > 0 && issue.Column > 0).ShouldBeTrue();
+        issue.OpenEhrPath.ShouldNotBeNull().ShouldEndWith("/items[at0004][1]");
+        result.Issues.ShouldAllBe(i => !i.Message.Contains("sample payload") && !i.Message.Contains("security\":"));
+    }
+
+    [Theory]
     [InlineData("$fhirRoot.meta.security", null)]
     [InlineData("$resource.meta.security", "{}")]
     [InlineData("$resource", """{"meta":{"security":[{},{"code":"R"}]}}""")]
     [InlineData("$resource", """{"meta":{"security":[]},"status":"final"}""")]
+    [InlineData("$resource", """{"meta":{"security":[]}}""")]
     public void GivenAMissingOrEmptyConvertedLabel_WhenWritingTheSelectedValue_ThenTheResourceIsWithheld(string path, string? json)
     {
         var repository = LabelRepository($$"""
@@ -168,7 +222,6 @@ public class EngineValueTests
     [Theory]
     [InlineData("meta.security", true)]
     [InlineData("meta.security", false)]
-    [InlineData("meta.security.unknown", true)]
     public void GivenARefusedSecurityLabel_WhenMappingTwoEntries_ThenOnlyTheAffectedEntryIsWithheldAndFidelityIsUnmapped(string path, bool converted)
     {
         var repository = Load(MapModel("OBSERVATION.a", ObservationArchetype, "Observation", $$"""

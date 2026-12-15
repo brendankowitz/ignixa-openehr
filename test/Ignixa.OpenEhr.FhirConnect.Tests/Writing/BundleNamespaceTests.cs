@@ -361,6 +361,65 @@ public class BundleNamespaceTests
         drop.Message.ShouldNotContain("example");
     }
 
+    // F55 F-k: a nested Bundle is its own namespace. Its withheld member's identity never becomes an outer target or
+    // tombstone, so an unrelated outer same-URL Reference survives; inside, that withheld claim decides before any outer
+    // entry is consulted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAWithheldMemberOfANestedBundle_WhenEachNamespaceReferencesItsUrl_ThenOnlyTheNestedReferenceIsDropped(bool outerTargetLive)
+    {
+        const string Target = A + "Patient/p";
+        var inner = new JsonObject
+        {
+            ["resourceType"] = "Bundle", ["type"] = "collection", ["entry"] = new JsonArray(
+                new JsonObject { ["fullUrl"] = Target, ["resource"] = Patient(withhold: true) },
+                new JsonObject { ["fullUrl"] = A + "Observation/o", ["resource"] = Source(Target) }),
+        };
+        inner["id"] = "b";
+        List<(string, JsonObject)> input = [(A + "Bundle/b", inner), (A + "Observation/o", Source(Target))];
+        if (outerTargetLive)
+        {
+            input.Add((Target, Patient(withhold: false)));
+        }
+
+        var (bundle, issues) = Assemble(false, [.. input]);
+
+        var entries = bundle["entry"]!.AsArray();
+        entries.Count.ShouldBe(outerTargetLive ? 3 : 2);
+        var innerMembers = entries[0]!["resource"]!["entry"]!.AsArray();
+        ((string?)innerMembers.ShouldHaveSingleItem()!["fullUrl"]).ShouldBe(A + "Observation/o");
+        innerMembers[0]!["resource"]!.AsObject().ContainsKey("subject").ShouldBeFalse();
+        ((string?)entries[1]!["resource"]!["subject"]!["reference"]).ShouldBe(Target);
+        issues.Count(i => i.Code == FhirConnectIssueCodes.UnresolvedReference && i.FhirPath == "Observation.subject.reference").ShouldBe(1);
+    }
+
+    // Toolkit lead e3: R4 lets a bare '#' in a contained resource name its container. Entry wrapper metadata of a
+    // contained Bundle is inside that contained resource; a Bundle that is not contained gives '#' no target.
+    [Theory]
+    [InlineData("contained", true)]
+    [InlineData("top-level", false)]
+    [InlineData("embedded", false)]
+    public void GivenABareFragmentInBundleEntryMetadata_WhenTheBundleIsOrIsNotContained_ThenOnlyAContainedOneKeepsIt(string position, bool kept)
+    {
+        const string Wrapper = """{"extension":[{"url":"urn:test","valueReference":{"reference":"#"}}],"resource":{"resourceType":"Patient","active":true}}""";
+        const string Inner = """{"resourceType":"Bundle","id":"b","type":"collection","entry":[""" + Wrapper + "]}";
+        var resource = position switch
+        {
+            "contained" => """{"resourceType":"Observation","status":"final","focus":[{"reference":"#b"}],"contained":[""" + Inner + "]}",
+            "top-level" => Inner,
+            _ => """{"resourceType":"Parameters","parameter":[{"name":"data","resource":""" + Inner + "}]}",
+        };
+        var session = new WriterSession();
+        var builder = new FhirBundleBuilder(session.Issues);
+        builder.AddEntry(JsonNode.Parse(resource)!.AsObject(), WriterSession.Origin);
+
+        var published = builder.Build()["entry"]![0]!["resource"]!.ToJsonString();
+        published.Contains("\"reference\":\"#\"", StringComparison.Ordinal).ShouldBe(kept);
+        published.ShouldContain("\"active\":true");
+        session.Issues.Count.ShouldBe(kept ? 0 : 1);
+    }
+
     private static JsonObject Source(string reference) => new()
     {
         ["resourceType"] = "Observation", ["id"] = "o", ["status"] = "final",

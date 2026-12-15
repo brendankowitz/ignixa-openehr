@@ -104,8 +104,9 @@ public class EngineRecursionTests
 
         var result = Run(repository, TestComposition(Observation(Event(Time, Nested(3)))));
 
+        // Each level holds its text and the next level as child extensions, so every Extension has one body (R4 ext-1).
         SingleResource(result)["extension"]!.ToJsonString().ShouldBe(
-            """[{"extension":[{"extension":[{"valueString":"level 3"}],"valueString":"level 2"}],"valueString":"level 1"}]""");
+            """[{"extension":[{"url":"text","valueString":"level 1"},{"extension":[{"url":"text","valueString":"level 2"},{"extension":[{"url":"text","valueString":"level 3"}],"url":"nested"}],"url":"nested"}]}]""");
         result.Issues.ShouldBeEmpty();
     }
 
@@ -120,9 +121,10 @@ public class EngineRecursionTests
         var result = Run(load.Repository, TestComposition(Observation(Event(Time, Nested(12)))));
 
         var texts = new List<string>();
-        for (var extension = SingleResource(result)["extension"]; extension is not null; extension = extension[0]!["extension"])
+        for (var level = SingleResource(result)["extension"]![0]; level is not null;
+            level = level["extension"]!.AsArray().FirstOrDefault(child => (string?)child!["url"] == "nested"))
         {
-            texts.Add((string)extension[0]!["valueString"]!);
+            texts.Add((string)level["extension"]!.AsArray().Single(child => (string?)child!["url"] == "text")!["valueString"]!);
         }
 
         // Mapping frames nest one per slot level plus the level's own mappings: the slot is frame 1, level k's
@@ -203,11 +205,11 @@ public class EngineRecursionTests
         MapModel("CLUSTER.c", ClusterArchetype, "Extension", $$"""
             - name: "text"
               with:
-                fhir: "$fhirRoot.value"
+                fhir: "$fhirRoot.extension.where(url='text').value"
                 openehr: "$archetype/items[at0001]"
             - name: "nested"
               with:
-                fhir: "$fhirRoot.extension"
+                fhir: "$fhirRoot.extension.where(url='nested')"
                 openehr: "$archetype/items[{{ClusterArchetype}}]"
               slotArchetype: "CLUSTER.c"
             """);

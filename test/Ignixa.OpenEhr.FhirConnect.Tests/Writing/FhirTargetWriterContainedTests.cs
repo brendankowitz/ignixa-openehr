@@ -112,30 +112,95 @@ public class FhirTargetWriterContainedTests
     }
 
     [Theory]
-    [InlineData("Owner spelling", true)]
-    [InlineData("Child spelling", false)]
-    public void GivenADuplicateSecurityKey_WhenBuilding_ThenCoalescingMustPreserveTheEntireCommittedCoding(string display, bool preserved)
+    [InlineData("""{"system":"urn:first","code":"R","display":"Owner spelling"}""", false)]
+    [InlineData("""{"system":"urn:first","code":"R","display":"Child spelling"}""", true)]
+    [InlineData("""{"system":"urn:first","version":"2","code":"R","display":"Owner spelling"}""", true)]
+    [InlineData("""{"extension":[{"url":"urn:test:detail","valueString":"sample detail"}],"system":"urn:first","code":"R","display":"Owner spelling"}""", true)]
+    [InlineData("""{"system":"urn:first","code":"R","display":"Owner spelling","_display":{"id":"spelling"}}""", true)]
+    [InlineData("""{"system":"urn:first","code":"R","display":"Owner spelling","userSelected":true}""", true)]
+    public void GivenALiftedCodingWithTheOwnersSecurityKey_WhenBuilding_ThenOnlyAnEntirelyEqualCodingIsCoalesced(string child, bool kept)
+    {
+        const string Owner = """{"system":"urn:first","code":"R","display":"Owner spelling"}""";
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        SecurityLabel(writer, writer.Root, Owner);
+        SecurityLabel(writer, observation.Root, child);
+        SecurityLabel(writer, observation.Root, """{"system":"urn:second","code":"R"}""");
+
+        // F51 F-a: (system, code) does not identify a Coding. A lifted Coding that differs in any detail is kept whole
+        // beside the owner's, never truncated to it; only an entirely equal one is not repeated.
+        writer.Build().ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson(
+            "[" + Owner + (kept ? "," + child : "") + """,{"system":"urn:second","code":"R"}]""");
+        _session.Issues.Select(issue => issue.Code).ShouldBe([FhirConnectIssueCodes.FhirSchema, FhirConnectIssueCodes.FhirSchema]);
+    }
+
+    [Fact]
+    public void GivenLiftedCodingsLinkingAContainedResource_WhenBuilding_ThenTheyAreNotCoalescedByAPlaceholder()
     {
         var writer = _session.Create("DiagnosticReport");
         var observation = Contained(writer, "Observation");
         Reference(writer, writer.Root, "result", observation);
         _session.Write(writer, observation.Root, "status", "final");
-        SecurityLabel(writer, writer.Root, """{"system":"urn:first","code":"R","display":"Owner spelling"}""");
-        SecurityLabel(writer, observation.Root, $$"""{"system":"urn:first","code":"R","display":"{{display}}"}""");
-        SecurityLabel(writer, observation.Root, """{"system":"urn:second","code":"R"}""");
-
-        var resource = writer.Build();
-        if (!preserved)
+        foreach (var root in new[] { writer.Root, observation.Root })
         {
-            resource.ShouldBeNull();
-            _session.Issues.Count(i => i.Code == FhirConnectIssueCodes.ResourceWithheld).ShouldBe(1);
-            return;
+            var coding = _session.Resolve(writer, root, "meta.security", createNew: true);
+            _session.Write(writer, coding, "code", "R");
+            writer.SetReference(_session.Resolve(writer, coding, "extension.where(url='urn:test:source').value.ofType(Reference)"), observation).ShouldBeTrue();
         }
 
-        resource.ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson("""
-            [{"system":"urn:first","code":"R","display":"Owner spelling"},{"system":"urn:second","code":"R"}]
-            """);
-        _session.Issues.Count.ShouldBe(2);
+        const string Linked = """{"extension":[{"url":"urn:test:source","valueReference":{"reference":"#1"}}],"code":"R"}""";
+        writer.Build().ShouldNotBeNull()["meta"]!["security"]!.ShouldBeJson("[" + Linked + "," + Linked + "]");
+    }
+
+    [Fact]
+    public void GivenManyLiftedLabelsWithDistinctCodes_WhenBuilding_ThenCoalescingStaysLinear()
+    {
+        const int Labels = 2000;
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        for (var i = 0; i < Labels; i++)
+        {
+            SecurityLabel(writer, observation.Root, $$"""{"system":"urn:labels","code":"c{{i}}","display":"label {{i}}"}""");
+        }
+
+        // Every label once more, entirely equal: each is coalesced with its first copy, not kept twice.
+        for (var i = 0; i < Labels; i++)
+        {
+            SecurityLabel(writer, observation.Root, $$"""{"system":"urn:labels","code":"c{{i}}","display":"label {{i}}"}""");
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var resource = writer.Build().ShouldNotBeNull();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        resource["meta"]!["security"]!.AsArray().Count.ShouldBe(Labels);
+
+        // Linear coalescing allocates about 120 MB here; comparing each label with every kept one allocated about 94 GB.
+        allocated.ShouldBeLessThan(512L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GivenALiftedDisplaySerializingLikeTheOwners_WhenItIsIllFormed_ThenItIsRefusedAtTheWriteNotCoalesced()
+    {
+        var writer = _session.Create("DiagnosticReport");
+        var observation = Contained(writer, "Observation");
+        Reference(writer, writer.Root, "result", observation);
+        _session.Write(writer, observation.Root, "status", "final");
+        SecurityLabel(writer, writer.Root, "{\"code\":\"R\",\"display\":\"a\uFFFD\"}");
+        var origin = new FhirWriteOrigin("label mapping", new Model.SourceLocation("labels.yml", 7, 3), "label", "/source");
+        var target = writer.Resolve(observation.Root, "meta.security", true, origin).ShouldNotBeNull();
+
+        // A lone surrogate and U+FFFD serialize alike; the ill-formed text never reaches the lift's comparison.
+        writer.SetValue(target, "Coding", new JsonObject { ["code"] = "R", ["display"] = "a\uD800" }, null).ShouldBeFalse();
+
+        writer.Build().ShouldBeNull();
+        _session.Issues.Select(issue => (issue.Code, issue.MappingName)).ShouldBe(
+            [(FhirConnectIssueCodes.FhirSchema, "label"), (FhirConnectIssueCodes.ResourceWithheld, "label")]);
+        _session.Issues[1].FhirPath.ShouldBe("Observation.meta.security");
     }
 
     [Fact]
