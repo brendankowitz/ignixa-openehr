@@ -105,13 +105,17 @@ public sealed class FhirConnectEndpointsTests : IDisposable
     [InlineData("toopenehr", "application/fhir+json; fhirVersion=")]
     [InlineData("toopenehr", "application/fhir+json; fhirVersion=4.0; fhirVersion=5.0")]
     [InlineData("commit", "application/fhir+json; fhirVersion=4.3")]
-    public async Task GivenAnotherFhirVersion_WhenASourceIsPosted_Then415WithAFixedMessage(string operation, string contentType)
+    [InlineData("tofhir", "application/fhir+json; fhirVersion=5.0")]
+    [InlineData("tofhir", "application/json; fhirVersion=Zq7Secret")]
+    public async Task GivenAnotherFhirVersion_WhenPosted_Then415WithAFixedMessage(string operation, string contentType)
     {
         ConcurrentQueue<object> requests = new();
         await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await PostAsync(client, operation == "commit" ? Commit() : ToOpenEhr(), BloodPressure, contentType);
+        string uri = operation switch { "commit" => Commit(), "tofhir" => ToFhir(), _ => ToOpenEhr() };
+
+        using HttpResponseMessage response = await PostAsync(client, uri, BloodPressure, contentType);
 
         (await response.ShouldBeOpenEhrErrorAsync(415)).ShouldBe(
             "The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.");
@@ -365,15 +369,17 @@ public sealed class FhirConnectEndpointsTests : IDisposable
         (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR was not found.");
     }
 
-    // $tofhir's fhirVersion is not read: the contract asserts a FHIR version only for the sources of the other two.
-    [Fact]
-    public async Task GivenAnotherFhirVersionOnTheParameters_WhenConvertedToFhir_ThenItIsNotRefused()
+    // The server is R4-only, and $tofhir's body is a FHIR Parameters resource: an R4 assertion reaches the Application.
+    [Theory]
+    [InlineData("application/fhir+json; fhirVersion=4.0")]
+    [InlineData("application/json; fhirVersion=4.0.1")]
+    public async Task GivenAnR4ContentType_WhenParametersAreConvertedToFhir_ThenTheyReachTheApplication(string contentType)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await PostAsync(
-            client, ToFhir(), Encoding.UTF8.GetBytes("{\"resourceType\":\"Parameters\"}"), "application/fhir+json; fhirVersion=5.0");
+            client, ToFhir(), Encoding.UTF8.GetBytes("{\"resourceType\":\"Parameters\"}"), contentType);
 
         (_, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
         errors.ShouldBe(["Give either the composition parameter, or both the ehr_id and uid parameters."]);

@@ -618,11 +618,11 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   application/json.`). Success answers are `application/fhir+json; charset=utf-8` (so `Accept` must allow
   `application/fhir+json`, else 406); errors are the openEHR error body (`application/json`). Every answer, the reload's
   included, is `Cache-Control: no-store`: they carry patient data.
-- **FHIR version** (`$toopenehr`, `$commit`). Only R4 is accepted: no `fhirVersion` media type parameter, or `4.0`,
-  `4.0.0` or `4.0.1` (quoted or not, every occurrence), is R4 and is passed as `FhirVersion.R4`; any other value is 415
-  `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is
-  accepted.`, which never repeats the value. This is checked before the body is read. `$tofhir` does not read
-  `fhirVersion`: the contract asserts a FHIR version only for the source of the other two.
+- **FHIR version** (all three operations; the server is R4-only). Only R4 is accepted: no `fhirVersion` media type
+  parameter, or `4.0`, `4.0.0` or `4.0.1` (quoted or not, every occurrence), is R4, and the `$toopenehr` and `$commit`
+  sources are passed as `FhirVersion.R4`; any other value is 415 `The request content type names a FHIR version this
+  server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.`, which never repeats the value. This is checked
+  before the body is read; `$tofhir`'s body is a FHIR `Parameters` resource, so the rule applies to it as well.
 - **Bodies.** Read within `Api:MaxFhirConnectBodyBytes` at the transport (see [Configuration](#configuration); 413
   `Payload Too Large`, chunked bodies included); `$tofhir` also within `Api:MaxJsonBodyBytes`, since the Api parses it.
   The bodies of `$toopenehr` and `$commit` reach the Application byte for byte (a byte order mark and formatting

@@ -30,12 +30,11 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// the contract's table (<c>Unprocessable</c> is 422 here). Every answer is <c>no-store</c>: it carries patient data.
 /// </summary>
 /// <remarks>
-/// The bodies of <c>$toopenehr</c> and <c>$commit</c> are passed to the Application as received: never parsed, validated
-/// or re-serialized here. Their <c>Content-Type</c> must be <c>application/fhir+json</c> or <c>application/json</c> (the
-/// group's media type filter, 415 otherwise) and may assert only FHIR R4 (<see cref="FhirConnectContent.AssertsR4"/>,
-/// 415 otherwise); the body is then passed as <see cref="FhirVersion.R4"/>. <c>$tofhir</c> takes the same media types and
-/// its body is the IG's <c>Parameters</c> resource (<see cref="ToFhirParameters"/>); its <c>fhirVersion</c> is not read,
-/// as the contract asserts a FHIR version only for the source of the other two.
+/// Every body's <c>Content-Type</c> must be <c>application/fhir+json</c> or <c>application/json</c> (the group's media
+/// type filter, 415 otherwise) and may assert only FHIR R4 (<see cref="FhirConnectContent.AssertsR4"/>, 415 otherwise,
+/// checked before the body is read): the server is R4-only. The bodies of <c>$toopenehr</c> and <c>$commit</c> are passed
+/// to the Application as received, never parsed, validated or re-serialized here, as <see cref="FhirVersion.R4"/>. The
+/// body of <c>$tofhir</c> is the IG's <c>Parameters</c> resource (<see cref="ToFhirParameters"/>).
 /// </remarks>
 internal static class FhirConnectEndpoints
 {
@@ -127,6 +126,11 @@ internal static class FhirConnectEndpoints
         IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
+        if (!FhirConnectContent.AssertsR4(context.Request))
+        {
+            return UnsupportedFhirVersion();
+        }
+
         long limit = Math.Min(options.Value.MaxFhirConnectBodyBytes, options.Value.MaxJsonBodyBytes);
         byte[] body = await FhirConnectRequestBody.ReadAsync(context.Request, limit, cancellationToken);
         OpenEhrResult<ToFhirParameters> parameters = ToFhirParameters.Read(body);
@@ -152,7 +156,7 @@ internal static class FhirConnectEndpoints
     {
         if (!FhirConnectContent.AssertsR4(request))
         {
-            return OpenEhrErrorResult.Of(StatusCodes.Status415UnsupportedMediaType, FhirConnectContent.UnsupportedFhirVersion);
+            return UnsupportedFhirVersion();
         }
 
         return request.Query[TemplateIdParameter].Count > 1
@@ -166,6 +170,9 @@ internal static class FhirConnectEndpoints
 
         return values.Count == 1 ? values[0] ?? string.Empty : string.Empty;
     }
+
+    private static OpenEhrErrorResult UnsupportedFhirVersion() =>
+        OpenEhrErrorResult.Of(StatusCodes.Status415UnsupportedMediaType, FhirConnectContent.UnsupportedFhirVersion);
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);
 }
