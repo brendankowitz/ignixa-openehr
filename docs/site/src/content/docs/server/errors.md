@@ -70,7 +70,7 @@ The FHIR Connect routes map problems with no endpoint context, so `Unprocessable
 | --- | --- | --- |
 | 400 | `The request is not valid.` | An `Invalid` problem (the reasons are in `errors`), or a malformed request rejected by the server. |
 | 401 | `Authentication is required to access this resource.` | No or invalid token, including on unmatched routes. Carries `WWW-Authenticate: Bearer`. |
-| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant. |
+| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant; or, for the FHIR Connect reload (`OpenEhrAdmin` policy), the caller does not hold the admin role (`AdminRole` among its `AdminRoleClaim` claims; not required in `LocalDemo`), see [Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints). |
 | 404 | `The requested resource was not found.` | An unmatched route. |
 | 404 | `Tenant N was not found.` | The route names a tenant the host does not serve. |
 | 404 | `The EHR was not found.` | The EHR in the route, or the AQL `ehr_id`, does not exist in the tenant. |
