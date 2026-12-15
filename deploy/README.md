@@ -4,6 +4,7 @@ A single-host stack for trying the server, running the E2E tests and developing 
 
 | Service | What it is |
 | --- | --- |
+| `config-check` | One-shot, runs first with no network: validates `OPENEHR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. |
 | `sqlserver` | SQL Server 2022 (`mcr.microsoft.com/mssql/server:2022-latest`), data in the named volume `sqlserver-data`. |
 | `db-init` | One-shot: creates the database if it does not exist (the server never creates it) and waits until it accepts logins. |
 | `openehr` | `Ignixa.OpenEhr.Web`, built from [`Dockerfile`](Dockerfile), image `ignixa-openehr:local`. SQL Server storage, tenants 1 and 2, AQL enabled, schema applied on startup. |
@@ -32,8 +33,8 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 until everything is healthy:
 
 ```powershell
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait   # waits for health (db-init exits 0)
-docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver and openehr: healthy; db-init: Exited (0)
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait   # waits for health (the one-shot services exit 0)
+docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver and openehr: healthy; config-check, db-init: Exited (0)
 curl http://localhost:18080/health/live                                              # Healthy
 ```
 
@@ -60,8 +61,8 @@ Everything is in [`.env.example`](.env.example):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters, SQL Server's complexity policy, none of `;` `'` `"` `{` `}` (they break the connection string); avoid `$` (compose interpolates it). `db-init` refuses a bad value and the stack stops before the server starts. |
-| `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `db-init`. |
+| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters, SQL Server's complexity policy, none of `;` `'` `"` `{` `}` (they break the connection string), no leading or trailing whitespace (the connection string trims it); avoid `$` (compose interpolates it). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
+| `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `config-check`. |
 | `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
 | `NUGET_SOURCE` | `https://api.nuget.org/v3/index.json` | NuGet feed for the image build. |
@@ -112,8 +113,14 @@ creates data in tenants 1 and 2, so use a stack you do not mind writing to.
   mirror), then `up -d --build` again.
 - **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
 - **`MSSQL_SA_PASSWORD` is required**: copy `deploy/.env.example` to `deploy/.env`.
-- **`db-init` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks the
-  rules above. The message names the variable and never prints its value. The server does not start until it is fixed.
+- **`config-check` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env`
+  breaks the rules above. The message names the variable and never prints its value. `config-check` runs before SQL
+  Server, so a rejected value stops the stack before SQL Server initialises its volume; fix `deploy/.env` and `up`
+  again.
+- **Changed `MSSQL_SA_PASSWORD` and the stack now fails to log in** (`sqlserver` unhealthy, `db-init` or `openehr`
+  login errors): SQL Server sets the `sa` password once, when it first initialises the volume, and ignores later
+  changes. Either put the old password back in `deploy/.env`, or run `down -v` (this deletes the database) and start
+  again.
 - **`sqlserver` never gets healthy**: SQL Server rejects passwords that fail its complexity policy, and needs about 2 GB
   of memory. Check `docker compose ... logs sqlserver`.
 - **`openehr` exits at startup**: `docker compose ... logs openehr`. Database failures are logged as error numbers
