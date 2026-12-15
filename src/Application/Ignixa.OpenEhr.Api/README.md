@@ -398,10 +398,14 @@ found against the store carry no version label.
    modifiability when a version writes a COMPOSITION (409; a contribution that only updates the EHR_STATUS is
    accepted), then each update or delete in version order: a versioned object the EHR does not have (404, e.g.
    `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
+   `The request is not valid.` with the one error
    `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
    preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
-   a delete of a deleted composition (400 `The composition is already deleted.`), and a preceding version numbered the
-   last a version can have (400). The commit repeats these checks atomically, so a concurrent commit to the same
+   a delete of a deleted composition (400 `The request is not valid.` with the one error
+   `The composition is already deleted.`), and a preceding version numbered the last a version can have (400
+   `The request is not valid.` with the one error
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). The commit
+   repeats these checks atomically, so a concurrent commit to the same
    versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
    (409), and nothing of the contribution is stored.
 
