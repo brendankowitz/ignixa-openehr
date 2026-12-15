@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="FhirSyncOptions"/> (defaults: the sync job polls no tenant) and the <see cref="FhirSyncSettings"/> snapshot
 /// of them over the FHIR integration settings are registered like the integration's, and the selected settings are
 /// resolved when the container is built, so malformed sync options fail <c>Build()</c> (with its
-/// <see cref="InvalidOperationException"/>, listing every failure, inside Autofac's exception).
+/// <see cref="InvalidOperationException"/>, listing every failure, inside Autofac's exception). The
+/// <see cref="HttpFhirSourceClient"/> is the single <see cref="IFhirSourceClient"/>; it owns its HTTP handler (no
+/// redirects, no cookies) and is disposed with the container.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -86,5 +88,9 @@ public sealed class OpenEhrApplicationModule : Module
             .SingleInstance()
             .IfNotRegistered(typeof(FhirSyncSettings));
         builder.RegisterBuildCallback(scope => scope.Resolve<FhirSyncSettings>());
+        builder.RegisterType<HttpFhirSourceClient>()
+            .As<IFhirSourceClient>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IFhirSourceClient));
     }
 }

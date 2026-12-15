@@ -103,6 +103,16 @@ public sealed class OpenEhrApplicationModuleTests
     }
 
     [Fact]
+    public void GivenModules_WhenResolvingTheFhirSourceClient_ThenOneHttpClientIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        IFhirSourceClient client = container.Resolve<IFhirSourceClient>();
+
+        client.ShouldBeOfType<HttpFhirSourceClient>().ShouldBeSameAs(container.Resolve<IFhirSourceClient>());
+    }
+
+    [Fact]
     public void GivenInvalidFhirSyncOptions_WhenBuildingTheContainer_ThenBuildThrowsListingTheFailure()
     {
         var sync = new FhirSyncOptions();

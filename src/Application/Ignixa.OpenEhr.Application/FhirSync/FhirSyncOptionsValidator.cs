@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -160,7 +161,7 @@ public static partial class FhirSyncOptionsValidator
             case FhirSyncAuthMode.None:
                 break;
             case FhirSyncAuthMode.Bearer:
-                if (auth.BearerToken is null || !B64TokenPattern().IsMatch(auth.BearerToken))
+                if (!IsB64Token(auth.BearerToken))
                 {
                     failures.Add(
                         $"{name}.Auth.BearerToken: the Bearer mode needs a bearer token: an RFC 6750 b64token (letters, digits and -._~+/, then any '=' padding).");
@@ -199,6 +200,12 @@ public static partial class FhirSyncOptionsValidator
             failures.Add($"{name}.Auth.Scope: the scope is blank; leave it unset to request none.");
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is an RFC 6750 <c>b64token</c>: the only bearer tokens the sync job sends, so a token
+    /// can never break out of its <c>Authorization</c> header.
+    /// </summary>
+    internal static bool IsB64Token([NotNullWhen(true)] string? value) => value is not null && B64TokenPattern().IsMatch(value);
 
     // The client secret is posted to this endpoint, so it must be reached over TLS (or not leave the machine), and it
     // must carry no credential of its own (user information) or text the request would not send (a fragment).

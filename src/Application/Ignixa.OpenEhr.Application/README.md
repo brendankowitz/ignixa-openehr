@@ -430,3 +430,26 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].Auth.TokenEndpoint` | | ClientCredentials: absolute `https` (`http` only for a loopback host), no user information or fragment |
 | `Tenants[i].Auth.ClientId`, `ClientSecret` | | ClientCredentials: not blank |
 | `Tenants[i].Auth.Scope` | | ClientCredentials: optional, not blank when set |
+
+### Reading the source (`IFhirSourceClient`, `HttpFhirSourceClient`)
+
+The outbound trust boundary: one `GetAsync(tenantId, uri)` that returns the raw body (`FhirSourceRead.Succeeded`, not
+parsed), `NotFound` (404), `Gone` (410) or `Failed` with a fixed sentence, never an exception (a cancellation of the
+caller's token is thrown). The caller builds the URI and parses the body.
+
+- A URI is sent only when it is under the tenant's `SourceBaseUrl` (`FhirSyncTenant.IsUnderSourceBase`): absolute, no
+  user information, no `%` in its path, and in `System.Uri`'s canonical form the base itself or below it at a `/`
+  boundary (same scheme, host and port). Otherwise `The request is not under the FHIR source's configured base URL, so
+  the sync job does not send it.`
+- Redirects are never followed: any 3xx is `The FHIR source answered with a redirect, which the sync job does not
+  follow.`
+- A success body over `MaxResponseBytes` (declared or streamed) is abandoned: `The FHIR source's response is larger
+  than the sync job reads (MaxResponseBytes).` A request over `RequestTimeout`: `The FHIR source did not answer within
+  the request timeout.` A network failure: `The FHIR source could not be reached, or broke off its response.` Any
+  other status: `The FHIR source answered with HTTP status {status}.` (the number only; the body is not read).
+- `Accept: application/fhir+json`. Bearer sends the configured token; ClientCredentials POSTs the form to the token
+  endpoint, caches the token per tenant until a minute before `expires_in`, and on a 401 renews it and retries once;
+  a second 401 is `The FHIR source refused the sync job's credentials.` Token failures are `The token endpoint did not
+  issue a usable access token.`, `... did not answer within the request timeout.` or `... could not be reached, or
+  broke off its response.` No token, secret, header, URL or response text appears in a result, and the client does not
+  log.

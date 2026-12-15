@@ -84,4 +84,26 @@ public sealed class FhirSyncTenant
 
     /// <summary>Gets how the sync job authenticates to the source.</summary>
     public FhirSyncAuth Auth { get; }
+
+    /// <summary>
+    /// Whether <paramref name="uri"/> is under the tenant's source base URL, the only place the sync job sends a request
+    /// or accepts a <c>next</c> link to: absolute, without user information or percent-encoding in its path, and, in
+    /// System.Uri's canonical form (lower-case scheme and host, no default port, no dot segments), the base itself or
+    /// below it at a <c>/</c> boundary (<see cref="FhirIntegrationTenant.SourceRestBase"/> is a prefix of its scheme,
+    /// authority and path). So the scheme, host and port are the base's, <c>{base}x</c> is not under <c>{base}</c>, and an
+    /// escaped segment (<c>%2e%2e</c>, <c>%2f</c>) that a server might decode into another path is refused.
+    /// </summary>
+    public bool IsUnderSourceBase(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!uri.IsAbsoluteUri || uri.UserInfo.Length > 0 || uri.AbsolutePath.Contains('%', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // GetLeftPart(Path) is the canonical scheme, authority and path; SourceRestBase is the base's, ending in '/'.
+        string path = uri.GetLeftPart(UriPartial.Path);
+        return path.StartsWith(Source.SourceRestBase, StringComparison.Ordinal)
+            || string.Equals(path + "/", Source.SourceRestBase, StringComparison.Ordinal);
+    }
 }
