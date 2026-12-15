@@ -297,11 +297,11 @@ In order:
    committed concurrently is answered as a replay. Every commit, with or without a receipt, states the subject it found
    the EHR by as its precondition (`ContributionWrite.ExpectedSubject`), so a relinked EHR never receives the
    composition. This relies on the store enforcing `IngestionWrite.ExpectedAssociation` and
-   `ContributionWrite.ExpectedSubject`: the in-memory store does; the SQL Server store does once it subscribes to the
-   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites (p22b). A store declares
+   `ContributionWrite.ExpectedSubject`: the in-memory and SQL Server stores both do, and both subscribe to the
+   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites. A store declares
    it by its unit of work implementing the Domain's `IEnforcesCommitPreconditions` (both suites check the declaration).
-   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare it (the SQL Server store until
-   p22b), every `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
+   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare it, every `$commit` is 501
+   `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
 
 | Outcome | Problem | HTTP | Text |
@@ -603,9 +603,9 @@ instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterf
   `ArgumentOutOfRangeException`. Contract: `IngestionReceiptQueryContractTests`.
 
 They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
-implements both. **The SQL Server store implements neither yet, and does not declare the preconditions either**, so
-with SQL Server every run is refused (501) and the failed-receipts listing answers 501 until p22b (the preconditions)
-and p24b (both ports, each subscribing to its contract suite) land.
+implements both. **The SQL Server store implements neither yet** (it does declare the preconditions), so with SQL
+Server every run is refused (501) and the failed-receipts listing answers 501 until p24b (both ports, each subscribing
+to its contract suite) lands.
 
 ### Outbound security (summary)
 

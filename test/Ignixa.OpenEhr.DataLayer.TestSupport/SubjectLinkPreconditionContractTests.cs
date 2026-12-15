@@ -18,8 +18,8 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// ingestion write included. Every store must enforce the precondition; a DataLayer subscribes (subclasses this suite)
 /// once its store does, and every test then fails if it does not. A DataLayer whose store does not enforce it yet does
 /// not subclass it, so it runs none of these tests rather than passing them vacuously: this repository uses xUnit 2,
-/// which has no runtime skip. The SQL Server store subscribes when it enforces the precondition (p22b), and its unit of
-/// work then declares <see cref="IEnforcesCommitPreconditions"/>, which this suite checks.
+/// which has no runtime skip. A subscribing store's unit of work declares <see cref="IEnforcesCommitPreconditions"/>,
+/// which this suite checks.
 /// </summary>
 public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContractTestBase
 {
