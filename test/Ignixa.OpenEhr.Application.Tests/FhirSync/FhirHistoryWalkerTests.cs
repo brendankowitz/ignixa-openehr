@@ -50,6 +50,60 @@ public sealed class FhirHistoryWalkerTests
         """{"resourceType":"Bundle","type":"history","link":{"relation":"next","url":"https://fhir.example.org/r4/_history"}}""",
     };
 
+    public static TheoryData<string> FailedEntries => new()
+    {
+        """{"response":{"status":"500","outcome":{"resourceType":"OperationOutcome","issue":[{"severity":"fatal","code":"exception"}]}}}""",
+        """{"response":{"status":"500 Internal Server Error"}}""",
+        """{"request":{"method":"PUT","url":"Observation/x"},"response":{"status":"404 Not Found"}}""",
+        """{"response":{"status":"OK"}}""",
+        """{"response":{"status":"2000"}}""",
+        """{"response":{"status":500}}""",
+        """{"response":{"status":"200 OK","outcome":{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"processing"}]}}}""",
+        """{"response":{"outcome":{"resourceType":"OperationOutcome","issue":[{"severity":"warning"},{"severity":"fatal"}]}}}""",
+    };
+
+    [Fact]
+    public async Task GivenAnErrorFooterAfterAValidEntry_WhenWalked_ThenTheWalkStopsWithoutCompleting()
+    {
+        JsonNode footer = JsonNode.Parse(
+            """{"response":{"status":"500","outcome":{"resourceType":"OperationOutcome","issue":[{"severity":"fatal","code":"exception"}]}}}""")!;
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, Upsert("Observation", "a", "1", T1), footer));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("A history entry reports that the FHIR source failed, so the window cannot be read completely.", 1));
+    }
+
+    [Theory]
+    [MemberData(nameof(FailedEntries))]
+    public async Task GivenAnEntryWhoseResponseIsNotASuccess_WhenWalked_ThenTheWalkStops(string entry)
+    {
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, Upsert("Observation", "a", "1", T1), JsonNode.Parse(entry)!));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped(FhirHistoryWalker.EntryFailed, 1));
+    }
+
+    [Theory]
+    [InlineData("201")]
+    [InlineData("200 OK")]
+    [InlineData("204 No Content")]
+    public async Task GivenAnEntryWithASuccessStatusAndOnlyWarnings_WhenWalked_ThenItIsKept(string status)
+    {
+        JsonObject entry = Upsert("Observation", "a", "1", T1);
+        entry["response"] = new JsonObject
+        {
+            ["status"] = status,
+            ["outcome"] = JsonNode.Parse("""{"resourceType":"OperationOutcome","issue":[{"severity":"warning"},{"severity":"information"}]}"""),
+        };
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, entry));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.ShouldHaveSingleItem().LogicalId.ShouldBe("a");
+    }
+
     [Fact]
     public async Task GivenAWindowOfTwoPages_WhenWalked_ThenEveryEntryOfBothIsReturned()
     {

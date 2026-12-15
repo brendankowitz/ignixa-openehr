@@ -26,7 +26,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// no entries: the run read part of the window only, so it must not advance the checkpoint.
 /// </para>
 /// <para>
-/// Entries. <c>POST</c>, <c>PUT</c> and <c>PATCH</c> are upserts: the identity is the resource's <c>resourceType</c> and
+/// Entries. An entry whose <c>response</c> reports a failure (a <c>status</c> that is not a 2xx code, or an
+/// <c>outcome</c> with an error or fatal issue) stops the walk before its method is read: the source broke off the
+/// window, so the pages read so far are not all of it. <c>POST</c>, <c>PUT</c> and <c>PATCH</c> are upserts: the identity is the resource's <c>resourceType</c> and
 /// <c>id</c>, the version its <c>meta.versionId</c> (or, when absent, the version in <c>response.etag</c>, <c>W/"n"</c>),
 /// the instant its <c>meta.lastUpdated</c> (or, when absent, <c>response.lastModified</c>). <c>DELETE</c> carries no
 /// resource: the identity is <c>request.url</c> (<c>Type/id</c>, optionally <c>/_history/v</c>), the version
@@ -53,6 +55,7 @@ internal sealed partial class FhirHistoryWalker
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
     public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
     public const string NoHistory = "The FHIR source has no system history at its base URL.";
+    public const string EntryFailed = "A history entry reports that the FHIR source failed, so the window cannot be read completely.";
     public const string SkipMethod = "A history entry is neither a create, an update nor a delete.";
     public const string SkipNoResource = "A history entry that creates or updates a resource carries no resource.";
     public const string SkipNoIdentity = "A history entry has no valid resource type and logical id.";
@@ -158,6 +161,11 @@ internal sealed partial class FhirHistoryWalker
             {
                 foreach (JsonElement entry in array.EnumerateArray())
                 {
+                    if (ReportsFailure(Property(entry, "response")))
+                    {
+                        return Page.Stop(EntryFailed);
+                    }
+
                     if (ReadEntry(entry, out FhirHistoryEntry? read) is { } skip)
                     {
                         skipped.Add(skip);
@@ -192,6 +200,26 @@ internal sealed partial class FhirHistoryWalker
             .Where(link => String(link, "relation") == "next")
             .Select(link => String(link, "url") ?? string.Empty)
             .FirstOrDefault();
+
+    // Ignixa FHIR can end a history Bundle part way with an entry whose response is an error (a status that is not 2xx,
+    // or an OperationOutcome with an error or fatal issue) and no next link: the page then looks like the window's last
+    // although history is left unread. A status that is present must be a 2xx code ("200", "201 Created"); one that is
+    // not a string, or has no such code, is a failure too.
+    private static bool ReportsFailure(JsonElement response)
+    {
+        if (Has(response, "status") && !IsSuccessStatus(String(response, "status")))
+        {
+            return true;
+        }
+
+        JsonElement issues = Property(Property(response, "outcome"), "issue");
+        return issues.ValueKind == JsonValueKind.Array
+            && issues.EnumerateArray().Any(issue => String(issue, "severity") is "error" or "fatal");
+    }
+
+    // A status whose leading code is 2xx: three digits, then the end or a space and the reason phrase.
+    private static bool IsSuccessStatus(string? status) =>
+        status is ['2', >= '0' and <= '9', >= '0' and <= '9'] or ['2', >= '0' and <= '9', >= '0' and <= '9', ' ', ..];
 
     // Returns the skip reason, or null with the entry read.
     private static string? ReadEntry(JsonElement entry, out FhirHistoryEntry? read)
