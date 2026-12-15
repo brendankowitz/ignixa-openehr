@@ -1109,12 +1109,33 @@ describe('transformMarkdown links', () => {
       ['an autolink with three slashes', '<https:///MARKERUSER@example.org/>', '3:1: link'],
       ['a scheme-relative link with three slashes', '[x](///MARKERUSER@example.org/MARKER)', '3:1: link'],
       ['a scheme-relative image with a backslash', '![i](/\\MARKERUSER@example.org/i.png)', '3:1: image'],
+      // Markdown turns `\\` into one backslash, so four in the source make a destination that starts with two: a
+      // browser reads that as scheme-relative, so it has userinfo too, though it is not written as a URL.
+      ['a destination starting with two backslashes', '[x](\\\\\\\\MARKERUSER@example.org/MARKER)', '3:1: link'],
     ]) {
       it(`rejects ${label}`, () => {
         assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${USERINFO}`));
       });
     }
 
+    it('rejects a destination starting with two backslashes and userinfo even when a tracked file has that name', () => {
+      assert.throws(
+        () => transformIn(['docs/guides/\\\\MARKERUSER@example.org/MARKER'], '# T\n\n[x](\\\\\\\\MARKERUSER@example.org/MARKER)\n'),
+        redacted(`docs/guides/g.md:3:1: link ${USERINFO}`),
+      );
+    });
+
+    // Two backslashes and no userinfo name no credentials, and nothing marks the destination as external, so it stays
+    // what it was: a repository-relative path, which fails as a missing file if git does not track it, and is rewritten
+    // to its blob URL if git does.
+    it('keeps treating a destination of two backslashes and a host, without userinfo, as a repository-relative path', () => {
+      assert.throws(() => transformIn([], '# T\n\n[x](\\\\\\\\host/x)\n'), (error) => error.message.startsWith('docs/guides/g.md:3:1: link target does not exist in the repository'));
+      assert.ok(transformIn(['docs/guides/\\\\host/x'], '# T\n\n[x](\\\\\\\\host/x)\n').includes(`[x](${REPO}/blob/main/docs/guides/%5C%5Chost/x)`));
+    });
+
+    it('leaves a normal relative destination alone', () => {
+      assert.ok(transformIn(['docs/guides/a.md'], '# T\n\n[x](a.md)\n').includes(`[x](${REPO}/blob/main/docs/guides/a.md)`));
+    });
     it('accepts an @ after the host, a mailto: link and an email autolink, unchanged', () => {
       const body = '[x](https://example.org/@user?by=a@b#c@d) [m](mailto:a@b.c) <a@b.c> [y](//example.org/@x)\n';
       assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));

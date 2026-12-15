@@ -92,8 +92,9 @@ function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, 
   const { line, column } = node.position.start;
   const fail = (reason) => new Error(`${repoRelativePath}:${line}:${column}: ${node.type} target ${reason}`);
   // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone, once
-  // an external http(s) URL passes externalUrlProblem.
-  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
+  // an external http(s) URL passes externalUrlProblem. So is any destination a browser reads as a URL with userinfo,
+  // whatever it looks like: `\\user@host/x` is scheme-relative, not a repository path.
+  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target) || hasUserinfo(target)) {
     const problem = externalUrlProblem(target);
     if (problem !== undefined) {
       throw fail(`is ${problem}`);
