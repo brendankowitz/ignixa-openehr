@@ -575,9 +575,12 @@ Entries are handled oldest first.
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
-  Otherwise the resource alone is converted. A conversion that is admitted but maps nothing (no content, for example a
-  mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded, so no
-  empty composition is ever filed in the Patient's EHR. Any other conversion is committed, and the committer's outcome
+  Otherwise the resource alone is converted. A hydrated conversion that is admitted but maps nothing (no content, for
+  example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
+  so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
+  Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
+  is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
+  does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
   version, committed with the deletion's receipt, the association unchanged as its precondition and the Patient the
@@ -598,7 +601,8 @@ Entries are handled oldest first.
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
-  not modifiable.`, `The FHIR resource version could not be committed.` or (a deletion) `The deleted FHIR resource's
+  not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
+  subject the sync job does not read from its source.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
   longer holds the checkpoint, and later runs that read it again count it **skipped**.

@@ -420,6 +420,30 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("po", "1")).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("https://elsewhere.example.org/r4/Patient/p1")]
+    [InlineData("Group/g1")]
+    public async Task GivenAResourceWhoseContentComesFromASubjectTheJobDoesNotRead_WhenRun_ThenTheEntryFailsAndHoldsTheCheckpoint(string subject)
+    {
+        // The probe maps nothing and reports the unresolved reference, so hydration could change it, but the subject is
+        // not a Patient of this source and is never read: the entry cannot be decided, so it fails rather than being
+        // skipped as unmapped past the checkpoint.
+        await _harness.MapDescriptionFromPatientAsync();
+        await _harness.ServeHistoryAsync([Upsert(ObservationWithoutReadings("po", "1", subject))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        _harness.Source.Requested.Count.ShouldBe(1);
+        (await ReceiptAsync("po", "1")).ShouldBe(new SourceReceipt(
+            Key("po", "1"),
+            ReceiptState.Pending,
+            1,
+            "The FHIR resource's content depends on a subject the sync job does not read from its source.",
+            null));
+    }
+
     [Fact]
     public async Task GivenAnEntryWhosePatientTheSourceDoesNotHave_WhenRunUntilItFailsForGood_ThenItHoldsTheCheckpointUntilThenAndIsPoisonAfter()
     {

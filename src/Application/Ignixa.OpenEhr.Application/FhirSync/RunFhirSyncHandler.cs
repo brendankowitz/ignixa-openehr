@@ -39,9 +39,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
 /// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
-/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A
+/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
 /// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
-/// no empty composition is ever committed; any other is committed, and the committer's outcome
+/// no empty composition is ever committed; a probe that maps nothing with an unresolved reference but no Patient of the
+/// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
+/// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
@@ -63,7 +65,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
-/// read that is not that Patient) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
+/// read that is not that Patient, content that depends on a subject the job does not read) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
 /// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
@@ -110,6 +112,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string NotModifiableError = "The Patient's EHR is not modifiable.";
     public const string NotCommittedError = "The FHIR resource version could not be committed.";
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
+    public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
 
     private const string PatientType = "Patient";
 
@@ -472,12 +475,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             conversion = hydrated.Value;
-        }
 
-        // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR.
-        if (IsEmpty(conversion.Result))
+            // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran
+            // with the Patient, so nothing more can be resolved: the resource is unmapped.
+            if (IsEmpty(conversion.Result))
+            {
+                return Step.Done(FhirSyncItemOutcome.Skipped);
+            }
+        }
+        else if (IsEmpty(result))
         {
-            return Step.Done(FhirSyncItemOutcome.Skipped);
+            // The probe maps nothing but a reference went unresolved, so hydration could give it content, yet the engine
+            // names no Patient of this source to read: whether it is unmapped cannot be decided, so it fails (and holds the
+            // checkpoint) rather than being skipped past it.
+            return Step.Fail(UnreadSubjectError);
         }
 
         var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);

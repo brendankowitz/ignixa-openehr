@@ -169,13 +169,15 @@ internal sealed class FhirSyncRunHarness : IDisposable
             minutes: 0);
 
     /// <summary>
-    /// The blood pressure Observation <paramref name="id"/> of Patient p1 without its readings (components): with
-    /// <see cref="MapDescriptionFromPatientAsync"/>, its only content is its Patient's family name.
+    /// The blood pressure Observation <paramref name="id"/> without its readings (components), whose subject is
+    /// <paramref name="subject"/>: with <see cref="MapDescriptionFromPatientAsync"/>, its only content is its Patient's
+    /// family name.
     /// </summary>
-    public static string ObservationWithoutReadings(string id, string version)
+    public static string ObservationWithoutReadings(string id, string version, string subject = "Patient/p1")
     {
         JsonObject observation = JsonNode.Parse(Observation(id, version))!.AsObject();
         observation.Remove("component");
+        observation["subject"] = new JsonObject { ["reference"] = subject };
         return observation.ToJsonString();
     }
 
