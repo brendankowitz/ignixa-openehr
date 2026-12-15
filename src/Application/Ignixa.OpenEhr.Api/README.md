@@ -384,21 +384,30 @@ found against the store carry no version label.
    (`versions[0]: A creation (change_type 249) has no preceding_version_uid.`), then each version's content errors after
    its label (`versions[1]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.`). Any request error makes the
    answer 400 `The request is not valid.` with all of these; content errors alone are 400
-   `The request content is not acceptable openEHR content.`. Two versions of one versioned object (named by their
-   `preceding_version_uid`) are a request error of the later one, after its other request errors:
+   `The request content is not acceptable openEHR content.`. Two versions of one versioned object are a request error
+   of the later one, after its other request errors:
    `versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.`,
-   reported even when either version has other errors.
+   reported even when either version has other errors. Only a version whose object planning can tell is compared: one
+   whose `preceding_version_uid` parses as an OBJECT_VERSION_ID with a UUID object id (a branch version included),
+   unless its change type is a creation (an unknown change type still names its object). A creation that carries a
+   `preceding_version_uid` (an error itself), a `preceding_version_uid` that does not parse or has no UUID object id,
+   and a missing version name no object, so they are never reported as a second version of one.
 3. **Templates**, only when planning found no error, so a template finding never accompanies a planning error. Each
    COMPOSITION a version creates or updates is validated against the template it names, as provisioned in the tenant
    (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
    it); findings are listed in version order after their label
    (`versions[0]: /archetype_details/template_id: The composition's template is not known.`), 400 with the content
-   message. The per-request finding-count and diagnostic-text limits end the check with one unlabelled finding:
+   message. Two per-request limits on what is reported, the number of findings and their characters (labels
+   included), end the check with one unlabelled finding in place of the one that would exceed them:
    `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
    The per-request template-count limit ends it with
    `/: The request names more templates than the server checks per request.`.
-   By contrast, the per-request work limit ends the check with that version's labelled finding:
+   By contrast, both work limits, per COMPOSITION and per request, end the check with that version's labelled finding,
+   in place of its other findings:
    `versions[i]: /: The composition exceeds the server's template validation work limit. (unsupported-constraint)`.
+   A COMPOSITION whose findings exceed the validator's diagnostic text limit for one COMPOSITION gets, after the
+   findings that fit, a labelled finding that does not end the check (later versions are still checked):
+   `versions[i]: /: The findings exceed the diagnostic text limit; the remaining findings are not reported. (diagnostic-limit)`.
 4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
    `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
    read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
