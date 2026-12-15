@@ -18,7 +18,7 @@ internal sealed class SourceResource
     private Dictionary<string, (int Count, SourceResource? Only)>? _containedById;
     private SourceElement? _element;
     private string? _serviceBase;
-    private string? _opaqueBaseScope;
+    private (bool Unusable, string? Scope) _subjectOrigin;
 
     internal SourceResource(int ordinal, string resourceType, JsonObject json, string viewPath, IReadOnlyList<SourceEntry> entryRecords)
     {
@@ -102,11 +102,12 @@ internal sealed class SourceResource
         set => _serviceBase = value;
     }
 
-    /// <summary>Gets the scope shared by opaque relative subjects with identical written and effective entry bases.</summary>
-    internal string? OpaqueBaseScope
+    /// <summary>Gets the entry's D4 base verdict and opaque-name scope, inherited by contained and embedded resources.
+    /// An absent fullUrl or accepted canonical URN needs neither a REST base nor a separate opaque scope.</summary>
+    internal (bool Unusable, string? Scope) SubjectOrigin
     {
-        get => IsEntry ? _opaqueBaseScope : Parent?.OpaqueBaseScope;
-        set => _opaqueBaseScope = value;
+        get => IsEntry ? _subjectOrigin : Parent?.SubjectOrigin ?? default;
+        set => _subjectOrigin = value;
     }
 
     /// <summary>Gets the valid fullUrl, as supplied, of an entry that is a reference target.</summary>

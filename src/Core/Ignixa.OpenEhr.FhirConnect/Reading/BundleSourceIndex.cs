@@ -43,7 +43,7 @@ internal sealed partial class BundleSourceIndex
     {
         var index = new BundleSourceIndex();
         HashSet<(string Key, string? Version)> read = [];
-        Dictionary<(string Written, string Effective), string> opaqueBases = [];
+        Dictionary<(string Written, string? Effective), (bool Unusable, string Scope)> subjectBases = [];
         foreach (var entry in bundle.EntryRecords)
         {
             if (entry.IdentityUnknown)
@@ -93,26 +93,53 @@ internal sealed partial class BundleSourceIndex
                 Add(index._withoutBase, $"{type}/{id}", new Claim(target ? resource : null, resource?.VersionId, null));
             }
 
-            if (resource is not null && target)
+            if (resource is not null)
             {
-                resource.ServiceBase = serviceBase;
-                resource.FullUrl = entry.FullUrl;
-                if (serviceBase is not null && entry.FullUrl is { } restUrl)
+                // Keep D4 provenance even for rejected fullUrls. General reference resolution still indexes
+                // exactly the same claims and sets a service base only for an accepted target.
+                resource.SubjectOrigin = SubjectOriginOf(entry, resource, target, serviceBase, subjectBases);
+                if (target)
                 {
-                    // x/../o1 and Observation/o2 can have the same written prefix but different effective bases.
-                    // Intern both components once; the opaque fact and its lookup cache use this same scope.
-                    var written = restUrl[..(restUrl.LastIndexOf('/', restUrl.LastIndexOf('/') - 1) + 1)];
-                    if (!opaqueBases.TryGetValue((written, serviceBase), out var scope))
-                    {
-                        opaqueBases[(written, serviceBase)] = scope = resource.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    }
-
-                    resource.OpaqueBaseScope = scope;
+                    resource.ServiceBase = serviceBase;
+                    resource.FullUrl = entry.FullUrl;
                 }
             }
         }
 
         return index;
+    }
+
+    private static (bool Unusable, string? Scope) SubjectOriginOf(SourceEntry entry, SourceResource resource, bool accepted, string? serviceBase,
+        Dictionary<(string Written, string? Effective), (bool Unusable, string Scope)> bases)
+    {
+        var fullUrl = entry.FullUrl;
+        if (accepted && (fullUrl is null || SubjectLiteral.IsCanonicalUrn(fullUrl)))
+        {
+            return default;
+        }
+
+        var ordinal = resource.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (fullUrl is null)
+        {
+            return (true, ordinal); // Supplied but not recoverable: never conflate two such origins.
+        }
+
+        var effective = serviceBase ?? (!accepted ? RestParts(fullUrl)?.Base : null);
+        // Even when the host cannot be parsed, a written entry tail can delimit its opaque base.
+        // Otherwise there is no trustworthy split, so isolate the origin instead of inventing a base.
+        if (effective is null && (resource.Id is null || fullUrl.AsSpan().ContainsAny('?', '#')
+            || !fullUrl.EndsWith($"/{resource.ResourceType}/{resource.Id}", StringComparison.Ordinal)))
+        {
+            return (true, ordinal);
+        }
+
+        var written = fullUrl[..(fullUrl.LastIndexOf('/', fullUrl.LastIndexOf('/') - 1) + 1)];
+        if (!bases.TryGetValue((written, effective), out var origin))
+        {
+            bases[(written, effective)] = origin = (effective is null || !SubjectLiteral.IsStrictBase(written, effective), ordinal);
+        }
+
+        return (!accepted || origin.Unusable, origin.Scope);
     }
 
     // Negative evidence only: Find must never return a target based on a rejected host spelling.

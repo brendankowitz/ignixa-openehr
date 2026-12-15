@@ -126,12 +126,15 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                         var address = (Address)((index + (int)layout) % Enum.GetValues<Address>().Length);
                         foreach (var patient in Enum.GetValues<Person>())
                         {
+                            bool agreementControl = layout != Layout.Flat && mrns && patient == Person.Alice && NamesChart(first) && NamesChart(second);
+                            bool opaqueBase = UsesNonstrictBase(first, address, false) || UsesNonstrictBase(second, address, true);
                             yield return new Example(layout, address, mrns, new("o1", Person.Alice, first, 0, mrns && (index & 1) != 0, index),
                                 new("o2", patient, second, 1, mrns && (index & 2) != 0, index + 1))
                             {
-                                // Each publisher supplies a single matching chart. Both forms carry its MRN,
-                                // either directly or via the local target. Agreement must survive a change of spelling.
-                                MustRead = layout != Layout.Flat && mrns && patient == Person.Alice && NamesChart(first) && NamesChart(second),
+                                // Each publisher supplies one chart. A strict hit can use its MRN; a hit
+                                // that needs an ineligible origin or fullUrl alias cannot establish that agreement.
+                                MustRead = agreementControl && !opaqueBase,
+                                MustRefuse = agreementControl && opaqueBase,
                             };
                         }
                     }
@@ -171,8 +174,9 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
         {
             if (address != Address.WithoutBase)
             {
+                bool opaqueBase = UsesNonstrictBase(Mode.Relative, address, false);
                 yield return new Example(Layout.Flat, address, false, new("o1", Person.Alice, Mode.Relative, 0),
-                    new("o2", Person.Alice, Mode.History, 0), new("o3", Person.Alice, Mode.Absolute, 0)) { MustRead = true };
+                    new("o2", Person.Alice, Mode.History, 0), new("o3", Person.Alice, Mode.Absolute, 0)) { MustRead = !opaqueBase, MustRefuse = opaqueBase };
             }
 
             // Same unsupported spelling in two origin scopes, including both hosts and the dot-tail collision.
@@ -242,6 +246,13 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     private static bool UsesIdentifier(Mode mode) => mode is Mode.Search or Mode.EscapedSearch or Mode.Alternatives or Mode.Identifier or Mode.AbsoluteSearch or Mode.ExtraParameter;
 
     private static bool NamesChart(Mode mode) => mode is Mode.Relative or Mode.Absolute or Mode.History or Mode.Alias or Mode.Local or Mode.Identifier or Mode.Search;
+
+    // Independent fixture facts for the agreement controls. The dot tail is on the first Observation only;
+    // the escaped/uppercase bases are shared by the Observation AND the REST Patient claim at that publisher.
+    private static bool UsesNonstrictBase(Mode mode, Address address, bool second) =>
+        (!second && address == Address.DotTail && mode is Mode.Relative or Mode.Alias)
+        || (((!second && address == Address.EscapedBase) || (second && address == Address.CaseVariant))
+            && mode is Mode.Relative or Mode.Alias or Mode.Absolute or Mode.History);
 
     private static byte[] Serialize(Example example)
     {

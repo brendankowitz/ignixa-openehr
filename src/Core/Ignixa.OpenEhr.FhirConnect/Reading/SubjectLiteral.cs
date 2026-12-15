@@ -14,6 +14,7 @@ internal static partial class SubjectLiteral
 {
     private const string HostLabel = @"[a-z0-9_~!$&'()*+,=\-]+";
     private const string NamedHost = HostLabel + @"(?:\." + HostLabel + @")*";
+    private const string RestBase = @"(?<authority>https?://(?:" + NamedHost + @"|\[[a-f0-9:.]+\])(?::[0-9]*)?/)(?:[A-Za-z0-9.\-_~!$&'()*+,=:@]+/)*";
     private static readonly SearchValues<char> IdCharacters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-.");
 
     internal static bool TryIdentify(string text, out Match? conditional)
@@ -36,9 +37,9 @@ internal static partial class SubjectLiteral
             return true;
         }
 
-        if (text.StartsWith("urn:uuid:", StringComparison.Ordinal) || text.StartsWith("urn:oid:", StringComparison.Ordinal))
+        if (IsCanonicalUrn(text))
         {
-            return BundleFullUrl.IsValid(text); // R4's lowercase UUID and OID productions.
+            return true;
         }
 
         var rest = RestPattern().Match(text);
@@ -50,10 +51,22 @@ internal static partial class SubjectLiteral
 
         // Validate the authority, not a normalized path. The pattern consumed the entire original spelling:
         // only nonempty pchar segments (minus ';' and escapes) can precede Type/id.
-        return rest.Groups["authority"] is not { Success: true } authority
-            || (!text.Contains("/./", StringComparison.Ordinal) && !text.Contains("/../", StringComparison.Ordinal)
-                && Uri.TryCreate(authority.Value, UriKind.Absolute, out var uri) && uri.Host.Length != 0 && uri.IsWellFormedOriginalString());
+        return rest.Groups["authority"] is not { Success: true } authority || ValidAuthorityAndPath(text, authority);
     }
+
+    internal static bool IsCanonicalUrn(string text) =>
+        (text.StartsWith("urn:uuid:", StringComparison.Ordinal) || text.StartsWith("urn:oid:", StringComparison.Ordinal))
+        && BundleFullUrl.IsValid(text);
+
+    // Validate the written base first. Its boundary must also be the effective REST boundary: a dot segment
+    // in the apparent Type/id tail can move that boundary even when the prefix itself looks valid.
+    internal static bool IsStrictBase(string written, string effective) =>
+        BasePattern().Match(written) is { Success: true } match && ValidAuthorityAndPath(written, match.Groups["authority"])
+        && (written == effective || UriIdentity.Canonical(written) == effective);
+
+    private static bool ValidAuthorityAndPath(string text, Group authority) =>
+        !text.Contains("/./", StringComparison.Ordinal) && !text.Contains("/../", StringComparison.Ordinal)
+        && Uri.TryCreate(authority.Value, UriKind.Absolute, out var uri) && uri.Host.Length != 0 && uri.IsWellFormedOriginalString();
 
     private static bool IsId(ReadOnlySpan<char> id) =>
         id.Length is >= 1 and <= 64 && id is not "." and not ".." && !id.ContainsAnyExcept(IdCharacters);
@@ -70,6 +83,9 @@ internal static partial class SubjectLiteral
     [GeneratedRegex(@"\A/?(?<type>[A-Z][A-Za-z]+)\?identifier=(?<system>[^|&?#%,+\\]+)\|(?<value>[^|&?#%,+\\]+)\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SearchPattern();
 
-    [GeneratedRegex(@"\A(?:(?<authority>https?://(?:" + NamedHost + @"|\[[a-f0-9:.]+\])(?::[0-9]*)?/)(?:[A-Za-z0-9.\-_~!$&'()*+,=:@]+/)*)?(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9.\-]+)(?:/_history/(?<version>[A-Za-z0-9.\-]+))?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"\A" + RestBase + @"\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex BasePattern();
+
+    [GeneratedRegex(@"\A(?:" + RestBase + @")?(?<type>[A-Z][A-Za-z]+)/(?<id>[A-Za-z0-9.\-]+)(?:/_history/(?<version>[A-Za-z0-9.\-]+))?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex RestPattern();
 }

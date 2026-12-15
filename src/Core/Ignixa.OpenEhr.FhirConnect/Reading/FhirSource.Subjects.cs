@@ -250,7 +250,7 @@ internal sealed partial class FhirSource
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
         // A null fact set means the literal is opaque. Cache that verdict, not an origin-specific fact, since
         // identical canonical lookup keys can have different written REST bases.
-        private readonly Dictionary<(object? Scope, string? Base, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
+        private readonly Dictionary<(object? Scope, string? Base, bool UnusableBase, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
 
         public int Count => _kindOf.Count;
@@ -300,7 +300,7 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, text);
+                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, resource.SubjectOrigin.Unusable, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
                     if (LiteralFacts(resource, text) is not { } built)
@@ -347,20 +347,20 @@ internal sealed partial class FhirSource
         private (int[]? Facts, bool NamesUnread, int TargetFacts)? LiteralFacts(SourceResource resource, string text)
         {
             // Do not let URI normalization turn an unidentifiable written name into a hit or global identity.
-            if (!SubjectLiteral.TryIdentify(text, out var conditional))
+            if (!SubjectLiteral.TryIdentify(text, out var conditional)
+                || (resource.SubjectOrigin.Unusable && conditional is null && !text.StartsWith('#') && !UriIdentity.HasScheme(text)))
             {
                 return (null, true, 0);
             }
 
             // A literal the call can no longer look up could name anyone: treating it as unresolved would keep only
             // its literal fact, which a subject that resolves is not comparable with, and hide a second person.
-            if (!source.TryDereference())
+            if (source.Locate(resource, text, chargeNewSubjectLookup: true) is not { } lookup)
             {
                 return null;
             }
 
             HashSet<int> facts = [];
-            var lookup = source.Locate(resource, text);
             var namesUnread = NamesUnreadSubject(lookup.Failure);
             // A plain conditional supplies its own identifier even though local resolution doesn't implement
             // searches. Only that UnsupportedForm verdict is expected here; do not discard an IdentityUnknown.
@@ -368,6 +368,14 @@ internal sealed partial class FhirSource
             {
                 return Add(facts, "identifier:" + conditional.Groups["system"].Value, conditional.Groups["value"].Value)
                     ? ([.. facts], namesUnread && lookup.Failure != ReferenceFailure.UnsupportedForm, 0) : null;
+            }
+
+            // A fullUrl hit also relies on the target's written base. An absolute spelling answered by the
+            // no-base fallback relies on the origin base to select that alias. Neither can launder a rejected base.
+            if ((lookup.UriKey is not null && lookup.Target is { } target && target.SubjectOrigin.Unusable)
+                || (lookup.BundleAlias is not null && resource.SubjectOrigin.Unusable))
+            {
+                return (null, true, 0);
             }
 
             if (lookup.Failure == ReferenceFailure.UnsupportedForm || (namesUnread && lookup.BundleAlias is null))
@@ -416,7 +424,7 @@ internal sealed partial class FhirSource
             }
 
             var scope = "text:" + NamespaceOf(origin);
-            if (origin.OpaqueBaseScope is { } baseScope)
+            if (origin.SubjectOrigin.Scope is { } baseScope)
             {
                 scope += "|" + baseScope;
             }
@@ -447,7 +455,7 @@ internal sealed partial class FhirSource
             }
             else if (subject.IsEntry && subject.Namespace is { } index)
             {
-                if (subject.FullUrl is { } fullUrl)
+                if (!subject.SubjectOrigin.Unusable && subject.FullUrl is { } fullUrl)
                 {
                     var key = ReferenceIdentity.Key(fullUrl);
                     built &= !index.UniquelyClaims(subject, key) || Add(facts, "uri", key);

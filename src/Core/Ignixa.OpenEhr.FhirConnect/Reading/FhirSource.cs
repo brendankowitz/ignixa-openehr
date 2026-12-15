@@ -774,12 +774,21 @@ internal sealed partial class FhirSource
     }
 
     // Where a literal leads from an origin, looked up once per namespace, REST base (or container, for #id) and literal.
-    private ReferenceLookup Locate(SourceResource origin, string text)
+    private ReferenceLookup Locate(SourceResource origin, string text) => Locate(origin, text, chargeNewSubjectLookup: false)!.Value;
+
+    private ReferenceLookup? Locate(SourceResource origin, string text, bool chargeNewSubjectLookup)
     {
         // A local reference depends on the origin itself (a bare # is its container only from a contained resource).
         var key = (text.StartsWith('#') ? (object?)origin : origin.Namespace, origin.ServiceBase, text);
         if (!_lookups.TryGetValue(key, out var lookup))
         {
+            // Subject evidence also distinguishes strict from opaque origins. If those verdicts consult the
+            // same canonical lookup, charge one resolution, not one per verdict. Mapping reads charge at entry.
+            if (chargeNewSubjectLookup && !TryDereference())
+            {
+                return null;
+            }
+
             _lookups[key] = lookup = Lookup(origin, text);
         }
 
