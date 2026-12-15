@@ -153,6 +153,17 @@ describe('userinfoProblems', () => {
     assert.deepEqual(attributes, ['poster', 'data', 'action', 'formaction', 'cite', 'background', 'longdesc', 'imagesrcset', 'ping', 'xlink:href', 'href']);
   });
 
+  // `data` is a URL only on <object> (the sync's appliesTo); elsewhere, and in a custom data-* attribute, it is not one.
+  it('judges data on <object> only, as the sync does, and never a data-* attribute', () => {
+    const html = [
+      '<object data="https://author@example.org/o.svg"></object>',
+      '<div data="https://author@example.org/d">d</div>',
+      '<embed data="https://author@example.org/e">',
+      '<div data-src="https://author@example.org/s" data-href="//author@example.org/h">s</div>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'data')]);
+  });
+
   it('names neither the userinfo, the host nor the URL in a message', () => {
     const html = '<a href="https://author:secret@example.org/manual?token=MARKER">x</a>';
     const [problem, ...rest] = userinfoProblems(PAGE_PATH, html);
