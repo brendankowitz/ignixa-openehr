@@ -166,6 +166,8 @@ public abstract class IngestionCheckpointStoreContractTests : OpenEhrStoreContra
     [Fact]
     public async Task GivenConcurrentAdvancersThatReadTheSameCheckpoint_WhenTheyAdvance_ThenExactlyOneWinsAndItsCheckpointIsStored()
     {
+        Rounds.ShouldBeGreaterThanOrEqualTo(1, "a race needs at least one round");
+        ParallelAdvances.ShouldBeGreaterThanOrEqualTo(2, "a race needs at least two contenders");
         OpenEhrStoreSet stores = await CreateStoresAsync();
         IIngestionCheckpointStore checkpoints = stores.Checkpoints.ShouldNotBeNull();
         for (int round = 0; round < Rounds; round++)
