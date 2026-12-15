@@ -62,6 +62,7 @@ public sealed class OpenEhrApiOptions
 
     /// <summary>The highest <see cref="MaxFhirConnectBodyBytes"/>: 100 MiB, as for <see cref="MaxJsonBodyBytes"/>.</summary>
     public const long MaxFhirConnectBodyBytesLimit = 100L * 1024 * 1024;
+
     /// <summary>
     /// Gets or sets the most bytes a template upload may have. The body is read only up to this many bytes plus one, so
     /// a larger upload is answered 413 without being buffered. Kestrel's <c>Kestrel:Limits:MaxRequestBodySize</c> still
@@ -84,7 +85,6 @@ public sealed class OpenEhrApiOptions
     /// <see cref="MaxTemplateUploadBytes"/> instead.
     /// </summary>
     public long MaxJsonBodyBytes { get; set; } = DefaultMaxJsonBodyBytes;
-
 
     /// <summary>
     /// Gets or sets the most bytes a FHIR Connect request body (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c>) may
