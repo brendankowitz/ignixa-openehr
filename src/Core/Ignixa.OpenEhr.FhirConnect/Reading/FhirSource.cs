@@ -35,6 +35,7 @@ internal sealed partial class FhirSource
     private readonly SourceWork _work;
     private readonly Dictionary<(object? Scope, string? Base, string Text), ReferenceLookup> _lookups = [];
     private readonly HashSet<SourceResource> _withheld = new(ReferenceEqualityComparer.Instance);
+    private bool _hasProtectedContent;
     private bool _workSpentReported;
     private int _dereferences;
 
@@ -105,6 +106,19 @@ internal sealed partial class FhirSource
     /// JSON form): nothing of it may be walked. A legitimately empty Bundle is not refused.
     /// </summary>
     public bool IsRefused { get; private init; }
+
+    // Admission refuses the entire resource for any loss inside its id or meta. The supplied
+    // root therefore has only whole identity fields; the engine's virtual Bundle is never reported.
+    internal FhirSourceRoot? AdmittedRoot()
+    {
+        if (IsRefused || _hasProtectedContent)
+        {
+            return null;
+        }
+
+        var root = IsVirtualBundle ? Entries[0] : Root.Owner;
+        return new(root.ResourceType, root.Id, root.VersionId);
+    }
 
     internal SourceDiagnostics Diagnostics { get; }
 

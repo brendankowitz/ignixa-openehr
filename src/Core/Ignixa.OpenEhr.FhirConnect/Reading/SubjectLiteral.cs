@@ -68,7 +68,7 @@ internal static partial class SubjectLiteral
         !text.Contains("/./", StringComparison.Ordinal) && !text.Contains("/../", StringComparison.Ordinal)
         && Uri.TryCreate(authority.Value, UriKind.Absolute, out var uri) && uri.Host.Length != 0 && uri.IsWellFormedOriginalString();
 
-    private static bool IsId(ReadOnlySpan<char> id) =>
+    internal static bool IsId(ReadOnlySpan<char> id) =>
         id.Length is >= 1 and <= 64 && id is not "." and not ".." && !id.ContainsAnyExcept(IdCharacters);
 
     // A rooted host is not subject grammar, but the general Bundle index can have a claim under it. Remember

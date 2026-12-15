@@ -249,7 +249,11 @@ public sealed class FhirConnectEngine
             composition = run.Run(contexts[0], context);
         }
 
-        return new FhirConnectResult<Composition>(source.HasFatal ? null : composition, source.Fidelity, source.Issues);
+        return new FhirConnectResult<Composition>(source.HasFatal ? null : composition, source.Fidelity, source.Issues)
+        {
+            SourceRoot = source.AdmittedRoot(),
+            Subject = source.EstablishedSubject,
+        };
     }
 
     // The call's own fatals: the arguments and the engine's mappings and templates, never the source (F130).
