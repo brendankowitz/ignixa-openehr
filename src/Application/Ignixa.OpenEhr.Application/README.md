@@ -266,6 +266,16 @@ relative (`Patient/p1`) or bare Patient reference therefore means the Patient wi
 own server, which must then be the tenant's (`SourceRestBase`). A caller that is not the tenant's source could name any
 of its Patients by a relative reference.
 
+Order: `$commit` is **unordered** in v0.1. It is an authoritative write by an authenticated client that speaks for the
+tenant's FHIR source (ruling 5, above), so it does not compare the version it commits with the composition's stored
+source version as the FHIR sync job does (**Entries**, **Order** under the sync job), and its `FEEDER_AUDIT` records no
+instant (step 5). It may therefore replace a newer version the sync job committed: `$commit` of `Observation/bp`
+version 2 after the job committed version 3 makes version 2 the latest composition. A later sync run that reads
+version 3 again finds its receipt committed and **replays** it, writing nothing, so the re-read does not repair the
+composition; it is replaced only by a newer source version (one the job applies, ordered against version 2's version id
+as a number since `$commit` recorded no instant, and failed as unorderable when either id is not an integer; or another
+`$commit`). Ordering `$commit` against the stored `FEEDER_AUDIT` too is follow-up F178.
+
 In order:
 
 1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
@@ -833,6 +843,34 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   that ordinal order is not necessarily the order the source made the two versions in, so of two versions sharing an
   instant the one applied last (the latest composition) may be the source's older one. Versions with distinct instants
   are always applied in instant order. (The same order decides whether a stored source version supersedes an entry.)
+- **Version ids that are equal as numbers (F180).** `1` and `01` are distinct source versions (receipt keys compare
+  version ids ordinally) but the same number, so the job's order cannot tell them apart: at the same instant they tie
+  (the walk keeps them in page order, and the source lists its newest first), and two versions that tie are not older
+  than each other, so whichever is applied first (or is already stored) supersedes the other, which is **skipped** with
+  nothing recorded. Without an instant on one side (a version `$commit` stored) they tie the same way. With distinct
+  instants they are ordered by instant.
+- **Version ids beyond a 64-bit integer (F180).** A version id is read as a number only when it is digits that fit a
+  signed 64-bit integer (at most `9223372036854775807`); longer or larger digit strings are ordered like opaque ids:
+  after every integer id and ordinally among themselves (so `10000000000000000000` sorts before
+  `9999999999999999999`), which matters only between versions sharing an instant (above). Against a stored version
+  without an instant (a `$commit`), such an id cannot be ordered at all: the entry fails with `The stored composition's
+  FHIR source version cannot be ordered against this one.`
+- **A deletion while the composition is already deleted (F180).** A `DELETE` whose composition's latest version is
+  already a deletion is **skipped** with nothing recorded (no receipt without a contribution), before it is ordered, so
+  the stored deletion source version stays the earlier deletion's (or none, for a deletion made through the composition
+  API). A version made between the two deletions that becomes visible late is ordered against that earlier deletion,
+  is newer, and re-creates the composition although the source deleted the resource after it. When the later `DELETE`
+  is in the same window it is handled after that version (oldest first) and deletes the composition again; when it has
+  already left every window a run reads (behind the checkpoint and the overlap), the re-created composition stays until
+  a newer version of the resource arrives.
+- **A date-only `_since` or `_until` in a `next` link (F180).** The walker reads each bound a `next` link carries with
+  .NET's invariant-culture parse, taking a value without an offset as UTC: a date-only value (`2026-12-01`) is midnight
+  UTC of that day. So such a link is followed only when the window's bound is exactly that midnight (an `InitialStart`
+  at midnight UTC, say), and stops the walk (`The FHIR source's next link changes the window's _since or _until.`)
+  otherwise. When it is followed, the job relies on the source reading the date as that same instant; FHIR defines
+  `_since` as an instant and a date-only value as nothing, so a source that reads it in its own time zone, or as the
+  whole day, may answer a different range: versions outside the window are still dropped locally, but versions the
+  source leaves out are not seen.
 - **`next` links and the window.** A source may write any query into a `next` link. The walker enforces the window
   locally on every entry (`Start <= instant < End`) whatever the link says, refuses a link whose `_since` or `_until`
   differs from the window's (**Pages** above), and follows one that carries neither (an opaque continuation). What it
@@ -849,6 +887,15 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   later entry against the version that deletion removed: an entry newer than that version is applied after the
   deletion (the composition is re-created), whatever the deletion's own time. Only the job's own deletions order
   entries against the deletion itself.
+- **Operator rule: compositions synced from a FHIR source are not edited through the openEHR API (F179).** The job
+  orders every write against the composition's latest `FEEDER_AUDIT` (**Order** above), so a native update (the
+  composition routes) changes what it orders against: one that drops the `FEEDER_AUDIT` or its originating item id
+  makes the next version of the resource fail (`The stored composition names no FHIR source version of this resource to
+  order this one against.`) until it is poison; one that keeps the identifier but sets a later
+  `originating_system_audit.time` makes every genuine source version up to that time look not newer, so the job
+  **skips** them as superseded with nothing recorded and no failure to see; and one that keeps the audit as it was is
+  overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
+  operator's rule to keep (and a native deletion is the limit above).
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
   not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
