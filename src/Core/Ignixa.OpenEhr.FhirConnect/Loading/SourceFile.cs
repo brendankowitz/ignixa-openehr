@@ -14,6 +14,9 @@ internal sealed record SourceFile(string Path, SourcePositions Positions)
     public FhirConnectIssue Fatal(string code, string pointer, string message)
     {
         var position = Positions.Locate(pointer);
-        return new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, code, message, Path, position.Line, position.Column, pointer);
+        return new FhirConnectIssue(FhirConnectIssueSeverity.Fatal, code, message, Path, position.Line, position.Column, pointer)
+        {
+            Category = FhirConnectIssueCategory.Configuration,
+        };
     }
 }

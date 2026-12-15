@@ -99,8 +99,9 @@ internal sealed partial class ToFhirRun
                 Redacted(issue));
         }
 
-        if (result.Value is not { } converted || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement)
-            || (Issues.Guard is not null && !CommittedSecurityLabel.HasContent(converted.Value)))
+        // The writer decides, after validating it, whether the value carried content: an empty conversion maps nothing.
+        if (result.Value is not { } converted
+            || !position.Writer.SetValue(position.Target, fhirType, converted.Value, converted.PrimitiveElement, requireContent: true))
         {
             HasUnmappedValue = true;
             return false;
@@ -181,15 +182,18 @@ internal sealed partial class ToFhirRun
             return;
         }
 
-        switch (ResolveTarget(entry.Path, inner, mapping.Name, item.Location, match.Path.Text, shared))
+        WriteAtTarget(entry.Path, inner, mapping.Name, item.Location, match.Path.Text, shared, target =>
         {
-            case WriterPosition position:
-                WritePrimitive(position, entry.Value);
-                break;
-            case BundlePosition bundle:
-                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"a manual constant cannot be written at {bundle.PathText}", bundle.PathText, match.Path.Text);
-                break;
-        }
+            switch (target)
+            {
+                case WriterPosition position:
+                    WritePrimitive(position, entry.Value);
+                    break;
+                case BundlePosition bundle:
+                    Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, item.Location, $"a manual constant cannot be written at {bundle.PathText}", bundle.PathText, match.Path.Text);
+                    break;
+            }
+        });
     }
 
     private void WritePrimitive(WriterPosition position, string value)

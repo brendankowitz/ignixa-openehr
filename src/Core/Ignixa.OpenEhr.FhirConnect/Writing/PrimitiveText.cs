@@ -107,7 +107,21 @@ internal static class PrimitiveText
         }
 
         // A JSON string may be backed by a CLR type other than string (DateTimeOffset, Guid); only string text is accepted.
-        return KindOf(value) != JsonValueKind.String || (value.TryGetValue<string>(out var stringText) && IsLexical(primitive, stringText));
+        return KindOf(value) != JsonValueKind.String || (TryGetText(value, out var stringText) && IsLexical(primitive, stringText));
+    }
+
+    // Parsed JSON can escape a lone surrogate ("\uD800"), which System.Text.Json refuses to unescape: not text either.
+    private static bool TryGetText(JsonValue value, [NotNullWhen(true)] out string? text)
+    {
+        try
+        {
+            return value.TryGetValue(out text);
+        }
+        catch (InvalidOperationException)
+        {
+            text = null;
+            return false;
+        }
     }
 
     /// <summary>Names the JSON kind primitive <paramref name="type"/> is written with, for messages.</summary>
@@ -145,7 +159,7 @@ internal static class PrimitiveText
     /// represent those: serializing them throws, and so does GetValueKind for Half, which writes and re-reads them. A
     /// CLR decimal is always finite.
     /// </summary>
-    private static bool IsNonFiniteNumber(JsonValue value) =>
+    internal static bool IsNonFiniteNumber(JsonValue value) =>
         (value.TryGetValue<double>(out var number) && !double.IsFinite(number))
         || (value.TryGetValue<float>(out var single) && !float.IsFinite(single))
         || (value.TryGetValue<Half>(out var half) && !Half.IsFinite(half));
@@ -159,6 +173,12 @@ internal static class PrimitiveText
 
     private static bool IsLexical(FhirPrimitive primitive, string text)
     {
+        // A lone surrogate is not text: it would serialize as U+FFFD, a different value, and compare equal to one.
+        if (!IsWellFormedUtf16(text))
+        {
+            return false;
+        }
+
         if (primitive == FhirPrimitive.Base64Binary)
         {
             return IsBase64(text);
@@ -172,6 +192,26 @@ internal static class PrimitiveText
         // Check only the complete date prefix: partial dates and leap seconds use the FHIR grammar above.
         return primitive is not (FhirPrimitive.Date or FhirPrimitive.DateTime or FhirPrimitive.Instant) || text.Length < 10
             || DateOnly.TryParseExact(text.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+    }
+
+    internal static bool IsWellFormedUtf16(string text)
+    {
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (char.IsHighSurrogate(text[index]))
+            {
+                if (++index == text.Length || !char.IsLowSurrogate(text[index]))
+                {
+                    return false;
+                }
+            }
+            else if (char.IsLowSurrogate(text[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

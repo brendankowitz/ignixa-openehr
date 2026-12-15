@@ -155,13 +155,11 @@ public class MetaTargetValidationTests
         }
     }
 
-    [Theory]
-    [InlineData("security.code", true)]
-    [InlineData("security.code.display", false)]
-    [InlineData("as(Meta).security", false)]
-    public void GivenAComposedEntryResourceMetaParent_WhenLoadingFollowedBy_ThenDepthAndPlainStepsAreChecked(string child, bool accepted)
+    [Fact]
+    public void GivenAComposedEntryResourceMetaParent_WhenLoadingFollowedBy_ThenThePlaceholdersMetaAndItsChildAreRejected()
     {
-        var result = ReadModel($$"""
+        // entry.resource of the result Bundle is a placeholder for a referenced resource; only that resource's writer carries meta.
+        var result = ReadModel("""
               - name: entry
                 type: NONE
                 with: { fhir: '$resource.entry' }
@@ -172,17 +170,12 @@ public class MetaTargetValidationTests
                       followedBy:
                         mappings:
                           - name: field
-                            with: { fhir: '{{child}}', value: TEST }
+                            with: { fhir: 'security.code', value: TEST }
             """);
-        if (accepted)
-        {
-            result.Document.ShouldNotBeNull();
-            result.Issues.ShouldBeEmpty();
-        }
-        else
-        {
-            result.SingleIssue().Pointer.ShouldBe("/mappings/0/followedBy/mappings/0/followedBy/mappings/0/with/fhir");
-        }
+
+        result.Document.ShouldBeNull();
+        result.Issues.Select(i => i.Pointer).ShouldBe(
+            ["/mappings/0/followedBy/mappings/0/with/fhir", "/mappings/0/followedBy/mappings/0/followedBy/mappings/0/with/fhir"]);
     }
 
     [Theory]

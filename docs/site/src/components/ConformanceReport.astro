@@ -1,99 +1,349 @@
 ---
-import { Aside } from '@astrojs/starlight/components';
-import { summarizeReport } from '../lib/conformance.mjs';
+import { Aside, Badge } from '@astrojs/starlight/components';
+import { assertRepoRoot } from '../../scripts/repo-root.mjs';
+import { listTrackedPaths } from '../../scripts/sync-docs.mjs';
+import { evidenceHref, parseConformanceReport, referenceHref } from '../lib/conformance.mjs';
 
-// CI drops report.json here (gitignored). Without it the page shows a "not yet published" state.
-const reports = import.meta.glob('../data/conformance/report.json', { eager: true, import: 'default' });
-const report = Object.values(reports)[0];
-// Throws on an unknown schema or wrong shape, which fails the build instead of rendering wrong numbers.
-const summary = report === undefined ? undefined : summarizeReport(report);
+const SOURCE = 'docs/conformance-report.json';
+// The report is read from the repository at build time, never copied into the site. A glob rather than an import, so
+// a missing file fails the build with the message below instead of an unresolved-import error; Vite still tracks it,
+// so the dev server reloads when it changes.
+const files = import.meta.glob('../../../conformance-report.json', { eager: true, query: '?raw', import: 'default' });
+const text = Object.values(files)[0];
+if (typeof text !== 'string') {
+  throw new Error(`Conformance report ${SOURCE} is missing; the Conformance page renders it at build time. Generate it with test/conformance/run_cnf.py.`);
+}
+// Throws, naming the field, on an unsupported or malformed report, which fails the build instead of rendering wrong numbers.
+const report = parseConformanceReport(text, SOURCE);
+
+// A reference or evidence path links to GitHub exactly when git tracks it (a file, or a directory with a tracked file
+// under it), the same set sync-docs and check-build use; an untracked path or prose is shown as text.
+const repoRoot = import.meta.env.REPO_ROOT;
+if (typeof repoRoot !== 'string' || repoRoot === '') {
+  throw new Error('The repository root is not set; astro.config.mjs defines it as import.meta.env.REPO_ROOT.');
+}
+// Not the working directory: git searches upwards from any directory, so a build run from elsewhere would list the wrong tree.
+assertRepoRoot(repoRoot);
+const tracked = listTrackedPaths(repoRoot);
+const tracking = { isTracked: (path) => (tracked.files.has(path) ? 'file' : tracked.directories.has(path) ? 'directory' : undefined) };
+
+const OUTCOME_LABELS = { pass: 'pass', fail: 'fail', 'named-exception': 'named exception', skip: 'skip' };
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 ---
 
 {
-  summary === undefined ? (
-    <Aside type="note" title="Not yet published">
-      No conformance report has been published for this build. When one is, the results of the openEHR conformance suite
-      appear here.
+  report.problems.length > 0 && (
+    <Aside type="caution" title="This run has failures">
+      <ul>
+        {report.problems.map((problem) => (
+          <li>{problem}</li>
+        ))}
+      </ul>
     </Aside>
-  ) : (
+  )
+}
+
+<h3 id="run-configuration">Run configuration</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Setting</th>
+      <th>Value</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      report.configuration.map((row) => (
+        <tr>
+          <td>{row.setting}</td>
+          <td>
+            <code>{row.value}</code>
+          </td>
+        </tr>
+      ))
+    }
+    <tr>
+      <td>Generated</td>
+      <td><time datetime={report.generatedAt}>{report.generatedAt}</time></td>
+    </tr>
+    <tr>
+      <td>Python</td>
+      <td><code>{report.python}</code></td>
+    </tr>
+    <tr>
+      <td>Robot Framework</td>
+      <td><code>{report.robotFramework}</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="results">Results</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Suite</th>
+      <th>Total</th>
+      <th>Pass</th>
+      <th>Named exception</th>
+      <th>Skip</th>
+      <th>Fail</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      report.suites.map((suite) => (
+        <tr>
+          <td>
+            {suite.title} (<code>{suite.id}</code>)
+          </td>
+          <td>{suite.summary.total}</td>
+          <td>{suite.summary.passed}</td>
+          <td>{suite.summary.namedExceptions}</td>
+          <td>{suite.summary.skipped}</td>
+          <td>{suite.summary.failed}</td>
+        </tr>
+      ))
+    }
+    <tr>
+      <th>Total</th>
+      <th>{report.summary.total}</th>
+      <th>{report.summary.passed}</th>
+      <th>{report.summary.namedExceptions}</th>
+      <th>{report.summary.skipped}</th>
+      <th>{report.summary.failed}</th>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="runner-checks">Runner checks</h3>
+<table>
+  <thead>
+    <tr>
+      <th>Check</th>
+      <th>Status</th>
+      <th>Detail</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      report.runnerChecks.map((check) => (
+        <tr>
+          <td>
+            <code>{check.id}</code>
+          </td>
+          <td>
+            <Badge text={check.status} variant={check.status === 'PASS' ? 'success' : 'danger'} />
+          </td>
+          <td>{check.detail}</td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+
+{
+  report.variants.length > 0 && (
     <>
-      <p>
-        <strong>{summary.server.name}</strong> {summary.server.version} (<code>{summary.server.commit}</code>) against{' '}
-        {summary.suite.name} (<code>{summary.suite.commit}</code>), generated{' '}
-        <time datetime={summary.generatedAt}>{summary.generatedAt}</time>.
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Profile</th>
-            <th>Passed</th>
-            <th>Failed</th>
-            <th>Skipped</th>
-            <th>Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {summary.profiles.map((profile) => (
-            <tr>
-              <td>{profile.name}</td>
-              <td>{profile.passed}</td>
-              <td>{profile.failed}</td>
-              <td>{profile.skipped}</td>
-              <td>{profile.total}</td>
-            </tr>
-          ))}
-          <tr>
-            <th>All profiles</th>
-            <th>{summary.totals.passed}</th>
-            <th>{summary.totals.failed}</th>
-            <th>{summary.totals.skipped}</th>
-            <th>{summary.totals.total}</th>
-          </tr>
-        </tbody>
-      </table>
-      {summary.profiles.map((profile) => (
+      <h3 id="variant-runs">Variant runs</h3>
+      <p>The same server commit, run again under another configuration.</p>
+      {report.variants.map((variant) => (
         <section>
-          <h3>{profile.name}</h3>
+          <h4>{variant.label}</h4>
+          {variant.differences.length === 0 ? (
+            <p>Same configuration as the primary run.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Setting</th>
+                  <th>Primary run</th>
+                  <th>This variant</th>
+                </tr>
+              </thead>
+              <tbody>
+                {variant.differences.map((difference) => (
+                  <tr>
+                    <td>{difference.setting}</td>
+                    <td>
+                      <code>{difference.primary}</code>
+                    </td>
+                    <td>
+                      <code>{difference.variant}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <table>
             <thead>
               <tr>
-                <th>Suite</th>
-                <th>Passed</th>
-                <th>Failed</th>
-                <th>Skipped</th>
                 <th>Total</th>
+                <th>Pass</th>
+                <th>Named exception</th>
+                <th>Skip</th>
+                <th>Fail</th>
               </tr>
             </thead>
             <tbody>
-              {profile.suites.map((suite) => (
+              <tr>
+                <td>{variant.summary.total}</td>
+                <td>{variant.summary.passed}</td>
+                <td>{variant.summary.namedExceptions}</td>
+                <td>{variant.summary.skipped}</td>
+                <td>{variant.summary.failed}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table>
+            <thead>
+              <tr>
+                <th>Check</th>
+                <th>Status</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {variant.runnerChecks.map((check) => (
                 <tr>
-                  <td>{suite.name}</td>
-                  <td>{suite.passed}</td>
-                  <td>{suite.failed}</td>
-                  <td>{suite.skipped}</td>
-                  <td>{suite.total}</td>
+                  <td>
+                    <code>{check.id}</code>
+                  </td>
+                  <td>
+                    <Badge text={check.status} variant={check.status === 'PASS' ? 'success' : 'danger'} />
+                  </td>
+                  <td>{check.detail}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {profile.suites
-            .filter((suite) => suite.exceptions.length > 0)
-            .map((suite) => (
-              <details>
-                <summary>
-                  {suite.name}: {suite.exceptions.length} documented exception(s)
-                </summary>
-                <ul>
-                  {suite.exceptions.map((exception) => (
-                    <li>
-                      <code>{exception.test}</code>: {exception.reason}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
+          {variant.identicalOutcomes ? (
+            <p>Outcomes identical to the primary run.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Primary run</th>
+                  <th>This variant</th>
+                </tr>
+              </thead>
+              <tbody>
+                {variant.differingTests.map((test) => (
+                  <tr>
+                    <td>
+                      <code>{test.id}</code>
+                    </td>
+                    <td>{test.primary === null ? 'not run' : OUTCOME_LABELS[test.primary]}</td>
+                    <td>{test.variant === null ? 'not run' : OUTCOME_LABELS[test.variant]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
       ))}
     </>
   )
 }
+
+<h3 id="named-exceptions">Named exceptions</h3>
+<p>
+  A named exception is an expected failure with a recorded reason. Only an approved exception classifies its tests; a
+  pending one classifies none until it is approved.
+</p>
+{
+  report.exceptionGroups.map((group) => (
+    <section>
+      <h4>
+        <code>{group.category}</code> ({plural(group.exceptions.length, 'exception')})
+      </h4>
+      {group.exceptions.map((exception) => (
+        <section>
+          <p>
+            <strong>{exception.id}</strong>: {exception.title}
+            {exception.pending && <Badge text="pending approval" variant="caution" />}
+          </p>
+          <ul>
+            <li>Reason: {exception.reason}</li>
+            <li>
+              Reference:{' '}
+              {referenceHref(exception.reference.text, tracking) === null ? exception.reference.text : <a href={referenceHref(exception.reference.text, tracking)}>{exception.reference.text}</a>}
+            </li>
+            {exception.evidence !== undefined && (
+              <li>
+                Evidence:{' '}
+                {evidenceHref(exception.evidence.text, tracking) === null ? exception.evidence.text : <a href={evidenceHref(exception.evidence.text, tracking)}>{exception.evidence.text}</a>}
+              </li>
+            )}
+            <li>Approval: {exception.approval}</li>
+            <li>
+              {exception.tests.length === 0 ? (
+                'Tests: none listed; it applies to the whole run.'
+              ) : (
+                <details>
+                  <summary>Tests: {exception.tests.length}</summary>
+                  <ul>
+                    {exception.tests.map((test) => (
+                      <li>
+                        <code>{test}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </li>
+            {exception.staleTests.length > 0 && (
+              <li>
+                Stale (these passed; remove them from the exception):
+                <ul>
+                  {exception.staleTests.map((test) => (
+                    <li>
+                      <code>{test}</code>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            )}
+          </ul>
+        </section>
+      ))}
+    </section>
+  ))
+}
+
+<h3 id="runner-adaptations">Runner adaptations</h3>
+<p>The upstream suites are EHRbase-flavoured. The runner adapts them from outside, without editing the vendored files.</p>
+<ul>
+  {
+    report.adaptations.map((adaptation) => (
+      <li>
+        <strong>{adaptation.id}</strong>: {adaptation.description}
+        {(adaptation.counts.length > 0 || adaptation.evidence !== undefined || adaptation.files.length > 0) && (
+          <ul>
+            {adaptation.counts.map((count) => (
+              <li>
+                {count.label}: {count.value}
+              </li>
+            ))}
+            {adaptation.evidence !== undefined && <li>Evidence: {adaptation.evidence}</li>}
+            {adaptation.files.length > 0 && (
+              <li>
+                <details>
+                  <summary>Affected files: {adaptation.files.length}</summary>
+                  <ul>
+                    {adaptation.files.map((file) => (
+                      <li>
+                        <code>{file}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </li>
+            )}
+          </ul>
+        )}
+      </li>
+    ))
+  }
+</ul>

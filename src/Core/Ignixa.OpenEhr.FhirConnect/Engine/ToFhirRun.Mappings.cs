@@ -146,6 +146,9 @@ internal sealed partial class ToFhirRun
 
         if (matches.Count == 0 && Issues.Guard is not null)
         {
+            // Absent data does not authorize a protected constant (a label written unconditionally), so unlike an
+            // ordinary leaf it is not written at the preceding occurrence. No label is then required either.
+            ReportSkip(mapping.Name, mapping.Location, "the openEHR path selects no data, and a protected constant is written only at matching data, so nothing is written", mapping.With.Fhir, scope.OpenEhrRoot.Path.Text);
             return;
         }
 
@@ -193,13 +196,35 @@ internal sealed partial class ToFhirRun
 
     private void ExecuteOccurrence(Mapping mapping, RmSelection match, MappingScope scope, SecurityGuard? pending, bool runChildren = true)
     {
-        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType))
+        if (TypeGuardExcludes(mapping, scope, out var guardPath, out var guardType, out var undecidable))
         {
-            if (Issues.Guard is null)
-            {
-                Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
-            }
+            // The populated type proves the mapping inapplicable, so a label it would write is not required: the skip is
+            // reported without failing an armed security guard. A guard that cannot decide lets the mapping run.
+            ReportSkip(mapping.Name, mapping.Location, $"openFHIR's fhirCondition type guard skips the mapping: its targetRoot holds a {guardType}, not one of its criteria", guardPath, match.Path.Text);
+            return;
+        }
 
+        if (undecidable)
+        {
+            // Not a proven exclusion: reported through the guarded path, so a pending label withholds its owner, and the
+            // mapping is not applied under a guard that was never evaluated.
+            Report(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnsupportedConstruct, mapping.Name, mapping.Location, "the fhirCondition type guard's targetRoot is not a path the openEHR to FHIR writer can read, so the guard cannot be evaluated and the mapping is not applied", guardPath, match.Path.Text);
+            return;
+        }
+
+        if (mapping.FollowedBy.Count == 0 && mapping.Reference is null && mapping.SlotArchetype is null && mapping.SlotContext is null && mapping.Manual.Count == 0)
+        {
+            WriteAtTarget(mapping.With.Fhir, scope, mapping.Name, mapping.Location, match.Path.Text, cache: null, target =>
+            {
+                if (mapping.With.Value is { } constant)
+                {
+                    WriteWithValue(mapping, constant, target, match.Path.Text);
+                }
+                else if (mapping.Type != MappingType.None && target.SecuritySite != SecuritySite.Meta && !WriteValue(mapping, match, target, isLeaf: true))
+                {
+                    Issues.Guard?.Fail(OriginOf(mapping.Name, mapping.Location, match.Path.Text), target.PathText);
+                }
+            });
             return;
         }
 
@@ -372,17 +397,29 @@ internal sealed partial class ToFhirRun
     /// openFHIR's limited fhirCondition type guard (core BidirectionalMappingEngine.java:74-82 and 99-128 at 554a83b5): a
     /// mapping without non-manual children is skipped when its condition has operator <c>type</c> and the first populated
     /// occurrence at the condition's <c>targetRoot</c>, in the output written so far, has a type that is not among the
-    /// criteria (FHIRPath <c>targetRoot[0].type().name</c>). A path that reaches nothing, or does not resolve, passes, as
-    /// in openFHIR. The targetRoot is read, never created.
+    /// criteria (FHIRPath <c>targetRoot[0].type().name</c>). A valid path that reaches nothing passes, as in openFHIR.
+    /// A targetRoot the writer's path grammar cannot read (a function such as <c>first()</c>, legitimate for the FHIRPath
+    /// read of the other direction) is <paramref name="undecidable"/>: neither a pass nor a proven exclusion. The
+    /// targetRoot is read, never created.
     /// </summary>
-    private static bool TypeGuardExcludes(Mapping mapping, MappingScope scope, out string? guardPath, out string? guardType)
+    private static bool TypeGuardExcludes(Mapping mapping, MappingScope scope, out string? guardPath, out string? guardType, out bool undecidable)
     {
         guardPath = guardType = null;
+        undecidable = false;
         if (mapping.FhirCondition is not { Operator: ConditionOperator.Type } condition || mapping.Reference is not null
             || mapping.SlotArchetype is not null || mapping.SlotContext is not null
-            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0))
-            || FhirPathSpec.Parse(condition.TargetRoot, out _) is not { } spec
-            || (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is not WriterPosition start)
+            || !mapping.FollowedBy.All(child => child.Manual.Count > 0 && child.Manual.All(item => item.Fhir.Count == 0)))
+        {
+            return false;
+        }
+
+        if (FhirPathSpec.Parse(condition.TargetRoot, out _) is not { } spec)
+        {
+            (guardPath, undecidable) = (condition.TargetRoot, true);
+            return false;
+        }
+
+        if ((spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) is not WriterPosition start)
         {
             return false;
         }
@@ -419,6 +456,32 @@ internal sealed partial class ToFhirRun
         return position.Writer.ResolveMappingTarget(position.Target, spec.Chunks, origin, cache, referenceLeaf) is { } target
             ? new WriterPosition(position.Writer, target)
             : null;
+    }
+
+    /// <summary>
+    /// Resolves a leaf's FHIR path and runs <paramref name="write"/> at it as one writer unit (F41(1)): when nothing is
+    /// written, for a refused or unconvertible value, the resolve leaves no occurrence, choice type or
+    /// <paramref name="cache"/> entry behind. The handle is not kept after <paramref name="write"/>.
+    /// </summary>
+    private void WriteAtTarget(string? fhirPath, MappingScope scope, string name, SourceLocation location, string openEhrPath, Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, Action<FhirPosition> write)
+    {
+        var start = FhirPathSpec.Parse(fhirPath, out _) is { } spec ? (spec.Anchor == FhirAnchor.Resource ? scope.Resource : scope.FhirRoot) : null;
+        if (start is WriterPosition position)
+        {
+            position.Writer.WriteLeaf(Resolve);
+        }
+        else
+        {
+            Resolve();
+        }
+
+        void Resolve()
+        {
+            if (ResolveTarget(fhirPath, scope, name, location, openEhrPath, cache) is { } target)
+            {
+                write(target);
+            }
+        }
     }
 
     private BundlePosition? ResolveInBundle(BundlePosition start, IReadOnlyList<FhirPathChunk> chunks, string? fhirPath, string name, SourceLocation location, string openEhrPath)
@@ -469,7 +532,22 @@ internal sealed partial class ToFhirRun
         string? fhirPath,
         string? openEhrPath,
         ConversionIssue? dataTypeIssue = null) =>
-        Issues.Add(new FhirConnectIssue(
+        Issues.Add(Issue(severity, code, name, location, message, fhirPath, openEhrPath, dataTypeIssue));
+
+    /// <summary>Reports a proven skip as <c>mapping-skipped</c>; it does not fail an armed security guard (see <see cref="IssueSink.AddSkip"/>).</summary>
+    private void ReportSkip(string name, SourceLocation location, string message, string? fhirPath, string? openEhrPath) =>
+        Issues.AddSkip(Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.MappingSkipped, name, location, message, fhirPath, openEhrPath, null));
+
+    private static FhirConnectIssue Issue(
+        FhirConnectIssueSeverity severity,
+        string code,
+        string name,
+        SourceLocation location,
+        string message,
+        string? fhirPath,
+        string? openEhrPath,
+        ConversionIssue? dataTypeIssue) =>
+        new(
             severity,
             code,
             $"mapping '{name}': {message}",
@@ -480,5 +558,5 @@ internal sealed partial class ToFhirRun
             FhirPath: fhirPath,
             OpenEhrPath: openEhrPath,
             MappingName: name,
-            DataTypeIssue: dataTypeIssue));
+            DataTypeIssue: dataTypeIssue);
 }
