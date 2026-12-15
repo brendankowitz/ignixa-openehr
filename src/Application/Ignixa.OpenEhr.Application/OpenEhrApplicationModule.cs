@@ -28,7 +28,8 @@ namespace Ignixa.OpenEhr.Application;
 /// FHIR integration options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>, listing every
 /// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
 /// <see cref="BootstrapFhirConnectHandler"/> fills: the host sends <see cref="BootstrapFhirConnectCommand"/> for each
-/// tenant of the settings before it serves requests.
+/// tenant of the settings before it serves requests; and the <see cref="FhirConnectToOpenEhrTransformer"/> over it as
+/// the single <see cref="IFhirToOpenEhrTransformer"/>.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -66,5 +67,9 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<FhirConnectEngineRegistry>()
             .SingleInstance()
             .IfNotRegistered(typeof(FhirConnectEngineRegistry));
+        builder.RegisterType<FhirConnectToOpenEhrTransformer>()
+            .As<IFhirToOpenEhrTransformer>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IFhirToOpenEhrTransformer));
     }
 }

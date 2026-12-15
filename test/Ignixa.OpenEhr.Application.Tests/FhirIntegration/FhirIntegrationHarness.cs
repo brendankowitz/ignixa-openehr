@@ -3,10 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using System.Text;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
@@ -21,6 +24,20 @@ public sealed class FhirIntegrationHarness : IDisposable
     public const string SourceBaseUrl = "https://fhir.example.org/r4";
     public const string BloodPressureTemplateId = "Blood Pressure";
     public const string BloodPressureOptFile = "Blood Pressure.opt";
+
+    /// <summary>
+    /// The coded R4 blood pressure Observation of the FHIR Connect engine's round-trip tests: panel 85354-9, systolic
+    /// 125 and diastolic 85 mm[Hg], with a time and a Patient subject.
+    /// </summary>
+    public const string BloodPressureObservation = """
+        {"resourceType":"Observation","id":"bp","meta":{"versionId":"2"},"status":"final",
+         "code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel with all children optional"}],"text":"Blood pressure"},
+         "subject":{"reference":"Patient/p1"},
+         "effectiveDateTime":"2024-05-01T09:30:00+02:00",
+         "component":[
+          {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}},
+          {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}]}
+        """;
 
     public static readonly TenantId Tenant = new(3);
     public static readonly TenantId Unconfigured = new(5);
@@ -64,6 +81,9 @@ public sealed class FhirIntegrationHarness : IDisposable
 
     public BootstrapFhirConnectHandler Bootstrap { get; }
 
+    /// <summary>Gets the transformer over <see cref="Registry"/>.</summary>
+    public FhirConnectToOpenEhrTransformer Transformer => new(Registry);
+
     /// <summary>Gets the text of the vendored blood pressure OPT, as the bootstrap reads it.</summary>
     public static string BloodPressureOptText => File.ReadAllText(Path.Combine(FixtureFolder, "templates", BloodPressureOptFile));
 
@@ -95,5 +115,28 @@ public sealed class FhirIntegrationHarness : IDisposable
     public Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(TenantId tenantId) =>
         Bootstrap.HandleAsync(new BootstrapFhirConnectCommand(tenantId), CancellationToken.None);
 
+    /// <summary>
+    /// The caller metadata of the FHIR Connect engine tests (<c>PlanFixture.Context</c>) for <paramref name="templateId"/>:
+    /// PARTY_SELF composer and subject, English, Germany, event, other care, UTF-8.
+    /// </summary>
+    public static ConstructionContext Context(string templateId) =>
+        new(
+            new PartySelf(),
+            new PartySelf(),
+            Code("ISO_639-1", "en"),
+            Code("ISO_3166-1", "DE"),
+            new DvCodedText { Value = "event", DefiningCode = Code("openehr", "433") },
+            new DvDateTime { Value = "2024-01-02T03:04:05Z" },
+            new DvCodedText { Value = "other care", DefiningCode = Code("openehr", "238") },
+            templateId)
+        {
+            DefaultEncoding = Code("IANA_character-sets", "UTF-8"),
+        };
+
+    public static byte[] Utf8(string json) => Encoding.UTF8.GetBytes(json);
+
     public void Dispose() => Directory.Delete(Root, recursive: true);
+
+    private static CodePhrase Code(string terminology, string code) =>
+        new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
 }

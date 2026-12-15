@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -63,6 +64,19 @@ public sealed class OpenEhrApplicationModuleTests
         ITenantCodeMembershipRegistry registry = container.Resolve<ITenantCodeMembershipRegistry>();
 
         registry.ShouldBeSameAs(container.Resolve<ITenantCodeMembershipRegistry>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirConnectServices_ThenOneRegistryAndOneTransformerOverItAreShared()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirConnectEngineRegistry registry = container.Resolve<FhirConnectEngineRegistry>();
+        IFhirToOpenEhrTransformer transformer = container.Resolve<IFhirToOpenEhrTransformer>();
+
+        registry.ShouldBeSameAs(container.Resolve<FhirConnectEngineRegistry>());
+        transformer.ShouldBeOfType<FhirConnectToOpenEhrTransformer>().ShouldBeSameAs(container.Resolve<IFhirToOpenEhrTransformer>());
         registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
     }
 
