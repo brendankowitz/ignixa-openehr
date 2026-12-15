@@ -2,6 +2,8 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Collections.Frozen;
+using System.Reflection;
 using System.Text.Json;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect;
@@ -28,13 +30,17 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <item><c>code</c>: the FHIR issue type of the category: Configuration <c>not-supported</c> (the mappings or template
 /// cannot do it), SourceData <c>invalid</c> (the content was not carried), Limit <c>too-costly</c> (a per-call bound
 /// stopped the work), Unclassified <c>processing</c>.</item>
-/// <item><c>details</c>: the engine's issue code as a coding of <see cref="IssueCodeSystem"/>, and the engine's message
-/// (fixed text, never a source value) as <c>text</c>.</item>
-/// <item><c>expression</c>: the issue's FHIR path, when it has one; it is a FHIRPath from the resource root, which is
-/// what <c>expression</c> holds.</item>
-/// <item><c>location</c>: the issue's JSON pointer into a mapping file, when it has one (a JSON pointer is no FHIRPath,
-/// so it is not an <c>expression</c>).</item>
+/// <item><c>details</c>: the engine's issue code as a coding of <see cref="IssueCodeSystem"/> when it is one of
+/// <see cref="FhirConnectIssueCodes"/> (a closed set of fixed identifiers; any other code is left out), and as
+/// <c>text</c> a fixed sentence of the category: Configuration "The FHIR Connect configuration reported an issue.",
+/// SourceData "The source data could not be fully mapped.", Limit "A processing limit was reached.", Unclassified "The
+/// conversion reported an issue.".</item>
 /// </list>
+/// <para>
+/// Nothing else of the engine issue is written. Its message, FHIR path, openEHR path, JSON pointer, mapping name and
+/// file position can quote mapping-authored text (a mapping's name, its <c>with.fhir</c> or <c>with.openehr</c>, a key
+/// of the mapping file), which is tenant configuration that may hold anything, so none of them is published.
+/// </para>
 /// </remarks>
 public static class FhirConnectParametersJson
 {
@@ -43,6 +49,13 @@ public static class FhirConnectParametersJson
 
     /// <summary>The code system of the engine's issue codes.</summary>
     public const string IssueCodeSystem = "http://ignixa.org/fhir/CodeSystem/fhir-connect-issue";
+
+    // The engine's issue codes: the constants of FhirConnectIssueCodes, fixed identifiers that never carry mapping text.
+    private static readonly FrozenSet<string> EngineIssueCodes = typeof(FhirConnectIssueCodes)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+        .Select(field => (string)field.GetRawConstantValue()!)
+        .ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Writes <paramref name="view"/> as one <c>Parameters</c> JSON object.</summary>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -184,30 +197,30 @@ public static class FhirConnectParametersJson
         writer.WriteString("severity", SeverityCode(issue.Severity));
         writer.WriteString("code", IssueType(issue.Category));
         writer.WriteStartObject("details");
-        writer.WriteStartArray("coding");
-        writer.WriteStartObject();
-        writer.WriteString("system", IssueCodeSystem);
-        writer.WriteString("code", issue.Code);
-        writer.WriteEndObject();
-        writer.WriteEndArray();
-        writer.WriteString("text", issue.Message);
-        writer.WriteEndObject();
-        if (!string.IsNullOrEmpty(issue.FhirPath))
+        if (EngineIssueCodes.Contains(issue.Code))
         {
-            writer.WriteStartArray("expression");
-            writer.WriteStringValue(issue.FhirPath);
+            writer.WriteStartArray("coding");
+            writer.WriteStartObject();
+            writer.WriteString("system", IssueCodeSystem);
+            writer.WriteString("code", issue.Code);
+            writer.WriteEndObject();
             writer.WriteEndArray();
         }
 
-        if (!string.IsNullOrEmpty(issue.Pointer))
-        {
-            writer.WriteStartArray("location");
-            writer.WriteStringValue(issue.Pointer);
-            writer.WriteEndArray();
-        }
-
+        writer.WriteString("text", IssueText(issue.Category));
+        writer.WriteEndObject();
         writer.WriteEndObject();
     }
+
+    // The fixed details.text of an engine issue of the category; the severity is the issue's own element.
+    private static string IssueText(FhirConnectIssueCategory category) => category switch
+    {
+        FhirConnectIssueCategory.Configuration => "The FHIR Connect configuration reported an issue.",
+        FhirConnectIssueCategory.SourceData => "The source data could not be fully mapped.",
+        FhirConnectIssueCategory.Limit => "A processing limit was reached.",
+        FhirConnectIssueCategory.Unclassified => "The conversion reported an issue.",
+        _ => throw new ArgumentOutOfRangeException(nameof(category), category, "Unknown issue category."),
+    };
 
     internal static string FidelityCode(Fidelity fidelity) => fidelity switch
     {

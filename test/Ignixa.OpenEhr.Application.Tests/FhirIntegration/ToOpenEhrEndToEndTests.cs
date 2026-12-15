@@ -133,6 +133,19 @@ public sealed class ToOpenEhrEndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenAMappingNamedWithAPrivateMarker_WhenItsIssueIsWritten_ThenTheMarkerIsNotInTheParameters()
+    {
+        const string Marker = "zz-private-marker-5f1c";
+        await _harness.CopyBloodPressureWithPrivateMarkerAsync(Tenant, Marker);
+        (await _harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
+
+        ToOpenEhrView view = (await HandleAsync(Utf8(BloodPressureObservation))).Value;
+
+        view.Issues.ShouldContain(issue => issue.MappingName == Marker && issue.Code == FhirConnectIssueCodes.UnresolvedPath);
+        Write(view).ShouldNotContain(Marker);
+    }
+
+    [Fact]
     public async Task GivenAnUnknownTemplate_WhenConvertingWithTheRealEngine_ThenInvalid()
     {
         await BootstrapBloodPressureAsync();

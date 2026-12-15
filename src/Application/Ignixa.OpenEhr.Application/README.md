@@ -165,10 +165,23 @@ tenant, the result of the one that started last wins.
 All three operations report the engine's issues as one OperationOutcome, one issue per engine issue in the engine's
 order, rendered by one helper: the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-issue-category`
 (`valueCode` `configuration`, `source-data`, `limit` or `unclassified`); the engine's severity (`fatal`, `error`,
-`warning`); the FHIR issue type of the category (`not-supported`, `invalid`, `too-costly`, `processing`); `details`
-with the engine code (system `http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) and the engine's fixed message as
-`text`; `expression` with the issue's FHIR path when it has one; and `location` with a mapping-file JSON pointer when
-it has one. The engine reports a conversion lossless exactly when it has no issues.
+`warning`); the FHIR issue type of the category (`not-supported`, `invalid`, `too-costly`, `processing`); and `details`
+with the engine code as a coding (system `http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) when it is one of the
+constants of `FhirConnectIssueCodes` (fixed identifiers; any other code is left out) and, as `text`, the fixed sentence
+of the category:
+
+| Category | `details.text` |
+| --- | --- |
+| `configuration` | `The FHIR Connect configuration reported an issue.` |
+| `source-data` | `The source data could not be fully mapped.` |
+| `limit` | `A processing limit was reached.` |
+| `unclassified` | `The conversion reported an issue.` |
+
+Nothing else of an engine issue is written: not its message, FHIR path (no `expression`), JSON pointer (no
+`location`), openEHR path, mapping name or file position. Those can quote mapping-authored text (a mapping's name,
+its `with.fhir` or `with.openehr`, a key of a mapping file), which is tenant configuration that may hold anything. The
+server's own warnings follow the engine issues as fixed sentences. The engine reports a conversion lossless exactly
+when it has no issues.
 
 ### `$toopenehr` (`ToOpenEhrCommand`)
 

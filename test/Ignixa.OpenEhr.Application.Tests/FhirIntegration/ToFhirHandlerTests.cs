@@ -223,6 +223,20 @@ public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAMappingNamedWithAPrivateMarker_WhenItsIssueIsWritten_ThenTheMarkerIsNotInTheBundle()
+    {
+        using var harness = new FhirIntegrationHarness();
+        await harness.CopyBloodPressureWithPrivateMarkerAsync(Tenant, Marker);
+        (await harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
+        var handler = new ToFhirHandler(harness.Registry, harness.Store, harness.Store);
+
+        ToFhirView view = (await handler.HandleAsync(Inline(Tenant, Json(_bloodPressure)), CancellationToken.None)).Value;
+
+        view.Issues.ShouldContain(issue => issue.Message.Contains(Marker, StringComparison.Ordinal));
+        FhirConnectBundleJsonTests.Write(view).ShouldNotContain(Marker);
+    }
+
+    [Fact]
     public async Task GivenAnEhrOfAnotherTenant_WhenConvertingAStoredComposition_ThenEhrNotFound()
     {
         EhrView other = await CreateEhrAsync(Unconfigured);

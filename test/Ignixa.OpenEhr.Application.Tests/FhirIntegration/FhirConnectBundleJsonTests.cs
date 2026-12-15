@@ -24,10 +24,10 @@ public sealed class FhirConnectBundleJsonTests
 
     private const string UnmappedIssue =
         "{'extension':[" + CategoryExtension + "'source-data'}],'severity':'warning','code':'invalid',"
-        + "'details':{'coding':[" + IssueSystem + "'unmapped-value'}],'text':'a value is not mapped'},'expression':['Observation.value']}";
+        + "'details':{'coding':[" + IssueSystem + "'unmapped-source'}],'text':'The source data could not be fully mapped.'}}";
 
     private static readonly FhirConnectIssue Unmapped = new(
-        FhirConnectIssueSeverity.Warning, "unmapped-value", "a value is not mapped", string.Empty, 0, 0, string.Empty, FhirPath: "Observation.value")
+        FhirConnectIssueSeverity.Warning, "unmapped-source", "a value is not mapped", string.Empty, 0, 0, string.Empty, FhirPath: "Observation.value")
     {
         Category = FhirConnectIssueCategory.SourceData,
     };
@@ -85,7 +85,7 @@ public sealed class FhirConnectBundleJsonTests
             "{'resourceType':'Bundle','type':'collection','entry':["
             + "{'resource':{'resourceType':'OperationOutcome','extension':[" + FidelityExtension + "'unmapped'}],'issue':["
             + "{'extension':[" + CategoryExtension + "'configuration'}],'severity':'fatal','code':'not-supported',"
-            + "'details':{'coding':[" + IssueSystem + "'template-not-found'}],'text':'no root context maps the template'}}"
+            + "'details':{'coding':[" + IssueSystem + "'template-not-found'}],'text':'The FHIR Connect configuration reported an issue.'}}"
             + "]}}]}"));
     }
 

@@ -14,8 +14,8 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// Rulings 5 and 6: <see cref="FhirConnectParametersJson"/> writes a <see cref="ToOpenEhrView"/> as the IG's Parameters,
-/// one OperationOutcome issue per engine issue with its severity, category, code, message and paths, then one per server
-/// warning.
+/// one OperationOutcome issue per engine issue with its severity, category, engine code (when it is one) and the fixed
+/// text of its category, never the engine's message or paths, then one per server warning.
 /// </summary>
 public sealed class FhirConnectParametersJsonTests
 {
@@ -34,6 +34,7 @@ public sealed class FhirConnectParametersJsonTests
                 Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCategory.Limit, "input-limit", "the source is too large", fhirPath: "Bundle.entry", pointer: string.Empty),
                 Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData, "unmapped-source", "not mapped", fhirPath: "Observation.status", pointer: string.Empty),
                 Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Unclassified, "ambiguous-template", "several root contexts", fhirPath: null, pointer: "/mappings/3/link"),
+                Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.Unclassified, "not-an-engine-code", "mapping 'm'", fhirPath: "x", pointer: "/y"),
             ],
             ["The source's Patient belongs to another FHIR server, so the entries are not linked to it."],
             SourceAdmitted: false);
@@ -46,13 +47,15 @@ public sealed class FhirConnectParametersJsonTests
             + "{'name':'fidelity','valueCode':'lossy'},"
             + "{'name':'outcome','resource':{'resourceType':'OperationOutcome','issue':["
             + "{'extension':[" + CategoryExtension + "'configuration'}],'severity':'fatal','code':'not-supported',"
-            + "'details':{'coding':[" + IssueSystem + "'template-not-found'}],'text':'no root context maps the template'}},"
+            + "'details':{'coding':[" + IssueSystem + "'template-not-found'}],'text':'The FHIR Connect configuration reported an issue.'}},"
             + "{'extension':[" + CategoryExtension + "'limit'}],'severity':'error','code':'too-costly',"
-            + "'details':{'coding':[" + IssueSystem + "'input-limit'}],'text':'the source is too large'},'expression':['Bundle.entry']},"
+            + "'details':{'coding':[" + IssueSystem + "'input-limit'}],'text':'A processing limit was reached.'}},"
             + "{'extension':[" + CategoryExtension + "'source-data'}],'severity':'warning','code':'invalid',"
-            + "'details':{'coding':[" + IssueSystem + "'unmapped-source'}],'text':'not mapped'},'expression':['Observation.status']},"
+            + "'details':{'coding':[" + IssueSystem + "'unmapped-source'}],'text':'The source data could not be fully mapped.'}},"
             + "{'extension':[" + CategoryExtension + "'unclassified'}],'severity':'warning','code':'processing',"
-            + "'details':{'coding':[" + IssueSystem + "'ambiguous-template'}],'text':'several root contexts'},'location':['/mappings/3/link']},"
+            + "'details':{'coding':[" + IssueSystem + "'ambiguous-template'}],'text':'The conversion reported an issue.'}},"
+            + "{'extension':[" + CategoryExtension + "'unclassified'}],'severity':'warning','code':'processing',"
+            + "'details':{'text':'The conversion reported an issue.'}},"
             + "{'severity':'warning','code':'informational',"
             + "'details':{'text':'The source\\u0027s Patient belongs to another FHIR server, so the entries are not linked to it.'}}"
             + "]}},"

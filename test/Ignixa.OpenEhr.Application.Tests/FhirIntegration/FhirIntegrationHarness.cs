@@ -111,6 +111,29 @@ public sealed class FhirIntegrationHarness : IDisposable
         }
     }
 
+    /// <summary>
+    /// <see cref="CopyBloodPressure"/> with mapping text an operator might consider private: the observation model's
+    /// <c>description</c> mapping is renamed to <paramref name="marker"/>, its <c>with.fhir</c> quotes
+    /// <paramref name="marker"/> and its <c>with.openehr</c> names a node the template does not have; and the systolic
+    /// <c>value</c> mapping, about which both directions report a lossy value, is renamed to <paramref name="marker"/>
+    /// followed by <c>-value</c>.
+    /// </summary>
+    public async Task CopyBloodPressureWithPrivateMarkerAsync(TenantId tenantId, string marker)
+    {
+        CopyBloodPressure(tenantId);
+        string model = Path.Combine(TenantFolder(tenantId), "mappings", "blood-pressure.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        const string Systolic = "- name: \"value\"";
+        int systolic = text.IndexOf(Systolic, StringComparison.Ordinal);
+        text = string.Concat(text.AsSpan(0, systolic), $"- name: \"{marker}-value\"", text.AsSpan(systolic + Systolic.Length));
+        await File.WriteAllTextAsync(
+            model,
+            text.Replace("- name: \"description\"", $"- name: \"{marker}\"", StringComparison.Ordinal)
+                .Replace("fhir: \"$resource.code.text\"", $"fhir: \"$resource.code.where(text = '{marker}').text\"", StringComparison.Ordinal)
+                .Replace("data[at0003]/items[at0033]", "data[at0003]/items[at9999]", StringComparison.Ordinal),
+            CancellationToken.None);
+    }
+
     /// <summary>Writes <paramref name="text"/> as UTF-8 to <paramref name="relativePath"/> under the folder of <paramref name="tenantId"/>.</summary>
     public void Write(TenantId tenantId, string relativePath, string text)
     {
