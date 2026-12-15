@@ -80,7 +80,7 @@ internal static class BootstrapOptFiles
             (byte[]? Bytes, bool Link) read;
             try
             {
-                read = file.LinkTarget is not null ? (null, true) : await ReadAtMostAsync(file, remaining, cancellationToken).ConfigureAwait(false);
+                read = IsLink(file) ? (null, true) : await ReadAtMostAsync(file, remaining, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -113,6 +113,17 @@ internal static class BootstrapOptFiles
         return (files, failures);
     }
 
+    /// <summary>
+    /// Whether <paramref name="entry"/> is a link (symbolic link or junction) now. The metadata is looked up afresh:
+    /// <see cref="FileSystemInfo.LinkTarget"/> is cached on the instance after its first read (null included), so without
+    /// <see cref="FileSystemInfo.Refresh"/> the check after the open would repeat the answer of the check before it.
+    /// </summary>
+    internal static bool IsLink(FileSystemInfo entry)
+    {
+        entry.Refresh();
+        return entry.LinkTarget is not null;
+    }
+
     // Reads the file as it is read, not by its listed length, so a file that grows meanwhile is still bounded: no bytes
     // when it has more than maxBytes. Link is true, with no bytes, when its path is a link once it is open (see the remarks).
     private static async Task<(byte[]? Bytes, bool Link)> ReadAtMostAsync(FileInfo file, long maxBytes, CancellationToken cancellationToken)
@@ -120,7 +131,7 @@ internal static class BootstrapOptFiles
         var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         await using (stream.ConfigureAwait(false))
         {
-            if (file.LinkTarget is not null)
+            if (IsLink(file))
             {
                 return (null, true);
             }

@@ -241,7 +241,8 @@ public sealed class FhirIntegrationHarness : IDisposable
         Directory.Delete(Root, recursive: true);
     }
 
-    private static void CreateDirectoryLink(string link, string target)
+    /// <summary>Creates <paramref name="link"/> as a link to the folder <paramref name="target"/>: a junction on Windows, else a symbolic link.</summary>
+    internal static void CreateDirectoryLink(string link, string target)
     {
         if (!OperatingSystem.IsWindows())
         {
