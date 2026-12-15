@@ -23,7 +23,8 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// and as the Api's exception middleware logs a database failure; it is replaced by an
 /// <see cref="InvalidOperationException"/> with a fixed message and no inner exception, because the host logs the
 /// exception a lifecycle service fails with ("Hosting failed to start") with its message, inner exceptions and stack.
-/// That exception is never thrown (<see cref="StartupFailure"/>), so its stack names no source file of ours.
+/// That exception is never thrown, and a cancellation of the start token surfaces as a fresh cancellation of that token
+/// (<see cref="StartupFailure"/>), so the stack the host logs with either names no source file of ours.
 /// </remarks>
 internal sealed partial class SqlServerSchemaDeploymentService(
     OpenEhrSqlServerStorageOptions options,
@@ -40,7 +41,7 @@ internal sealed partial class SqlServerSchemaDeploymentService(
     /// canceled when the start token canceled it.
     /// </remarks>
     public Task StartingAsync(CancellationToken cancellationToken) =>
-        StartupFailure.Surface(DeployAsync(cancellationToken), Failed);
+        StartupFailure.Surface(DeployAsync(cancellationToken), Failed, cancellationToken);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

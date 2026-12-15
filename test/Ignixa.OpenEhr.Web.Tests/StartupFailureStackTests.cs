@@ -5,10 +5,12 @@
 
 using System.Runtime.CompilerServices;
 using Autofac;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Web.Composition;
 using Medino;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -53,14 +55,62 @@ public sealed class StartupFailureStackTests : IDisposable
             .Where(entry => entry.Category == "Microsoft.Extensions.Hosting.Internal.Host" && entry.Exception is not null)
             .ShouldHaveSingleItem().Exception!;
         hostFailure.ShouldContain(expected[(expected.IndexOf(": ", StringComparison.Ordinal) + 2)..]);
+        ShouldNameNoSourceFile(factory);
+    }
+
+    // Stopping the host (Ctrl+C, SIGTERM) while a startup service runs cancels the start token, and the host logs the
+    // cancellation it is handed ("Hosting failed to start") with its stack as it logs a failure.
+    [Theory]
+    [InlineData("schema deployment")]
+    [InlineData("bootstrap")]
+    public async Task GivenTheHostIsStoppedWhileAStartupServiceRuns_WhenItStops_ThenTheCancellationSurfacesAndNoLogEntryNamesASourceFile(string service)
+    {
+        TaskCompletionSource<IHostApplicationLifetime> running = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task RunUntilCanceledAsync(IHostApplicationLifetime lifetime, CancellationToken cancellationToken)
+        {
+            running.TrySetResult(lifetime);
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+
+        await using WebFactory factory = service == "schema deployment"
+            ? SchemaDeploymentOnStartup().WithContainer(builder => builder.Register<SchemaDeployment>(context =>
+            {
+                IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
+                return (_, cancellationToken) => RunUntilCanceledAsync(lifetime, cancellationToken);
+            }))
+            : _folder.Configure(Tracing(new WebFactory()), withBootstrapPath: false, 3).WithContainer(builder => builder.Register(context =>
+            {
+                IHostApplicationLifetime lifetime = context.Resolve<IHostApplicationLifetime>();
+                IMediator mediator = Substitute.For<IMediator>();
+                mediator.SendAsync(Arg.Any<BootstrapFhirConnectCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+                {
+                    await RunUntilCanceledAsync(lifetime, call.ArgAt<CancellationToken>(1));
+                    return new OpenEhrResult<FhirConnectBootstrapView>(FhirConnectBootstrapView.NoEngine);
+                });
+                return mediator;
+            }).As<IMediator>());
+        Task starting = Task.Run(() => factory.CreateClient().Dispose());
+
+        (await running.Task.WaitAsync(TimeSpan.FromSeconds(30))).StopApplication();
+
+        Exception exception = await Should.ThrowAsync<Exception>(starting);
+        exception.ShouldBeAssignableTo<OperationCanceledException>();
+        factory.Logs.Entries.ShouldContain(entry =>
+            entry.Category == "Microsoft.Extensions.Hosting.Internal.Host" && entry.EventId.Id == 11 && entry.Exception != null);
+        ShouldNameNoSourceFile(factory);
+    }
+
+    public void Dispose() => _folder.Dispose();
+
+    // No message, exception text, state value or scope of any entry carries the failure's text or a source location.
+    private static void ShouldNameNoSourceFile(WebFactory factory)
+    {
         string[] texts = [.. factory.Logs.Entries.SelectMany(entry => entry.Texts), .. factory.Logs.Scopes];
         foreach (string marker in (string[])[Marker, ".cs:line", "SqlServerSchemaDeploymentService.cs", "FhirConnectBootstrapService.cs", "Program.cs", RepositoryRoot()])
         {
             texts.Where(text => text.Contains(marker, StringComparison.OrdinalIgnoreCase)).ShouldBeEmpty(marker);
         }
     }
-
-    public void Dispose() => _folder.Dispose();
 
     // The repository's root as this file's build path names it: the prefix of every source path a frame could carry.
     private static string RepositoryRoot([CallerFilePath] string thisFile = "") =>
@@ -96,12 +146,14 @@ public sealed class StartupFailureStackTests : IDisposable
         }
     }
 
-    private static WebFactory FailingSchemaDeployment() => Tracing(new WebFactory())
-        .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
-        .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;Integrated Security=true;Encrypt=True;Connect Timeout=1")
-        .WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true")
+    private static WebFactory FailingSchemaDeployment() => SchemaDeploymentOnStartup()
         .WithContainer(builder => builder.RegisterInstance<SchemaDeployment>(
             (_, _) => throw new InvalidOperationException($"The deployment failed ({Marker}).")));
+
+    private static WebFactory SchemaDeploymentOnStartup() => Tracing(new WebFactory())
+        .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
+        .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;Integrated Security=true;Encrypt=True;Connect Timeout=1")
+        .WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true");
 
     // Throws, with the marker in its message, when an Error is logged in the given category.
     private sealed class ErrorThrowingLoggerProvider(string category) : ILoggerProvider

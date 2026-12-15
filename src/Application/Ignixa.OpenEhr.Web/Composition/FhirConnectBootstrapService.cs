@@ -34,8 +34,8 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// as method signatures or, for a database failure, its error numbers (<see cref="ExceptionDescription"/>, as the Api's
 /// exception middleware and <see cref="SqlServerSchemaDeploymentService"/> describe a failure), and replaced by an
 /// <see cref="InvalidOperationException"/> with a fixed message and no inner exception. A cancellation of the start
-/// token surfaces as a cancellation. The failure's exception is never thrown (<see cref="StartupFailure"/>), so the
-/// stack the host logs with it names no source file of ours.
+/// token surfaces as a fresh cancellation of that token. Neither that nor the failure's exception is thrown in our code
+/// (<see cref="StartupFailure"/>), so the stack the host logs with either names no source file of ours.
 /// </para>
 /// </remarks>
 internal sealed partial class FhirConnectBootstrapService(
@@ -53,7 +53,7 @@ internal sealed partial class FhirConnectBootstrapService(
     /// returned a problem or failed, and canceled when the start token canceled it.
     /// </remarks>
     public Task StartingAsync(CancellationToken cancellationToken) =>
-        StartupFailure.Surface(BootstrapAllAsync(cancellationToken), UnexpectedFailure);
+        StartupFailure.Surface(BootstrapAllAsync(cancellationToken), UnexpectedFailure, cancellationToken);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
