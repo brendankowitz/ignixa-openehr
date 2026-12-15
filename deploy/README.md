@@ -118,7 +118,8 @@ Use `-p <name>` on every command to run the stack under another project name.
 `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`, so a stack started as above needs nothing set). The
 tests are skipped only when no stack is there (connection refused, host not found, network unreachable, or no answer
 from `/health/live` within 2 seconds); a non-2xx status (a redirect included), a broken response, a TLS error or an
-invalid address fails them with the reason. It creates data in tenants 1 and 2, so use a stack you do not mind writing
+invalid address fails them with the reason. The probe and E2E requests connect directly to the configured URL and
+ignore system and environment proxy settings. Use an endpoint reachable directly from the test process. It creates data in tenants 1 and 2, so use a stack you do not mind writing
 to.
 
 ## Troubleshooting
