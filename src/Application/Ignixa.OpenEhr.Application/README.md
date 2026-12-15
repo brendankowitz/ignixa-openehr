@@ -608,9 +608,13 @@ Entries are handled oldest first.
     (`AUDIT_DETAILS.description`), exactly `FHIR source deletion {type}/{id}/_history/{versionId} lastUpdated
     {instant}`, the instant the deletion's `response.lastModified` in the round-trip format
     `yyyy-MM-ddTHH:mm:ss.fffffffzzz` (for example `FHIR source deletion Observation/bp/_history/3 lastUpdated
-    2026-12-15T04:04:00.0000000+00:00`). When the latest version is any other deletion (one made through the
-    composition API, whose description is not that form for the resource), it is read from the version it deleted
-    (**Known limits** below). Two versions that both have an instant
+    2026-12-15T04:04:00.0000000+00:00`). The description is read only as the job writes it (ordinally the text it would
+    write for the version and instant read, so `+0000` or `-00:00` for `+00:00` is not the form), and only as proof
+    together with the receipt it was written with: the receipt of the version it names must be `Committed` by the
+    contribution that made the deleted version. A composition API caller can write the same description naming any
+    version and time, so a description without that receipt is not the job's deletion. When the latest version is any
+    other deletion (one made through the composition API, whatever its description), it is read from the version it
+    deleted (**Known limits** below). Two versions that both have an instant
     are ordered by instant, then by version id (the walker's order); otherwise by version id when both are integers
     (a `$commit` records no instant). A stored version that is **not older** makes the entry **skipped** as superseded,
     with nothing written or recorded: a newer version `$commit` or an earlier run committed never gets overwritten or
@@ -824,7 +828,8 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   yet, and the next run's overlap reads back only `Overlap` before the checkpoint, so a host ahead by more than
   `Skew + Overlap` can skip versions for good. A host clock behind the source's only delays versions to a later run.
 - **Deletions made through the composition API.** A composition version deleted through the composition routes (not
-  by the job) records no FHIR source version (its commit audit description is not the job's form), so the job orders a
+  by the job) records no FHIR source version (its commit audit description, even one in the job's form, comes with no
+  receipt the job committed with it), so the job orders a
   later entry against the version that deletion removed: an entry newer than that version is applied after the
   deletion (the composition is re-created), whatever the deletion's own time. Only the job's own deletions order
   entries against the deletion itself.

@@ -81,8 +81,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// (<see cref="FhirSourceVersion"/>: by instant then version id when both have an instant, else by version id when both
 /// are integers). When the latest version is a deletion the sync job made, the stored source version is the deletion's
 /// own, which <see cref="DeleteAsync"/> records in that version's commit audit description, atomically with the
-/// deletion's receipt (<see cref="FhirSourceDeletionAudit"/>); when it is any other deletion (one made through the
-/// composition API, which records none), it is the <c>FEEDER_AUDIT</c> of the version it deleted. A stored version that
+/// deletion's receipt (<see cref="FhirSourceDeletionAudit"/>). The description is taken as the job's only with that
+/// receipt: the receipt of the version it names must be committed by the contribution that made the deleted version, since
+/// a composition API caller can write the same description naming any version and time. When it is any other deletion
+/// (one made through the composition API, which records none, whatever its description), it is the
+/// <c>FEEDER_AUDIT</c> of the version it deleted. A stored version that
 /// is not older supersedes the version being applied: nothing is written and nothing is recorded. When the two cannot be
 /// ordered, or the stored composition names no readable source version of the resource, the answer is
 /// <see cref="OpenEhrProblem.VersionConflict"/> with <see cref="UnorderedSourceVersion"/> or
@@ -514,13 +517,13 @@ internal sealed class FhirSourceCommitter(
             ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
 
     // Orders entry, a version of resource, against what the associated composition stores: its latest version's
-    // FEEDER_AUDIT; when the latest version is a deletion the sync job made, the deletion's own source version, which its
-    // commit audit records (FhirSourceDeletionAudit); and when it is any other deletion (one made through the composition
-    // API, which records no source version), the FEEDER_AUDIT of the version it deleted.
+    // FEEDER_AUDIT; when the latest version is a deletion the sync job made (JobDeletionAsync), the deletion's own source
+    // version, which its commit audit records (FhirSourceDeletionAudit); and when it is any other deletion (one made
+    // through the composition API, which records no source version), the FEEDER_AUDIT of the version it deleted.
     private async Task<StoredOrder> OrderAsync(
         TenantId tenantId, VersionRecord latest, SourceResourceKey resource, FhirSourceVersion entry, CancellationToken cancellationToken)
     {
-        if (latest.IsDeleted && FhirSourceDeletionAudit.SourceVersionOf(latest.CommitAudit, resource) is { } deletion)
+        if (latest.IsDeleted && await JobDeletionAsync(tenantId, latest, resource, cancellationToken).ConfigureAwait(false) is { } deletion)
         {
             return Order(deletion, entry);
         }
@@ -544,6 +547,27 @@ internal sealed class FhirSourceCommitter(
         false => StoredOrder.Superseded,
         null => StoredOrder.Unordered,
     };
+
+    // The source version of deleted, a deleted version of resource's composition, when the sync job made that deletion;
+    // otherwise null. Its commit audit description must be the job's form (FhirSourceDeletionAudit), and the receipt of
+    // the version the form names must be committed by the contribution that made deleted: DeleteAsync writes the two in
+    // one commit. The description alone proves nothing, since a composition API caller can write the same text naming any
+    // version and time; the receipt's contribution can only be the job's.
+    private async Task<FhirSourceVersion?> JobDeletionAsync(
+        TenantId tenantId, VersionRecord deleted, SourceResourceKey resource, CancellationToken cancellationToken)
+    {
+        if (FhirSourceDeletionAudit.SourceVersionOf(deleted.CommitAudit, resource) is not { } deletion)
+        {
+            return null;
+        }
+
+        SourceReceipt? receipt = await _ingestion
+            .GetReceiptAsync(tenantId, new SourceVersionKey(resource, deletion.VersionId), cancellationToken)
+            .ConfigureAwait(false);
+        return receipt is { State: ReceiptState.Committed, ContributionUid: { } contribution } && contribution == deleted.ContributionUid
+            ? deletion
+            : null;
+    }
 
     private static OpenEhrProblem OrderRefusal(VersionRecord latest, StoredOrder order) =>
         new OpenEhrProblem.VersionConflict(latest.Uid, order == StoredOrder.Unknown ? NoStoredSourceVersion : UnorderedSourceVersion);

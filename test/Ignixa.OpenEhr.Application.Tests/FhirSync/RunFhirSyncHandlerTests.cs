@@ -1025,6 +1025,28 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2", "DELETED", "Observation/bp/_history/3"]);
     }
 
+    [Theory]
+    [InlineData("9")]
+    [InlineData("2")]
+    public async Task GivenACompositionApiDeletionWhoseDescriptionIsTheJobsFormNamingALaterTime_WhenANewerVersionIsSynced_ThenItIsOrderedAgainstTheRemovedVersionAndApplied(string named)
+    {
+        // A caller can write any description, including the job's form naming a time after every version. The form is
+        // proof of the job's deletion only with the committed receipt of the version it names, from the contribution that
+        // made the deleted version: none for "9", and "2"'s receipt is the commit of v2, not of the deletion. Without it
+        // the deletion is any other deletion, and v3 (04:04) is ordered against the v2 (04:03) it removed.
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.DeleteCompositionAsync("bp", $"FHIR source deletion Observation/bp/_history/{named} lastUpdated 2026-12-15T04:10:00.0000000+00:00");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "3", minutes: 2))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2", "DELETED", "Observation/bp/_history/3"]);
+    }
+
     [Fact]
     public async Task GivenDeleteModeAndADeletionAlreadyApplied_WhenReadAgain_ThenItIsReplayed()
     {

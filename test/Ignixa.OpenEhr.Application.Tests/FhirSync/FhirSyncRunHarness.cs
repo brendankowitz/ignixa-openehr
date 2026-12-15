@@ -146,9 +146,10 @@ internal sealed class FhirSyncRunHarness : IDisposable
 
     /// <summary>
     /// Deletes the composition associated with the Observation <paramref name="id"/> through the composition delete route
-    /// (a writer other than the FHIR paths), without a commit audit description.
+    /// (a writer other than the FHIR paths), with <paramref name="description"/> (a caller's own text) as its commit audit
+    /// description, or none.
     /// </summary>
-    public async Task DeleteCompositionAsync(string id)
+    public async Task DeleteCompositionAsync(string id, string? description = null)
     {
         SourceAssociation association = (await Store.GetAssociationAsync(Tenant, new SourceResourceKey(Base, "Observation", id), CancellationToken.None))
             .ShouldNotBeNull();
@@ -157,7 +158,12 @@ internal sealed class FhirSyncRunHarness : IDisposable
         var options = new OpenEhrApplicationOptions();
         var delete = new DeleteCompositionHandler(Store, Store, Store, new ConfiguredSystemIdProvider(options), options, Time);
         OpenEhrResult<VersionView> deleted = await delete.HandleAsync(
-            new DeleteCompositionCommand(Tenant, association.EhrId, latest.Uid, AuditInput.Empty), CancellationToken.None);
+            new DeleteCompositionCommand(
+                Tenant,
+                association.EhrId,
+                latest.Uid,
+                description is null ? AuditInput.Empty : new AuditInput(Description: new DvText { Value = description })),
+            CancellationToken.None);
         deleted.IsSuccess.ShouldBeTrue(deleted.IsSuccess ? null : deleted.Problem.ToString());
     }
 
