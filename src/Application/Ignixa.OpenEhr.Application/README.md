@@ -560,8 +560,8 @@ caller's token is thrown). The caller builds the URI and parses the body.
   of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
   ingress.
 - **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
-  `MaxWindowBytes`) and sorted oldest first: by instant, then version id (numerically when both are digits),
-  stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
+  `MaxWindowBytes`) and sorted oldest first: by instant,   then version id (ids whose digit value fits `Int64`
+    numerically and before every other id; all other ids ordinally), stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
   composition.
 
 ### Running the job (`RunFhirSyncCommand`)
