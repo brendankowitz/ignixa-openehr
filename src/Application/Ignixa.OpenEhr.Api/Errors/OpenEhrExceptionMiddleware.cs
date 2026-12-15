@@ -83,8 +83,9 @@ public sealed class OpenEhrExceptionMiddleware(
     // pipeline, as error.type, and tracing instrumentation records such an exception on the request's activity. None
     // leaves this middleware, so it tags the failure it handled on both, by type only (a message can carry values), and
     // sets the activity's status to Error without a description. The first failure handled for the request names it: a
-    // failure writing its error body does not replace it. Hosting's metric then adds no error.type of its own (for a 500,
-    // the status).
+    // failure writing its error body does not replace it. Hosting itself never tags a status; without this tag, only
+    // OpenTelemetry's ASP.NET Core instrumentation would, with the status (500) for a 5xx, on the metric (a startup
+    // filter) and on the activity, and it does so only when no error.type is there yet.
     private static void TagFailure(HttpContext context, Exception exception)
     {
         string? errorType = exception.GetType().FullName;

@@ -136,8 +136,12 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   generic or stored-template 500, a database failure, a failure after the response started, a client abort and a
   failure writing the error body. The first failure handled names the request (a 500 whose body then fails to write
   keeps the original type; a 4xx whose body fails to write gets the write failure's). A malformed request answered with
-  its 4xx is not tagged. Hosting then adds no `error.type` of its own to the metric (without the tag it would record
-  `500` for a 500 and nothing for an abort).
+  its 4xx is not tagged. Where a missing `error.type` would otherwise come from: hosting's metric adds one only for an
+  exception that leaves the pipeline (none does), so without the tag the metric would carry none of hosting's; the
+  OpenTelemetry ASP.NET Core instrumentation the Web host registers (`AddAspNetCoreInstrumentation`, 1.21) adds the
+  status (`500`) to the metric for a 5xx answer through a startup filter, and its trace listener tags the activity with
+  the status (`500`) for a 5xx; both only when no `error.type` is there yet, so the middleware's type wins. An abort
+  answered `200` or `499` would carry no `error.type` at all.
 - What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
   logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
   request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger

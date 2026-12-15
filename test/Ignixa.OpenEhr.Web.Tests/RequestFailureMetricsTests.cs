@@ -11,8 +11,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Ignixa.OpenEhr.Web.Tests;
 
 // The Api's exception middleware hands the host no exception for a failure it handles (it writes the error body, or
-// aborts the request), so hosting's request duration metric would carry no error.type for it, or for a 500 only the
-// status. The middleware names the failure's type for it; never its message.
+// aborts the request), so hosting's request duration metric would carry no error.type of hosting's for it; for a 500,
+// OpenTelemetry's ASP.NET Core instrumentation would add only the status (500). The middleware names the failure's type
+// for it; never its message.
 public sealed class RequestFailureMetricsTests
 {
     private const string Secret = "Zq7";
