@@ -79,7 +79,10 @@ internal static class JsonValueImporter
             }
         }
 
-        return null;
+        // Check the whole submitted Extension, before merging with earlier writes. An entirely empty
+        // object still imports nothing; a surviving url or id cannot stand in for the missing body,
+        // and a value beside child extensions is refused, not repaired (R4 ext-1).
+        return into.ChildNames.Any() ? into.ExtensionBodyProblem : null;
     }
 
     /// <summary>
@@ -171,6 +174,13 @@ internal static class JsonValueImporter
                 {
                     return $"'_{name}' does not fit the Element schema: {elementError}";
                 }
+            }
+
+            // Metadata without id or extension canonicalizes to nothing: with no scalar either, the item has no content
+            // and is not attached, as the emitter would drop it (an empty import is then a value without content).
+            if (item is null && canonical is null)
+            {
+                continue;
             }
 
             var child = into.CreateDetachedChild(element, type);

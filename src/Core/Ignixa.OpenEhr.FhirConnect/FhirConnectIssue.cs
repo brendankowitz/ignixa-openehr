@@ -38,4 +38,18 @@ public sealed record FhirConnectIssue(
     string? FhirPath = null,
     string? OpenEhrPath = null,
     string? MappingName = null,
-    ConversionIssue? DataTypeIssue = null);
+    ConversionIssue? DataTypeIssue = null)
+{
+    /// <summary>
+    /// Gets what the issue is about (DECISION F-11.10a, F130): <see cref="FhirConnectIssueCategory.Configuration"/> for
+    /// the mappings, the template or the call's arguments, <see cref="FhirConnectIssueCategory.SourceData"/> for source
+    /// content not carried or carried with a loss, <see cref="FhirConnectIssueCategory.Limit"/> for a per-call bound. Every
+    /// load issue is <see cref="FhirConnectIssueCategory.Configuration"/>, and every FHIR → openEHR issue is classified
+    /// where it is reported, so a configuration diagnostic (a target the template never declares, a misspelt path) is never
+    /// mistaken for lost data even though both can make the result <see cref="Fidelity.Unmapped"/>. openEHR → FHIR issues
+    /// are <see cref="FhirConnectIssueCategory.Unclassified"/> in v0.1, except <see cref="FhirConnectIssueCodes.AmbiguousTemplate"/>,
+    /// which is built at the loaded root contexts' positions as a load issue is, and is
+    /// <see cref="FhirConnectIssueCategory.Configuration"/> in both directions.
+    /// </summary>
+    public FhirConnectIssueCategory Category { get; init; }
+}

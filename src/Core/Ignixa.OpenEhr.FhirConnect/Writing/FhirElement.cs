@@ -16,6 +16,9 @@ internal sealed record FhirElement(string Name, bool IsCollection, bool IsChoice
     /// <summary>Gets the allowed wire type codes in schema order.</summary>
     public IReadOnlyList<string> Types { get; } = [.. TypeRefs.Select(type => type.Code)];
 
+    /// <summary>The containers opened to reach this field's value: the parent object and, for a list, its array.</summary>
+    public int ContainerCost => IsCollection ? 2 : 1;
+
     /// <summary>Returns the type entry of wire code <paramref name="code"/>.</summary>
     public FhirElementType TypeRef(string code) => TypeRefs.First(type => type.Code == code);
 

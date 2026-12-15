@@ -8,14 +8,18 @@ using Ignixa.OpenEhr.Fhir.DataTypes;
 namespace Ignixa.OpenEhr.FhirConnect;
 
 /// <summary>The outcome of one FHIR Connect conversion: the value produced (if any), its fidelity and every issue.</summary>
-/// <typeparam name="T">The produced value's type (a FHIR Bundle as JSON for <see cref="FhirConnectEngine.ToFhir"/>).</typeparam>
+/// <typeparam name="T">
+/// The produced value's type: a FHIR Bundle as JSON for <see cref="FhirConnectEngine.ToFhir"/>, a <c>Composition</c> for
+/// <c>FhirConnectEngine.ToOpenEhr</c>.
+/// </typeparam>
 /// <remarks>
 /// Only an engine-level <see cref="FhirConnectIssueSeverity.Fatal"/> issue makes <see cref="Value"/> null.
 /// A per-value <see cref="Fidelity.Unmapped"/> converter result (with a <see cref="ConversionIssueSeverity.Fatal"/>
-/// issue), or a writer refusal of a converted value or primitive constant, makes the overall fidelity
+/// issue), or a refused write of a converted value or constant, makes the overall fidelity
 /// <see cref="Fidelity.Unmapped"/> but does not stop conversion. The engine reports a positioned warning without
-/// the clinical value and returns the Bundle with the successful writes. The converter's severity is preserved
-/// in <see cref="FhirConnectIssue.DataTypeIssue"/>.
+/// the clinical value and returns the value with the successful writes. The converter's severity is preserved
+/// in <see cref="FhirConnectIssue.DataTypeIssue"/>, and <see cref="FhirConnectIssue.Category"/> tells which issues
+/// are configuration and which lost source data.
 /// </remarks>
 public sealed class FhirConnectResult<T>
     where T : class

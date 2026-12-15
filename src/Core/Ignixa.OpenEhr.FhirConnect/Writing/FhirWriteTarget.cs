@@ -14,18 +14,26 @@ public sealed class FhirWriteTarget
 {
     private readonly WriteNode _node;
 
-    internal FhirWriteTarget(FhirTargetWriter writer, WriteNode node, string path, FhirWriteOrigin origin)
+    internal FhirWriteTarget(FhirTargetWriter writer, WriteNode node, string path, FhirWriteOrigin origin, bool selectsSecurity = false)
     {
         Writer = writer;
         _node = node;
         Path = path;
         Origin = origin;
+        SelectsSecurity = selectsSecurity;
     }
 
     internal FhirTargetWriter Writer { get; }
 
     /// <summary>Gets the occurrence addressed, following a binding made by a merge (see <see cref="WriteNode.Resolved"/>).</summary>
     internal WriteNode Node => _node.Resolved;
+
+    /// <summary>
+    /// Gets whether the handle was resolved through a <c>where(security...)</c> selector on the resource's Meta. The
+    /// selector may have found an occurrence that is already populated, which then records no selector of its own; a
+    /// write through the handle still intends the label.
+    /// </summary>
+    internal bool SelectsSecurity { get; }
 
     /// <summary>Gets the FHIR path that reached the occurrence, from the resource root, as reported in issues.</summary>
     internal string Path { get; }

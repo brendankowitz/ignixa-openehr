@@ -18,7 +18,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </summary>
 /// <remarks>
 /// Data problems never throw: an invalid logical id or fullUrl is dropped with an issue (a fullUrl must be an absolute,
-/// whitespace-free, version-independent URI, a well-formed urn:uuid or urn:oid, unique in the Bundle, and when RESTful
+/// whitespace-free, version-independent URI, a well-formed urn:uuid or urn:oid, unique in the Bundle per version in any equivalent spelling, and when RESTful
 /// end in the final resource type and id), and when the resource already
 /// has another id the caller's logical id wins with a warning at the entry's origin. Not thread-safe; one builder per
 /// conversion.
@@ -27,7 +27,7 @@ public sealed class FhirBundleBuilder
 {
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly List<BundleEntry> _entries = [];
-    private List<(string? Type, string? Id, string? FullUrl)>? _rejected;
+    private List<(string? Type, string? Id, string? FullUrl, FhirWriteOrigin Origin)>? _rejected;
     private bool _built;
     private bool _withheld;
 
@@ -54,8 +54,15 @@ public sealed class FhirBundleBuilder
 
     /// <summary>
     /// Adds a built resource as the next entry; it is copied, so later changes by the caller do not show.
-    /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue.
+    /// A resource with duplicate members at its root or malformed version metadata is omitted with an issue, as is one
+    /// nesting more JSON objects and arrays than a Bundle entry may (<see cref="FhirTargetWriter.MaxJsonContainers"/> in all)
+    /// or larger than 16 MiB of UTF-8 JSON as System.Text.Json writes it.
     /// </summary>
+    /// <remarks>
+    /// The builder's own work on the entry is bounded by those limits: it writes the resource into a sink that stops at
+    /// the first one before reading it, and a node parsed by the caller but not yet expanded is written from its parsed
+    /// form. Parsing, and expanding a node before calling, are the caller's work: bound untrusted input before parsing it.
+    /// </remarks>
     /// <param name="resource">The resource; it must carry <c>resourceType</c>.</param>
     /// <param name="origin">Positions issues about this entry.</param>
     /// <param name="logicalId">The resource id to set, matching <c>[A-Za-z0-9\-\.]{1,64}</c>; null for none.</param>
@@ -66,6 +73,12 @@ public sealed class FhirBundleBuilder
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(origin);
         EnsureOpen();
+        if (SuppliedWireCheck.Unfit(resource) is { } refusal)
+        {
+            RefuseUnfit(resource, origin, logicalId, fullUrl, refusal);
+            return;
+        }
+
         var copy = new SuppliedResourceProjection(origin, _issues).CopyResource(resource);
         JsonNode? type;
         try
@@ -84,7 +97,7 @@ public sealed class FhirBundleBuilder
                 return;
             }
 
-            (_rejected ??= []).AddRange(claims);
+            (_rejected ??= []).AddRange(claims.Select(claim => (claim.Type, claim.Id, claim.FullUrl, origin)));
             ReportInvalidEntry("the resource has duplicate members", "Bundle.entry.resource", origin);
             return;
         }
@@ -132,7 +145,7 @@ public sealed class FhirBundleBuilder
         }
         else
         {
-            (_rejected ??= []).Add((resourceType, logicalId, fullUrl));
+            (_rejected ??= []).Add((resourceType, logicalId, fullUrl, origin));
         }
 
         return writer;
@@ -150,15 +163,25 @@ public sealed class FhirBundleBuilder
         }
 
         var integrity = new BundleReferenceIntegrity(_issues);
-        foreach (var (type, id, fullUrl) in _rejected ?? [])
+        foreach (var (type, id, fullUrl, origin) in _rejected ?? [])
         {
+            if (!integrity.TryCharge(origin))
+            {
+                break; // Withheld whole: no further cleanup claim is needed or registered.
+            }
+
             // These entries were rejected before normal identity validation. An invalid id is not an alias.
-            integrity.AddOmitted(type, id, fullUrl);
+            integrity.RegisterOmitted(type, id, fullUrl);
         }
 
         List<(BundleEntry Entry, BundleReferenceIntegrity.Entry State)> ready = [];
         foreach (var entry in _entries)
         {
+            if (!integrity.TryCharge(entry.Origin))
+            {
+                break; // Withheld whole: admitting the remaining entries would publish nothing.
+            }
+
             if (entry.OmitResourceId)
             {
                 entry.Inline!.OmitMappedId();
@@ -168,7 +191,7 @@ public sealed class FhirBundleBuilder
             var id = entry.LogicalId ?? (entry.Inline is { } writer
                 ? writer.Root.Node.ChildrenOf("id").FirstOrDefault(n => n.Populated)?.Value?.GetValue<string>()
                 : LocalReferenceIntegrity.StringField(entry.Resource!, "id"));
-            var state = integrity.Add(type, id, entry.FullUrl);
+            var state = integrity.Register(type, id, entry.FullUrl);
             var resource = entry.Resource ?? entry.Inline!.Build(state);
             if (resource is null || (entry.Inline is not null && resource.Count == 1))
             {
@@ -184,12 +207,12 @@ public sealed class FhirBundleBuilder
             ready.Add((entry, state));
         }
 
+        integrity.Prune();
         if (!integrity.CanPublish)
         {
             return bundle;
         }
 
-        integrity.Prune();
         var entries = new JsonArray();
         foreach (var (entry, state) in ready)
         {
@@ -226,6 +249,45 @@ public sealed class FhirBundleBuilder
         }
     }
 
+    // The entry is omitted before projection, but its identity still retires references to it. Only the root
+    // members are read: below them the input is past the limit, which is why it was refused.
+    private void RefuseUnfit(JsonObject resource, FhirWriteOrigin origin, string? logicalId, string? fullUrl, WriteFailure refusal)
+    {
+        // The claims are read as the projection would admit them: a CLR char or Uri id names the same target as its text.
+        string? type = null, id = null;
+        bool readable;
+        try
+        {
+            readable = SuppliedWireCheck.RootReadable(resource)
+                && SuppliedWireCheck.TryReadWireString(resource["resourceType"], out type)
+                && SuppliedWireCheck.TryReadWireString(resource["id"], out id);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            readable = false;
+        }
+
+        if (!readable)
+        {
+            // Claims that cannot be read with bounded work (an oversized, very deep or untranscodable parsed root),
+            // duplicate root members, or a root name, type or id without a faithful wire form: the claims cannot be
+            // read. Never prune with an unknown claim set; withhold the Bundle as for too many claims.
+            _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
+            _withheld = true;
+            _issues.Add(new WriteFailure(FhirConnectIssueCodes.ResourceWithheld, "the identity claims of a refused entry cannot be read; the Bundle is withheld")
+                .ToIssue(FhirConnectIssueSeverity.Error, origin, "Bundle.entry"));
+            return;
+        }
+
+        if (type is null)
+        {
+            throw new ArgumentException("The resource has no resourceType.", nameof(resource));
+        }
+
+        _issues.Add(refusal.ToIssue(FhirConnectIssueSeverity.Warning, origin, "Bundle.entry.resource"));
+        (_rejected ??= []).Add((type, logicalId ?? id, fullUrl, origin));
+    }
+
     private void ReportInvalidEntry(string problem, string path, FhirWriteOrigin origin) =>
         _issues.Add(WriteFailure.Schema($"{problem}, so this entry is omitted").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
 
@@ -236,7 +298,9 @@ public sealed class FhirBundleBuilder
             return logicalId;
         }
 
-        _issues.Add(WriteFailure.InvalidValue("the logical id is not a valid FHIR id ([A-Za-z0-9-.]{1,64}), so the entry gets no id").ToIssue(FhirConnectIssueSeverity.Warning, origin, resourceType + ".id"));
+        // An unknown supplied type (admission rejects it later) is caller text; the path does not repeat it.
+        var path = (R4Schema.IsConcreteResource(resourceType) ? resourceType : "Resource") + ".id";
+        _issues.Add(WriteFailure.InvalidValue("the logical id is not a valid FHIR id ([A-Za-z0-9-.]{1,64}), so the entry gets no id").ToIssue(FhirConnectIssueSeverity.Warning, origin, path));
         return null;
     }
 
