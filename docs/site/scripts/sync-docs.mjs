@@ -9,6 +9,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { cssUrls } from './css-urls.mjs';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -396,29 +397,6 @@ export function refreshUrl(content) {
   }
   const end = value.indexOf(quote, 1);
   return end === -1 ? value.slice(1) : value.slice(1, end);
-}
-
-/** A CSS escape decoded: `\` and 1-6 hex digits (one whitespace after them dropped; 0, a surrogate or > U+10FFFF read as U+FFFD), or `\` and the character itself. */
-const unescapeCss = (text) =>
-  text.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|([\s\S]))/gi, (_, hex, character) => {
-    if (hex === undefined) {
-      return character === '\n' ? '' : character;
-    }
-    const code = Number.parseInt(hex, 16);
-    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(code);
-  });
-// `url(` not preceded by a name character (so not `myurl(`), then a quoted string between optional whitespace, or an
-// unquoted run up to `)` (trimmed after). The alternatives' character classes are disjoint, so matching is linear.
-const CSS_URL = /(?<![\w\-\\\u0080-\uffff])url\((?:[\t\n\f\r ]*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)')[\t\n\f\r ]*|((?:[^)\\]|\\[\s\S])*))\)/gi;
-
-/**
- * Every CSS `url()` in `css`, quoted or not, `url` in any case, CSS escapes decoded, in order. Kept simple: it does not
- * tokenize, so a url() inside a comment counts too (fail closed), an escaped `url` name (`\75 rl(`) does not, nor do
- * `src()`, `image-set("...")` or `@import "..."` strings.
- * @param {string} css a style attribute's value or a <style> element's text
- */
-export function cssUrls(css) {
-  return [...css.matchAll(CSS_URL)].map(([, double, single, unquoted]) => unescapeCss(double ?? single ?? trimAsciiWhitespace(unquoted)));
 }
 
 /**

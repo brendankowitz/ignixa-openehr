@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, buildReferenceIndex, cssUrls, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Map(
@@ -371,17 +371,6 @@ describe('refreshUrl', () => {
       assert.equal(refreshUrl(content), undefined);
     });
   }
-});
-
-describe('cssUrls', () => {
-  it('finds every url(), quoted or not, in any case, with CSS escapes decoded', () => {
-    const css = 'a{background:url(a.png)} b{mask:URL( "b c.svg" ) url(\'d\\\'e\')} c{x:url(https://u\\40 host/\\66) url(\\0)}';
-    assert.deepEqual(cssUrls(css), ['a.png', 'b c.svg', "d'e", 'https://u@host/f', '\uFFFD']);
-  });
-
-  it('ignores a function whose name only ends in url, and text that is not a url() call', () => {
-    assert.deepEqual(cssUrls('a{x:myurl(a.png); y:my-url(b); content:"url"} url (c)'), []);
-  });
 });
 
 describe('distPageFor', () => {
@@ -1030,6 +1019,8 @@ describe('transformMarkdown links', () => {
         ['style URL', '<p style="background: url(//MARKER@example.org/a.png)">x</p>', 'MARKER', USERINFO],
         ['style URL', '<style>.a { background: url(https://MARKER\\40 example.org/a.png) }</style>', 'MARKER', USERINFO],
         ['style URL', '<template><p style="background: url(t.png)">x</p></template>', 't.png', RELATIVE],
+        ['style URL', '<p style="background: \\75 rl(img.png)">x</p>', 'img.png', RELATIVE],
+        ['style URL', '<style>.a { background: url("https://exa\\\fmple.org/i.png") url(\'MARKER.png\') }</style>', 'MARKER', RELATIVE],
       ]) {
         it(`rejects a ${subject} that a URL attribute would fail for the same reason (${html.split('\n').join(' ')})`, () => {
           assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejectedAs(subject, url, reason)(error) && !error.message.includes('example.org'));
@@ -1042,6 +1033,8 @@ describe('transformMarkdown links', () => {
           '<meta name="refresh" content="0; url=relative.md"> <meta http-equiv="content-type" content="text/html; url=x.md">',
           '<p style="background: url(data:image/png;base64,AA) url(\'#grad\') url(https://example.org/a@b.png)">x</p>',
           '<style>.a { background: url("data:image/svg+xml,%3Csvg%3E@%3C/svg%3E") } .b { mask: url(//cdn.example.org/m.svg) }</style>',
+          '<p style=\'content: "url(img.png)"\'>x</p> <style>/* url(img.png) */ .c { background: url("https://example.org/i.png" /* note */) }</style>',
+          '<style>.d { background: url("https://exa\\\fmple.org/i.png") }</style>',
           '',
         ].join('\n');
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));

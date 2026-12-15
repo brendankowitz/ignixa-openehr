@@ -186,9 +186,10 @@ describe('userinfoProblems', () => {
       '.a { background: url("data:image/png;base64,AA") } .b { background: url(https://MARKER\\40 example.org/d.png) }',
       '</style>',
       '<template><div style="mask: url(&quot;https://MARKER@example.org/e.svg&quot;)"></div></template>',
+      '<p style="background: \\75 rl(https://MARKER@example.org/f.png)">f</p>',
     ].join('\n');
     const problems = userinfoProblems(PAGE_PATH, html);
-    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '6:11'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
+    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '6:11', '7:1'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
     assert.doesNotMatch(problems.join('\n'), /MARKER|example/);
   });
 
@@ -200,6 +201,7 @@ describe('userinfoProblems', () => {
       '<p style="background: url(data:image/svg+xml;utf8,<svg/>) url(\'data:text/plain,a@b\') url(https://example.org/a@b.png)">x</p>',
       '<style>.a { background: url(&quot;https://author@example.org/&quot;) } .b { x: myurl(https://author@example.org/) }</style>',
       '<p>url(https://author@example.org/) as text</p>',
+      '<p style=\'content: "url(https://author@example.org/)"\'>x</p> <style>/* url(https://author@example.org/) */</style>',
     ].join('\n');
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
   });
