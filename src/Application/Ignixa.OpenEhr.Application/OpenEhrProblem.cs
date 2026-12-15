@@ -347,7 +347,8 @@ public abstract record OpenEhrProblem
 
     /// <summary>
     /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
-    /// versioned object exists, or the tenant already has a template with the template id. HTTP 409 on every endpoint.
+    /// versioned object exists, the tenant already has a template with the template id, or a FHIR <c>$commit</c> was
+    /// invalidated by concurrent commits on every attempt it is allowed. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 

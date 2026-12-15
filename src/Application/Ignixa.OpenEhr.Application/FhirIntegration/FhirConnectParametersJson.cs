@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
 /// <summary>
 /// Writes a <see cref="ToOpenEhrView"/> as the FHIR R4 <c>Parameters</c> resource the <c>$toopenehr</c> operation
-/// returns: <c>composition</c> (<c>valueString</c>, the COMPOSITION as canonical openEHR JSON) when there is one;
+/// returns, and a <see cref="CommitFhirView"/> as the one <c>$commit</c> returns. The <c>$toopenehr</c> Parameters are
+/// <c>composition</c> (<c>valueString</c>, the COMPOSITION as canonical openEHR JSON) when there is one;
 /// <c>fidelity</c> (<c>valueCode</c> <c>lossless</c>, <c>lossy</c> or <c>unmapped</c>), always, since every conversion
 /// reports its fidelity; <c>outcome</c> (an <c>OperationOutcome</c> resource) when there are issues; and
 /// <c>sourceAdmitted</c> (<c>valueBoolean</c>) when admission is known. String escaping follows the writer's options.
@@ -85,6 +86,82 @@ public static class FhirConnectParametersJson
         writer.WriteEndArray();
         writer.WriteEndObject();
     }
+
+    /// <summary>
+    /// Writes <paramref name="view"/> as the one <c>Parameters</c> JSON object of <c>$commit</c>: <c>ehr_id</c>
+    /// (<c>valueString</c>, the EHR id), <c>composition_uid</c> (<c>valueString</c>, the composition's version uid),
+    /// <c>status</c> (<c>valueCode</c> <c>created</c>, <c>updated</c> or <c>replayed</c>), <c>receiptRecorded</c>
+    /// (<c>valueBoolean</c>), <c>fidelity</c> as for <c>$toopenehr</c>, and <c>outcome</c> (an <c>OperationOutcome</c>)
+    /// when there are issues or warnings: each engine issue as for <c>$toopenehr</c>, then each warning as an issue of
+    /// severity <c>warning</c>, code <c>informational</c> and the warning as <c>details.text</c>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The view holds an outcome, fidelity, severity or category that is not defined. The writer then holds a partial
+    /// document, which the caller must discard.
+    /// </exception>
+    public static void Write(Utf8JsonWriter writer, CommitFhirView view)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(view);
+        writer.WriteStartObject();
+        writer.WriteString("resourceType", "Parameters");
+        writer.WriteStartArray("parameter");
+        WriteParameter(writer, "ehr_id", "valueString", view.EhrId.ToString("D"));
+        WriteParameter(writer, "composition_uid", "valueString", view.VersionUid.ToString());
+        WriteParameter(writer, "status", "valueCode", OutcomeCode(view.Outcome));
+        writer.WriteStartObject();
+        writer.WriteString("name", "receiptRecorded");
+        writer.WriteBoolean("valueBoolean", view.ReceiptRecorded);
+        writer.WriteEndObject();
+        WriteParameter(writer, "fidelity", "valueCode", FidelityCode(view.Fidelity));
+        if (view.Issues.Count + view.Warnings.Count > 0)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("name", "outcome");
+            writer.WritePropertyName("resource");
+            writer.WriteStartObject();
+            writer.WriteString("resourceType", "OperationOutcome");
+            writer.WriteStartArray("issue");
+            foreach (FhirConnectIssue issue in view.Issues)
+            {
+                WriteIssue(writer, issue);
+            }
+
+            foreach (string warning in view.Warnings)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("severity", "warning");
+                writer.WriteString("code", "informational");
+                writer.WriteStartObject("details");
+                writer.WriteString("text", warning);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private static void WriteParameter(Utf8JsonWriter writer, string name, string valueProperty, string value)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", name);
+        writer.WriteString(valueProperty, value);
+        writer.WriteEndObject();
+    }
+
+    private static string OutcomeCode(CommitFhirOutcome outcome) => outcome switch
+    {
+        CommitFhirOutcome.Created => "created",
+        CommitFhirOutcome.Updated => "updated",
+        CommitFhirOutcome.Replayed => "replayed",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown commit outcome."),
+    };
 
     private static void WriteOutcome(Utf8JsonWriter writer, IReadOnlyList<FhirConnectIssue> issues)
     {

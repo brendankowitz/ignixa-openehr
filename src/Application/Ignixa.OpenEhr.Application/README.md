@@ -116,3 +116,66 @@ issue has the category extension `http://ignixa.org/fhir/StructureDefinition/fhi
 (`not-supported`, `invalid`, `too-costly`, `processing`), `details` with the engine code (system
 `http://ignixa.org/fhir/CodeSystem/fhir-connect-issue`) and the engine's fixed message, `expression` with the FHIR path
 when there is one, and `location` with a mapping-file JSON pointer when there is one.
+
+### `$commit` (`CommitFhirCommand`)
+
+`CommitFhirCommand(tenantId, body, fhirVersion, templateId)`, with the same inputs as `$toopenehr`, converts the source
+the same way and commits the COMPOSITION to the EHR of the source's Patient through the composition routes' planning,
+RM validation, template gate (fail-closed for value-set references without a tenant provider) and committer
+(`CommitFhirHandler`). In order:
+
+1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
+2. Admission (ruling 6): the engine reported a source summary, the source is admitted, and no issue is fatal or an
+   error. Otherwise 422, listing every reason that applies. The engine does not report a summary yet (Core p11b), so
+   until it does **every `$commit` is refused** with `The FHIR source could not be confirmed as admitted.`
+3. Subject (ruling 5): the summary names a Patient; one named by an absolute reference must have the tenant's
+   `SourceBaseUrl` as its base (ordinal). The EHR is the one linked to the subject (`EHR_STATUS.subject.external_ref`:
+   namespace `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` holding the Patient's logical id, type `PERSON`). Without
+   one, the EHR is created with that subject **in the same contribution** as the COMPOSITION (EHR, EHR_STATUS version 1
+   and the composition share one commit time), so a refused commit never leaves an EHR behind. The entries' subject is
+   linked as for `$toopenehr`.
+4. Receipt (rulings 4 and 10), when the source root has a logical id and a version id: the receipt key is
+   (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
+   composition version that commit made, nothing written. Otherwise the resource's association decides: none creates a
+   new versioned COMPOSITION (201); one in the subject's EHR commits the next version of its composition, preceding its
+   latest version, change type modification (200); one in another EHR is 422. The commit records the receipt and the
+   association, with the association read as its precondition (F45). A root without a logical id or version id commits
+   a new COMPOSITION with no receipt or association and the warning `The source has no logical id and version id, so
+   this commit is not idempotent and no receipt was recorded.`: the same request again creates another COMPOSITION.
+5. Identity: when the root has a logical id, the COMPOSITION's `feeder_audit` is `FEEDER_AUDIT` {
+   `originating_system_audit`: `FEEDER_AUDIT_DETAILS` { `system_id`: `SourceBaseUrl` }, `originating_system_item_ids`:
+   [`DV_IDENTIFIER` { `issuer`: `SourceBaseUrl`, `id`: `{type}/{id}/_history/{versionId}` (`{type}/{id}` without a
+   version id), `type`: `fhir-resource` }] }. Any uid the engine set is dropped; the committer assigns the version uid.
+6. Concurrency: when a concurrent writer invalidates what an attempt read (the subject got an EHR, the association
+   changed, the associated composition got a version), the commit is planned again from the receipt read, at most 3
+   attempts in all, then 409. A receipt committed concurrently is answered as a replay. This relies on the store
+   enforcing `IngestionWrite.ExpectedAssociation`: the in-memory store does; the SQL Server store does once it
+   subscribes to the `IngestionAssociationClaimContractTests` suite (p22b).
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters, written by `FhirConnectParametersJson.Write` |
+| Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | as above |
+| Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
+| No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
+| No source summary | `Unprocessable` | 422 | `The FHIR source could not be confirmed as admitted.` |
+| Source not admitted | `Unprocessable` | 422 | `The FHIR source was not admitted.` |
+| A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal issue ({code}).` / `The conversion reported an error issue ({code}).` |
+| No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |
+| Patient on another FHIR server | `Unprocessable` | 422 | `The FHIR source's Patient belongs to another FHIR server.` |
+| Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
+| COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
+| The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
+| Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
+
+An admission refusal names each issue by its severity and engine code alone: an issue's FHIR path can be the mapping's
+own `with.fhir` text and its message can quote the mapping file, so neither is repeated in the problem (the engine
+issues are not otherwise returned on a refusal). The 409 for exhausted retries is `AlreadyExists` because it maps to 409
+on every endpoint and needs no `ETag`; `VersionConflict` would have needed a latest version uid and maps to 412 on routes
+with `If-Match`.
+
+The Parameters carry `ehr_id` (`valueString`), `composition_uid` (`valueString`, the version uid; for a replay the one
+the earlier commit made), `status` (`valueCode` `created`, `updated` or `replayed`), `receiptRecorded`
+(`valueBoolean`), `fidelity` (`valueCode`) and, when there are issues or warnings, `outcome`: an OperationOutcome with
+each engine issue as for `$toopenehr`, then each warning as an issue of severity `warning`, code `informational` and the
+warning as `details.text`. A replay reports the fidelity and issues of this request's conversion.

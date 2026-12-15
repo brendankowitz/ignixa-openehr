@@ -1,0 +1,324 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.FhirConnect;
+using Ignixa.OpenEhr.Rm;
+using Medino;
+
+namespace Ignixa.OpenEhr.Application.FhirIntegration;
+
+/// <summary>
+/// Handles <see cref="CommitFhirCommand"/> (<c>$commit</c>, rulings 4, 5, 6 and 10): converts the source as
+/// <c>$toopenehr</c> does, then commits the COMPOSITION to the EHR of the source's Patient through the same planning,
+/// template gate and committer as the composition routes.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Admission (ruling 6): the commit goes ahead only when the engine reported a source summary, the source was admitted,
+/// and no issue is fatal or an error (a COMPOSITION is then always produced: the engine yields none only with a fatal
+/// issue). Otherwise the answer is
+/// <see cref="OpenEhrProblem.Unprocessable"/> listing every reason, each a fixed sentence: the admission sentence, and one
+/// sentence per fatal or error issue naming its severity and engine code alone (the codes are the engine's fixed
+/// vocabulary; an issue's FHIR path can be the mapping's own text and its message can quote the mapping file, so neither
+/// is repeated). The default engine adapter reports no summary yet, so <c>$commit</c> refuses everything until it does.
+/// </para>
+/// <para>
+/// Subject (ruling 5): the summary must name a Patient, and a Patient named by an absolute reference must be on the
+/// tenant's FHIR source (its base equal to <see cref="FhirIntegrationTenant.SourceBaseUrl"/>, ordinal), else
+/// Unprocessable. The EHR is the one linked to the subject (namespace the source base URL, id the Patient's logical id);
+/// when there is none, the EHR is created with an EHR_STATUS naming it (<see cref="FhirSubjectReference.ForPatient"/>,
+/// otherwise the default status) in the same contribution as the COMPOSITION, so a refused commit creates no EHR. The
+/// entries' subject is linked to the Patient as for <c>$toopenehr</c>.
+/// </para>
+/// <para>
+/// Receipt and association (rulings 4 and 10): when the source root has a logical id and a version id, the receipt of
+/// that source version is read first, and a committed one is replayed (<see cref="CommitFhirOutcome.Replayed"/>: the
+/// composition version its contribution committed, nothing written). Otherwise the resource's association decides:
+/// none creates a new versioned COMPOSITION; one in the subject's EHR updates its composition (the next version of its
+/// latest, change type modification); one in another EHR is Unprocessable. The commit records the receipt and the
+/// association with the association read as its precondition. A root without a logical id or version id commits a new
+/// COMPOSITION without any ingestion write and with a fixed warning, so such a commit is not idempotent. When the root has
+/// a logical id, the COMPOSITION carries the resource's identity as its <c>FEEDER_AUDIT</c>
+/// (<see cref="FhirSourceFeederAudit"/>).
+/// </para>
+/// <para>
+/// Concurrency: a commit a concurrent writer invalidated after this one read the store (the subject got an EHR, the
+/// association changed, the associated composition got a new version) is planned again from the receipt read, at most
+/// <see cref="MaxAttempts"/> attempts in all; then the answer is <see cref="OpenEhrProblem.AlreadyExists"/> (409) with a
+/// fixed message. A receipt committed concurrently is answered as a replay.
+/// </para>
+/// </remarks>
+public sealed class CommitFhirHandler(
+    FhirIntegrationSettings settings,
+    IFhirToOpenEhrTransformer transformer,
+    TimeProvider timeProvider,
+    ISubjectLinkStore subjectLinks,
+    IIngestionStore ingestion,
+    IContributionStore contributions,
+    IEhrStore ehrs,
+    IVersionedObjectStore versionedObjects,
+    IOpenEhrUnitOfWork unitOfWork,
+    ISystemIdProvider systemIds,
+    OpenEhrApplicationOptions options,
+    TemplateCatalog templates,
+    ITenantCodeMembershipRegistry codeMemberships)
+    : IRequestHandler<CommitFhirCommand, OpenEhrResult<CommitFhirView>>
+{
+    /// <summary>The most times one command plans and submits its commit.</summary>
+    public const int MaxAttempts = 3;
+
+    private const string AdmissionUnknown = "The FHIR source could not be confirmed as admitted.";
+    private const string NotAdmitted = "The FHIR source was not admitted.";
+    private const string NoSubject = "The FHIR source names no Patient subject.";
+    private const string OtherServer = "The FHIR source's Patient belongs to another FHIR server.";
+    private const string OtherEhr = "The FHIR resource is already associated with another EHR.";
+    private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
+    private const string Contended = "Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.";
+
+    private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
+    private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
+    private readonly IIngestionStore _ingestion = ingestion ?? throw new ArgumentNullException(nameof(ingestion));
+    private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
+    private readonly IVersionedObjectStore _versionedObjects = versionedObjects ?? throw new ArgumentNullException(nameof(versionedObjects));
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
+    private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
+
+    public async Task<OpenEhrResult<CommitFhirView>> HandleAsync(CommitFhirCommand request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        OpenEhrResult<FhirConversion> converted = await _converter
+            .ConvertAsync(request.TenantId, request.Body, request.FhirVersion, request.TemplateId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!converted.IsSuccess)
+        {
+            return converted.Problem;
+        }
+
+        FhirConversion conversion = converted.Value;
+        if (conversion.Summary is not { SourceAdmitted: true } summary
+            || conversion.Result.Value is not { } composition
+            || conversion.Result.Issues.Any(IsRefusal))
+        {
+            return new OpenEhrProblem.Unprocessable(AdmissionErrors(conversion));
+        }
+
+        string sourceBaseUrl = conversion.Tenant.SourceBaseUrl;
+        if (summary.Subject is not { LogicalId.Length: > 0 } patient)
+        {
+            return new OpenEhrProblem.Unprocessable([NoSubject]);
+        }
+
+        if (patient.AbsoluteBase is { } absoluteBase && !string.Equals(absoluteBase, sourceBaseUrl, StringComparison.Ordinal))
+        {
+            return new OpenEhrProblem.Unprocessable([OtherServer]);
+        }
+
+        Prepare(composition, sourceBaseUrl, patient.LogicalId, summary.Root);
+        var source = new CommitSource(
+            request.TenantId,
+            _systemIds.GetSystemId(request.TenantId),
+            new SubjectKey(sourceBaseUrl, patient.LogicalId),
+            ReceiptKey(sourceBaseUrl, summary.Root),
+            composition,
+            conversion);
+        for (int attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            if (await TryCommitAsync(source, cancellationToken).ConfigureAwait(false) is { } answer)
+            {
+                return answer;
+            }
+        }
+
+        return new OpenEhrProblem.AlreadyExists(Contended);
+    }
+
+    private static bool IsRefusal(FhirConnectIssue issue) =>
+        issue.Severity is FhirConnectIssueSeverity.Fatal or FhirConnectIssueSeverity.Error;
+
+    private static List<string> AdmissionErrors(FhirConversion conversion)
+    {
+        List<string> errors = [];
+        if (conversion.Summary is not { } summary)
+        {
+            errors.Add(AdmissionUnknown);
+        }
+        else if (!summary.SourceAdmitted)
+        {
+            errors.Add(NotAdmitted);
+        }
+
+        // No composition always comes with a fatal issue (FhirConnectResult's invariant), which is listed. The engine's
+        // code only: see the remarks for why the path and message are not repeated.
+        errors.AddRange(conversion.Result.Issues.Where(IsRefusal).Select(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
+            ? $"The conversion reported a fatal issue ({issue.Code})."
+            : $"The conversion reported an error issue ({issue.Code})."));
+        return errors;
+    }
+
+    // The engine's uid, if any, is dropped: the committer assigns the version uid, and an update's content must otherwise
+    // name the object being updated.
+    private static void Prepare(Composition composition, string sourceBaseUrl, string patient, FhirSourceRoot? root)
+    {
+        FhirSubjectReference.LinkEntries(composition, sourceBaseUrl, patient);
+        composition.Uid = null;
+        if (root is { ResourceType.Length: > 0, LogicalId.Length: > 0 })
+        {
+            composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId);
+        }
+    }
+
+    private static SourceVersionKey? ReceiptKey(string sourceBaseUrl, FhirSourceRoot? root) =>
+        root is { ResourceType.Length: > 0, LogicalId.Length: > 0, VersionId.Length: > 0 }
+            ? new SourceVersionKey(new SourceResourceKey(sourceBaseUrl, root.ResourceType, root.LogicalId), root.VersionId)
+            : null;
+
+    private static VersionPlan NewEhrStatus(SubjectKey subject)
+    {
+        EhrStatus status = EhrStatusRules.CreateDefault();
+        status.Subject = FhirSubjectReference.ForPatient(subject.Namespace, subject.Id);
+
+        // A status built here from a validated subject always plans.
+        return VersionPlan.NewEhrStatus(status, AuditInput.Empty).Value;
+    }
+
+    /// <summary>
+    /// Plans and submits the commit once, from the receipt read on. Returns the answer, or null when a concurrent writer
+    /// invalidated what this attempt read, so the caller plans again.
+    /// </summary>
+    private async Task<OpenEhrResult<CommitFhirView>?> TryCommitAsync(CommitSource source, CancellationToken cancellationToken)
+    {
+        SourceAssociation? association = null;
+        if (source.Receipt is { } receipt)
+        {
+            if (await ReplayAsync(source, receipt, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return replay;
+            }
+
+            association = await _ingestion.GetAssociationAsync(source.TenantId, receipt.Resource, cancellationToken).ConfigureAwait(false);
+        }
+
+        Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
+        if (association is not null && association.EhrId != linkedEhr)
+        {
+            return new OpenEhrProblem.Unprocessable([OtherEhr]);
+        }
+
+        OpenEhrResult<VersionPlan> planned = await PlanAsync(source, association, cancellationToken).ConfigureAwait(false);
+        if (!planned.IsSuccess)
+        {
+            return planned.Problem;
+        }
+
+        VersionPlan plan = planned.Value;
+        if (await _templateGate.CheckAsync(source.TenantId, source.SystemId, [plan], label: null, cancellationToken).ConfigureAwait(false)
+            is { Count: > 0 } findings)
+        {
+            return new OpenEhrProblem.Unprocessable(findings);
+        }
+
+        Guid ehrId = linkedEhr ?? Guid.NewGuid();
+        IngestionWrite? write = source.Receipt is { } key
+            ? new IngestionWrite(key, new SourceAssociation(key.Resource, ehrId, association?.VersionedObjectUid ?? plan.NewObjectUid), checkpoint: null)
+            {
+                ExpectedAssociation = new AssociationPrecondition(association),
+            }
+            : null;
+        OpenEhrResult<ContributionAttempt> attempted = await _committer
+            .CommitIngestionAsync(
+                source.TenantId, source.SystemId, ehrId, linkedEhr is null ? NewEhrStatus(source.Subject) : null, plan, write, cancellationToken)
+            .ConfigureAwait(false);
+        if (!attempted.IsSuccess)
+        {
+            // The committer's own read of the associated composition found a version committed since this attempt's read.
+            if (attempted.Problem is OpenEhrProblem.VersionConflict)
+            {
+                return null;
+            }
+
+            return attempted.Problem;
+        }
+
+        switch (attempted.Value.Result)
+        {
+            case CommitResult.Committed:
+                VersionWrite committed = attempted.Value.Writes.Single(w => w.Kind == VersionedObjectKind.Composition);
+                return View(
+                    source,
+                    ehrId,
+                    committed.Uid,
+                    association is null ? CommitFhirOutcome.Created : CommitFhirOutcome.Updated,
+                    receiptRecorded: write is not null);
+            case CommitResult.ReceiptAlreadyCommitted:
+                return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt.");
+            case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.VersionConflict:
+                return null;
+            case var other:
+                return ContributionCommitter.Map(other).Problem;
+        }
+    }
+
+    // An association names a composition of its EHR, which is never removed; its latest version (even a deletion) is the
+    // one the update follows.
+    private async Task<OpenEhrResult<VersionPlan>> PlanAsync(CommitSource source, SourceAssociation? association, CancellationToken cancellationToken)
+    {
+        if (association is null)
+        {
+            return VersionPlan.NewComposition(source.Composition, AuditInput.Empty);
+        }
+
+        VersionRecord latest = await _versionedObjects
+            .GetLatestVersionAsync(source.TenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
+        return VersionPlan.CompositionUpdate(association.VersionedObjectUid, latest.Uid, source.Composition, AuditInput.Empty);
+    }
+
+    // A committed receipt and its association are written in one commit, and its contribution holds exactly one
+    // COMPOSITION version, the one that commit made.
+    private async Task<OpenEhrResult<CommitFhirView>?> ReplayAsync(CommitSource source, SourceVersionKey receipt, CancellationToken cancellationToken)
+    {
+        SourceReceipt? stored = await _ingestion.GetReceiptAsync(source.TenantId, receipt, cancellationToken).ConfigureAwait(false);
+        if (stored is not { State: ReceiptState.Committed, ContributionUid: { } contributionUid })
+        {
+            return null;
+        }
+
+        SourceAssociation association = await _ingestion.GetAssociationAsync(source.TenantId, receipt.Resource, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A committed ingestion receipt's resource has no association.");
+        ContributionRecord contribution = await _contributions
+            .GetAsync(source.TenantId, association.EhrId, contributionUid, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A committed ingestion receipt's contribution is not in its resource's EHR.");
+        ObjectVersionId version = contribution.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).Uid;
+        return View(source, association.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true);
+    }
+
+    private static CommitFhirView View(CommitSource source, Guid ehrId, ObjectVersionId version, CommitFhirOutcome outcome, bool receiptRecorded) =>
+        new(
+            ehrId,
+            version,
+            outcome,
+            receiptRecorded,
+            source.Conversion.Result.Fidelity,
+            source.Conversion.Result.Issues,
+            receiptRecorded ? [] : [NotIdempotent]);
+
+    /// <summary>What every attempt of one command commits.</summary>
+    private sealed record CommitSource(
+        TenantId TenantId,
+        string SystemId,
+        SubjectKey Subject,
+        SourceVersionKey? Receipt,
+        Composition Composition,
+        FhirConversion Conversion);
+}
