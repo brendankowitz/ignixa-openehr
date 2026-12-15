@@ -9,6 +9,7 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
 /// <summary>A FHIR source the tenant's engine converted (see <see cref="FhirSourceConverter"/>).</summary>
 /// <param name="Tenant">The tenant's FHIR integration configuration.</param>
-/// <param name="Result">The engine's result, issues and fidelity included; its value may be null or metadata only.</param>
-/// <param name="Summary">What the engine established about the source; null when that is unavailable.</param>
-internal sealed record FhirConversion(FhirIntegrationTenant Tenant, FhirConnectResult<Composition> Result, FhirSourceSummary? Summary);
+/// <param name="Result">
+/// The engine's result, issues, fidelity and source summary included; its value may be null or metadata only.
+/// </param>
+internal sealed record FhirConversion(FhirIntegrationTenant Tenant, FhirConnectResult<Composition> Result);

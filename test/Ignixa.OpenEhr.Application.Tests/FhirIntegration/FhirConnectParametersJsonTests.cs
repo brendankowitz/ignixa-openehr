@@ -23,7 +23,7 @@ public sealed class FhirConnectParametersJsonTests
     private const string IssueSystem = "{'system':'http://ignixa.org/fhir/CodeSystem/fhir-connect-issue','code':";
 
     [Fact]
-    public void GivenACompositionIssuesOfEveryKindAndAKnownAdmission_WhenWritten_ThenItIsTheParametersJson()
+    public void GivenACompositionIssuesOfEveryKindAndNoAdmission_WhenWritten_ThenItIsTheParametersJson()
     {
         var composition = new Composition { ArchetypeNodeId = "openEHR-EHR-COMPOSITION.encounter.v1", Name = new DvText { Value = "Encounter" } };
         var view = new ToOpenEhrView(
@@ -60,11 +60,11 @@ public sealed class FhirConnectParametersJsonTests
     }
 
     [Fact]
-    public void GivenNoCompositionNoIssuesAndAnUnknownAdmission_WhenWritten_ThenOnlyTheFidelityIsWritten()
+    public void GivenNoCompositionNoIssuesAndNoAdmission_WhenWritten_ThenOnlyTheFidelityAndAdmissionAreWritten()
     {
-        string written = Write(new ToOpenEhrView(null, Fidelity.Unmapped, [], [], SourceAdmitted: null));
+        string written = Write(new ToOpenEhrView(null, Fidelity.Unmapped, [], [], SourceAdmitted: false));
 
-        written.ShouldBe(Json("{'resourceType':'Parameters','parameter':[{'name':'fidelity','valueCode':'unmapped'}]}"));
+        written.ShouldBe(Json("{'resourceType':'Parameters','parameter':[{'name':'fidelity','valueCode':'unmapped'},{'name':'sourceAdmitted','valueBoolean':false}]}"));
     }
 
     [Fact]

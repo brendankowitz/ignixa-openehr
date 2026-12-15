@@ -12,7 +12,7 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// Ruling 1: <see cref="FhirConnectToOpenEhrTransformer"/> runs the tenant's registered engine over the raw bytes, refuses
-/// a template the engine does not map to before running it, and reports no source summary until the engine does.
+/// a template the engine does not map to before running it, and returns the engine's result with its source summary.
 /// </summary>
 public sealed class FhirConnectToOpenEhrTransformerTests : IDisposable
 {
@@ -42,14 +42,16 @@ public sealed class FhirConnectToOpenEhrTransformerTests : IDisposable
     }
 
     [Fact]
-    public async Task GivenTheBloodPressureObservation_WhenTransformed_ThenTheEngineProducesItsCompositionAndNoSummary()
+    public async Task GivenTheBloodPressureObservation_WhenTransformed_ThenTheEngineProducesItsCompositionAndSourceSummary()
     {
         await BootstrapBloodPressureAsync();
 
         FhirToOpenEhrOutcome outcome = await TransformAsync(BloodPressureObservation, BloodPressureTemplateId);
 
         var transformed = outcome.ShouldBeOfType<FhirToOpenEhrOutcome.Transformed>();
-        transformed.Summary.ShouldBeNull();
+        transformed.Result.SourceAdmitted.ShouldBeTrue();
+        transformed.Result.SourceRoot.ShouldBe(new FhirSourceRoot("Observation", "bp", "2"));
+        transformed.Result.Subject.ShouldBe(new FhirSubjectIdentity("Patient", "p1", AbsoluteBase: null));
         Composition composition = transformed.Result.Value.ShouldNotBeNull();
         composition.ArchetypeDetails!.TemplateId!.Value.ShouldBe(BloodPressureTemplateId);
         composition.Content.ShouldNotBeNull().ShouldHaveSingleItem();

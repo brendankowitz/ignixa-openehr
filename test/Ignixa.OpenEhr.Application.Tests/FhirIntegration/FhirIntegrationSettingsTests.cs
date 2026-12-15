@@ -79,6 +79,28 @@ public sealed class FhirIntegrationSettingsTests
             t => t.CarriedSecurityLabels.ShouldBeEmpty());
     }
 
+    [Theory]
+    [InlineData("https://fhir.example.org/r4", "https://fhir.example.org/r4/")]
+    [InlineData("https://fhir.example.org/r4/", "https://fhir.example.org/r4/")]
+    [InlineData("HTTPS://FHIR.Example.org:443/r4", "https://fhir.example.org/r4/")]
+    [InlineData("http://fhir.example.org:80/a/./b/../r4", "http://fhir.example.org/a/r4/")]
+    [InlineData("http://fhir.example.org:8080", "http://fhir.example.org:8080/")]
+    [InlineData("https://[0:0::1]/fhir", "https://[::1]/fhir/")]
+    public void GivenASourceBaseUrl_WhenSnapshotted_ThenItIsKeptAsConfiguredAndComparedByItsCanonicalRestBase(string configured, string restBase)
+    {
+        var options = new FhirIntegrationOptions();
+        options.Tenants.Add(new FhirIntegrationTenantOptions { TenantId = 4, SourceBaseUrl = configured });
+
+        new FhirIntegrationSettings(options).TryGetTenant(Tenant, out FhirIntegrationTenant? tenant).ShouldBeTrue();
+
+        tenant.SourceBaseUrl.ShouldBe(configured);
+        tenant.SourceRestBase.ShouldBe(restBase);
+        tenant.IsSourceRestBase(restBase).ShouldBeTrue();
+        tenant.IsSourceRestBase(restBase.TrimEnd('/')).ShouldBeFalse();
+        tenant.IsSourceRestBase(restBase.ToUpperInvariant()).ShouldBeFalse();
+        tenant.IsSourceRestBase(restBase + "other/").ShouldBeFalse();
+    }
+
     [Fact]
     public void GivenATenantTheIntegrationDoesNotServe_WhenAsked_ThenItIsAbsentAndCarriesNoLabel()
     {

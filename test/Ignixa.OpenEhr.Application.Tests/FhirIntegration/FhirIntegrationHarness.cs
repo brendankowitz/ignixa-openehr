@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
@@ -44,12 +45,12 @@ public sealed class FhirIntegrationHarness : IDisposable
 
     private static readonly string FixtureFolder = Path.Combine(AppContext.BaseDirectory, "fhirconnect", "blood_pressure");
 
-    public FhirIntegrationHarness(bool withBootstrapPath = true, string language = "en")
+    public FhirIntegrationHarness(bool withBootstrapPath = true, string language = "en", IReadOnlyList<string>? carriedSecurityLabels = null)
     {
         Root = Path.Combine(Path.GetTempPath(), "ignixa-openehr-p22-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
         var options = new FhirIntegrationOptions { BootstrapPath = withBootstrapPath ? Root : null };
-        options.Tenants.Add(new FhirIntegrationTenantOptions
+        var tenant = new FhirIntegrationTenantOptions
         {
             TenantId = Tenant.Value,
             SourceBaseUrl = SourceBaseUrl,
@@ -57,7 +58,13 @@ public sealed class FhirIntegrationHarness : IDisposable
             Language = language,
             Territory = "DE",
             Setting = "228",
-        });
+        };
+        foreach (string label in carriedSecurityLabels ?? [])
+        {
+            tenant.CarriedSecurityLabels.Add(label);
+        }
+
+        options.Tenants.Add(tenant);
         Settings = new FhirIntegrationSettings(options);
         Store = new InMemoryOpenEhrStore();
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 15, 4, 5, 6, 789, TimeSpan.Zero));
@@ -134,6 +141,47 @@ public sealed class FhirIntegrationHarness : IDisposable
         };
 
     public static byte[] Utf8(string json) => Encoding.UTF8.GetBytes(json);
+
+    /// <summary>
+    /// <see cref="BloodPressureObservation"/> with the given root <c>id</c>, <c>meta.versionId</c> and subject reference
+    /// (each left out when null), and the given <c>meta.security</c> codings (<c>system|code</c>).
+    /// </summary>
+    public static string BloodPressureObservationWith(
+        string? id = "bp", string? versionId = "2", string? subjectReference = "Patient/p1", params string[] securityLabels)
+    {
+        JsonObject observation = JsonNode.Parse(BloodPressureObservation)!.AsObject();
+        observation.Remove("id");
+        observation.Remove("meta");
+        observation.Remove("subject");
+        var meta = new JsonObject();
+        if (versionId is not null)
+        {
+            meta["versionId"] = versionId;
+        }
+
+        if (securityLabels.Length > 0)
+        {
+            meta["security"] = new JsonArray([.. securityLabels.Select(label =>
+                (JsonNode)new JsonObject { ["system"] = label[..label.IndexOf('|', StringComparison.Ordinal)], ["code"] = label[(label.IndexOf('|', StringComparison.Ordinal) + 1)..] })]);
+        }
+
+        if (id is not null)
+        {
+            observation["id"] = id;
+        }
+
+        if (meta.Count > 0)
+        {
+            observation["meta"] = meta;
+        }
+
+        if (subjectReference is not null)
+        {
+            observation["subject"] = new JsonObject { ["reference"] = subjectReference };
+        }
+
+        return observation.ToJsonString();
+    }
 
     public void Dispose() => Directory.Delete(Root, recursive: true);
 

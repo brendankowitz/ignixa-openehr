@@ -129,7 +129,7 @@ Bison binds the section to `FhirIntegrationOptions`; `OpenEhrApplicationModule` 
 | --- | --- |
 | `BootstrapPath` | optional (null for none); not blank when set |
 | `Tenants[i].TenantId` | positive, each tenant at most once |
-| `Tenants[i].SourceBaseUrl` | required: absolute `http`/`https`, no user information, query, fragment or surrounding white space; used unchanged as the receipt endpoint and the EHR subject namespace |
+| `Tenants[i].SourceBaseUrl` | required: absolute `http`/`https` in ASCII, no user information, query, fragment, percent-encoding (also after `System.Uri` canonicalization) or surrounding white space; used unchanged as the receipt endpoint and the EHR subject namespace. An absolute Patient reference is on the source when the REST base the engine reports for it (`FhirSubjectIdentity.AbsoluteBase`: canonical, with its final slash) is ordinal-equal to `SourceRestBase`, this URL's `System.Uri` form (lower-case scheme and host, no default port) with one final slash, so `https://fhir.example.org/r4` and `https://FHIR.example.org:443/r4/` both match `https://fhir.example.org/r4/`. |
 | `Tenants[i].CarriedSecurityLabels` | `system\|code` strings: one `\|`, both parts non-empty and unpadded, each at most once; matched exactly |
 | `Tenants[i].ComposerName` | not blank (default `Ignixa openEHR FHIR integration`) |
 | `Tenants[i].Language` | ISO 639-1, two lower-case ASCII letters (default `en`); must be a language of the tenant's templates |
@@ -176,8 +176,8 @@ it has one. The engine reports a conversion lossless exactly when it has no issu
 nothing is stored and no EHR is touched. The COMPOSITION metadata comes from the tenant's configuration (composer
 name, language, territory, setting); its entries' subject is `PARTY_SELF`, given an external reference (namespace the
 tenant's `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` with the Patient's logical id, type `PERSON`) only when the engine
-reports the source's Patient, which it does not yet (Core p11b). A Patient named by an absolute reference whose base is
-not `SourceBaseUrl` (ordinal) is on another FHIR server: the entries are left unlinked (a pure transform refuses
+names the source's Patient (`FhirConnectResult.Subject`, which it does only for an admitted source). A Patient named by an
+absolute reference whose REST base is not the tenant's (`SourceRestBase`, see the options table) is on another FHIR server: the entries are left unlinked (a pure transform refuses
 nothing; `$commit` refuses such a source) and the result carries the warning `The source's Patient belongs to another
 FHIR server, so the entries are not linked to it.` The tenant's `Language` must be a language of the
 template, or the composition builder refuses the composition (a fatal `template-constraint` issue at `/name`).
@@ -192,7 +192,9 @@ template, or the composition builder refuses the composition (a fatal `template-
 The Parameters carry `composition` (`valueString`, canonical openEHR JSON) when there is one, `fidelity` (`valueCode`
 `lossless`, `lossy` or `unmapped`) always, `outcome` (the OperationOutcome) when there are issues or warnings (each
 engine issue, then each warning as an issue of severity `warning`, code `informational` and the warning as
-`details.text`), and `sourceAdmitted` (`valueBoolean`) when the engine reports admission.
+`details.text`), and `sourceAdmitted` (`valueBoolean`, the engine's `FhirConnectResult.SourceAdmitted`) always. `true` is admission of the source as
+a whole, not of every entry: an entry the engine dropped (for example one withheld for a security label the tenant does
+not carry) is reported among the issues.
 
 ### `$commit` (`CommitFhirCommand`)
 
@@ -202,16 +204,16 @@ through the composition routes' planning, RM validation, template gate (fail-clo
 tenant provider) and committer (`CommitFhirHandler`). In order:
 
 1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
-2. Admission (ruling 6): the engine reported a source summary, the source is admitted, and no issue is fatal or an
-   error. Otherwise 422, listing every reason that applies. The engine does not report a summary yet (Core p11b), so
-   until it does **every `$commit` is refused** with `The FHIR source could not be confirmed as admitted.`
-3. Subject (ruling 5): the summary names a Patient; one named by an absolute reference must have the tenant's
-   `SourceBaseUrl` as its base (ordinal). The EHR is the one linked to the subject (`EHR_STATUS.subject.external_ref`:
+2. Admission (ruling 6): the engine admitted the source (`FhirConnectResult.SourceAdmitted`) and no issue is fatal or
+   an error. Otherwise 422, listing every reason that applies. Entries the engine dropped from an admitted source are
+   warnings: they do not block the commit and are returned with it.
+3. Subject (ruling 5): the engine names the source's Patient (`FhirConnectResult.Subject` of type `Patient`); one named
+   by an absolute reference must have the tenant's REST base (`SourceRestBase`, see the options table). The EHR is the one linked to the subject (`EHR_STATUS.subject.external_ref`:
    namespace `SourceBaseUrl`, `GENERIC_ID` scheme `fhir` holding the Patient's logical id, type `PERSON`). Without
    one, the EHR is created with that subject **in the same contribution** as the COMPOSITION (EHR, EHR_STATUS version 1
    and the composition share one commit time), so a refused commit never leaves an EHR behind. The entries' subject is
    linked as for `$toopenehr`.
-4. Receipt (rulings 4 and 10), when the source root has a logical id and a version id: the receipt key is
+4. Receipt (rulings 4 and 10), when the source root (`FhirConnectResult.SourceRoot`) has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
    composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
    resource's present association, which another writer can move), and only when that contribution is in the EHR now
@@ -243,7 +245,6 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
-| No source summary | `Unprocessable` | 422 | `The FHIR source could not be confirmed as admitted.` |
 | Source not admitted | `Unprocessable` | 422 | `The FHIR source was not admitted.` |
 | A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal {category} issue ({code}).` / `The conversion reported an error {category} issue ({code}).`, `{category}` one of `configuration`, `source-data`, `limit`, `unclassified` |
 | No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |

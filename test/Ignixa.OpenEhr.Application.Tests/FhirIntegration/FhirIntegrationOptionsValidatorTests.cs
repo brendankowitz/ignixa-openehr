@@ -17,7 +17,7 @@ public sealed class FhirIntegrationOptionsValidatorTests
     private const string Confidentiality = "http://terminology.hl7.org/CodeSystem/v3-Confidentiality";
 
     private const string BadUrl =
-        "Tenants[0].SourceBaseUrl: the source base URL must be an absolute http or https URL without user information, query, fragment or surrounding white space.";
+        "Tenants[0].SourceBaseUrl: the source base URL must be an absolute http or https URL in ASCII without user information, query, fragment, percent-encoding or surrounding white space.";
 
     private const string BadLabel =
         "Tenants[0].CarriedSecurityLabels[1]: a carried security label must be 'system|code': exactly one '|' between a system and a code that are neither empty, white space alone, nor padded with white space.";
@@ -34,6 +34,10 @@ public sealed class FhirIntegrationOptionsValidatorTests
         { "url-fragment", BadUrl },
         { "url-user-info", BadUrl },
         { "url-padded", BadUrl },
+        { "url-percent-encoded", BadUrl },
+        { "url-non-ascii-host", BadUrl },
+        { "url-non-ascii-path", BadUrl },
+        { "url-escaped-by-uri", BadUrl },
         { "label-no-separator", BadLabel },
         { "label-two-separators", BadLabel },
         { "label-empty-system", BadLabel },
@@ -151,7 +155,7 @@ public sealed class FhirIntegrationOptionsValidatorTests
         [
             "BootstrapPath: the bootstrap path is blank; leave it unset for none.",
             "Tenants[0].TenantId: tenant numbers are positive; tenant 0 is reserved and never addressable.",
-            "Tenants[0].SourceBaseUrl: the source base URL must be an absolute http or https URL without user information, query, fragment or surrounding white space.",
+            "Tenants[0].SourceBaseUrl: the source base URL must be an absolute http or https URL in ASCII without user information, query, fragment, percent-encoding or surrounding white space.",
             "Tenants[0].CarriedSecurityLabels[0]: a carried security label must be 'system|code': exactly one '|' between a system and a code that are neither empty, white space alone, nor padded with white space.",
             "Tenants[0].CarriedSecurityLabels[2]: the label is already listed at CarriedSecurityLabels[1].",
             "Tenants[0].ComposerName: the composer name is blank.",
@@ -188,6 +192,10 @@ public sealed class FhirIntegrationOptionsValidatorTests
             case "url-fragment": tenant.SourceBaseUrl = $"https://fhir.example/r4#{Marker}"; break;
             case "url-user-info": tenant.SourceBaseUrl = $"https://user:{Marker}@fhir.example/r4"; break;
             case "url-padded": tenant.SourceBaseUrl = $" https://{Marker}.example/r4"; break;
+            case "url-percent-encoded": tenant.SourceBaseUrl = $"https://fhir.example/{Marker}%7Er4"; break;
+            case "url-non-ascii-host": tenant.SourceBaseUrl = $"https://{Marker}.b\u00FCcher.example/r4"; break;
+            case "url-non-ascii-path": tenant.SourceBaseUrl = $"https://fhir.example/{Marker}/\u00FC"; break;
+            case "url-escaped-by-uri": tenant.SourceBaseUrl = $"https://fhir.example/{Marker}/r 4"; break;
             case "label-no-separator": AddLabel(tenant, Marker); break;
             case "label-two-separators": AddLabel(tenant, $"{Confidentiality}|R|{Marker}"); break;
             case "label-empty-system": AddLabel(tenant, $"|{Marker}"); break;

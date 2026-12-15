@@ -10,8 +10,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
 /// <summary>
 /// Converts a submitted FHIR source to a COMPOSITION with the tenant's FHIR Connect engine (ruling 1). The seam between
-/// the FHIR operation handlers and the engine: handlers depend on it, so they are tested with a fake while the summary
-/// the engine does not yet report (Core p11b) is unavailable from the real one.
+/// the FHIR operation handlers and the engine. The engine alone reports what it admitted of the source (a result's
+/// source summary is settable only by the engine), so a fake can stand in only for a source that was not admitted.
 /// </summary>
 public interface IFhirToOpenEhrTransformer
 {

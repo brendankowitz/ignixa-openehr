@@ -49,6 +49,6 @@ public sealed class FhirConnectToOpenEhrTransformer(FhirConnectEngineRegistry re
         }
 
         FhirConnectResult<Composition> result = tenantEngine.Engine.ToOpenEhr(utf8Json, fhirVersion, templateId, context, cancellationToken);
-        return Task.FromResult<FhirToOpenEhrOutcome>(new FhirToOpenEhrOutcome.Transformed(result, FhirSourceSummaryAdapter.From(result)));
+        return Task.FromResult<FhirToOpenEhrOutcome>(new FhirToOpenEhrOutcome.Transformed(result));
     }
 }

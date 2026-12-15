@@ -15,8 +15,9 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// <c>$toopenehr</c> end to end over the real engine: a tenant bootstrapped from the vendored blood pressure slice
-/// converts the engine tests' blood pressure Observation, and an input past the raw-ingress limit is answered with the
-/// engine's limit issue rather than an exception.
+/// converts the engine tests' blood pressure Observation and links its entries to the Patient the engine names, unless
+/// that Patient is on another FHIR server; and an input past the raw-ingress limit is answered with the engine's limit
+/// issue rather than an exception.
 /// </summary>
 public sealed class ToOpenEhrEndToEndTests : IDisposable
 {
@@ -40,17 +41,63 @@ public sealed class ToOpenEhrEndToEndTests : IDisposable
         Composition composition = view.Composition.ShouldNotBeNull();
         composition.ArchetypeDetails!.TemplateId!.Value.ShouldBe(BloodPressureTemplateId);
         composition.Composer.ShouldBeOfType<PartyIdentified>().Name.ShouldBe("Integration composer");
-        composition.Content.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBeOfType<Observation>().Subject.ShouldBeOfType<PartySelf>().ExternalRef.ShouldBeNull();
+        LinkedPatient(composition).ShouldBe("p1");
         view.Issues.ShouldNotContain(issue => issue.Severity != FhirConnectIssueSeverity.Warning);
-        view.SourceAdmitted.ShouldBeNull();
+        view.Warnings.ShouldBeEmpty();
+        view.SourceAdmitted.ShouldBeTrue();
 
         using JsonDocument written = JsonDocument.Parse(Write(view));
         JsonElement[] parameters = [.. written.RootElement.GetProperty("parameter").EnumerateArray()];
-        parameters.Select(p => p.GetProperty("name").GetString()).ShouldBe(["composition", "fidelity", "outcome"]);
+        parameters.Select(p => p.GetProperty("name").GetString()).ShouldBe(["composition", "fidelity", "outcome", "sourceAdmitted"]);
         OpenEhrJson.Deserialize<Composition>(parameters[0].GetProperty("valueString").GetString()!)
             .ArchetypeDetails!.TemplateId!.Value.ShouldBe(BloodPressureTemplateId);
         parameters[2].GetProperty("resource").GetProperty("issue").GetArrayLength().ShouldBe(view.Issues.Count);
+        parameters[3].GetProperty("valueBoolean").GetBoolean().ShouldBeTrue();
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldHaveSingleItem();
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.org/r4/Patient/p1")]
+    [InlineData("https://fhir.example.org:443/r4/Patient/p1")]
+    public async Task GivenAnAbsolutePatientReferenceToTheSourceServer_WhenConverting_ThenTheEntriesAreLinkedInTheConfiguredNamespace(string reference)
+    {
+        await BootstrapBloodPressureAsync();
+
+        ToOpenEhrView view = (await HandleAsync(Utf8(BloodPressureObservationWith(subjectReference: reference)))).Value;
+
+        LinkedPatient(view.Composition.ShouldNotBeNull()).ShouldBe("p1");
+        Observation entry = (Observation)view.Composition!.Content![0];
+        ((PartySelf)entry.Subject!).ExternalRef!.Namespace.ShouldBe(SourceBaseUrl);
+        view.Warnings.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://other.example.org/fhir/Patient/p1")]
+    [InlineData("https://fhir.example.org/r4b/Patient/p1")]
+    [InlineData("http://fhir.example.org/r4/Patient/p1")]
+    public async Task GivenAnAbsolutePatientReferenceToAnotherFhirServer_WhenConverting_ThenTheEntriesAreNotLinkedAndAWarningSaysWhy(string reference)
+    {
+        await BootstrapBloodPressureAsync();
+
+        ToOpenEhrView view = (await HandleAsync(Utf8(BloodPressureObservationWith(subjectReference: reference)))).Value;
+
+        view.SourceAdmitted.ShouldBeTrue();
+        LinkedPatient(view.Composition.ShouldNotBeNull()).ShouldBeNull();
+        view.Warnings.ShouldBe(["The source's Patient belongs to another FHIR server, so the entries are not linked to it."]);
+    }
+
+    [Theory]
+    [InlineData("Group/g")]
+    [InlineData(null)]
+    public async Task GivenAnAdmittedSourceWithoutAPatientSubject_WhenConverting_ThenTheEntriesAreNotLinkedWithoutAWarning(string? reference)
+    {
+        await BootstrapBloodPressureAsync();
+
+        ToOpenEhrView view = (await HandleAsync(Utf8(BloodPressureObservationWith(subjectReference: reference)))).Value;
+
+        view.SourceAdmitted.ShouldBeTrue();
+        LinkedPatient(view.Composition.ShouldNotBeNull()).ShouldBeNull();
+        view.Warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -63,6 +110,7 @@ public sealed class ToOpenEhrEndToEndTests : IDisposable
 
         FhirConnectIssue limit = view.Issues.ShouldHaveSingleItem();
         (limit.Code, limit.Category, limit.Severity).ShouldBe((FhirConnectIssueCodes.InputLimit, FhirConnectIssueCategory.Limit, FhirConnectIssueSeverity.Error));
+        view.SourceAdmitted.ShouldBeFalse();
         string written = Write(view);
         written.ShouldContain("\"severity\":\"error\",\"code\":\"too-costly\"");
         written.ShouldContain("\"valueCode\":\"limit\"");
@@ -100,6 +148,10 @@ public sealed class ToOpenEhrEndToEndTests : IDisposable
         _harness.CopyBloodPressure(Tenant);
         (await _harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
     }
+
+    // The Patient id the composition's single entry is linked to, or null when its subject has no reference.
+    private static string? LinkedPatient(Composition composition) =>
+        composition.Content.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBeOfType<Observation>().Subject.ShouldBeOfType<PartySelf>().ExternalRef?.Id?.Value;
 
     private Task<OpenEhrResult<ToOpenEhrView>> HandleAsync(byte[] body) =>
         _handler.HandleAsync(new ToOpenEhrCommand(Tenant, body, FhirVersion.R4, BloodPressureTemplateId), CancellationToken.None);

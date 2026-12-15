@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Text;
 
 namespace Ignixa.OpenEhr.Application.FhirIntegration;
 
@@ -95,7 +96,10 @@ public static class FhirIntegrationOptionsValidator
     }
 
     // Used unchanged as a receipt's source endpoint and a subject's namespace, so it is checked as written: no trimming,
-    // and no query, fragment or user information (a credential) that would become part of either.
+    // and no query, fragment or user information (a credential) that would become part of either. It is also compared
+    // with the REST base the engine reports for an absolute Patient reference (FhirIntegrationTenant.IsSourceRestBase),
+    // which is ASCII without percent-encoding; a base that is not, even in its canonical form, could never be equal, so
+    // it is refused here rather than failing every such comparison silently.
     private static void ValidateSourceBaseUrl(string? url, string name, List<string> failures)
     {
         if (url is null)
@@ -107,14 +111,16 @@ public static class FhirIntegrationOptionsValidator
         bool valid = url.Length > 0
             && !char.IsWhiteSpace(url[0])
             && !char.IsWhiteSpace(url[^1])
-            && url.IndexOfAny(['?', '#']) < 0
+            && Ascii.IsValid(url)
+            && url.IndexOfAny(['?', '#', '%']) < 0
             && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            && uri.UserInfo.Length == 0;
+            && uri.UserInfo.Length == 0
+            && !uri.AbsoluteUri.Contains('%', StringComparison.Ordinal);
         if (!valid)
         {
             failures.Add(
-                $"{name}.SourceBaseUrl: the source base URL must be an absolute http or https URL without user information, query, fragment or surrounding white space.");
+                $"{name}.SourceBaseUrl: the source base URL must be an absolute http or https URL in ASCII without user information, query, fragment, percent-encoding or surrounding white space.");
         }
     }
 

@@ -21,21 +21,22 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Admission (ruling 6): the commit goes ahead only when the engine reported a source summary, the source was admitted,
-/// and no issue is fatal or an error (a COMPOSITION is then always produced: the engine yields none only with a fatal
-/// issue). Otherwise the answer is
+/// Admission (ruling 6): the commit goes ahead only when the engine admitted the source
+/// (<see cref="FhirConnectResult{T}.SourceAdmitted"/>) and no issue is fatal or an error (a COMPOSITION is then always
+/// produced: the engine yields none only with a fatal issue). Admission is of the source as a whole: entries it dropped
+/// are warnings among the issues, which do not block the commit and are returned with it. Otherwise the answer is
 /// <see cref="OpenEhrProblem.Unprocessable"/> listing every reason, each a fixed sentence: the admission sentence, and one
 /// sentence per fatal or error issue naming its severity, its F130 category (as the Parameters writer's category code:
 /// <c>configuration</c>, <c>source-data</c>, <c>limit</c> or <c>unclassified</c>) and its engine code, so the redacted
 /// refusal keeps the structure a client needs to tell a mapping problem from a source problem or a limit (the codes are
 /// the engine's fixed vocabulary; an issue's FHIR path and pointer can be the mapping's own text and its message can
-/// quote the mapping file, so none of them is repeated). The default engine adapter reports no summary yet, so
-/// <c>$commit</c> refuses everything until it does.
+/// quote the mapping file, so none of them is repeated).
 /// </para>
 /// <para>
-/// Subject (ruling 5): the summary must name a Patient, and a Patient named by an absolute reference must be on the
-/// tenant's FHIR source (its base equal to <see cref="FhirIntegrationTenant.SourceBaseUrl"/>, ordinal), else
-/// Unprocessable. The EHR is the one linked to the subject (namespace the source base URL, id the Patient's logical id);
+/// Subject (ruling 5): the engine must name the source's Patient (<see cref="FhirConnectResult{T}.Subject"/> of type
+/// Patient), and a Patient named by an absolute reference must be on the tenant's FHIR source (its REST base the
+/// tenant's, <see cref="FhirIntegrationTenant.IsSourceRestBase"/>), else Unprocessable. The EHR is the one linked to
+/// the subject (namespace the source base URL as configured, id the Patient's logical id);
 /// when there is none, the EHR is created with an EHR_STATUS naming it (<see cref="FhirSubjectReference.ForPatient"/>,
 /// otherwise the default status) in the same contribution as the COMPOSITION, so a refused commit creates no EHR. The
 /// entries' subject is linked to the Patient as for <c>$toopenehr</c>.
@@ -81,7 +82,7 @@ public sealed class CommitFhirHandler(
     /// <summary>The most times one command plans and submits its commit.</summary>
     public const int MaxAttempts = 3;
 
-    private const string AdmissionUnknown = "The FHIR source could not be confirmed as admitted.";
+    private const string PatientType = "Patient";
     private const string NotAdmitted = "The FHIR source was not admitted.";
     private const string NoSubject = "The FHIR source names no Patient subject.";
     private const string OtherServer = "The FHIR source's Patient belongs to another FHIR server.";
@@ -111,30 +112,32 @@ public sealed class CommitFhirHandler(
         }
 
         FhirConversion conversion = converted.Value;
-        if (conversion.Summary is not { SourceAdmitted: true } summary
-            || conversion.Result.Value is not { } composition
-            || conversion.Result.Issues.Any(IsRefusal))
+        FhirConnectResult<Composition> result = conversion.Result;
+        if (!result.SourceAdmitted || result.Value is not { } composition || result.Issues.Any(IsRefusal))
         {
-            return new OpenEhrProblem.Unprocessable(AdmissionErrors(conversion));
+            return new OpenEhrProblem.Unprocessable(AdmissionErrors(result));
         }
 
-        string sourceBaseUrl = conversion.Tenant.SourceBaseUrl;
-        if (summary.Subject is not { LogicalId.Length: > 0 } patient)
+        // An admitted source always has its root (FhirConnectResult.SourceAdmitted is defined by it).
+        FhirSourceRoot root = result.SourceRoot!;
+        FhirIntegrationTenant tenant = conversion.Tenant;
+        if (result.Subject is not { ResourceType: PatientType } patient)
         {
             return new OpenEhrProblem.Unprocessable([NoSubject]);
         }
 
-        if (patient.AbsoluteBase is { } absoluteBase && !string.Equals(absoluteBase, sourceBaseUrl, StringComparison.Ordinal))
+        if (patient.AbsoluteBase is { } absoluteBase && !tenant.IsSourceRestBase(absoluteBase))
         {
             return new OpenEhrProblem.Unprocessable([OtherServer]);
         }
 
-        Prepare(composition, sourceBaseUrl, patient.LogicalId, summary.Root);
+        string sourceBaseUrl = tenant.SourceBaseUrl;
+        Prepare(composition, sourceBaseUrl, patient.LogicalId, root);
         var source = new CommitSource(
             request.TenantId,
             _systemIds.GetSystemId(request.TenantId),
             new SubjectKey(sourceBaseUrl, patient.LogicalId),
-            ReceiptKey(sourceBaseUrl, summary.Root),
+            ReceiptKey(sourceBaseUrl, root),
             composition,
             conversion);
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
@@ -151,21 +154,17 @@ public sealed class CommitFhirHandler(
     private static bool IsRefusal(FhirConnectIssue issue) =>
         issue.Severity is FhirConnectIssueSeverity.Fatal or FhirConnectIssueSeverity.Error;
 
-    private static List<string> AdmissionErrors(FhirConversion conversion)
+    private static List<string> AdmissionErrors(FhirConnectResult<Composition> result)
     {
         List<string> errors = [];
-        if (conversion.Summary is not { } summary)
-        {
-            errors.Add(AdmissionUnknown);
-        }
-        else if (!summary.SourceAdmitted)
+        if (!result.SourceAdmitted)
         {
             errors.Add(NotAdmitted);
         }
 
         // No composition always comes with a fatal issue (FhirConnectResult's invariant), which is listed. Severity,
         // category and engine code only: see the remarks for why the path, pointer and message are not repeated.
-        errors.AddRange(conversion.Result.Issues.Where(IsRefusal).Select(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
+        errors.AddRange(result.Issues.Where(IsRefusal).Select(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
             ? $"The conversion reported a fatal {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."
             : $"The conversion reported an error {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."));
         return errors;
@@ -173,18 +172,18 @@ public sealed class CommitFhirHandler(
 
     // The engine's uid, if any, is dropped: the committer assigns the version uid, and an update's content must otherwise
     // name the object being updated.
-    private static void Prepare(Composition composition, string sourceBaseUrl, string patient, FhirSourceRoot? root)
+    private static void Prepare(Composition composition, string sourceBaseUrl, string patient, FhirSourceRoot root)
     {
         FhirSubjectReference.LinkEntries(composition, sourceBaseUrl, patient);
         composition.Uid = null;
-        if (root is { ResourceType.Length: > 0, LogicalId.Length: > 0 })
+        if (root is { LogicalId.Length: > 0 })
         {
             composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId);
         }
     }
 
-    private static SourceVersionKey? ReceiptKey(string sourceBaseUrl, FhirSourceRoot? root) =>
-        root is { ResourceType.Length: > 0, LogicalId.Length: > 0, VersionId.Length: > 0 }
+    private static SourceVersionKey? ReceiptKey(string sourceBaseUrl, FhirSourceRoot root) =>
+        root is { LogicalId.Length: > 0, VersionId.Length: > 0 }
             ? new SourceVersionKey(new SourceResourceKey(sourceBaseUrl, root.ResourceType, root.LogicalId), root.VersionId)
             : null;
 

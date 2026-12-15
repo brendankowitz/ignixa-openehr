@@ -18,9 +18,12 @@ public abstract record FhirToOpenEhrOutcome
     }
 
     /// <summary>The engine ran.</summary>
-    /// <param name="Result">The engine's result, issues and fidelity included; its value may be null or metadata only.</param>
-    /// <param name="Summary">What the engine established about the source; null when that is unavailable (see <see cref="FhirSourceSummaryAdapter"/>).</param>
-    public sealed record Transformed(FhirConnectResult<Composition> Result, FhirSourceSummary? Summary) : FhirToOpenEhrOutcome;
+    /// <param name="Result">
+    /// The engine's result, issues and fidelity included, with what it established about the source (ruling 1):
+    /// <see cref="FhirConnectResult{T}.SourceAdmitted"/>, <see cref="FhirConnectResult{T}.SourceRoot"/> and
+    /// <see cref="FhirConnectResult{T}.Subject"/>. Its value may be null or metadata only, so admission is never inferred from it.
+    /// </param>
+    public sealed record Transformed(FhirConnectResult<Composition> Result) : FhirToOpenEhrOutcome;
 
     /// <summary>The tenant has no FHIR Connect engine (see <see cref="FhirConnectEngineRegistry"/>).</summary>
     public sealed record NotConfigured : FhirToOpenEhrOutcome;

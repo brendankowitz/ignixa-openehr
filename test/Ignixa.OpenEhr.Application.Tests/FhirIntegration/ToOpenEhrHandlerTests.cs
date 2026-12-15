@@ -16,9 +16,10 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 
 /// <summary>
 /// Rulings 2, 3 and 5: <see cref="ToOpenEhrHandler"/> builds the COMPOSITION metadata from the tenant's configuration,
-/// passes the body, FHIR version and template id to the transformer unchanged, links the entries' subject when the
-/// source's Patient is known, and answers fixed problems for an unconfigured tenant or an unknown template. It has no
-/// storage dependency at all, so it stores nothing.
+/// passes the body, FHIR version and template id to the transformer unchanged, leaves the entries of a source the engine
+/// did not admit unlinked, and answers fixed problems for an unconfigured tenant or an unknown template. It has no storage
+/// dependency at all, so it stores nothing. The transformer is a fake, which can only return results the engine did not
+/// admit; linking an admitted source's Patient is covered over the real engine (<see cref="ToOpenEhrEndToEndTests"/>).
 /// </summary>
 public sealed class ToOpenEhrHandlerTests : IDisposable
 {
@@ -43,7 +44,7 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
     {
         ConstructionContext? context = null;
         ReadOnlyMemory<byte> body = default;
-        Returns(Transformed(Composition(), summary: null), (b, c) => (body, context) = (b, c));
+        Returns(Transformed(Composition()), (b, c) => (body, context) = (b, c));
 
         (await HandleAsync()).IsSuccess.ShouldBeTrue();
 
@@ -67,7 +68,7 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
     {
         _harness.Time.Now = new DateTimeOffset(2026, 12, 15, 4, 5, 6, 789, TimeSpan.Zero).AddTicks(9_999);
         ConstructionContext? context = null;
-        Returns(Transformed(Composition(), summary: null), (_, c) => context = c);
+        Returns(Transformed(Composition()), (_, c) => context = c);
 
         await HandleAsync();
 
@@ -75,92 +76,34 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task GivenNoSourceSummary_WhenConverted_ThenTheEntriesKeepPartySelfWithoutAReferenceAndAdmissionIsUnknown()
+    public async Task GivenASourceTheEngineDidNotAdmit_WhenConverted_ThenTheEntriesKeepPartySelfWithoutAReferenceAndNotAdmittedIsReported()
     {
         Composition composition = Composition();
         FhirConnectIssue issue = Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCategory.SourceData);
-        Returns(new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(composition, Fidelity.Lossy, [issue]), Summary: null));
+        Returns(new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(composition, Fidelity.Lossy, [issue])));
 
         ToOpenEhrView view = (await HandleAsync()).Value;
 
         view.Composition.ShouldBeSameAs(composition);
         view.Fidelity.ShouldBe(Fidelity.Lossy);
         view.Issues.ShouldBe([issue]);
-        view.SourceAdmitted.ShouldBeNull();
+        view.Warnings.ShouldBeEmpty();
+        view.SourceAdmitted.ShouldBeFalse();
         Subjects(composition).ShouldBe(["PARTY_SELF", "PARTY_SELF", "PARTY_RELATED"]);
     }
-
-    [Fact]
-    public async Task GivenASummaryWithThePatient_WhenConverted_ThenEachSelfEntryIsLinkedToItInTheSourceNamespace()
-    {
-        Composition composition = Composition();
-        var summary = new FhirSourceSummary(true, new FhirSourceRoot("Observation", "bp", "2"), new FhirSourceSubject("p1", AbsoluteBase: null));
-        Returns(Transformed(composition, summary));
-
-        ToOpenEhrView view = (await HandleAsync()).Value;
-
-        view.SourceAdmitted.ShouldBe(true);
-        view.Warnings.ShouldBeEmpty();
-        Subjects(view.Composition!).ShouldBe([
-            $"PARTY_SELF {SourceBaseUrl}|PERSON|GENERIC_ID fhir p1",
-            $"PARTY_SELF {SourceBaseUrl}|PERSON|GENERIC_ID fhir p1",
-            "PARTY_RELATED",
-        ]);
-    }
-
-    [Fact]
-    public async Task GivenAnAbsolutePatientReferenceToAnotherFhirServer_WhenConverted_ThenTheEntriesAreNotLinkedAndAWarningSaysWhy()
-    {
-        Composition composition = Composition();
-        var summary = new FhirSourceSummary(
-            true, new FhirSourceRoot("Observation", "bp", "2"), new FhirSourceSubject("p1", AbsoluteBase: "https://other.example.org/fhir/" + Marker));
-        Returns(Transformed(composition, summary));
-
-        ToOpenEhrView view = (await HandleAsync()).Value;
-
-        Subjects(view.Composition!).ShouldBe(["PARTY_SELF", "PARTY_SELF", "PARTY_RELATED"]);
-        view.Warnings.ShouldBe(["The source's Patient belongs to another FHIR server, so the entries are not linked to it."]);
-        view.SourceAdmitted.ShouldBe(true);
-    }
-
-    [Fact]
-    public async Task GivenAnAbsolutePatientReferenceToTheSourceServer_WhenConverted_ThenTheEntriesAreLinkedWithoutAWarning()
-    {
-        Composition composition = Composition();
-        var summary = new FhirSourceSummary(true, new FhirSourceRoot("Observation", "bp", "2"), new FhirSourceSubject("p1", AbsoluteBase: SourceBaseUrl));
-        Returns(Transformed(composition, summary));
-
-        ToOpenEhrView view = (await HandleAsync()).Value;
-
-        Subjects(view.Composition!).ShouldAllBe(subject => subject != "PARTY_SELF");
-        view.Warnings.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task GivenASummaryWithoutAPatient_WhenConverted_ThenTheEntriesAreNotLinkedAndAdmissionIsReported()
-    {
-        Composition composition = Composition();
-        Returns(Transformed(composition, new FhirSourceSummary(false, Root: null, Subject: null)));
-
-        ToOpenEhrView view = (await HandleAsync()).Value;
-
-        view.SourceAdmitted.ShouldBe(false);
-        Subjects(composition).ShouldBe(["PARTY_SELF", "PARTY_SELF", "PARTY_RELATED"]);
-    }
-
     [Fact]
     public async Task GivenAFatalResult_WhenConverted_ThenTheViewHasNoCompositionAndTheIssue()
     {
         FhirConnectIssue fatal = Issue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCategory.Configuration);
-        var summary = new FhirSourceSummary(true, Root: null, new FhirSourceSubject("p1", AbsoluteBase: null));
-        Returns(new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(null, Fidelity.Unmapped, [fatal]), summary));
+        Returns(new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(null, Fidelity.Unmapped, [fatal])));
 
         ToOpenEhrView view = (await HandleAsync()).Value;
 
         view.ShouldSatisfyAllConditions(
             v => v.Composition.ShouldBeNull(),
             v => v.Fidelity.ShouldBe(Fidelity.Unmapped),
-            v => v.Issues.ShouldBe([fatal]));
+            v => v.Issues.ShouldBe([fatal]),
+            v => v.SourceAdmitted.ShouldBeFalse());
     }
 
     [Fact]
@@ -217,7 +160,7 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
     public async Task GivenAToken_WhenConverting_ThenTheTransformerGetsIt()
     {
         using var source = new CancellationTokenSource();
-        Returns(Transformed(Composition(), summary: null));
+        Returns(Transformed(Composition()));
 
         await _handler.HandleAsync(new ToOpenEhrCommand(Tenant, Body, FhirVersion.R4, TemplateId), source.Token);
 
@@ -225,8 +168,9 @@ public sealed class ToOpenEhrHandlerTests : IDisposable
             Arg.Any<TenantId>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<FhirVersion?>(), Arg.Any<string>(), Arg.Any<ConstructionContext>(), source.Token);
     }
 
-    private static FhirToOpenEhrOutcome Transformed(Composition composition, FhirSourceSummary? summary) =>
-        new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(composition, Fidelity.Lossless, []), summary);
+    // A caller-created result: the engine alone sets a source summary, so the source is never admitted here.
+    private static FhirToOpenEhrOutcome Transformed(Composition composition) =>
+        new FhirToOpenEhrOutcome.Transformed(new FhirConnectResult<Composition>(composition, Fidelity.Lossless, []));
 
     private static FhirConnectIssue Issue(FhirConnectIssueSeverity severity, FhirConnectIssueCategory category) =>
         new(severity, "test-code", "a fixed message", string.Empty, 0, 0, string.Empty, FhirPath: "Observation.status") { Category = category };

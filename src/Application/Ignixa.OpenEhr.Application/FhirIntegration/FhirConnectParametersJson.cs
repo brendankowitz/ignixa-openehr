@@ -16,8 +16,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <c>fidelity</c> (<c>valueCode</c> <c>lossless</c>, <c>lossy</c> or <c>unmapped</c>), always, since every conversion
 /// reports its fidelity; <c>outcome</c> (an <c>OperationOutcome</c> resource) when there are issues or server warnings:
 /// each engine issue (see the remarks), then each warning as an issue of severity <c>warning</c>, code
-/// <c>informational</c> and the warning as <c>details.text</c>; and <c>sourceAdmitted</c> (<c>valueBoolean</c>) when
-/// admission is known. String escaping follows the writer's options.
+/// <c>informational</c> and the warning as <c>details.text</c>; and <c>sourceAdmitted</c> (<c>valueBoolean</c>), always.
+/// String escaping follows the writer's options.
 /// </summary>
 /// <remarks>
 /// <para>Each engine issue is one OperationOutcome issue, in the engine's order:</para>
@@ -69,13 +69,10 @@ public static class FhirConnectParametersJson
         writer.WriteString("valueCode", FidelityCode(view.Fidelity));
         writer.WriteEndObject();
         WriteOutcomeParameter(writer, view.Issues, view.Warnings);
-        if (view.SourceAdmitted is { } admitted)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("name", "sourceAdmitted");
-            writer.WriteBoolean("valueBoolean", admitted);
-            writer.WriteEndObject();
-        }
+        writer.WriteStartObject();
+        writer.WriteString("name", "sourceAdmitted");
+        writer.WriteBoolean("valueBoolean", view.SourceAdmitted);
+        writer.WriteEndObject();
 
         writer.WriteEndArray();
         writer.WriteEndObject();

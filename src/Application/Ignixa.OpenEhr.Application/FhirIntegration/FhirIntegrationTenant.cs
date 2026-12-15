@@ -35,6 +35,7 @@ public sealed class FhirIntegrationTenant
     {
         TenantId = tenantId;
         SourceBaseUrl = sourceBaseUrl;
+        SourceRestBase = RestBase(sourceBaseUrl);
         CarriedSecurityLabels = carriedSecurityLabels;
         ComposerName = composerName;
         Language = language;
@@ -46,8 +47,18 @@ public sealed class FhirIntegrationTenant
     /// <summary>Gets the tenant.</summary>
     public TenantId TenantId { get; }
 
-    /// <summary>Gets the base URL of the tenant's FHIR source, exactly as configured.</summary>
+    /// <summary>
+    /// Gets the base URL of the tenant's FHIR source, exactly as configured: the source endpoint of receipts and the
+    /// namespace of subject references, so it is never rewritten.
+    /// </summary>
     public string SourceBaseUrl { get; }
+
+    /// <summary>
+    /// Gets <see cref="SourceBaseUrl"/> in the form the engine reports an absolute Patient reference's REST base
+    /// (<see cref="FhirSubjectIdentity.AbsoluteBase"/>): the canonical form of an http(s) URL (lower-case scheme and
+    /// host, no default port, no dot segments) ending in exactly one final slash. Used only to compare.
+    /// </summary>
+    public string SourceRestBase { get; }
 
     /// <summary>Gets the security labels the tenant's records carry (exact, case-sensitive system and code).</summary>
     public IReadOnlySet<SecurityLabel> CarriedSecurityLabels { get; }
@@ -90,6 +101,23 @@ public sealed class FhirIntegrationTenant
         {
             DefaultEncoding = Code(EncodingTerminology, Utf8),
         };
+    }
+
+    /// <summary>
+    /// Whether <paramref name="absoluteBase"/>, the REST base of an absolute Patient reference as the engine reports it
+    /// (<see cref="FhirSubjectIdentity.AbsoluteBase"/>), is this tenant's FHIR source: ordinal equality with
+    /// <see cref="SourceRestBase"/>. Any other base is another FHIR server, whose Patient with the same logical id is not
+    /// the source's.
+    /// </summary>
+    public bool IsSourceRestBase(string absoluteBase) => string.Equals(absoluteBase, SourceRestBase, StringComparison.Ordinal);
+
+    // The engine publishes a base in the System.Uri form of an http(s) URL (FhirConnect's UriIdentity.Canonical) with its
+    // final slash. The validator admits only ASCII bases whose canonical form has no percent-encoding, the alphabet the
+    // engine's REST-base grammar publishes, so a configured base is comparable with or without its final slash.
+    private static string RestBase(string sourceBaseUrl)
+    {
+        string canonical = new Uri(sourceBaseUrl, UriKind.Absolute).AbsoluteUri;
+        return canonical.EndsWith('/') ? canonical : canonical + "/";
     }
 
     private static CodePhrase Code(string terminology, string code) =>

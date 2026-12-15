@@ -61,7 +61,7 @@ internal sealed class FhirSourceConverter
             .ConfigureAwait(false);
         return outcome switch
         {
-            FhirToOpenEhrOutcome.Transformed transformed => new FhirConversion(tenant, transformed.Result, transformed.Summary),
+            FhirToOpenEhrOutcome.Transformed transformed => new FhirConversion(tenant, transformed.Result),
             FhirToOpenEhrOutcome.NotConfigured => new OpenEhrProblem.NotSupported(NotConfigured),
             FhirToOpenEhrOutcome.UnknownTemplate => new OpenEhrProblem.Invalid([UnknownTemplate]),
             _ => throw new InvalidOperationException($"The transformer returned an unknown outcome: {outcome.GetType().Name}."),
