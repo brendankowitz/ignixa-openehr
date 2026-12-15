@@ -1,5 +1,9 @@
 # SQL Server data layer
 
+## Commit preconditions
+
+The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent.
+
 ## AQL execution
 
 `SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's queryable EHRs and latest live compositions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
