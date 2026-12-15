@@ -56,6 +56,22 @@ const decodePath = (rawPath, fail) => {
   }
 };
 
+/**
+ * `parse()`, any exception it throws replaced by one saying `${where}: ${reason}`. A library's message can quote its
+ * input (JSON.parse does; a URL error carries it as `input`) and goes to the public build log, so the original error is
+ * dropped, not kept as a `cause`, which Node prints with an uncaught error.
+ */
+const parsedOrFail = (where, reason, parse) => {
+  try {
+    return parse();
+  } catch {
+    throw new Error(`${where}: ${reason}`);
+  }
+};
+const MARKDOWN_PARSER_FAILED = 'the Markdown parser failed on it (its message is not shown, as it can quote the source)';
+const HTML_PARSER_FAILED = 'the HTML parser failed on this raw HTML (its message is not shown, as it can quote the source)';
+const parseHtmlFragment = (html, where, options = {}) => parsedOrFail(where, HTML_PARSER_FAILED, () => fromHtml(html, { ...options, fragment: true }));
+
 // Each segment is encoded exactly once (the path was decoded first); parentheses are encoded too so the
 // emitted destination never needs balancing.
 const encodePath = (resolved) =>
@@ -105,15 +121,22 @@ function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, 
   if (!exists(resolved)) {
     throw fail('does not exist in the repository (git does not track it); fix the path');
   }
+  let encodedPath;
+  try {
+    encodedPath = encodePath(resolved);
+  } catch {
+    // encodeURIComponent throws on a lone surrogate; git cannot track one, but a caller may still ask.
+    throw fail('has a lone surrogate in its path, which cannot be percent-encoded; fix the path');
+  }
   if (isDirectory(resolved)) {
     if (isImage) {
       throw fail('is a directory, not an image file; fix the path');
     }
     // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
-    return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;
+    return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodedPath}`}${suffix}`;
   }
   // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
-  return isImage ? `${RAW_URL}/${encodePath(resolved)}${suffix}` : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
+  return isImage ? `${RAW_URL}/${encodedPath}${suffix}` : `${REPO_URL}/blob/main/${encodedPath}${suffix}`;
 }
 
 // Raw destinations cannot hold whitespace or unbalanced parentheses, so such a URL is written as `<...>`.
@@ -158,19 +181,22 @@ function collectNodes(node, skip, found = []) {
 
 // Whether an inline HTML node is a `<br>` tag in any case, slash or attributes (`<br>`, `<BR/>`, `<br title=">">`), not
 // `<bra>`: an HTML parser reads the tag, so a `>` inside a quoted attribute value does not end it.
-const isLineBreak = (html) => fromHtml(html, { fragment: true }).children.some((n) => n.type === 'element' && n.tagName === 'br');
+const isLineBreak = (html, where) => parseHtmlFragment(html, where).children.some((n) => n.type === 'element' && n.tagName === 'br');
+
+/** `repoRelativePath:line:column` of `node`, for messages. */
+const locate = (repoRelativePath, node) => `${repoRelativePath}:${node.position.start.line}:${node.position.start.column}`;
 
 /**
  * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
  * raw HTML and no image alt text), each `<br>` read as a space since it renders as a break, with each run of ASCII
  * whitespace collapsed to one space and the ends trimmed.
  */
-function plainText(node) {
+function plainText(node, repoRelativePath) {
   const parts = [];
   const visit = (n) => {
     if (n.type === 'text' || n.type === 'inlineCode') {
       parts.push(n.value);
-    } else if (n.type === 'html' && isLineBreak(n.value)) {
+    } else if (n.type === 'html' && isLineBreak(n.value, locate(repoRelativePath, n))) {
       parts.push(' ');
     }
     n.children?.forEach(visit);
@@ -187,11 +213,13 @@ const hasDelete = (node) => node.type === 'delete' || (node.children ?? []).some
  * is used for this check only, since strikethrough changes no block structure. `singleTilde` is on (the extension's
  * default, written out) because the site renderer strikes through `~text~` too, as GitHub does.
  */
-function strikesThrough(text, offset) {
-  const gfm = fromMarkdown(text, {
-    extensions: [gfmStrikethrough({ singleTilde: true })],
-    mdastExtensions: [gfmStrikethroughFromMarkdown()],
-  });
+function strikesThrough(text, offset, repoRelativePath) {
+  const gfm = parsedOrFail(repoRelativePath, MARKDOWN_PARSER_FAILED, () =>
+    fromMarkdown(text, {
+      extensions: [gfmStrikethrough({ singleTilde: true })],
+      mdastExtensions: [gfmStrikethroughFromMarkdown()],
+    }),
+  );
   return hasDelete(gfm.children.find((node) => node.position.start.offset === offset));
 }
 
@@ -320,7 +348,7 @@ function srcsetUrls(srcset) {
  * into tokens after trimming it with String#trim, which also drops the Unicode spaces a browser keeps, so such a value
  * is read again from its source (the `verbose` parse records where each attribute is) as a `title`, which hast leaves whole.
  */
-function attributeValue(node, property, html) {
+function attributeValue(node, property, html, where) {
   const value = node.properties[property];
   if (!Array.isArray(value)) {
     return value;
@@ -328,7 +356,7 @@ function attributeValue(node, property, html) {
   const { start, end } = node.data.position.properties[property];
   const source = html.slice(start.offset, end.offset);
   const afterName = source.slice(source.search(/[\t\n\f\r =]|$/));
-  return fromHtml(`<a title${afterName}>`, { fragment: true }).children[0].properties.title;
+  return parseHtmlFragment(`<a title${afterName}>`, where).children[0].properties.title;
 }
 
 /** The URLs in an attribute value already trimmed of ASCII whitespace. */
@@ -351,11 +379,11 @@ function attributeUrls(attribute, value) {
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
  */
-function assertNoRelativeHtmlUrls(html, repoRelativePath) {
+function assertNoRelativeHtmlUrls(html, repoRelativePath, where) {
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
-        const raw = attributeValue(node, property, html);
+        const raw = attributeValue(node, property, html, where);
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
@@ -372,7 +400,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
       visit(child);
     }
   };
-  visit(fromHtml(html, { fragment: true, verbose: true }));
+  visit(parseHtmlFragment(html, where, { verbose: true }));
 }
 
 /**
@@ -447,7 +475,7 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
     throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
   }
 
-  const tree = fromMarkdown(text, { mdastExtensions: [recordSpans] });
+  const tree = parsedOrFail(repoRelativePath, MARKDOWN_PARSER_FAILED, () => fromMarkdown(text, { mdastExtensions: [recordSpans] }));
   // The parser decides what is a heading, so a `# ` line inside code, HTML or a container never counts; an
   // indented heading (its `#` past column 1) does not count either.
   const h1 = tree.children.find(
@@ -464,18 +492,18 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
   // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
   for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath);
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node));
   }
 
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from
   // the heading would render differently.
-  const title = plainText(h1);
+  const title = plainText(h1, repoRelativePath);
   if (title === '') {
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
   // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
   // title and the index labels would show them literally. Only tildes the GFM parser strikes through are refused.
-  if (strikesThrough(text, h1Start)) {
+  if (strikesThrough(text, h1Start, repoRelativePath)) {
     throw new Error(`${repoRelativePath}: the H1 must not use GFM strikethrough (\`~text~\` or \`~~text~~\`), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 

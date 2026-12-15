@@ -4,6 +4,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fromHtml } from 'hast-util-from-html';
 import { sidebar } from '../sidebar.mjs';
 import { parseConformanceReport } from '../src/lib/conformance.mjs';
 import { primaryRunnerCheckTable } from './conformance-page.mjs';
@@ -12,14 +13,28 @@ import { distPageFor, listSyncedSources, listTrackedPaths } from './sync-docs.mj
 
 const SYNCED_PAGES = ['adr/adr-2612-ignixa-openehr-architecture', 'guides/fhir-connect-feature-matrix'];
 
-const decodeEntities = (html) =>
-  html
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
+const UNREADABLE = Symbol('unreadable');
+const UNPARSABLE = 'the HTML parser failed on it (its message is not shown, as it can quote the page)';
+
+/**
+ * `read(html)`, or UNREADABLE when it throws. A library's message can quote its input and these messages go to the
+ * public build log, so the caller reports UNPARSABLE instead, and the error is dropped rather than kept as a cause.
+ */
+const readPage = (read, html) => {
+  try {
+    return read(html);
+  } catch {
+    return UNREADABLE;
+  }
+};
+
+/** The value of every text node in `html`, character references decoded as a browser does (an invalid one as U+FFFD). */
+const pageTexts = (html) => {
+  const texts = [];
+  const visit = (node) => (node.type === 'text' ? texts.push(node.value) : node.children?.forEach(visit));
+  visit(fromHtml(html));
+  return texts;
+};
 
 const sidebarRoutes = (items) =>
   items.flatMap((item) => {
@@ -50,15 +65,30 @@ const positionAt = (text, index) => {
 };
 
 /**
- * The problems with a synced page whose build is present: it must contain the title its synced source's frontmatter
- * gives. The title is never printed: it is text from the page's source.
+ * The problems with a synced page whose build is present: it must contain, as text, the title its synced source's
+ * frontmatter gives. The title is never printed: it is text from the page's source. Neither is a parser's message,
+ * which can quote its input (JSON.parse quotes the text it fails on).
  * @param {string} page the page's path, for messages, e.g. `dist/adr/x/index.html`
  * @param {string} html the built page
  * @param {string} source the synced source (`src/content/docs/<route>.md`), with its generated frontmatter
  */
 export function syncedPageTitleProblems(page, html, source) {
-  const title = JSON.parse(/^title: (.*)$/m.exec(source)[1]);
-  return decodeEntities(html).includes(title) ? [] : [`${showPath(page)}: does not contain the title its synced source gives in its frontmatter`];
+  const shown = showPath(page);
+  const line = /^title: (.*)$/m.exec(source);
+  let title;
+  try {
+    title = line === null ? undefined : JSON.parse(line[1]);
+  } catch {
+    title = undefined;
+  }
+  if (typeof title !== 'string') {
+    return [`${shown}: its synced source has no title in its frontmatter, or one that is not a JSON string; run "npm run sync"`];
+  }
+  const texts = readPage(pageTexts, html);
+  if (texts === UNREADABLE) {
+    return [`${shown}: ${UNPARSABLE}`];
+  }
+  return texts.some((text) => text.includes(title)) ? [] : [`${shown}: does not contain the title its synced source gives in its frontmatter`];
 }
 
 /**
@@ -81,8 +111,10 @@ export function conformancePageProblems(page, html, report) {
   } else if ([...totalsRow[1].matchAll(/<th>(\d+)<\/th>/g)].map((cell) => cell[1]).join(',') !== expectedTotals.join(',')) {
     problems.push(`${shown}:${positionAt(html, totalsRow.index)}: the totals row does not match the summary of docs/conformance-report.json`);
   }
-  const table = primaryRunnerCheckTable(html);
-  if (table === undefined) {
+  const table = readPage(primaryRunnerCheckTable, html);
+  if (table === UNREADABLE) {
+    problems.push(`${shown}: ${UNPARSABLE}`);
+  } else if (table === undefined) {
     problems.push(`${shown}: has no runner-check table directly after the "Runner checks" heading`);
   } else if (table.ids.join(',') !== report.runnerChecks.map((check) => check.id).join(',')) {
     const where = table.line === undefined ? '' : `:${table.line}:${table.column}`;
@@ -101,7 +133,10 @@ export function conformancePageProblems(page, html, report) {
  * @returns {{ problems: string[], count: number }}
  */
 export function repoLinkProblems(page, html, tracked) {
-  const links = extractRepoLinks(html);
+  const links = readPage(extractRepoLinks, html);
+  if (links === UNREADABLE) {
+    return { problems: [`${showPath(page)}: ${UNPARSABLE}`], count: 0 };
+  }
   const problems = findBadRepoLinks(links, tracked).map(({ kind, line, column, reason }) => {
     const where = line === undefined ? '' : `:${line}:${column}`;
     return `${showPath(page)}${where}: GitHub ${kind} link is broken: ${reason}`;

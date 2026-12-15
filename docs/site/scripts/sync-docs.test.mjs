@@ -1026,6 +1026,26 @@ describe('transformMarkdown links', () => {
         redacted('docs/guides/g.md:3:1: link target has an invalid percent-escape in its path'),
       );
     });
+
+    it('reports a path percent-encoding cannot write (a lone surrogate) by position and kind only', () => {
+      assert.throws(
+        () => transform('# T\n\n[x](MARKERPATH\uD800.md?q=MARKERQ#MARKERF)\n'),
+        redacted('docs/adr/adr-1.md:3:1: link target has a lone surrogate in its path, which cannot be percent-encoded; fix the path'),
+      );
+    });
+  });
+
+  // A library's own message can quote its input, so a parser failure is reported by location and a fixed reason only.
+  // Deep enough nesting makes the HTML parser throw. (The Markdown parser is iterative: no input found makes it throw.)
+  describe('parser failures never echo the parser message', () => {
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|call stack/.test(error.message);
+
+    it('reports raw HTML the parser fails on by position and a fixed reason', () => {
+      assert.throws(
+        () => transform(`# T\n\n${'<div>'.repeat(10000)}MARKER\n`),
+        redacted('docs/adr/adr-1.md:3:1: the HTML parser failed on this raw HTML (its message is not shown, as it can quote the source)'),
+      );
+    });
   });
 
   // An external Markdown URL is copied as written, and a browser drops a tab or line feed in it and percent-encodes a

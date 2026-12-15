@@ -22,6 +22,8 @@ function findById(node, id, parent = undefined) {
  * @returns {{ ids: string[], line: number | undefined, column: number | undefined } | undefined} the ids and where the
  *   table starts in `html` (check-build reports a mismatch by this position, never by the cell text); undefined when the
  *   heading is missing or not directly followed by a table
+ * @throws whatever the HTML parser throws, with its own message, which can quote the page: check-build reports a fixed
+ *   reason instead
  */
 export function primaryRunnerCheckTable(html) {
   const heading = findById(fromHtml(html), 'runner-checks');

@@ -82,6 +82,8 @@ function parseRepoLink(value) {
  *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
  *   or undefined when the URL has an invalid percent-escape, and `line`:`column` where the element holding the first
  *   occurrence starts in `html` (both undefined when the parser supplied that element, so it has no source position)
+ * @throws whatever the HTML parser throws, with its own message, which can quote the page: a caller that logs reports a
+ *   fixed reason instead (check-build's repoLinkProblems does)
  */
 export function extractRepoLinks(html) {
   const links = new Map();
