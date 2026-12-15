@@ -586,7 +586,9 @@ Entries are handled oldest first.
   Patient is the one the composition's latest version's `FEEDER_AUDIT` names, never the EHR's present link, and the
   associated EHR must still be linked to exactly that Patient (a FHIR Patient link: scheme `fhir`, party type `PERSON`,
   namespace the `SourceBaseUrl`, the Patient's id). An EHR relinked to anyone else (seen first, or only on a retry after
-  the store refused the commit) is never adopted: the entry fails with `The deleted FHIR resource's EHR is no longer
+  the store refused the commit) is never adopted, and a retry is pinned to the Patient the first attempt planned for, so
+  it is refused too when a relink and a `$commit` for the new Patient have since made the audit and the link agree on
+  someone else: the entry fails with `The deleted FHIR resource's EHR is no longer
   linked to the Patient its composition was committed for.` and the composition stays.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
   on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`

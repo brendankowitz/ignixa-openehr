@@ -252,7 +252,11 @@ internal sealed class FhirSourceCommitter(
     /// (<see cref="FhirSourceFeederAudit.SubjectOf"/>), never the EHR's present link, and the associated EHR must be
     /// linked to exactly that Patient's FHIR Patient link (the rule <c>$commit</c> applies: scheme, party type, namespace
     /// the source base URL, id); otherwise, on any attempt, the answer is <see cref="OpenEhrProblem.Unprocessable"/> with
-    /// one fixed message and nothing is written, so a deletion never follows an EHR relinked to another Patient.
+    /// one fixed message and nothing is written, so a deletion never follows an EHR relinked to another Patient. The
+    /// Patient is pinned by the first attempt that plans: a later attempt (after the store refused one because a concurrent
+    /// writer changed what it read) is refused the same way when the latest <c>FEEDER_AUDIT</c> or the EHR's link names
+    /// anyone else, even when both now agree on that other Patient (a relink followed by a <c>$commit</c> for the new
+    /// Patient), so a retry never deletes a composition committed for another Patient.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
     /// then <see cref="OpenEhrProblem.AlreadyExists"/>. <paramref name="isSuperseded"/> is asked before every attempt
     /// plans, as for <see cref="CommitConversionAsync"/>: when it answers true the answer is
@@ -269,6 +273,7 @@ internal sealed class FhirSourceCommitter(
         }
 
         string systemId = _systemIds.GetSystemId(tenantId);
+        SubjectKey? pinned = null;
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
             if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
@@ -276,7 +281,9 @@ internal sealed class FhirSourceCommitter(
                 return FhirSourceDeletion.Superseded;
             }
 
-            if (await TryDeleteAsync(tenantId, systemId, receipt, cancellationToken).ConfigureAwait(false) is { } answer)
+            (OpenEhrResult<FhirSourceDeletion>? answer, pinned) = await TryDeleteAsync(tenantId, systemId, receipt, pinned, cancellationToken)
+                .ConfigureAwait(false);
+            if (answer is not null)
             {
                 return answer;
             }
@@ -447,20 +454,21 @@ internal sealed class FhirSourceCommitter(
 
     /// <summary>
     /// Plans and submits a deletion once, from the receipt read on. Returns the answer, or null when a concurrent writer
-    /// invalidated what this attempt read, so the caller plans again.
+    /// invalidated what this attempt read, so the caller plans again; with the Patient pinned for the next attempt
+    /// (<paramref name="pinned"/>, or the one this attempt planned for when none was pinned yet).
     /// </summary>
-    private async Task<OpenEhrResult<FhirSourceDeletion>?> TryDeleteAsync(
-        TenantId tenantId, string systemId, SourceVersionKey receipt, CancellationToken cancellationToken)
+    private async Task<(OpenEhrResult<FhirSourceDeletion>? Answer, SubjectKey? Pinned)> TryDeleteAsync(
+        TenantId tenantId, string systemId, SourceVersionKey receipt, SubjectKey? pinned, CancellationToken cancellationToken)
     {
         if (await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed })
         {
-            return FhirSourceDeletion.Replayed;
+            return (FhirSourceDeletion.Replayed, pinned);
         }
 
         SourceAssociation? association = await _ingestion.GetAssociationAsync(tenantId, receipt.Resource, cancellationToken).ConfigureAwait(false);
         if (association is null)
         {
-            return FhirSourceDeletion.NoAssociation;
+            return (FhirSourceDeletion.NoAssociation, pinned);
         }
 
         VersionRecord latest = await _versionedObjects
@@ -469,17 +477,20 @@ internal sealed class FhirSourceCommitter(
             ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
         if (latest.IsDeleted)
         {
-            return FhirSourceDeletion.AlreadyDeleted;
+            return (FhirSourceDeletion.AlreadyDeleted, pinned);
         }
 
         // The Patient the deletion applies to is the one the composition was committed for (its FEEDER_AUDIT), never the
         // EHR's present link: the EHR must still be linked to exactly that Patient, which the commit states as its
-        // precondition. An EHR relinked to anyone else, seen on any attempt, is refused rather than adopted.
+        // precondition. An EHR relinked to anyone else, seen on any attempt, is refused rather than adopted; and so is,
+        // on a retry, a Patient other than the one the first attempt planned for, even when a concurrent writer has since
+        // made the audit and the link agree on it.
         if (latest.Data is not Composition composition
             || FhirSourceFeederAudit.SubjectOf(composition, receipt.Resource.SourceEndpoint) is not { } subject
+            || (pinned is not null && subject != pinned)
             || !await IsLinkedToPatientAsync(tenantId, association.EhrId, subject, cancellationToken).ConfigureAwait(false))
         {
-            return new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]);
+            return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned);
         }
 
         // A delete planned from a stored version uid always plans.
@@ -494,22 +505,22 @@ internal sealed class FhirSourceCommitter(
             // version (NotLatest), or a deletion (Invalid, already deleted), which the next attempt reads.
             if (attempted.Problem is OpenEhrProblem.NotLatest or OpenEhrProblem.Invalid)
             {
-                return null;
+                return (null, subject);
             }
 
-            return attempted.Problem;
+            return (attempted.Problem, subject);
         }
 
         switch (attempted.Value.Result)
         {
             case CommitResult.Committed:
-                return FhirSourceDeletion.Deleted;
+                return (FhirSourceDeletion.Deleted, subject);
             case CommitResult.ReceiptAlreadyCommitted:
-                return FhirSourceDeletion.Replayed;
+                return (FhirSourceDeletion.Replayed, subject);
             case CommitResult.AssociationConflict or CommitResult.SubjectLinkMismatch or CommitResult.NotLatest or CommitResult.AlreadyDeleted:
-                return null;
+                return (null, subject);
             case var other:
-                return ContributionCommitter.Map(other).Problem;
+                return (ContributionCommitter.Map(other).Problem, subject);
         }
     }
 

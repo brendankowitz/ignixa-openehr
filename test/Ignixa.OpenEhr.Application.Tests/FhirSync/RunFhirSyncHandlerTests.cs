@@ -168,6 +168,40 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenDeleteModeAndTheEhrRelinkedAndTheCompositionRecommittedForTheNewPatientBeforeTheDeletionsCommit_WhenTheDeletionIsRetried_ThenTheCompositionStaysAndTheEntryFails()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        int interleaved = 0;
+        var relinking = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            // Once, before the first attempt's commit (planned for p1): the EHR is relinked to p2 and $commit updates the
+            // same composition for p2, so its latest FEEDER_AUDIT names p2 too. The store refuses the first attempt; the
+            // retry must not adopt p2.
+            if (interleaved++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+                (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: relinking).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
+        versions.Count.ShouldBe(2);
+        versions[^1].IsDeleted.ShouldBeFalse();
+        versions[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/3");
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(Key("bp", "2"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+        interleaved.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenAVersionThatFailsAndANewerVersionOfTheSameResource_WhenRun_ThenTheNewerIsDeferredHoldingTheCheckpointAndTheNextRunAppliesBothInOrder()
     {
         // The Patient read fails once (v1's), then succeeds: without deferral v2 would be committed before v1.
