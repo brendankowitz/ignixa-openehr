@@ -104,11 +104,12 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
   exception after the response started` and the middleware throws an `InvalidOperationException` of fixed text (`An
   unhandled exception occurred after the response started; trace id <id>.`) with no inner exception, which aborts the
-  response. After a client abort no failure, database or other, leaves the middleware as itself, since the server (or,
-  in Development, the developer exception page) logs what escapes with its messages: whatever the failure, a
-  cancellation included, the middleware writes no body, logs at Debug only `The request was aborted during a failure;
-  trace id <id>. Exception types: <every type in the chain>.` and throws a fresh `OperationCanceledException` of the
-  request's token, with the default message and no inner exception.
+  response. After a client abort no failure, database or other, leaves the middleware as itself: an escaping
+  non-cancellation failure would be logged by Kestrel or, in Development, the developer exception page with its
+  messages. A cancellation is replaced too, so no downstream diagnostic listener or exporter sees its text. Whatever
+  the failure, the middleware writes no body, logs at Debug only `The request was aborted during a failure; trace id
+  <id>. Exception types: <every type in the chain>.` and throws a fresh `OperationCanceledException` of the request's
+  token, with the default message and no inner exception.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 

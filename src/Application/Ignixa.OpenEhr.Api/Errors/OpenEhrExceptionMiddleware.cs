@@ -43,8 +43,8 @@ public sealed class OpenEhrExceptionMiddleware(
         }
         catch (Exception exception) when (IsClientAbort(context))
         {
-            // Whatever leaves this middleware is logged by the server with its message and inner exceptions, a cancellation's
-            // included, so a failure leaves as a fresh cancellation of the request without it (no body, no Error entry).
+            // Kestrel (or the developer exception page in Development) logs an escaping non-cancellation failure with its messages.
+            // Replacing a failure after an abort also keeps the original text from downstream diagnostic listeners and exporters.
             logger.LogDebug(
                 "The request was aborted during a failure; trace id {TraceId}. Exception types: {ExceptionTypes}.",
                 context.TraceIdentifier,
