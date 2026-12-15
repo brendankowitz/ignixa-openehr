@@ -46,7 +46,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | --- | --- |
 | `Storage:*` | `Provider` is `InMemory` (the default) or `SqlServer`, case-insensitive; see [Storage](#storage). |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `Application` itself (e.g. `OpenEhr__Application=x`) or on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
-| `FhirIntegration:*` | `FhirIntegrationOptions`, the built-in FHIR integration: `BootstrapPath` and `Tenants:{i}` with `TenantId`, `SourceBaseUrl`, `CarriedSecurityLabels:{k}`, `ComposerName`, `Language`, `Territory` and `Setting`. The rules on the values are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirintegration)); the defaults serve no tenant. Bound setting by setting like `Application:*`: an unknown key, a `TenantId` that is not an integer, a non-empty value on `FhirIntegration`, on a list or on a tenant entry, child keys under a single value, or list keys that are not the indices 0 to n-1 (so `Tenants[i]` in a failure is `Tenants:i` in the configuration) fail startup naming the key; a value that breaks an Application rule fails it as `OpenEhr:FhirIntegration:Tenants[i].Field: <rule>`. Neither ever quotes a value. |
+| `FhirIntegration:*` | `FhirIntegrationOptions`, the built-in FHIR integration: `BootstrapPath` and `Tenants:{i}` with `TenantId`, `SourceBaseUrl`, `CarriedSecurityLabels:{k}`, `ComposerName`, `Language`, `Territory` and `Setting`. The rules on the values are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirintegration)); the defaults serve no tenant. Bound setting by setting like `Application:*`: an unknown key, a `TenantId` that is not an integer, a non-empty value on `FhirIntegration`, on a list or on a tenant entry, child keys under a single value, or list keys that are not the indices 0 to n-1 (so `Tenants[i]` in a failure is `Tenants:i` in the configuration) fail startup naming the key; a value that breaks an Application rule fails it as `OpenEhr:FhirIntegration:Tenants[i].Field: <rule>`. Each `TenantId` must also be a tenant this host serves (`Tenancy:*`; in `SingleTenant` mode its one tenant), or startup fails with `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.` before anything is bootstrapped (see the FHIR Connect bootstrap note under [Configuration](#configuration)). None of these failures ever quotes a value. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
 | `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
@@ -128,8 +128,20 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
   Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
   its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before
-  anything was sent), and its metrics and traces carry no exception type; the middleware's line, with the trace id, is
-  the record of the failure.
+  anything was sent); the middleware's line, with the trace id, is the record of the failure.
+- Metrics and traces of a handled failure: since no exception reaches the host, the middleware itself tags the request
+  with the failure's type, the full type name only (never a message), as `error.type`: on hosting's request metrics
+  (`http.server.request.duration`, through `IHttpMetricsTagsFeature`) and on the current activity, whose status it sets
+  to Error without a description. It does so for every failure that ends the request in a 500 or an abort: the
+  generic or stored-template 500, a database failure, a failure after the response started, a client abort and a
+  failure writing the error body. The first failure handled names the request (a 500 whose body then fails to write
+  keeps the original type; a 4xx whose body fails to write gets the write failure's). A malformed request answered with
+  its 4xx is not tagged. Where a missing `error.type` would otherwise come from: hosting's metric adds one only for an
+  exception that leaves the pipeline (none does), so without the tag the metric would carry none of hosting's; the
+  OpenTelemetry ASP.NET Core instrumentation the Web host registers (`AddAspNetCoreInstrumentation`, 1.21) adds the
+  status (`500`) to the metric for a 5xx answer through a startup filter, and its trace listener tags the activity with
+  the status (`500`) for a 5xx; both only when no `error.type` is there yet, so the middleware's type wins. An abort
+  answered `200` or `499` would carry no `error.type` at all.
 - What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
   logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
   request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger
@@ -153,7 +165,9 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   start.` and no inner exception, and is logged at Error as that line followed by `Exception types: <every type in the
   chain>.` and either `Stack frames:` (method signatures) or, for a database failure, `Database error numbers: <numbers>.`
   (as the schema deployment and the exception middleware describe a failure): its messages, which can carry operational
-  paths, reach no log. Without a `BootstrapPath`, or
+  paths, reach no log. Like the schema deployment's, the failure's exception is never thrown in this repository's code,
+  so the host's `Hosting failed to start` entry carries no source file, build path or line of ours (see
+  [Startup failures](#startup-failures)). Without a `BootstrapPath`, or
   without a tenant's folder, the tenant has no engine and its FHIR Connect routes answer 501. No tenants: nothing is
   sent. A later change of the folder is applied per tenant with the admin reload (see [FHIR Connect](#fhir-connect)).
 
@@ -162,6 +176,30 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   (`MapInboundClaims` is off).
 - `LocalDemo` authenticates every request as a fixed `local-demo` principal and is allowed **only in the Development
   environment**; any other environment fails startup. Never put it in an appsettings file; use the `LocalDemo` launch profile.
+
+### Startup failures
+
+A failing lifecycle service (the schema deployment, the FHIR Connect bootstrap) hands the host a task faulted with an
+`InvalidOperationException` of fixed text and no inner exception that no code of this repository throws. The host logs
+it at Error (`Microsoft.Extensions.Hosting.Internal.Host`, event 11, `Hosting failed to start`) with a stack that holds
+only the host's own frame (`Host.ForeachService`), so no log entry names a source file, build path or line of ours.
+Stopping the host while one runs (Ctrl+C, SIGTERM) cancels the start token: the service then hands the host a fresh
+cancellation of that token, never the one thrown in its own code, and the host logs it under the same event with a
+stack of its own frames only. A fault of the service's own error handling (a log provider that throws, say) fails
+startup with a fixed text, its message unlogged: the schema deployment's usual failure text, or for the bootstrap
+`FHIR Connect bootstrap failed; the host will not start.`, which names no tenant. The fault is logged at Error by the
+service's category (event 4) as `Starting faulted unexpectedly; the host will not start. Exception types: <every type
+in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text.
+
+Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
+runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
+ends with the entry point's frame, `Program.<Main>$(String[] args) in <build path>/Program.cs:line <n>`. Every startup
+failure that leaves the entry point does so, an `OptionsValidationException` from the options validation `Program.cs`
+runs included; its message carries no configured value (for a lifecycle service, it is the fixed text the host
+logged). It is not caught: an in-process host such as
+`WebApplicationFactory` (`DeferredHostBuilder`) takes a normal return from the entry point for a successful start, so
+catching it and returning an exit code would hide the failure from it. A build that maps source paths (`PathMap`)
+shows the mapped path instead.
 
 ## Storage
 
@@ -213,8 +251,10 @@ transaction under a database-wide lock, so concurrent deployers run one after an
   failure (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
   error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
   and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
-  logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
-  same way.
+  logs whatever a starting service fails with. A database at a newer schema version than this build fails startup the
+  same way. That exception is never thrown in this repository's code (the service hands the host a task already faulted
+  with it), so the stack the host logs with it (`Hosting failed to start`) holds only the host's own frames, never a
+  source file, build path or line of ours; see [Startup failures](#startup-failures) for what the process itself prints.
 - With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
   step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
 
@@ -629,11 +669,12 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   resolution (404 for a tenant the host does not serve) and the media type filter. A served tenant without a FHIR Connect
   engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.` The Api
   admits to `$toopenehr` and `$commit` every caller that passes `OpenEhrTenantAccess` and treats it as the tenant's FHIR
-  source at `SourceBaseUrl` (Application README, ruling 5), so who may call them depends on the authentication mode: in
-  `MultiTenant` mode, issue tokens with a tenant's claim only to callers that speak for that tenant's source; in
+  source at `SourceBaseUrl` (Application README, ruling 5), so who may call them depends on the tenancy and
+  authentication modes (`OpenEhr:Tenancy:Mode`, `OpenEhr:Authentication:Mode`): with `JwtBearer` in `MultiTenant` mode,
+  issue tokens with a tenant's claim only to callers that speak for that tenant's source; with `JwtBearer` in
   `SingleTenant` mode the tenant claim is not checked (see [Authentication](#authentication-and-tenant-authorization)),
-  so every JWT this host accepts must belong to a caller that speaks for the source; `LocalDemo` admits every caller and
-  is refused outside Development.
+  so every JWT this host accepts must belong to a caller that speaks for the source; `LocalDemo`, in either tenancy mode,
+  admits every caller and is refused outside Development.
 - **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
   types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
   application/json.`). Success answers are `application/fhir+json; charset=utf-8` when `Accept` allows

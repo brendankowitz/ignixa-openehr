@@ -4,9 +4,11 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data.Common;
+using System.Diagnostics;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 
 namespace Ignixa.OpenEhr.Api.Errors;
@@ -25,7 +27,9 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// and only a Debug entry of its types and the trace id; once the response has started, after the Error entry; and when
 /// writing the error body itself fails, after an Error entry describing that write failure the same way (types, trace id
 /// and frames), unless the client aborted during the write, which is handled as any client abort. Only the write itself
-/// is guarded; a failure of the logging or header handling around it is not caught.
+/// is guarded; a failure of the logging or header handling around it is not caught. The failure that ends a request in a
+/// 500 or an abort (not a malformed request answered with its 4xx) is named by its type, never its message, as the
+/// request's <c>error.type</c> on hosting's request metrics and on the current activity, whose status becomes Error.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -37,6 +41,8 @@ public sealed class OpenEhrExceptionMiddleware(
     ILogger<OpenEhrExceptionMiddleware> logger,
     IDatabaseErrorDescriber? databaseErrors = null)
 {
+    private const string ErrorTypeTag = "error.type";
+
     /// <summary>Runs the rest of the pipeline and converts failures into error responses.</summary>
     public async Task InvokeAsync(HttpContext context)
     {
@@ -63,12 +69,35 @@ public sealed class OpenEhrExceptionMiddleware(
                     context.TraceIdentifier,
                     ExceptionDescription.TypeNames(exception),
                     ExceptionDescription.StackFrames(exception));
+                TagFailure(context, exception);
                 context.Abort();
 
                 return;
             }
 
             await WriteErrorAsync(context, exception);
+        }
+    }
+
+    // Hosting tags its request metric (http.server.request.duration) with the type of an exception that leaves the
+    // pipeline, as error.type, and tracing instrumentation records such an exception on the request's activity. None
+    // leaves this middleware, so it tags the failure it handled on both, by type only (a message can carry values), and
+    // sets the activity's status to Error without a description. The first failure handled for the request names it: a
+    // failure writing its error body does not replace it. Hosting itself never tags a status; without this tag, only
+    // OpenTelemetry's ASP.NET Core instrumentation would, with the status (500) for a 5xx, on the metric (a startup
+    // filter) and on the activity, and it does so only when no error.type is there yet.
+    private static void TagFailure(HttpContext context, Exception exception)
+    {
+        string? errorType = exception.GetType().FullName;
+        if (context.Features.Get<IHttpMetricsTagsFeature>() is { } metrics && !metrics.Tags.Any(tag => tag.Key == ErrorTypeTag))
+        {
+            metrics.Tags.Add(new(ErrorTypeTag, errorType));
+        }
+
+        if (Activity.Current is { } activity && activity.GetTagItem(ErrorTypeTag) is null)
+        {
+            activity.SetTag(ErrorTypeTag, errorType);
+            activity.SetStatus(ActivityStatusCode.Error);
         }
     }
 
@@ -83,6 +112,7 @@ public sealed class OpenEhrExceptionMiddleware(
             "The request was aborted during a failure; trace id {TraceId}. Exception types: {ExceptionTypes}.",
             context.TraceIdentifier,
             ExceptionDescription.TypeNames(exception));
+        TagFailure(context, exception);
         if (!context.Response.HasStarted)
         {
             context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
@@ -103,6 +133,7 @@ public sealed class OpenEhrExceptionMiddleware(
                 traceId,
                 exceptionTypes,
                 errorNumbers);
+            TagFailure(context, exception);
             context.Abort();
 
             return Task.CompletedTask;
@@ -113,6 +144,7 @@ public sealed class OpenEhrExceptionMiddleware(
             traceId,
             exceptionTypes,
             errorNumbers);
+        TagFailure(context, exception);
         context.Response.Clear();
 
         return WriteUnexpectedErrorAsync(context);
@@ -141,6 +173,7 @@ public sealed class OpenEhrExceptionMiddleware(
                 context.TraceIdentifier,
                 ExceptionDescription.TypeNames(exception),
                 ExceptionDescription.StackFrames(exception));
+            TagFailure(context, exception);
 
             return WriteBodyAsync(
                 context,
@@ -153,6 +186,7 @@ public sealed class OpenEhrExceptionMiddleware(
             context.TraceIdentifier,
             ExceptionDescription.TypeNames(exception),
             ExceptionDescription.StackFrames(exception));
+        TagFailure(context, exception);
 
         return WriteUnexpectedErrorAsync(context);
     }
@@ -179,6 +213,7 @@ public sealed class OpenEhrExceptionMiddleware(
                 context.TraceIdentifier,
                 ExceptionDescription.TypeNames(exception),
                 ExceptionDescription.StackFrames(exception));
+            TagFailure(context, exception);
             context.Abort();
         }
     }
