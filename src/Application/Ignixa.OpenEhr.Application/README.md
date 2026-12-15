@@ -764,3 +764,22 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   number (each resource's keys held once, each entry an offset into them). The store reads it makes are linear in the
   window's entries too: per entry its own receipt and the committer's constant reads, plus each window version's
   receipt at most once for the superseded pre-check.
+
+### Known limits and operator duties
+
+- **Ties between opaque version ids.** Two versions of one resource with the same instant (`meta.lastUpdated`, or a
+  deletion's `response.lastModified`) are ordered by version id: numerically when both are integers, else an integer
+  before any other id, else ordinally (UTF-16 code units). For a source whose version ids are opaque (not integers),
+  that ordinal order is not necessarily the order the source made the two versions in, so of two versions sharing an
+  instant the one applied last (the latest composition) may be the source's older one. Versions with distinct instants
+  are always applied in instant order. (The same order decides whether a stored source version supersedes an entry.)
+- **`next` links and the window.** A source may write any query into a `next` link. The walker enforces the window
+  locally on every entry (`Start <= instant < End`) whatever the link says, refuses a link whose `_since` or `_until`
+  differs from the window's (**Pages** above), and follows one that carries neither (an opaque continuation). What it
+  cannot detect is a source whose continuation silently leaves versions out; the job trusts the configured source not
+  to.
+- **Clocks.** A window ends at the job host's clock minus `Skew`, while versions carry the source's clock. The operator
+  must keep the job host's clock within `Skew + Overlap` of the source's (for example both synchronized by NTP): a host
+  clock ahead of the source's by more than `Skew` can move the checkpoint past instants the source has not reached
+  yet, and the next run's overlap reads back only `Overlap` before the checkpoint, so a host ahead by more than
+  `Skew + Overlap` can skip versions for good. A host clock behind the source's only delays versions to a later run.
