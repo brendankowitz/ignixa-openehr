@@ -58,6 +58,29 @@ internal sealed class FhirSyncRunHarness : IDisposable
         return Integration.BootstrapAsync(Tenant);
     }
 
+    /// <summary>
+    /// Bootstraps the tenant again with the blood pressure model's <c>description</c> mapping made one-way (FHIR to
+    /// openEHR) and reading the family name of the resource's subject
+    /// (<c>$resource.subject.resolve().ofType(Patient).name.family</c>) instead of <c>code.text</c>: a resource that maps
+    /// nothing else (<see cref="OtherObservation"/>) has content only when its Patient is in the source.
+    /// </summary>
+    public async Task MapDescriptionFromPatientAsync()
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        const string Description = "- name: \"description\"";
+        const string CodeText = "fhir: \"$resource.code.text\"";
+        text.ShouldContain(Description);
+        text.ShouldContain(CodeText);
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        text = text
+            .Replace(Description, $"{Description}{newLine}    unidirectional: \"fhir->openehr\"", StringComparison.Ordinal)
+            .Replace(CodeText, "fhir: \"$resource.subject.resolve().ofType(Patient).name.family\"", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(model, text, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
     /// <summary>Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's.</summary>
     public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null)
     {
@@ -130,8 +153,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
             $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]},"subject":{"reference":"Patient/p1"}}""",
             minutes: 0);
 
-    public static string Patient(string id, string? servedId = null) =>
-        WithLastUpdated($$"""{"resourceType":"Patient","id":"{{servedId ?? id}}","meta":{"versionId":"1"},"name":[{"family":"Example"}]}""", minutes: 0);
+    /// <summary>
+    /// The blood pressure Observation <paramref name="id"/> of Patient p1 without its readings (components): with
+    /// <see cref="MapDescriptionFromPatientAsync"/>, its only content is its Patient's family name.
+    /// </summary>
+    public static string ObservationWithoutReadings(string id, string version)
+    {
+        JsonObject observation = JsonNode.Parse(Observation(id, version))!.AsObject();
+        observation.Remove("component");
+        return observation.ToJsonString();
+    }
+
+    public static string Patient(string id, string? servedId = null, string? family = "Example") =>
+        WithLastUpdated(
+            family is null
+                ? $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"}}"""
+                : $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"},"name":[{"family":"{{{family}}}"}]}""",
+            minutes: 0);
 
     /// <summary>A history entry that creates or updates <paramref name="resource"/>.</summary>
     public static string Upsert(string resource) =>

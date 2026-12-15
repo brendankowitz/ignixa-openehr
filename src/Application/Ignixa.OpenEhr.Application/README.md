@@ -536,16 +536,19 @@ Entries are handled oldest first.
 - A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
-- A create or update is first converted on its own. When the engine admits it but the template maps nothing of it (a
-  composition without content: a resource type or code the mappings do not cover, such as the Patients themselves)
-  it is **skipped** with nothing recorded, since committing it would file an empty composition in the Patient's EHR.
+- A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
+  it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
+  could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
+  **skipped** with nothing read or recorded.
 - When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
   read (one read per entry, within the run's budget) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
-  Otherwise the resource alone is committed. The committer's outcome is **committed** (a new composition),
-  **updated** (the next version of the resource's composition) or **replayed**.
+  Otherwise the resource alone is converted. A conversion that is admitted but maps nothing (no content, for example a
+  mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded, so no
+  empty composition is ever filed in the Patient's EHR. Any other conversion is committed, and the committer's outcome
+  is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
   version, committed with the deletion's receipt, the association unchanged as its precondition and the EHR's Patient
   link as its subject precondition (**deleted**); a resource with no association, or whose composition is already

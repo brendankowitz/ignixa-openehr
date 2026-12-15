@@ -177,6 +177,38 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAResourceWhoseOnlyMappedContentComesFromItsPatient_WhenRun_ThenThePatientIsReadAndTheHydratedCompositionIsCommitted()
+    {
+        await _harness.MapDescriptionFromPatientAsync();
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(ObservationWithoutReadings("po", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        Composition composition = (await VersionsAsync("po")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>();
+        composition.Content.ShouldNotBeNull().ShouldNotBeEmpty();
+        (await ReceiptAsync("po", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenAResourceWhoseContentComesFromItsPatientAndAPatientWithoutIt_WhenRun_ThenItIsSkippedAfterThePatientReadWithNothingStored()
+    {
+        await _harness.MapDescriptionFromPatientAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: null));
+        await _harness.ServeHistoryAsync([Upsert(ObservationWithoutReadings("po", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+        (await ReceiptAsync("po", "1")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAnEntryWhosePatientTheSourceDoesNotHave_WhenRunUntilItFailsForGood_ThenItHoldsTheCheckpointUntilThenAndIsPoisonAfter()
     {
         _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.NotFound());

@@ -34,12 +34,14 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// reads every page of it, and its entries are handled oldest first. An entry whose receipt is committed is
 /// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt failed for good in an earlier run is
 /// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is converted on its own first
-/// (a probe): when the engine admits it but the tenant's template maps nothing of it (a composition without content: a
-/// resource of a type or code the mappings do not cover), it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing
-/// recorded, since committing it would file an empty composition. When the engine names a Patient of the tenant's source
-/// as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and the commit converts the
-/// collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>), with the entry's identity as
-/// the receipt (checked against the probe's root); otherwise the probe is committed as it is. The committer's outcome
+/// (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
+/// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
+/// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
+/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and
+/// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
+/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A
+/// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
+/// no empty composition is ever committed; any other is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none).
@@ -165,6 +167,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
     private static bool IsRefusal(FhirConnectIssue issue) =>
         issue.Severity is FhirConnectIssueSeverity.Fatal or FhirConnectIssueSeverity.Error;
+
+    private static bool IsUnresolvedReference(FhirConnectIssue issue) =>
+        string.Equals(issue.Code, FhirConnectIssueCodes.UnresolvedReference, StringComparison.Ordinal);
+
+    // An admitted conversion without a refusal whose composition has no content: the template maps nothing of the source.
+    private static bool IsEmpty(FhirConnectResult<Composition> result) =>
+        result.SourceAdmitted && !result.Issues.Any(IsRefusal) && result.Value is { Content: null or [] };
 
     // The probe's root, when the engine admitted the source, must be the history entry's resource; a root without a version
     // id (a resource whose version the walker took from the etag) takes the entry's.
@@ -330,7 +339,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return Step.Fail(IdentityMismatchError);
         }
 
-        if (result.SourceAdmitted && !result.Issues.Any(IsRefusal) && result.Value is { Content: null or [] })
+        // Unmapped for sure only when the probe maps nothing and no reference went unresolved: hydration then cannot add
+        // anything, so no Patient is read.
+        if (IsEmpty(result) && !result.Issues.Any(IsUnresolvedReference))
         {
             return Step.Done(FhirSyncItemOutcome.Skipped);
         }
@@ -375,6 +386,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             conversion = hydrated.Value;
+        }
+
+        // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR.
+        if (IsEmpty(conversion.Result))
+        {
+            return Step.Done(FhirSyncItemOutcome.Skipped);
         }
 
         var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);
