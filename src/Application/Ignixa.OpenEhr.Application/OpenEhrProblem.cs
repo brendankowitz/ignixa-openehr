@@ -349,12 +349,17 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="Unprocessable"/> (the source is not confirmed as
 /// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
 /// the EHR linked to its subject key has a subject that is not a FHIR Patient link,
+/// the source version's receipt is committed but not for this request's Patient or not in the EHR now linked to them,
+/// so it is not replayed: "The FHIR resource version was committed for another Patient.",
 /// the resource is associated with another EHR, or the COMPOSITION breaks an RM rule or its template): 422, never
 /// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
 /// composition's latest version is the last version number, <c>int.MaxValue</c>): 400. <see cref="AlreadyExists"/>
 /// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
 /// <see cref="VersionConflict"/>; or a committed receipt's contribution does not hold exactly one composition version
-/// with content, so it cannot be replayed): 409.
+/// with content, so there is nothing to replay whoever the Patient is: "The committed FHIR resource version cannot be
+/// replayed."): 409. The two receipt answers differ in cause: the wrong-Patient refusal is the request naming a source
+/// version that belongs to another Patient (422, as the other subject refusals), while the unreplayable receipt is a
+/// conflict with what another writer stored, for which there is no server-error problem type (409).
 /// </description>
 /// </item>
 /// <item>
