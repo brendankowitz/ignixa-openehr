@@ -141,7 +141,12 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   schema deployment when that is on), it sends `BootstrapFhirConnectCommand` for every tenant of
   `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. Any problem fails
   startup with `FHIR Connect bootstrap of tenant <id> failed; the host will not start.` followed by the problem's fixed
-  sentences (files named relative to the tenant's folder, never the bootstrap path). Without a `BootstrapPath`, or
+  sentences (files named relative to the tenant's folder, never the bootstrap path). An exception from the bootstrap
+  (the store, the file system) fails startup too, with `FHIR Connect bootstrap of tenant <id> failed; the host will not
+  start.` and no inner exception, and is logged at Error as that line followed by `Exception types: <every type in the
+  chain>.` and either `Stack frames:` (method signatures) or, for a database failure, `Database error numbers: <numbers>.`
+  (as the schema deployment and the exception middleware describe a failure): its messages, which can carry operational
+  paths, reach no log. Without a `BootstrapPath`, or
   without a tenant's folder, the tenant has no engine and its FHIR Connect routes answer 501. No tenants: nothing is
   sent. A later change of the folder is applied per tenant with the admin reload (see [FHIR Connect](#fhir-connect)).
 

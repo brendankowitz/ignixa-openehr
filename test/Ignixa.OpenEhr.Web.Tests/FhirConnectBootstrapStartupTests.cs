@@ -3,13 +3,17 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Autofac;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Web.Composition;
+using Medino;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Ignixa.OpenEhr.Web.Tests;
 
@@ -104,4 +108,39 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
     }
 
     public void Dispose() => _folder.Dispose();
+
+    // A failure inside the bootstrap (the store, the file system, the mediator) can carry operational paths in its message
+    // and inner exceptions. Startup still fails, but neither the failure nor any log entry, state value or scope of any
+    // category, at Trace, carries them: the log names the tenant, the exception types and value-free stack frames.
+    [Fact]
+    public void GivenABootstrapThatThrows_WhenHostStarts_ThenStartupFailsAndNothingCarriesTheExceptionText()
+    {
+        const string Marker = "Zq7";
+        IMediator mediator = Substitute.For<IMediator>();
+        mediator.SendAsync(Arg.Any<BootstrapFhirConnectCommand>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException(
+                @"Could not read C:\Secret\Zq7Path\templates\x.opt.",
+                new IOException(@"Access to the path 'C:\Secret\Zq7Path\inner' is denied.")));
+        using WebFactory factory = _folder.Configure(TracingFactory(), withBootstrapPath: false, 3)
+            .WithContainer(builder => builder.RegisterInstance(mediator).As<IMediator>());
+
+        string failure = factory.StartupFailure();
+
+        factory.Logs.Entries.SelectMany(entry => entry.Texts).Where(text => text.Contains(Marker, StringComparison.Ordinal)).ShouldBeEmpty();
+        factory.Logs.Scopes.Where(text => text.Contains(Marker, StringComparison.Ordinal)).ShouldBeEmpty();
+        RecordedLogEntry logged = factory.Logs.Entries.Where(entry =>
+            entry.Category == "Ignixa.OpenEhr.Web.Composition.FhirConnectBootstrapService" && entry.Level == LogLevel.Error).ShouldHaveSingleItem();
+        logged.Exception.ShouldBeNull();
+        failure.ShouldBe("InvalidOperationException: FHIR Connect bootstrap of tenant 3 failed; the host will not start.");
+        logged.Message.ShouldStartWith(
+            "FHIR Connect bootstrap of tenant 3 failed; the host will not start. Exception types: System.InvalidOperationException, System.IO.IOException. Stack frames:");
+        logged.Message.ShouldNotContain(".cs:line", Case.Insensitive);
+    }
+
+    private static WebFactory TracingFactory() => new WebFactory()
+        .WithSetting("Logging:LogLevel:Default", "Trace")
+        .WithSetting("Logging:LogLevel:Microsoft", "Trace")
+        .WithSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace")
+        .WithSetting("Logging:LogLevel:Microsoft.Extensions.Hosting", "Trace")
+        .WithSetting("Logging:LogLevel:Microsoft.Hosting.Lifetime", "Trace");
 }

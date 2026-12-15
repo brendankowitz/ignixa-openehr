@@ -3,8 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
+using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain;
 using Medino;
 
 namespace Ignixa.OpenEhr.Web.Composition;
@@ -21,14 +24,25 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// fails startup (fail fast) with an <see cref="InvalidOperationException"/> naming the tenant and the problem's fixed
 /// text: the bootstrap's messages name files only relative to the tenant's folder and never quote a file or the
 /// bootstrap path. No tenants: nothing is sent.
+/// <para>
+/// An exception from the bootstrap (the store, the file system, the container) also fails startup, but its text never
+/// reaches a log: its messages and inner exceptions can carry operational paths or, from a database, the server or
+/// login, and the host logs the exception a lifecycle service throws ("Hosting failed to start") with all of them. It
+/// is logged as a fixed message with the tenant, the type of every exception in its chain and either its stack frames
+/// as method signatures or, for a database failure, its error numbers (<see cref="ExceptionDescription"/>, as the Api's
+/// exception middleware and <see cref="SqlServerSchemaDeploymentService"/> describe a failure), and replaced by an
+/// <see cref="InvalidOperationException"/> with a fixed message and no inner exception. A cancellation of the start
+/// token surfaces as itself.
+/// </para>
 /// </remarks>
 internal sealed partial class FhirConnectBootstrapService(
     FhirIntegrationSettings settings,
     IServiceScopeFactory scopes,
+    IDatabaseErrorDescriber databaseErrors,
     ILogger<FhirConnectBootstrapService> logger) : IHostedLifecycleService
 {
     /// <inheritdoc />
-    /// <exception cref="InvalidOperationException">The bootstrap of a tenant returned a problem.</exception>
+    /// <exception cref="InvalidOperationException">The bootstrap of a tenant returned a problem or failed.</exception>
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
         if (settings.Tenants.Count == 0)
@@ -37,15 +51,12 @@ internal sealed partial class FhirConnectBootstrapService(
         }
 
         await using AsyncServiceScope scope = scopes.CreateAsyncScope();
-        IMediator mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
         foreach (FhirIntegrationTenant tenant in settings.Tenants.OrderBy(tenant => tenant.TenantId.Value))
         {
-            OpenEhrResult<FhirConnectBootstrapView> result =
-                await mediator.SendAsync(new BootstrapFhirConnectCommand(tenant.TenantId), cancellationToken);
+            OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapAsync(scope.ServiceProvider, tenant.TenantId.Value, cancellationToken);
             if (!result.IsSuccess)
             {
-                throw new InvalidOperationException(
-                    $"FHIR Connect bootstrap of tenant {tenant.TenantId.Value} failed; the host will not start. {Describe(result.Problem)}");
+                throw new InvalidOperationException($"{Failed(tenant.TenantId.Value)} {Describe(result.Problem)}");
             }
 
             FhirConnectBootstrapView view = result.Value;
@@ -76,6 +87,37 @@ internal sealed partial class FhirConnectBootstrapService(
     /// <inheritdoc />
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    private static string Failed(int tenantId) =>
+        string.Create(CultureInfo.InvariantCulture, $"FHIR Connect bootstrap of tenant {tenantId} failed; the host will not start.");
+
+    private async Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(
+        IServiceProvider services, int tenantId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await services.GetRequiredService<IMediator>()
+                .SendAsync(new BootstrapFhirConnectCommand(new TenantId(tenantId)), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            if (ExceptionDescription.InvolvesDatabase(exception))
+            {
+                DatabaseFailure(
+                    logger, tenantId, ExceptionDescription.TypeNames(exception), ExceptionDescription.DatabaseErrorNumbers(exception, databaseErrors));
+            }
+            else
+            {
+                Failure(logger, tenantId, ExceptionDescription.TypeNames(exception), ExceptionDescription.StackFrames(exception));
+            }
+
+            throw new InvalidOperationException(Failed(tenantId));
+        }
+    }
+
     // The bootstrap answers Invalid (fixed sentences) or NotSupported (a fixed message); any other kind is named by type.
     private static string Describe(OpenEhrProblem problem) => problem switch
     {
@@ -97,4 +139,16 @@ internal sealed partial class FhirConnectBootstrapService(
         int mappingDocumentsLoaded,
         int mappableTemplates,
         int warnings);
+
+    [LoggerMessage(
+        EventId = 2,
+        Level = LogLevel.Error,
+        Message = "FHIR Connect bootstrap of tenant {TenantId} failed; the host will not start. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}")]
+    private static partial void Failure(ILogger logger, int tenantId, string exceptionTypes, string stackFrames);
+
+    [LoggerMessage(
+        EventId = 3,
+        Level = LogLevel.Error,
+        Message = "FHIR Connect bootstrap of tenant {TenantId} failed; the host will not start. Exception types: {ExceptionTypes}. Database error numbers: {DatabaseErrorNumbers}.")]
+    private static partial void DatabaseFailure(ILogger logger, int tenantId, string exceptionTypes, string databaseErrorNumbers);
 }
