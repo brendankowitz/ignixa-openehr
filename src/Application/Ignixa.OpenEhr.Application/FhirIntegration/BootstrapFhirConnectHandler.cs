@@ -25,8 +25,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// so its FHIR operations answer that FHIR Connect is not configured. Only a confirmed absence removes the engine: a
 /// tenant folder whose existence cannot be told (access denied, an I/O error) is <see cref="OpenEhrProblem.Invalid"/>
 /// like any other read failure, as is a file in its place; and a tenant folder that is not found is absent only when the
-/// bootstrap path is then confirmed again to be a folder and not a link, so a bootstrap path removed or replaced since
-/// it was first checked is <see cref="OpenEhrProblem.Invalid"/> too. A bootstrap path configured that does not exist is
+/// bootstrap path is then confirmed again to be a folder and not a link and the tenant folder is still not found, so a
+/// bootstrap path removed or replaced since it was first checked is <see cref="OpenEhrProblem.Invalid"/> too, as is a
+/// tenant folder that appears once the bootstrap path has been confirmed again (the tree changed during the reload; the
+/// engine in place is kept and the reload can be retried). A bootstrap path configured that does not exist is
 /// <see cref="OpenEhrProblem.Invalid"/>, as is a bootstrap path that is itself a link, a tenant folder without both a
 /// <c>templates</c> and a <c>mappings</c> folder, or one of the three that is a link (symbolic link or junction):
 /// bootstrap reads only inside the tenant folder and follows no link (see <see cref="BootstrapOptFiles"/> for the OPT
@@ -38,6 +40,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// that names it. The folders above the bootstrap path are not checked for links; securing them, and keeping the tree
 /// writable only by the operator, is the operator's responsibility. The link checks keep bootstrap within the tree as
 /// laid out; they are not a defence against a writer racing bootstrap inside it (see <see cref="BootstrapOptFiles"/>).
+/// Replacing the tree while a reload runs is not supported beyond the repeated probes above: a replacement that lands
+/// between a probe and the action taken on it (a residual time-of-check to time-of-use window) is not detected.
 /// </para>
 /// <para>
 /// First everything is read and checked, and nothing is stored: each <c>templates/*.opt</c> file is checked by exactly
@@ -71,6 +75,7 @@ public sealed class BootstrapFhirConnectHandler
     private const string NotConfigured = "FHIR Connect is not configured for this tenant.";
     private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
     private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
+    private const string TreeChanged = "The FHIR integration bootstrap folders changed during the reload; retry it.";
 
     private readonly FhirIntegrationSettings _settings;
     private readonly ITemplateStore _templates;
@@ -151,8 +156,15 @@ public sealed class BootstrapFhirConnectHandler
             if (_attributesOrAbsent(tenantFolder.FullName) is not { } attributes)
             {
                 // Not found also when the bootstrap path itself went away since it was checked: only a tenant folder
-                // absent from a bootstrap path still in place removes the engine.
-                return BootstrapPathFailure(bootstrapPath) is { } failure ? Invalid(failure) : NoEngine(tenantId, ticket);
+                // absent from a bootstrap path still in place removes the engine. The tenant folder is probed once more
+                // after that re-check, so a tree replaced in between (the root restored or swapped for a folder that
+                // holds the tenant) is not mistaken for an absence: bootstrap refuses it and keeps the engine.
+                if (BootstrapPathFailure(bootstrapPath) is { } failure)
+                {
+                    return Invalid(failure);
+                }
+
+                return _attributesOrAbsent(tenantFolder.FullName) is null ? NoEngine(tenantId, ticket) : Invalid(TreeChanged);
             }
 
             if (!attributes.HasFlag(FileAttributes.Directory))

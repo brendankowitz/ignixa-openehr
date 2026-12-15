@@ -263,6 +263,56 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenAnAbsentTenantFolderThatIsStillAbsentAfterTheBootstrapPathRecheck_WhenReloaded_ThenItHasNoEngine()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+
+        int tenantProbes = 0;
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapProbingAsync(path =>
+        {
+            if (!IsTenantFolder(path))
+            {
+                return BootstrapFhirConnectHandler.AttributesOrAbsent(path);
+            }
+
+            tenantProbes++;
+            return null;
+        });
+
+        result.Value.ShouldBe(FhirConnectBootstrapView.NoEngine);
+        tenantProbes.ShouldBe(2);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenAnAbsentTenantFolderThatAppearsAfterTheBootstrapPathRecheck_WhenReloaded_ThenInvalidAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+
+        // The tree is replaced between the probes: the root, probed again after the first tenant miss, is a normal
+        // folder, and the tenant folder it now holds is there when probed once more.
+        int tenantProbes = 0;
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapProbingAsync(path =>
+        {
+            if (!IsTenantFolder(path))
+            {
+                return BootstrapFhirConnectHandler.AttributesOrAbsent(path);
+            }
+
+            return ++tenantProbes == 1 ? null : FileAttributes.Directory;
+        });
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors
+            .ShouldBe(["The FHIR integration bootstrap folders changed during the reload; retry it."]);
+        tenantProbes.ShouldBe(2);
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
     public async Task GivenABootstrapPathThatDoesNotExist_WhenBootstrapped_ThenInvalid()
     {
         Directory.Delete(_harness.Root, recursive: true);
