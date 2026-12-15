@@ -34,7 +34,7 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     // reuse the same REST id for different charts; distinct people NEVER share a business identifier in this world.
     private enum Person { Alice, Bob }
 
-    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null);
+    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null);
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
     {
@@ -166,6 +166,11 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
         }
 
         foreach (var example in SpellingExamples())
+        {
+            yield return example;
+        }
+
+        foreach (var example in OriginExamples())
         {
             yield return example;
         }
@@ -317,8 +322,8 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 Address.CaseVariant when second => "HTTP://H.EXAMPLE/fhir/",
                 _ => Rest,
             };
-            var origin = written is null ? null : example.Address == Address.DotTail && !second
-                ? Rest + "Observation/x/../" + visit.Id : written + "Observation/" + visit.Id;
+            var origin = visit.OriginFullUrl ?? (written is null ? null : example.Address == Address.DotTail && !second
+                ? Rest + "Observation/x/../" + visit.Id : written + "Observation/" + visit.Id);
             bool alias = visit.Form is Mode.Alias or Mode.AmbiguousAlias or Mode.NotReadAlias or Mode.AmbiguousHistory;
 
             // Separate REST services can really have different Patient/p. In separate namespaces, additionally
