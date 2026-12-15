@@ -159,7 +159,11 @@ names it, and must be writable only by the operator. Bootstrap refuses a `Bootst
 link inside it (the tenant folder, `templates`, `mappings`, an OPT file, and what the loader finds below `mappings`),
 but does not check the folders above `BootstrapPath`. .NET cannot open a file without following a link, so an OPT file
 is checked before and after it is opened; a file swapped for a link and back within that window is not detected, which
-is why the tree must not be writable by anyone else. A folder that cannot be listed or a file that cannot be read is an
+is why the tree must not be writable by anyone else. Bootstrap does not detect hard links either: a hard link to a
+file outside the tree is, to the file system, the file itself, so an OPT or mapping file hard-linked to a file another
+party can write is read as operator configuration. Deployment must therefore keep the whole tree operator-owned (created
+by the operator, writable only by the operator, with no hard links to files others own); detecting hard links is
+follow-up F162. A folder that cannot be listed or a file that cannot be read is an
 `Invalid` with a fixed sentence (never an absolute path or an exception message), and the engine in place is kept.
 
 | Outcome | Problem | HTTP (reload) | Text |
