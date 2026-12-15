@@ -55,6 +55,10 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         {
             builder.RegisterModule<InMemoryDataLayerModule>();
         }
+
+        // After the schema deployment: the host runs the lifecycle services' StartingAsync in registration order, and the
+        // bootstrap provisions templates into the store.
+        builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
     }
 
     // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is

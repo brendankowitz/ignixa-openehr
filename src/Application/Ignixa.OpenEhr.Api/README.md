@@ -127,6 +127,13 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   subscriber.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
+- FHIR Connect bootstrap: before the host serves requests (a lifecycle service's `StartingAsync`, after the SQL Server
+  schema deployment when that is on), it sends `BootstrapFhirConnectCommand` for every tenant of
+  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. Any problem fails
+  startup with `FHIR Connect bootstrap of tenant <id> failed; the host will not start.` followed by the problem's fixed
+  sentences (files named relative to the tenant's folder, never the bootstrap path). Without a `BootstrapPath`, or
+  without a tenant's folder, the tenant has no engine and its FHIR Connect routes answer 501. No tenants: nothing is
+  sent. A later change of the folder is applied per tenant with the admin reload (see [FHIR Connect](#fhir-connect)).
 
 - `OpenEhr:Authentication` is the only source of JwtBearer settings. The framework's `Authentication:Schemes:Bearer`
   section is ignored (its keys, issuers and audiences cannot widen trust). Claim types are the raw JWT names

@@ -1,0 +1,107 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Web.Composition;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Ignixa.OpenEhr.Web.Tests;
+
+/// <summary>
+/// The host sends <see cref="BootstrapFhirConnectCommand"/> for every configured FHIR integration tenant before it serves
+/// requests, and a problem for any tenant fails startup naming the tenant and the problem's fixed text.
+/// </summary>
+public sealed class FhirConnectBootstrapStartupTests : IDisposable
+{
+    private readonly BootstrapFolder _folder = new();
+
+    [Fact]
+    public async Task GivenTwoTenantsWithBootstrapFolders_WhenHostStarts_ThenEachHasItsEngineAndTemplates()
+    {
+        _folder.CopyBloodPressure(3);
+        _folder.CopyBloodPressure(4);
+        await using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: true, 3, 4);
+        using HttpClient client = factory.CreateClient();
+
+        FhirConnectEngineRegistry registry = factory.Services.GetRequiredService<FhirConnectEngineRegistry>();
+        ITemplateStore templates = factory.Services.GetRequiredService<ITemplateStore>();
+
+        foreach (int tenant in (int[])[3, 4])
+        {
+            registry.TryGet(new TenantId(tenant), out FhirConnectTenantEngine? engine).ShouldBeTrue();
+            engine.TemplateIds.ShouldBe([BootstrapFolder.BloodPressureTemplateId]);
+            (await templates.GetAsync(new TenantId(tenant), BootstrapFolder.BloodPressureTemplateId, CancellationToken.None)).ShouldNotBeNull();
+        }
+
+        factory.Logs.Entries.ShouldContain(entry => entry.Level == LogLevel.Information
+            && entry.Message == "FHIR Connect bootstrap of tenant 3: engine registered True, 1 templates provisioned, 0 unchanged, 3 mapping documents loaded, 1 mappable templates, 0 warnings.");
+    }
+
+    [Fact]
+    public void GivenATenantWhoseOptIsRefused_WhenHostStarts_ThenStartupFailsNamingTheTenantAndTheFileButNotTheBootstrapPath()
+    {
+        _folder.CopyBloodPressure(3);
+        _folder.CopyBloodPressure(4);
+        _folder.Write(4, Path.Combine("templates", "broken.opt"), "not an OPT");
+        using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: true, 3, 4);
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("InvalidOperationException: FHIR Connect bootstrap of tenant 4 failed; the host will not start.");
+        failure.ShouldContain("The OPT file templates/broken.opt is refused: ");
+        failure.ShouldNotContain(_folder.Root);
+    }
+
+    [Fact]
+    public void GivenABootstrapPathThatDoesNotExist_WhenHostStarts_ThenStartupFailsWithTheFixedSentence()
+    {
+        using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: false, 3)
+            .WithSetting("OpenEhr:FhirIntegration:BootstrapPath", Path.Combine(_folder.Root, "missing"));
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("FHIR Connect bootstrap of tenant 3 failed; the host will not start. The FHIR integration bootstrap path does not exist.");
+        failure.ShouldNotContain(_folder.Root);
+    }
+
+    [Fact]
+    public async Task GivenTenantsButNoBootstrapPath_WhenHostStarts_ThenItStartsWithoutEngines()
+    {
+        await using WebFactory factory = _folder.Configure(new WebFactory(), withBootstrapPath: false, 3, 4);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/health/live");
+
+        response.IsSuccessStatusCode.ShouldBeTrue();
+        FhirConnectEngineRegistry registry = factory.Services.GetRequiredService<FhirConnectEngineRegistry>();
+        registry.TryGet(new TenantId(3), out _).ShouldBeFalse();
+        registry.TryGet(new TenantId(4), out _).ShouldBeFalse();
+    }
+
+    // The bootstrap provisions templates into the store, so on SQL Server it must run after the schema deployment; the
+    // host runs the lifecycle services' StartingAsync one after another in this order.
+    [Fact]
+    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedBeforeTheFhirConnectBootstrap()
+    {
+        await using WebFactory factory = new WebFactory()
+            .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
+            .WithSetting("OpenEhr:Storage:SqlServer:ConnectionString", "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;Integrated Security=true;Encrypt=True;Connect Timeout=1")
+            .WithSetting("OpenEhr:Storage:SqlServer:ApplySchemaOnStartup", "true")
+            .WithContainer(builder => Autofac.RegistrationExtensions.RegisterInstance<SchemaDeployment>(builder, (_, _) => Task.CompletedTask));
+        using HttpClient client = factory.CreateClient();
+
+        string[] services = [.. factory.Services.GetServices<IHostedService>().Select(service => service.GetType().Name)];
+
+        services.ShouldContain("FhirConnectBootstrapService");
+        Array.IndexOf(services, nameof(SqlServerSchemaDeploymentService))
+            .ShouldBeLessThan(Array.IndexOf(services, "FhirConnectBootstrapService"));
+    }
+
+    public void Dispose() => _folder.Dispose();
+}
