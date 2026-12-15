@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.FhirConnect.Reading;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Reading;
@@ -18,5 +19,28 @@ public class SourceIdentityProvenanceTests
 
         source.IsRefused.ShouldBeFalse();
         (UriIdentity.CanonicalizedChars - before).ShouldBe(Literal.Length);
+    }
+
+    [Theory]
+    [InlineData("focus", """ "type":5 """)]
+    [InlineData("focus.reference", """ "identifier":{"system":5} """)]
+    [InlineData("focus", """ "_reference":{"id":5} """)]
+    public void GivenIncompleteReference_WhenFollowingIt_ThenTheReadReportsRejectedData(string selector, string member)
+    {
+        var source = SourceFixture.Read($$$"""{"resourceType":"Observation","focus":[{"reference":"Patient/p",{{{member}}}}]}""");
+        var focus = source.Entries.Single().Element;
+        var query = source.Compile(selector + ".resolve()", SourceFixture.Origin).ShouldNotBeNull();
+        source.Evaluate(query, focus, new SourceScope(focus, focus), ReferenceTrail.Empty, SourceFixture.Origin,
+            out var status, out _, out var rejectedAt).ShouldNotBeNull().ShouldBeEmpty();
+
+        status.ShouldBe(SourceReadStatus.RejectedData);
+        rejectedAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void GivenCompleteReferenceWithoutType_WhenFollowingIt_ThenItResolves()
+    {
+        var source = SourceFixture.Read("""{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"p"}],"focus":[{"reference":"#p"}]}""");
+        source.Select("focus.resolve().id", source.Entries.Single().Element).Values().ShouldBe(["p"]);
     }
 }

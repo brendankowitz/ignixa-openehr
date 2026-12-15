@@ -423,6 +423,31 @@ internal sealed partial class FhirSource
 
         var failure = ReferenceFailure.NoLiteral;
         var element = EnclosingReference(reference.Element) ?? reference.Element;
+        // A selected literal child has the same provenance as its enclosing Reference. An absent optional
+        // type is fine; it must not be manufactured by dropping part of the supplied Reference.
+        if (!_rejections.IsEmpty)
+        {
+            var path = DiagnosticPath(element.Location);
+            if (_rejections.Overflowed)
+            {
+                ReportRejectedReach(null, path, origin);
+                return null;
+            }
+
+            var fragment = ObjectAt(element.Location);
+            if (!TryChargeCopy(fragment, reference, origin))
+            {
+                return null;
+            }
+
+            if (!_rejections.IsWhole(fragment))
+            {
+                _rejectedReach ??= path;
+                ReportRejectedReach(path, path, origin);
+                return null;
+            }
+        }
+
         if (Literal(element) is var (text, declaredType))
         {
             // Looking a literal up (hashing, normalizing, checking its type) is linear in its length and its origin's REST
