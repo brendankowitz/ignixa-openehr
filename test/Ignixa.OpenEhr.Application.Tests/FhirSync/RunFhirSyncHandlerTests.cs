@@ -1994,14 +1994,22 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             Task.Run(async () => (await _harness.RunAsync()).Value));
 
         views.ShouldAllBe(v => v.Outcome == FhirSyncRunOutcome.Completed && v.Window == window);
-        views.Select(v => v.Counts).OrderBy(c => c.Committed).ShouldBe(
-            [FhirSyncCounts.None with { Replayed = 1 }, FhirSyncCounts.None with { Committed = 1 }]);
+
+        // One run commits the version. The other read no committed receipt before the winner's commit, then either met the
+        // winner's receipt at its own write (replayed) or read the winner's association after it and ordered the version
+        // against the equal stored one (superseded, skipped): both are allowed interleavings, and neither writes anything.
+        FhirSyncCounts[] counts = [.. views.Select(v => v.Counts).OrderByDescending(c => c.Committed)];
+        counts[0].ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        counts[1].ShouldBeOneOf(FhirSyncCounts.None with { Replayed = 1 }, FhirSyncCounts.None with { Skipped = 1 });
+
+        // Exactly one run's checkpoint compare-and-set succeeded, whichever committed.
         views.Select(v => (v.CheckpointAdvanced, v.Reason)).OrderBy(v => v.CheckpointAdvanced).ShouldBe(
             [(false, RunFhirSyncHandler.CheckpointMoved), (true, null)]);
         (await VersionsAsync("bp")).ShouldHaveSingleItem();
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
         (await CheckpointAsync()).ShouldBe(window.End);
     }
+
 
     [Fact]
     public async Task GivenARunWhoseDeadlinePassesWhileTheSourceHoldsAPage_WhenRun_ThenTheRunFailsWithTheTimeoutWithoutRequestingTheNextPageAndTheCheckpointStays()
