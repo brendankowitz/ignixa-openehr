@@ -25,13 +25,21 @@ public enum FhirSyncItemOutcome
 
     /// <summary>
     /// The entry was left alone with nothing recorded (tag <c>skipped</c>): it is not usable (no version or instant), the
-    /// tenant's template maps nothing of it, or it is a deletion the tenant ignores or that has no composition to delete.
+    /// tenant's template maps nothing of it, it is a deletion the tenant ignores or that has no composition to delete, or
+    /// its source version failed for good in an earlier run (counted <see cref="Poison"/> then, not again).
     /// </summary>
     Skipped,
 
-    /// <summary>The attempt failed and was recorded on the source version's receipt (tag <c>failed</c>).</summary>
+    /// <summary>
+    /// The attempt failed and was recorded on the source version's receipt, which stays pending: a later run tries it
+    /// again (tag <c>failed</c>).
+    /// </summary>
     Failed,
 
-    /// <summary>The source version had failed for good before this run, so it was not attempted (tag <c>poison</c>).</summary>
+    /// <summary>
+    /// The attempt failed and was recorded on the source version's receipt, and it was the receipt's last attempt
+    /// (<c>MaxAttempts</c>): the version failed for good (tag <c>poison</c>). Counted once per source version, by the run
+    /// whose attempt failed it.
+    /// </summary>
     Poison,
 }

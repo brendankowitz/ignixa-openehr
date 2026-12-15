@@ -533,8 +533,9 @@ reload may fix the last two).
 
 Entries are handled oldest first.
 
-- A source version whose receipt is committed is **replayed**, and one whose receipt has failed for good is
-  **poison**; neither is converted or reads anything.
+- A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
+  run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
+  anything.
 - A create or update is first converted on its own. When the engine admits it but the template maps nothing of it (a
   composition without content: a resource type or code the mappings do not cover, such as the Patients themselves)
   it is **skipped** with nothing recorded, since committing it would file an empty composition in the Patient's EHR.
@@ -550,15 +551,17 @@ Entries are handled oldest first.
   link as its subject precondition (**deleted**); a resource with no association, or whose composition is already
   deleted, is **skipped** with nothing recorded (no receipt without a contribution). The associated EHR must still be
   linked to a FHIR Patient of the tenant's source.
-- An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`) and counted
-  **failed**; the run goes on. The receipt's `LastError` is one of: `The FHIR resource version was not admitted or could
+- An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
+  on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
+  (after `MaxAttempts` attempts), so each source version is counted poison exactly once. The receipt's `LastError` is
+  one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.` or `The FHIR resource version could not be committed.` (never a problem's or the engine's text).
-  While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed`
-  (after `MaxAttempts` attempts) it no longer holds the checkpoint, and later runs count it **poison**.
+  While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
+  longer holds the checkpoint, and later runs that read it again count it **skipped**.
 - Entries the walker could not use (no version, no instant, another method) are counted **skipped**.
 
 ### Metrics (`FhirSyncMetrics`)
@@ -570,6 +573,11 @@ single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemet
 | --- | --- | --- | --- |
 | `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`) |
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
+
+Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
+stays `Pending` (it will be retried); `poison` counts the attempt that makes a receipt `Failed`, once per source
+version, so alerting on `poison` alerts once per version that failed for good (a version read again after that is
+`skipped`). Failed attempts in all are `failed` + `poison`.
 
 No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,
 failed, or ended by an exception) records its duration.

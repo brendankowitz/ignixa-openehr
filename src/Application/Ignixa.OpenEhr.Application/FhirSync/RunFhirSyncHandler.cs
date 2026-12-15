@@ -32,8 +32,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="IIngestionStore.GetCheckpointAsync"/>, the endpoint every receipt of the source names) or the tenant's
 /// initial start (<see cref="FhirSyncWindow.Plan"/>); an empty window reads nothing. <see cref="FhirHistoryWalker"/>
 /// reads every page of it, and its entries are handled oldest first. An entry whose receipt is committed is
-/// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt has failed for good is
-/// <see cref="FhirSyncItemOutcome.Poison"/>, neither attempted again. A create or update is converted on its own first
+/// <see cref="FhirSyncItemOutcome.Replayed"/> and one whose receipt failed for good in an earlier run is
+/// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is converted on its own first
 /// (a probe): when the engine admits it but the tenant's template maps nothing of it (a composition without content: a
 /// resource of a type or code the mappings do not cover), it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing
 /// recorded, since committing it would file an empty composition. When the engine names a Patient of the tenant's source
@@ -48,7 +48,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
 /// read that is not that Patient) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
-/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. While a failed entry's receipt is still
+/// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. It counts <see cref="FhirSyncItemOutcome.Failed"/>
+/// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
+/// that makes it <see cref="ReceiptState.Failed"/> (once per source version). While a failed entry's receipt is still
 /// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
 /// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
@@ -265,7 +267,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
         if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
         {
-            run.Count(receipt.State == ReceiptState.Committed ? FhirSyncItemOutcome.Replayed : FhirSyncItemOutcome.Poison);
+            // A receipt that failed for good was counted poison by the run that failed it; it is not a new poison now.
+            run.Count(receipt.State == ReceiptState.Committed ? FhirSyncItemOutcome.Replayed : FhirSyncItemOutcome.Skipped);
             return null;
         }
 
@@ -282,8 +285,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             SourceReceipt failed = await _ingestion
                 .RecordFailureAsync(tenant.TenantId, key, error, tenant.MaxAttempts, cancellationToken)
                 .ConfigureAwait(false);
-            run.Count(FhirSyncItemOutcome.Failed);
-            run.HasPendingFailure |= failed.State == ReceiptState.Pending;
+
+            // The receipt was neither committed nor failed when read above, so a Failed receipt now is this attempt's doing.
+            bool pending = failed.State == ReceiptState.Pending;
+            run.Count(pending ? FhirSyncItemOutcome.Failed : FhirSyncItemOutcome.Poison);
+            run.HasPendingFailure |= pending;
             return null;
         }
 

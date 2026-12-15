@@ -195,19 +195,19 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             _harness.Time.Advance(TimeSpan.FromMinutes(1));
         }
 
-        // Attempt 3: the receipt fails for good and no longer holds the checkpoint.
+        // Attempt 3: the receipt fails for good, counted poison, and no longer holds the checkpoint.
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
         FhirSyncRunView last = (await _harness.RunAsync()).Value;
-        last.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        last.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1 });
         last.CheckpointAdvanced.ShouldBeTrue();
         (await ReceiptAsync("bp", "1"))!.State.ShouldBe(ReceiptState.Failed);
 
-        // A later run that reads it again in the overlap skips it as poison, without reading the Patient.
+        // A later run that reads it again in the overlap skips it, without reading the Patient or counting a new poison.
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
         _harness.Source.Requested.Clear();
         FhirSyncRunView poison = (await _harness.RunAsync()).Value;
-        poison.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1 });
+        poison.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
         poison.CheckpointAdvanced.ShouldBeTrue();
         _harness.Source.Requested.ShouldHaveSingleItem();
 
@@ -467,17 +467,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     public async Task GivenEntriesOfSeveralOutcomes_WhenRun_ThenEachIsCountedOnTheMeterWithTheTenantAndTheRunDurationIsRecorded()
     {
         List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
-        using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, l) =>
-        {
-            if (ReferenceEquals(instrument.Meter, _harness.Metrics.Meter))
-            {
-                l.EnableMeasurementEvents(instrument);
-            }
-        };
-        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => Record(instrument, value, tags));
-        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => Record(instrument, value, tags));
-        listener.Start();
+        using MeterListener listener = Listen(measurements);
         _harness.ServePatient("p1");
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(OtherObservation("hr", "1"))]);
 
@@ -492,6 +482,52 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             .ShouldHaveSingleItem();
         seconds.ShouldBeGreaterThanOrEqualTo(0);
         runTags.ShouldBe(new Dictionary<string, object?> { ["tenant"] = 3 });
+    }
+
+    [Fact]
+    public async Task GivenAnEntryWhoseReceiptFailsForGood_WhenRunAndReadAgainByLaterRuns_ThenPoisonIsCountedOnceOnTheAttemptThatFailedItAndNotAgain()
+    {
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using MeterListener listener = Listen(measurements);
+        _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.NotFound());
+        List<FhirSyncCounts> counts = [];
+
+        // Attempts 1 to 3 (MaxAttempts): the third makes the receipt Failed; a fourth run reads it again in the overlap.
+        for (int run = 1; run <= 4; run++)
+        {
+            await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
+            counts.Add((await _harness.RunAsync()).Value.Counts);
+            _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        counts.ShouldBe(
+        [
+            FhirSyncCounts.None with { Failed = 1 },
+            FhirSyncCounts.None with { Failed = 1 },
+            FhirSyncCounts.None with { Poison = 1 },
+            FhirSyncCounts.None with { Skipped = 1 },
+        ]);
+        measurements.Where(m => m.Instrument == "fhir_sync.items").Select(m => (string)m.Tags["outcome"]!)
+            .ShouldBe(["failed", "failed", "poison", "skipped"]);
+    }
+
+    private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    // Listens to this harness's meter alone, copying every measurement with its tags into measurements.
+    private MeterListener Listen(List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements)
+    {
+        var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (ReferenceEquals(instrument.Meter, _harness.Metrics.Meter))
+            {
+                l.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => Record(instrument, value, tags));
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => Record(instrument, value, tags));
+        listener.Start();
+        return listener;
 
         void Record(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
         {
@@ -507,8 +543,6 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             }
         }
     }
-
-    private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
 
     private Task<DateTimeOffset?> CheckpointAsync() => _harness.Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None);
 
