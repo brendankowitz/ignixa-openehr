@@ -409,9 +409,10 @@ export function refreshUrl(content) {
  * compared case-insensitively, its tokens rejoined (hast splits it), so ` refresh ` counts although a browser would
  * not run it: a check that judges too much fails closed.
  * @param {import('hast').Element} node
+ * @param {string} [styleContinuation] CSS that follows `node` in the source when it is an unclosed `<style>` (see assertNoRelativeHtmlUrls)
  * @returns {{ subject: 'meta refresh URL' | 'style URL', urls: string[] }[]}
  */
-export function embeddedUrls(node) {
+export function embeddedUrls(node, styleContinuation = '') {
   const found = [];
   const { httpEquiv, content, style } = node.properties;
   if (node.tagName === 'meta' && [httpEquiv ?? []].flat().join(' ').toLowerCase() === 'refresh' && typeof content === 'string') {
@@ -420,7 +421,8 @@ export function embeddedUrls(node) {
       found.push({ subject: 'meta refresh URL', urls: [url] });
     }
   }
-  const css = [typeof style === 'string' ? style : '', node.tagName === 'style' ? node.children.map((child) => (child.type === 'text' ? child.value : '')).join('') : ''];
+  const styleText = node.tagName === 'style' ? node.children.map((child) => (child.type === 'text' ? child.value : '')).join('') + styleContinuation : '';
+  const css = [typeof style === 'string' ? style : '', styleText];
   const urls = css.flatMap(cssUrls);
   if (urls.length > 0) {
     found.push({ subject: 'style URL', urls });
@@ -455,6 +457,12 @@ function attributeUrls(attribute, value) {
   return [value];
 }
 
+/** `rest` up to its first `</style` end tag (any case), or all of it when there is none. */
+const untilStyleEnd = (rest) => {
+  const end = rest.search(/<\/style[\t\n\f\r />]/i);
+  return end === -1 ? rest : rest.slice(0, end);
+};
+
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
@@ -465,8 +473,11 @@ function attributeUrls(attribute, value) {
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes and <style> text are checked, with entities decoded in attributes; comments and other text are ignored.
+ * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
+ * `<style>` this fragment leaves unclosed reads on in `rest`, the Markdown source after the node, up to the first
+ * `</style>` (or the end of the document): the CSS the browser reads however mdast split the nodes.
  */
-function assertNoRelativeHtmlUrls(html, repoRelativePath, where) {
+function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
@@ -481,7 +492,8 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where) {
           }
         }
       }
-      for (const { subject, urls } of embeddedUrls(node)) {
+      const unclosedStyle = node.tagName === 'style' && node.data.position.closing === undefined;
+      for (const { subject, urls } of embeddedUrls(node, unclosedStyle ? untilStyleEnd(rest) : '')) {
         for (const url of urls) {
           const problem = urlProblem(trimAsciiWhitespace(url), subject);
           if (problem !== undefined) {
@@ -587,7 +599,7 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
   // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
   for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node));
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), text.slice(node.position.end.offset));
   }
 
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from

@@ -1083,6 +1083,14 @@ describe('transformMarkdown links', () => {
         ['style URL', '<template><p style="background: url(t.png)">x</p></template>', 't.png', RELATIVE],
         ['style URL', '<p style="background: \\75 rl(img.png)">x</p>', 'img.png', RELATIVE],
         ['style URL', '<style>.a { background: url("https://exa\\\fmple.org/i.png") url(\'MARKER.png\') }</style>', 'MARKER', RELATIVE],
+        // mdast splits a <style> from its CSS: inline in a paragraph the tags are html nodes and the CSS a text node, and
+        // a `<style/>` (an HTML block that a blank line ends) leaves the CSS in a paragraph and `</style>` in a later node.
+        ['style URL', 'text <style>p{background:url(MARKER.png)}</style>', 'MARKER', RELATIVE],
+        ['style URL', 'text <STYLE>p{background:url(https://MARKER@example.org/a.png)}</STYLE>', 'MARKER', USERINFO],
+        ['style URL', '<style/>\n\np{background:url(MARKER.png)}\n\n</style>', 'MARKER', RELATIVE],
+        ['style URL', '<style/>\n\np{background:url(//MARKER@example.org/a.png)}\n\n</style >', 'MARKER', USERINFO],
+        ['style URL', '<style/>\n\np{background:url(MARKER.png)}', 'MARKER', RELATIVE],
+        ['style URL', '> <style/>\n>\n> p{background:url(MARKER.png)}\n>\n> </style>', 'MARKER', RELATIVE],
       ]) {
         it(`rejects a ${subject} that a URL attribute would fail for the same reason (${html.split('\n').join(' ')})`, () => {
           assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejectedAs(subject, url, reason)(error) && !error.message.includes('example.org'));
@@ -1097,6 +1105,22 @@ describe('transformMarkdown links', () => {
           '<style>.a { background: url("data:image/svg+xml,%3Csvg%3E@%3C/svg%3E") } .b { mask: url(//cdn.example.org/m.svg) }</style>',
           '<p style=\'content: "url(img.png)"\'>x</p> <style>/* url(img.png) */ .c { background: url("https://example.org/i.png" /* note */) }</style>',
           '<style>.d { background: url("https://exa\\\fmple.org/i.png") }</style>',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a split <style> with portable URLs, and url() text after its closing tag, leaving the source byte-identical', () => {
+        const body = [
+          'text <style>p{background:url(https://example.org/a.png)}</style> and url(img.png) as plain text',
+          '',
+          '<style/>',
+          '',
+          'p{background:url(data:image/png;base64,AA)}',
+          '',
+          '</style>',
+          '',
+          'url(other.png) outside any style',
           '',
         ].join('\n');
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
