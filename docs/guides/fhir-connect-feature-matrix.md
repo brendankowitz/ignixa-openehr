@@ -450,6 +450,20 @@ Every parent decision of task 11 (FHIR → openEHR), the coordinator rulings mad
 - **Unread sources.** A source refused as a whole (mixed subjects, D4; a size, depth or value limit; a Bundle or bare resource whose own identity, metadata or contained resources have no R4 JSON form) contributes nothing: no mapping runs, not even a Bundle-start constant, and only the caller's metadata reaches the final gates, so the value is a metadata-only composition if the template admits one, else fatal.
 - **Diagnostics.** Issues carry the mapping name, file, line and column, the absolute openEHR path (mapping-authored, or built from template node ids) and the FHIR path (schema names and indices only). The converter's own message is replaced by a fixed category, and its nested path and ledger row are kept only from the built-in `DataTypeConverter` and only when they are built of names and indices (a caller-supplied converter's are replaced by the FHIR type and dropped); the converter keys an unknown extension by its URL, so whatever follows the first `extension` step may be supplied text of any shape (`1].foo[2` spells an index and a name): the path is cut after that step before it is checked, and reads `Quantity.extension` (F-R11-a, R11b-4). No supplied text reaches an issue.
 
+#### Source summary for receipts (C-FC@1, task 11b)
+
+All `ToOpenEhr` overloads expose the same three properties on the existing `FhirConnectResult<Composition>`. The constructor and method return types are unchanged. `ToFhir` and caller-created results have the defaults `false`, `null`, `null`.
+
+| Property | Meaning |
+|---|---|
+| `SourceAdmitted` | The reader admitted the source and its identity can be reported. False if the source was refused, not examined (for example, template selection failed), or protected content is present. This flag does not change mapping, validation or fidelity. |
+| `SourceRoot` | `FhirSourceRoot(ResourceType, LogicalId, VersionId)` from the admitted snapshot. A bare Observation reports `Observation`, never its virtual Bundle; a supplied one-entry Bundle reports `Bundle`, never its first entry. Absent id or `meta.versionId` is null. Admission currently refuses the entire root when either field is malformed or partly rejected; the summary never recovers the original text. |
+| `Subject` | `FhirSubjectIdentity(ResourceType, LogicalId, AbsoluteBase)` only for one established `Patient/id`. A REST base includes its trailing slash. A unique Bundle-local name has a null base, even if an absolute reference reached it through same-base fallback. A contained `#id` has no meaning outside its container and is not published. A URN alone is not a logical id. |
+
+The subject comes from the same version-independent facts as D4, after the merged-identifier backstop succeeds. All literal subjects must share the address; logical-only subjects must corroborate it. A common business identifier alone cannot choose between two literal subjects. No subject evidence, a value-only identifier, an unidentifiable or `NamesUnread` reference, or unresolved disagreement gives no `Subject`. A positive name does not assert that a Patient resource exists: the ten HTEST-authorized MII inputs name a Patient in their REST base without including a Patient entry.
+
+**No-leak rule:** withheld evidence gives `false`, `null`, `null`. This applies even when an unrelated protected entry was never mapped: the engine may still convert eligible siblings, but the result supplies no receipt or linkage identity.
+
 ### Issue categories (F130)
 
 The result's fidelity is the aggregate of every issue, so a conversion whose only `Unmapped` contributors are mapping or template problems looks like one that lost a value (DECISION F-11.10a). Each issue therefore carries `FhirConnectIssue.Category` (`FhirConnectIssueCategory`, additive to C-FC@1), decided where the issue is reported, because a code alone does not say it:
@@ -785,6 +799,7 @@ Every follow-up recorded while building both engines, with its owner. None block
 | F151 | FhirConnect | Accepted single-patient over-refusals, pinned in `SourceSubjectIsolationTests`: two non-REST origins (e.g. `urn:example:…`) referencing the one supplied Patient; a genuinely absent origin fullUrl beside an invalid one; and two non-REST origins referencing the same missing `_history` version. These refusals mean agreement could not be established, not that two people were proved. |
 | F152 | FhirConnect — by design | D4 compares subject and patient members at each admitted resource's root. It does not recursively compare nested choice-valued subject members inside backbone elements. |
 | F153 | FhirConnect — follow-up | R11n: (ab) positional diagnostic paths inside withheld content; (ac) a work-limit side channel in `entry.resolve()` under a pending rejection; (ad) the version-claim candidate scan is not metered. Recorded, not fixed in R11n. |
+| F154 | FhirConnect / task 22 | `ToFhirContext` has no subject input. Ibis rejects the IG `patient` parameter in the openEHR → FHIR direction until that contract exists. The inbound `Subject` result is not an outbound parameter. |
 | F139 (F-R11-d) | FhirConnect | Unverified: a numeric fragment read again and again may be charged to the work budget without its raw length (a string's started KiB are charged on every access). To be measured and, if confirmed, charged like a string. |
 | F131 (F-11.9a) | FhirConnect | The read dialect rejects `Resource` and `DomainResource` before checking their base-declared members, so `contained.id` over an empty `contained` reports `fhir-schema`: it fails safe but suppresses a valid absence. |
 | F132 (F-11.9b) | FhirConnect | A misspelt selector is reported and blocks dispatch at run time; diagnosing selector typos at load is open. |
@@ -803,5 +818,7 @@ Every follow-up recorded while building both engines, with its owner. None block
 ## Note for the `$toopenehr` host (task 22)
 
 For Ibis, and for the pull request:
+
+**Petrel hardening note:** A non-null Composition is not evidence that the source was accepted: it can contain only caller metadata. For `$commit` receipts, check `SourceAdmitted` before using `SourceRoot`, and use `Subject` only when non-null. Do not recover missing keys by reparsing the request or guessing a REST base. Admission is not authorization or proof that a composition can be committed.
 
 > `$toopenehr` must pass the raw request body bytes to `FhirConnectEngine.ToOpenEhr(ReadOnlyMemory<byte> utf8Json, FhirVersion? fhirVersion, string templateId, ConstructionContext context, CancellationToken cancellationToken)` (F108), never a `JsonNode` or `ResourceJsonNode` it parsed itself: only the raw ingress bounds the size (8 MiB raw, 4 MiB compact), nesting and value count in one forward `Utf8JsonReader` pass before any DOM is built. The host asserts the FHIR release (only R4 is read). The host owns the tenant's `ToOpenEhrSettings.CarriedSecurityLabels` list, which defaults to empty: with it empty every resource carrying a security label is withheld, and a tenant opts in to exact `system|code` pairs only. Surface each issue's `Category` (F130) in the response, so a client can tell configuration diagnostics from lost source data.
