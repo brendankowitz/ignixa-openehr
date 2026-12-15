@@ -184,6 +184,11 @@ describe('userinfoProblems', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
   });
 
+  // The parser merges a stray <body> tag's attributes into the body it implied, which has no source position.
+  it('reports an element without a source position by page only, with no line:column', () => {
+    assert.deepEqual(userinfoProblems(PAGE_PATH, '<div></div><body href="https://author@example.org/">'), [`${PAGE_PATH}: href attribute has userinfo`]);
+  });
+
   it('escapes the page path', () => {
     assert.deepEqual(userinfoProblems('dist/a\x1b[2J/index.html', '<a href="https://author@example.org/">x</a>'), [
       'dist/a\\x1b[2J/index.html:1:1: href attribute has userinfo',
