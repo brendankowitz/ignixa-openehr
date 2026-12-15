@@ -454,12 +454,17 @@ public sealed class HttpFhirSourceClientTests
                 string.Join(' ', [activity.OperationName, activity.DisplayName, .. activity.TagObjects.Select(t => $"{t.Key}={t.Value}")])),
         };
         ActivitySource.AddActivityListener(activities);
+
+        // Each HttpHandlerDiagnosticListener subscription is disposed as well: disposing the AllListeners subscription
+        // only stops discovery, so later requests from other tests would keep feeding this queue. Declared before it so
+        // it is disposed after it, when no listener can be discovered any more.
+        using var listenerSubscriptions = new Subscriptions();
         using IDisposable diagnostics = DiagnosticListener.AllListeners.Subscribe(new Observer<DiagnosticListener>(listener =>
         {
             if (listener.Name == "HttpHandlerDiagnosticListener")
             {
-                listener.Subscribe(new Observer<KeyValuePair<string, object?>>(e =>
-                    traced.Enqueue($"{e.Key} {(e.Value?.GetType().GetProperty("Request")?.GetValue(e.Value) as HttpRequestMessage)?.RequestUri}")));
+                listenerSubscriptions.Add(listener.Subscribe(new Observer<KeyValuePair<string, object?>>(e =>
+                    traced.Enqueue($"{e.Key} {(e.Value?.GetType().GetProperty("Request")?.GetValue(e.Value) as HttpRequestMessage)?.RequestUri}"))));
             }
         }));
         await using var server = new LoopbackHttpServer(_ => StubResponse.Json(200, """{"resourceType":"Patient"}"""));
@@ -542,6 +547,22 @@ public sealed class HttpFhirSourceClientTests
         }
 
         public void OnNext(T value) => onNext(value);
+    }
+
+    /// <summary>Subscriptions added from any thread, all disposed together.</summary>
+    private sealed class Subscriptions : IDisposable
+    {
+        private readonly ConcurrentBag<IDisposable> _subscriptions = [];
+
+        public void Add(IDisposable subscription) => _subscriptions.Add(subscription);
+
+        public void Dispose()
+        {
+            while (_subscriptions.TryTake(out IDisposable? subscription))
+            {
+                subscription.Dispose();
+            }
+        }
     }
 
     /// <summary>
