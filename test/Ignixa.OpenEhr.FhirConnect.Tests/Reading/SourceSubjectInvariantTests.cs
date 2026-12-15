@@ -143,18 +143,24 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 }
             }
 
-            // Genuine positive controls, not just an aggregate pass rate. Repeating the same scoped name,
-            // even an unknown one, must not refuse. Local fragments on two Observations have different containers;
-            // only successful local hits with a common MRN establish agreement in that case.
+            // Same-publisher controls: the two Observations are separate entries. Repeating the same
+            // opaque name establishes agreement only if its scope really is shared.
             foreach (var mode in modes.Where(mode => mode != Mode.EscapedLocal && (mode != Mode.Local || mrns)))
             {
                 foreach (var address in Enum.GetValues<Address>())
                 {
+                    // Publisher zero's dot-tail and escaped-base entries have private opaque scopes. Logical
+                    // identifiers and successful local hits are independent of them. For the dot-tail fixture
+                    // only the Observation URL is nonstrict, so direct absolute/history hits are independent too.
+                    bool isolated = address is Address.DotTail or Address.EscapedBase
+                        && mode is not (Mode.Identifier or Mode.Search or Mode.Local)
+                        && !(address == Address.DotTail && mode is Mode.Absolute or Mode.History);
                     int spellings = mode switch { Mode.UnsupportedRelative => UnsupportedForms, Mode.AbsoluteSearch or Mode.EscapedHistory => 2, _ => 1 };
                     for (var spelling = 0; spelling < spellings; spelling++)
                     {
                         yield return new Example(Layout.Flat, address, mrns,
-                            new("o1", Person.Alice, mode, 0, Spelling: spelling), new("o2", Person.Alice, mode, 0, Spelling: spelling)) { MustRead = true };
+                            new("o1", Person.Alice, mode, 0, Spelling: spelling), new("o2", Person.Alice, mode, 0, Spelling: spelling))
+                        { MustRead = !isolated, MustRefuse = isolated };
                     }
                 }
             }

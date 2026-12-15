@@ -1196,9 +1196,9 @@ public class SourceSubjectTests
     }
 
     [Theory]
-    [InlineData("x..example", "x..example", true)]
-    [InlineData("x..example", "y..example", false)]
-    public void GivenUnparseableOriginsWithWrittenRestTails_WhenTheSameSubjectRepeats_ThenOnlyTheSameScopeCanAgree(string first, string second, bool sameScope)
+    [InlineData("x..example", "x..example")]
+    [InlineData("x..example", "y..example")]
+    public void GivenSeparateUnparseableOrigins_WhenTheSameSubjectRepeats_ThenEvenIdenticalWrittenBasesAreIsolated(string first, string second)
     {
         var source = SourceFixture.Read($$$$"""
             {"resourceType":"Bundle","type":"collection","entry":[
@@ -1206,8 +1206,7 @@ public class SourceSubjectTests
               {"fullUrl":"http://{{{{second}}}}/fhir/Observation/o2","resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"Patient/p"}}}]}
             """);
 
-        source.IsRefused.ShouldBe(!sameScope);
-        source.Entries.Count.ShouldBe(sameScope ? 2 : 0);
+        AssertUnestablishedSubject(source);
     }
 
     [Fact]
@@ -1272,6 +1271,47 @@ public class SourceSubjectTests
         }
 
         source.Resolve(reference, null, ReferenceTrail.Empty, SourceFixture.Origin).ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenRejectedAndAdmittedOriginsWithOneWrittenBase_WhenTheirRelativeSubjectsHaveDifferentTargets_ThenTheyNeverMerge()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":"http://x.example/fhir/Patient/p","resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"B"}]}},
+              {"fullUrl":"http://X.example/fhir/Observation/o1","resource":{"resourceType":"Observation","id":"o1","subject":{"reference":"Patient/p"}}},
+              {"fullUrl":"http://X.example/fhir/Observation/wrong","resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"Patient/p"}}}]}
+            """);
+
+        AssertUnestablishedSubject(source);
+    }
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("\"http://X.example/fhir/Account/wrong\"")]
+    public void GivenTwoRepetitionsInOneRejectedOrigin_WhenRead_ThenTheyStillShareThatOrigin(string fullUrl)
+    {
+        var source = SourceFixture.Read($$$$"""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":{{{{fullUrl}}}},"resource":{"resourceType":"Account","id":"a","status":"active",
+                "subject":[{"reference":"Patient/p"},{"reference":"Patient/p"}]}}]}
+            """);
+
+        source.Entries.ShouldHaveSingleItem();
+        source.IsRefused.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenTwoUnrecoverableFullUrls_WhenTheSameSubjectRepeats_ThenTheEntriesRemainIsolated()
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","type":"collection","entry":[
+              {"fullUrl":5,"resource":{"resourceType":"Observation","id":"o1","subject":{"reference":"Patient/p"}}},
+              {"fullUrl":5,"resource":{"resourceType":"Observation","id":"o2","subject":{"reference":"Patient/p"}}}]}
+            """);
+
+        AssertUnestablishedSubject(source);
     }
 
     private static void AssertUnestablishedSubject(FhirSource source)

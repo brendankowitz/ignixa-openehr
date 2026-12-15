@@ -43,7 +43,7 @@ internal sealed partial class BundleSourceIndex
     {
         var index = new BundleSourceIndex();
         HashSet<(string Key, string? Version)> read = [];
-        Dictionary<(string Written, string? Effective), (bool Unusable, string Scope)> subjectBases = [];
+        Dictionary<(string Written, string Effective), string?> subjectBases = [];
         foreach (var entry in bundle.EntryRecords)
         {
             if (entry.IdentityUnknown)
@@ -97,7 +97,7 @@ internal sealed partial class BundleSourceIndex
             {
                 // Keep D4 provenance even for rejected fullUrls. General reference resolution still indexes
                 // exactly the same claims and sets a service base only for an accepted target.
-                resource.SubjectOrigin = SubjectOriginOf(entry, resource, target, serviceBase, subjectBases);
+                resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target, serviceBase, subjectBases);
                 if (target)
                 {
                     resource.ServiceBase = serviceBase;
@@ -109,37 +109,28 @@ internal sealed partial class BundleSourceIndex
         return index;
     }
 
-    private static (bool Unusable, string? Scope) SubjectOriginOf(SourceEntry entry, SourceResource resource, bool accepted, string? serviceBase,
-        Dictionary<(string Written, string? Effective), (bool Unusable, string Scope)> bases)
+    private static (bool Unusable, string? Scope) SubjectOriginOf(string? fullUrl, int entryOrdinal, bool accepted, string? serviceBase,
+        Dictionary<(string Written, string Effective), string?> bases)
     {
-        var fullUrl = entry.FullUrl;
         if (accepted && (fullUrl is null || SubjectLiteral.IsCanonicalUrn(fullUrl)))
         {
             return default;
         }
 
-        var ordinal = resource.Ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (fullUrl is null)
+        var ordinal = entryOrdinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!accepted || fullUrl is null || serviceBase is null)
         {
-            return (true, ordinal); // Supplied but not recoverable: never conflate two such origins.
-        }
-
-        var effective = serviceBase ?? (!accepted ? RestParts(fullUrl)?.Base : null);
-        // Even when the host cannot be parsed, a written entry tail can delimit its opaque base.
-        // Otherwise there is no trustworthy split, so isolate the origin instead of inventing a base.
-        if (effective is null && (resource.Id is null || fullUrl.AsSpan().ContainsAny('?', '#')
-            || !fullUrl.EndsWith($"/{resource.ResourceType}/{resource.Id}", StringComparison.Ordinal)))
-        {
-            return (true, ordinal);
+            return (true, ordinal); // Never recover a rejected base for sharing with another entry.
         }
 
         var written = fullUrl[..(fullUrl.LastIndexOf('/', fullUrl.LastIndexOf('/') - 1) + 1)];
-        if (!bases.TryGetValue((written, effective), out var origin))
+        if (!bases.TryGetValue((written, serviceBase), out var shared))
         {
-            bases[(written, effective)] = origin = (effective is null || !SubjectLiteral.IsStrictBase(written, effective), ordinal);
+            // Cache the strictness verdict, but allocate a shared scope only for a usable base pair.
+            bases[(written, serviceBase)] = shared = SubjectLiteral.IsStrictBase(written, serviceBase) ? ordinal : null;
         }
 
-        return (!accepted || origin.Unusable, origin.Scope);
+        return shared is null ? (true, ordinal) : (false, shared);
     }
 
     // Negative evidence only: Find must never return a target based on a rejected host spelling.
