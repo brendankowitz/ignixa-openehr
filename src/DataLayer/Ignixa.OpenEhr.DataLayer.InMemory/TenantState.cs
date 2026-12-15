@@ -258,6 +258,22 @@ internal sealed class TenantState
         }
     }
 
+    // Compare-and-set under the tenant's lock: the checkpoint moves only from the value the caller read, and only forwards.
+    public bool TryAdvanceCheckpoint(string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint)
+    {
+        lock (_gate)
+        {
+            DateTimeOffset? stored = _checkpoints.TryGetValue(sourceEndpoint, out DateTimeOffset checkpoint) ? checkpoint : null;
+            if (stored != expected || nextCheckpoint <= stored)
+            {
+                return false;
+            }
+
+            _checkpoints[sourceEndpoint] = nextCheckpoint;
+            return true;
+        }
+    }
+
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
 

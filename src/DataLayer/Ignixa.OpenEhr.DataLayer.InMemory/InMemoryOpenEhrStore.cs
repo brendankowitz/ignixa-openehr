@@ -27,7 +27,8 @@ public sealed class InMemoryOpenEhrStore :
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
-    IIngestionStore
+    IIngestionStore,
+    IIngestionCheckpointStore
 {
     private static readonly TenantState NoData = new();
 
@@ -189,6 +190,22 @@ public sealed class InMemoryOpenEhrStore :
             {
                 ArgumentNullException.ThrowIfNull(sourceEndpoint);
                 return state.GetCheckpoint(sourceEndpoint);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> TryAdvanceCheckpointAsync(
+        TenantId tenantId,
+        string sourceEndpoint,
+        DateTimeOffset? expected,
+        DateTimeOffset nextCheckpoint,
+        CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(sourceEndpoint);
+                return state.TryAdvanceCheckpoint(sourceEndpoint, expected, nextCheckpoint);
             },
             cancellationToken);
 
