@@ -43,11 +43,14 @@ if (-not (Test-Path deploy/.env)) { Copy-Item deploy/.env.example deploy/.env }
 
 **Edit it before the first start.** Change `MSSQL_SA_PASSWORD`, the SQL Server `sa` password. The value in the example
 is for development only. SQL Server fixes the password when it first creates its data volume and ignores later changes,
-so choose it now. The rules, which `config-check` enforces:
+so choose it now. Two checks apply to it:
 
-- 8 to 128 characters that meet SQL Server's complexity policy (three of: upper case, lower case, digit, symbol);
-- printable ASCII without spaces, excluding `;` `'` `"` `{` `}` and `$` (the first five break the server's connection
-  string, and compose interpolates `$`).
+- `config-check` enforces the length (8 to 128 characters) and the character rule: printable ASCII without spaces,
+  excluding `;` `'` `"` `{` `}` and `$` (the first five break the server's connection string, and compose interpolates
+  `$`).
+- SQL Server enforces its own complexity policy (three of: upper case, lower case, digit, symbol) when it first
+  initialises. A password that fails it stops the `sqlserver` container from becoming healthy; the reason is in
+  `docker compose -f deploy/compose.yaml --env-file deploy/.env logs sqlserver`.
 
 Set `NUGET_SOURCE` in the same file if the image build cannot reach `api.nuget.org` (for example behind a proxy that
 intercepts TLS); see [Troubleshooting](#13-troubleshooting).
@@ -383,8 +386,9 @@ This section is added with the FHIR integration (Ignixa FHIR in the compose stac
   `api.nuget.org`, often behind a TLS-intercepting proxy. Set `NUGET_SOURCE` in `deploy/.env` to a NuGet proxy or
   mirror that is reachable from containers and carries every package in `Directory.Packages.props`, then run
   `up -d --build` again.
-- **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing or has no password. Copy
-  `deploy/.env.example` to `deploy/.env` as in step 2.
+- **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing or has no password. If the file
+  does not exist, copy `deploy/.env.example` to it as in step 2. If it already exists, the copy step does nothing, so
+  add or fix `MSSQL_SA_PASSWORD` in the existing file.
 - **`config-check` exits 1** (`... is invalid`): `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks its
   rules: the database name is 1 to 64 letters, digits or underscores starting with a letter; the password is 8 to 128
   printable ASCII characters without spaces, excluding `;` `'` `"` `{` `}` `$`. The message names the variable and never
