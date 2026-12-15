@@ -458,14 +458,15 @@ internal sealed class FhirSourceCommitter(
         }
 
         // The update follows the latest version read here, which the store checks atomically with the write: a version
-        // committed since then refuses the write and the replan orders this one against it. An ordered commit is ordered
-        // before the subject checks: a version a stored one supersedes is not this commit's to refuse for its Patient or
-        // EHR (they can have moved on with the newer version, a relink followed by a $commit for the new Patient).
-        VersionRecord? latest = association is null
-            ? null
-            : await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
-        if (latest is not null && source.Ordered is { } entry)
+        // committed since then refuses the write and the replan orders this one against it. An ordered commit (the sync
+        // job's) reads it and is ordered before the subject checks: a version a stored one supersedes is not this commit's
+        // to refuse for its Patient or EHR (they can have moved on with the newer version, a relink followed by a $commit
+        // for the new Patient). An unordered one ($commit) reads it after them, right before it plans, so a version
+        // committed during the subject checks is the one it follows rather than a stale one, and a refused one reads none.
+        VersionRecord? latest = null;
+        if (association is not null && source.Ordered is { } entry)
         {
+            latest = await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
             StoredOrder order = await OrderAsync(source.TenantId, latest, source.Receipt!.Resource, entry, cancellationToken).ConfigureAwait(false);
             if (order == StoredOrder.Superseded)
             {
@@ -487,6 +488,11 @@ internal sealed class FhirSourceCommitter(
         if (association is not null && association.EhrId != linkedEhr)
         {
             return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
+        }
+
+        if (association is not null && latest is null)
+        {
+            latest = await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
         }
 
         OpenEhrResult<VersionPlan> planned = association is null
