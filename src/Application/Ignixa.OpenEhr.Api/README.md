@@ -383,9 +383,12 @@ found against the store carry no version label.
    (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
    it); findings are listed in version order after their label
    (`versions[0]: /archetype_details/template_id: The composition's template is not known.`), 400 with the content
-   message. The per-request limits end the check with one unlabelled finding:
+   message. The per-request finding-count and diagnostic-text limits end the check with one unlabelled finding:
    `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
-   or `/: The request names more templates than the server checks per request.`.
+   The per-request template-count limit ends it with
+   `/: The request names more templates than the server checks per request.`.
+   By contrast, the per-request work limit ends the check with that version's labelled finding:
+   `versions[i]: /: The composition exceeds the server's template validation work limit. (unsupported-constraint)`.
 4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
    `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
    read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
