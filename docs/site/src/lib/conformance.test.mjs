@@ -37,12 +37,15 @@ const recount = (r) => {
 };
 
 describe('the committed report', () => {
-  it('parses, its summary adds up over its suites and tests, and it holds both runner checks', () => {
-    const raw = JSON.parse(LIVE_REPORT_TEXT);
+  // Only through the validator: it already checks each suite summary against its tests' outcomes, so what is asserted
+  // here is what the page renders from.
+  it('passes the validator, its summary adds up over its suites, every suite ran tests, and it holds both runner checks', () => {
     const summary = parseConformanceReport(LIVE_REPORT_TEXT, 'docs/conformance-report.json');
     const { total, passed, failed, namedExceptions, skipped } = summary.summary;
     assert.equal(total, passed + failed + namedExceptions + skipped);
-    assert.deepEqual(summary.summary, outcomeCounts(raw.suites.flatMap((s) => s.tests)));
+    const keys = Object.keys(summary.summary);
+    assert.deepEqual(summary.summary, Object.fromEntries(keys.map((key) => [key, summary.suites.reduce((sum, suite) => sum + suite.summary[key], 0)])));
+    assert.ok(summary.suites.length > 0 && summary.suites.every((suite) => suite.summary.total > 0));
     assert.deepEqual(
       summary.runnerChecks.map((c) => c.id),
       ['tenant-zero-unreachable', 'tenant-isolation'],
