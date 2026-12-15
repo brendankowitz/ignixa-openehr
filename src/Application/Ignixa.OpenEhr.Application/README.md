@@ -210,7 +210,8 @@ names the source's Patient (`FhirConnectResult.Subject`, which it does only for 
 absolute reference whose REST base is not the tenant's (`SourceRestBase`, see the options table) is on another FHIR server: the entries are left unlinked (a pure transform refuses
 nothing; `$commit` refuses such a source) and the result carries the warning `The source's Patient belongs to another
 FHIR server, so the entries are not linked to it.` The tenant's `Language` must be a language of the
-template, or the composition builder refuses the composition (a fatal `template-constraint` issue at `/name`).
+template, or the composition builder refuses the composition (a fatal `template-constraint` issue at `/name`). A relative
+or bare Patient reference is taken to be on the tenant's `SourceBaseUrl` (see the trust assumption under `$commit`).
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
@@ -231,7 +232,17 @@ not carry) is reported among the issues.
 `CommitFhirCommand(TenantId, ReadOnlyMemory<byte> Body, FhirVersion? FhirVersion, string TemplateId)`, with the same
 inputs as `$toopenehr`, converts the source the same way and commits the COMPOSITION to the EHR of the source's Patient
 through the composition routes' planning, RM validation, template gate (fail-closed for value-set references without a
-tenant provider) and committer (`CommitFhirHandler`). In order:
+tenant provider) and committer (`CommitFhirHandler`).
+
+Trust assumption (ruling 5): the ingress of `$commit` and `$toopenehr` is the tenant's authenticated FHIR source, the
+server at `SourceBaseUrl`; the Api must admit to these routes only callers that speak for that source. The server does
+not verify where a submitted resource came from: it takes the source's word for which Patient a resource is about. A
+relative (`Patient/p1`) or bare Patient reference therefore means the Patient with that logical id on the tenant's
+`SourceBaseUrl`, and is linked (and for `$commit`, filed) under that namespace; only an absolute reference carries its
+own server, which must then be the tenant's (`SourceRestBase`). A caller that is not the tenant's source could name any
+of its Patients by a relative reference.
+
+In order:
 
 1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
 2. Admission (ruling 6): the engine admitted the source (`FhirConnectResult.SourceAdmitted`) and no issue is fatal or
