@@ -70,13 +70,15 @@ function parseRepoLink(value) {
   if (segments === undefined) {
     return undefined;
   }
-  return { key: url.href, link: { url: written, kind, path: repoPath(segments, kind) } };
+  return { url: written, kind, path: repoPath(segments, kind) };
 }
 
 /**
  * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`, template content
  * included: GitHub blob, tree, edit and raw pages, and raw.githubusercontent.com files, with the branch written `main` or
- * `refs/heads/main`. URLs in text are not links and are ignored.
+ * `refs/heads/main`. URLs in text are not links and are ignored. Links are distinct by their attribute value exactly
+ * as the parser gives it, not by the URL it normalizes to: the URL parser percent-encodes or drops a control character,
+ * so a link holding one would otherwise be hidden by an earlier clean link to the same URL, and never checked.
  * @param {string} html a built page
  * @returns {{ url: string, kind: 'blob' | 'tree' | 'edit' | 'raw', path: string | undefined, line: number | undefined, column: number | undefined }[]}
  *   in document order; `url` is the attribute value as written (trimmed), `path` the repository path (`.` for the root),
@@ -90,11 +92,11 @@ export function extractRepoLinks(html) {
   const visit = (node) => {
     for (const property of URL_PROPERTIES) {
       const value = node.properties?.[property];
-      const parsed = typeof value === 'string' ? parseRepoLink(value) : undefined;
-      if (parsed !== undefined && !links.has(parsed.key)) {
+      const link = typeof value === 'string' && !links.has(value) ? parseRepoLink(value) : undefined;
+      if (link !== undefined) {
         // A parser-supplied element (an implied body) has no source position; the link is still checked.
         const start = node.position?.start;
-        links.set(parsed.key, { ...parsed.link, line: start?.line, column: start?.column });
+        links.set(value, { ...link, line: start?.line, column: start?.column });
       }
     }
     // A <template>'s parsed children live in `content`, not `children`; cloned into the page, its links are live.

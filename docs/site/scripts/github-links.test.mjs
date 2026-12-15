@@ -253,6 +253,21 @@ describe('findBadRepoLinks', () => {
     }
   });
 
+  // The URL parser percent-encodes U+0085 and drops a tab, so a literal-control link normalizes to the same URL as a
+  // clean one; deduplication must not let the clean occurrence hide it, in either order.
+  it('rejects a link holding a control character after a clean link that normalizes to the same URL', () => {
+    const CONTROL = 'its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes';
+    for (const [clean, literal] of [
+      [`${REPO}/blob/main/README.md#a%C2%85`, `${REPO}/blob/main/README.md#a\x85`],
+      [`${REPO}/blob/main/README.md`, `${REPO}/blob/main/READ\tME.md`],
+    ]) {
+      for (const [first, second, line] of [[clean, literal, 2], [literal, clean, 1]]) {
+        const links = extractRepoLinks(`<a href="${first}">a</a>\n<a href="${second}">b</a>`);
+        assert.deepEqual(findBadRepoLinks(links, tracked), [{ kind: 'blob', line, column: 1, reason: CONTROL }], JSON.stringify([first, second]));
+      }
+    }
+  });
+
   // check-build prints these to the public build log, so a bad link is given only by its source position, its kind and a
   // fixed reason: nothing derived from the URL, whose path, query or fragment can hold a token.
   it('returns each bad link by position, kind and a fixed reason, never any part of its URL', () => {
