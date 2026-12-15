@@ -48,10 +48,13 @@ internal static class E2EEnvironment
         return target.BaseUri ?? throw new InvalidOperationException(target.SkipReason ?? "The E2E base address is not usable.");
     }
 
-    /// <summary>Resolves <paramref name="configured"/> (null or blank: the default address, which is not an error) and probes it.</summary>
+    /// <summary>
+    /// Resolves <paramref name="configured"/> and probes it. Null (the variable is absent) means the default address; any
+    /// other value, an empty or whitespace-only one included, must be a usable address or it is a configuration error.
+    /// </summary>
     internal static StackTarget Resolve(string? configured)
     {
-        string text = string.IsNullOrWhiteSpace(configured) ? DefaultBaseUrl : configured.Trim();
+        string text = configured is null ? DefaultBaseUrl : configured.Trim();
 
         // User info, a query or a fragment would be refused by OpenEhrServiceAddress later, so they are invalid here too.
         // The message is fixed: the value may carry a credential.

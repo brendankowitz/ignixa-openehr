@@ -343,7 +343,8 @@ They read the server address from `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://
 failed, only when no stack is there: connection refused, host not found, network unreachable, or no status line from
 `/health/live` within 2 seconds. Every other outcome fails them with the URL and what was seen: a non-2xx status
 (redirects are not followed, so a 3xx fails too), a malformed or aborted response, a TLS error, or a
-`IGNIXA_OPENEHR_E2E_BASEURL` that is set but is not an absolute http(s) URL without user info, query or fragment. They
+`IGNIXA_OPENEHR_E2E_BASEURL` that is set but is not an absolute http(s) URL without user info, query or fragment (an
+empty value counts: only an absent variable means the default). They
 write data to tenants 1 and 2 (each run uploads its own uniquely named template), so use a stack you do not mind writing
 to. To point them elsewhere:
 

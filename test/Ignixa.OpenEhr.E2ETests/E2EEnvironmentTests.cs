@@ -138,6 +138,31 @@ public sealed class E2EEnvironmentTests
         target.BaseUri.ShouldBeNull();
     }
 
+    // A variable that is set but empty or whitespace-only is a configuration mistake, not "unset": it must not quietly
+    // fall back to the default address (and then skip). Only an absent variable (null) means the default.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public void GivenConfiguredButBlankAddress_WhenResolve_ThenFailsAndDoesNotSkip(string configured)
+    {
+        StackTarget target = E2EEnvironment.Resolve(configured);
+
+        target.SkipReason.ShouldBeNull();
+        target.FailureReason.ShouldNotBeNull().ShouldContain(E2EEnvironment.BaseUrlVariable);
+        target.BaseUri.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenAbsentVariable_WhenResolve_ThenItIsNotAConfigurationError()
+    {
+        StackTarget target = E2EEnvironment.Resolve(null);
+
+        // Whatever the default address does on this machine (healthy, skipped or failing the probe), it is not a bad setting.
+        target.FailureReason?.ShouldNotContain("is set but");
+        target.BaseUri?.Port.ShouldBe(18080);
+    }
+
     [Fact]
     public void GivenStackAnsweringOk_WhenResolve_ThenNeitherSkipsNorFails()
     {
