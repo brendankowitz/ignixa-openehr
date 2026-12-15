@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems } from './check-build.mjs';
+import { conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
 
 // check-build prints to the public build log, so a message gives a location (the page, and line:column where there is an
 // element) and a fixed reason, never text read from the page or its source: a title, a cell, a link.
@@ -107,5 +107,76 @@ describe('repoLinkProblems', () => {
       problems: [`dist/a/index.html: ${UNPARSABLE}`],
       count: 0,
     });
+  });
+});
+
+describe('userinfoProblems', () => {
+  const PAGE_PATH = 'dist/guides/x/index.html';
+  const at = (where, attribute) => `${PAGE_PATH}:${where}: ${attribute} attribute has userinfo`;
+
+  it('reports an autolink that Astro rendered from prose, by page, line:column and a fixed reason', () => {
+    const html = '<p>KiteProbe A <a href="https://author@example.org/manual">https://author@example.org/manual</a> end.</p>';
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:16', 'href')]);
+  });
+
+  it('reports a github.com repository link with userinfo, which the tracked-path check does not judge', () => {
+    const html = '<main>\n<a href="https://author@github.com/brendankowitz/ignixa-openehr/blob/main/README.md">x</a></main>';
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('2:1', 'href')]);
+  });
+
+  it('reports a srcset entry, an img src and a link inside a template', () => {
+    const html = [
+      '<img srcset="/a.png 1x, https://author@example.org/b.png 2x" alt="">',
+      '<img src="//author@example.org/c.png" alt="">',
+      '<template><a href="https://author@example.org/t">t</a></template>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'srcset'), at('2:1', 'src'), at('3:11', 'href')]);
+  });
+
+  it('reports every other URL-bearing attribute under its HTML name', () => {
+    const URL_WITH_USERINFO = 'https://author@example.org/x';
+    const html = [
+      `<video poster="${URL_WITH_USERINFO}"></video>`,
+      `<object data="${URL_WITH_USERINFO}"></object>`,
+      `<form action="${URL_WITH_USERINFO}"><button formaction="${URL_WITH_USERINFO}">b</button></form>`,
+      `<blockquote cite="${URL_WITH_USERINFO}">q</blockquote>`,
+      `<table background="${URL_WITH_USERINFO}"></table>`,
+      `<img longdesc="${URL_WITH_USERINFO}" alt="">`,
+      `<link rel="preload" as="image" imagesrcset="${URL_WITH_USERINFO} 1x">`,
+      `<a href="/ok" ping="/ok ${URL_WITH_USERINFO}">p</a>`,
+      `<svg><use xlink:href="${URL_WITH_USERINFO}"></use><a href="${URL_WITH_USERINFO}"></a></svg>`,
+    ].join('\n');
+    const attributes = userinfoProblems(PAGE_PATH, html).map((problem) => problem.split(': ')[1].split(' ')[0]);
+    assert.deepEqual(attributes, ['poster', 'data', 'action', 'formaction', 'cite', 'background', 'longdesc', 'imagesrcset', 'ping', 'xlink:href', 'href']);
+  });
+
+  it('names neither the userinfo, the host nor the URL in a message', () => {
+    const html = '<a href="https://author:secret@example.org/manual?token=MARKER">x</a>';
+    const [problem, ...rest] = userinfoProblems(PAGE_PATH, html);
+    assert.deepEqual(rest, []);
+    assert.doesNotMatch(problem, /author|secret|example|MARKER|manual/);
+  });
+
+  it('accepts a clean page, an @ after the host, and a scheme hasUserinfo does not judge', () => {
+    const html = [
+      '<a href="https://example.org/a@b">a</a>',
+      '<a href="https://example.org/?q=a@b#c@d">b</a>',
+      '<a href="mailto:a@b">m</a>',
+      '<a href="/guides/x/#a@b">c</a>',
+      '<img srcset="/a.png 1x, https://example.org/b@c.png 2x" src="/a.png" alt="">',
+      '<p>https://author@example.org/manual as text</p>',
+      '<a title="https://author@example.org/x">t</a>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+  });
+
+  it('escapes the page path', () => {
+    assert.deepEqual(userinfoProblems('dist/a\x1b[2J/index.html', '<a href="https://author@example.org/">x</a>'), [
+      'dist/a\\x1b[2J/index.html:1:1: href attribute has userinfo',
+    ]);
+  });
+
+  it('reports a page the HTML parser fails on by page and a fixed reason, never the parser message', () => {
+    assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://author@example.org/">x</a>${DEEP}`), [`${PAGE_PATH}: ${UNPARSABLE}`]);
   });
 });

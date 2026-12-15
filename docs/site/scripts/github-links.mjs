@@ -2,6 +2,8 @@
 // git tracks. The site's link validator checks only internal links, so without this a renamed or deleted file would
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
+import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { appliesTo, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls } from './sync-docs.mjs';
 
 const OWNER = 'brendankowitz';
 const REPOSITORY = 'ignixa-openehr';
@@ -84,6 +86,14 @@ function parseRepoLink(value) {
   return { url: written, kind, path: repoPath(segments, kind) };
 }
 
+/** Calls `visit` on every node of `node`'s tree in document order; a <template>'s parsed children live in `content`, not `children`, and cloned into the page they are live. */
+function walk(node, visit) {
+  visit(node);
+  for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
+    walk(child, visit);
+  }
+}
+
 /**
  * Every distinct link to this repository's main branch in an `href` or `src` attribute of `html`, template content
  * included: GitHub blob, tree, edit and raw pages, and raw.githubusercontent.com files, with the branch written `main` or
@@ -100,7 +110,7 @@ function parseRepoLink(value) {
  */
 export function extractRepoLinks(html) {
   const links = new Map();
-  const visit = (node) => {
+  walk(parseHtml(html), (node) => {
     for (const property of URL_PROPERTIES) {
       const value = node.properties?.[property];
       const link = typeof value === 'string' && !links.has(value) ? parseRepoLink(value) : undefined;
@@ -110,13 +120,44 @@ export function extractRepoLinks(html) {
         links.set(value, { ...link, line: start?.line, column: start?.column });
       }
     }
-    // A <template>'s parsed children live in `content`, not `children`; cloned into the page, its links are live.
-    for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
-      visit(child);
-    }
-  };
-  visit(parseHtml(html));
+  });
   return [...links.values()];
+}
+
+/** The URLs in a parsed attribute value: `srcset` entries, `ping` tokens (hast splits them), or the one value. */
+function urlsOf(attribute, value) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value];
+}
+
+/**
+ * Every URL-bearing attribute of `html` that holds a URL with userinfo (hasUserinfo), template content included. The
+ * attributes are the ones the sync checks in raw HTML (HTML_URL_ATTRIBUTES), `srcset`/`imagesrcset` by entry and `ping`
+ * by token, so a URL that reached the page by another road (a GFM autolink in prose, a hand-written page) is judged too.
+ * Reported by attribute name and element position only, never by the URL, which can hold credentials.
+ * @param {string} html a built page
+ * @returns {{ attribute: string, line: number | undefined, column: number | undefined }[]}
+ *   in document order, one per attribute however many of its URLs have userinfo; `line`:`column` where the element
+ *   starts (both undefined when the parser supplied it, so it has no source position)
+ * @throws {Error} with a fixed message and no `cause` when the HTML parser fails, as extractRepoLinks does
+ */
+export function findUserinfoUrls(html) {
+  const found = [];
+  walk(parseHtml(html), (node) => {
+    if (node.type !== 'element') {
+      return;
+    }
+    for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
+      const value = node.properties[property];
+      if ((typeof value === 'string' || Array.isArray(value)) && appliesTo(attribute, node.tagName) && urlsOf(attribute, value).some(hasUserinfo)) {
+        const start = node.position?.start;
+        found.push({ attribute, line: start?.line, column: start?.column });
+      }
+    }
+  });
+  return found;
 }
 
 /**

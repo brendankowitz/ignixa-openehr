@@ -1,6 +1,7 @@
 // Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/,
 // the conformance page shows the committed report's totals and runner checks, and every link to a file of this
-// repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks.
+// repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks, and no URL-bearing attribute of any
+// page has userinfo.
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +9,7 @@ import { fromHtml } from 'hast-util-from-html';
 import { sidebar } from '../sidebar.mjs';
 import { parseConformanceReport } from '../src/lib/conformance.mjs';
 import { primaryRunnerCheckTable } from './conformance-page.mjs';
-import { extractRepoLinks, findBadRepoLinks } from './github-links.mjs';
+import { extractRepoLinks, findBadRepoLinks, findUserinfoUrls } from './github-links.mjs';
 import { distPageFor, listSyncedSources, listTrackedPaths } from './sync-docs.mjs';
 
 const SYNCED_PAGES = ['adr/adr-2612-ignixa-openehr-architecture', 'guides/fhir-connect-feature-matrix'];
@@ -144,6 +145,22 @@ export function repoLinkProblems(page, html, tracked) {
   return { problems, count: links.length };
 }
 
+/**
+ * The URL-bearing attributes of one built page that hold a URL with userinfo. The sync checks Markdown destinations and
+ * raw HTML, but a GFM literal autolink in prose is text to its parser and Astro renders it as a link, and a hand-written
+ * page is not synced at all, so the final HTML is judged here. A problem is given by position, attribute and a fixed
+ * reason, never by the URL: it can hold credentials and the result goes to the public build log.
+ * @param {string} page the page's path, for messages
+ * @param {string} html the built page
+ */
+export function userinfoProblems(page, html) {
+  const found = readPage(findUserinfoUrls, html);
+  if (found === UNREADABLE) {
+    return [`${showPath(page)}: ${UNPARSABLE}`];
+  }
+  return found.map(({ attribute, line, column }) => `${showPath(page)}${line === undefined ? '' : `:${line}:${column}`}: ${attribute} attribute has userinfo`);
+}
+
 async function main() {
   const siteRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const repoRoot = path.resolve(siteRoot, '..', '..');
@@ -194,9 +211,11 @@ async function main() {
   const pages = (await readdir(dist, { recursive: true })).filter((file) => file.endsWith('.html')).sort();
   let repoLinkCount = 0;
   for (const page of pages) {
-    const { problems: broken, count } = repoLinkProblems(`dist/${page.split(path.sep).join('/')}`, await readFile(path.join(dist, page), 'utf8'), tracked);
+    const distPage = `dist/${page.split(path.sep).join('/')}`;
+    const html = await readFile(path.join(dist, page), 'utf8');
+    const { problems: broken, count } = repoLinkProblems(distPage, html, tracked);
     repoLinkCount += count;
-    problems.push(...broken);
+    problems.push(...broken, ...userinfoProblems(distPage, html));
   }
 
   if (problems.length > 0) {
@@ -204,7 +223,7 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pages.length} pages name tracked paths)`,
+    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pages.length} pages name tracked paths, and no URL attribute in them has userinfo)`,
   );
 }
 

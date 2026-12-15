@@ -227,7 +227,7 @@ function strikesThrough(text, offset, repoRelativePath) {
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
 // inline SVG too, which parses `href` and `xlink:href` (as `xLinkHref`) in the SVG and HTML namespaces alike.
-const HTML_URL_ATTRIBUTES = new Map([
+export const HTML_URL_ATTRIBUTES = new Map([
   ['href', 'href'],
   ['src', 'src'],
   ['srcSet', 'srcset'],
@@ -242,11 +242,11 @@ const HTML_URL_ATTRIBUTES = new Map([
   ['ping', 'ping'],
   ['xLinkHref', 'xlink:href'],
 ]);
-const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
+export const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
 // `ping` is a list of URLs separated by ASCII whitespace.
 const SPACE_SEPARATED_ATTRIBUTES = new Set(['ping']);
 // `data` is a URL only on <object>; elsewhere it is an unknown attribute with no URL meaning.
-const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
+export const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
 // `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
@@ -326,7 +326,7 @@ function urlProblem(url, attribute) {
 const trimAsciiWhitespace = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
 
 /** The URLs of an HTML `srcset`: each is a run of non-ASCII-whitespace (trailing commas end it), then descriptors up to a comma. */
-function srcsetUrls(srcset) {
+export function srcsetUrls(srcset) {
   const urls = [];
   let rest = srcset.replace(/^[\t\n\f\r ,]+/, '');
   while (rest !== '') {
