@@ -616,7 +616,8 @@ the checkpoint advanced, and in a `Failed` run whose walk completed).
   not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
   or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
   MaxResponseBytes.`), a Patient read's transport
-  failure (the client's sentence; not 404, 410 or a Patient over `MaxResponseBytes`, which fail the entry), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
+  failure (the client's sentence; not 404, 410 or a Patient over `MaxResponseBytes`, which fail the entry, and not when
+  a version stored during the read supersedes the entry, which is then skipped), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
   configuration changed during the run.`
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
 - Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
@@ -694,7 +695,12 @@ Entries are handled oldest first.
   depends on its subject (a Patient the source no longer has, an EHR no longer linked to its Patient), with nothing
   read from the source or recorded. A version a newer `$commit` superseded (after a relink and a `$commit` for the new
   Patient, say) never fails and holds the checkpoint for a Patient or EHR it will never be applied to. The commit
-  orders it again, atomically with its write (**Order** above).
+  orders it again, atomically with its write (**Order** above). A newer version stored after that first order (a relink
+  and a `$commit` landing while its Patient is read, say) is met again before any failure is recorded for the entry: a
+  failure decided before the commit's ordered write (a Patient read answering 404 or 410 or over `MaxResponseBytes`, a
+  subject the job does not read, a refusal for its subject) and a Patient read's transport failure make it **skipped**
+  instead (**replayed** when the stored version is this very one, which `$commit` committed meanwhile), with nothing
+  recorded and the run going on, when a stored version supersedes it by then.
 - Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is

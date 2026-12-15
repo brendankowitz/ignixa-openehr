@@ -1046,6 +1046,48 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
     }
 
+    [Theory]
+    [InlineData("not found")]
+    [InlineData("gone")]
+    [InlineData("too large")]
+    [InlineData("transport failure")]
+    public async Task GivenARelinkAndANewerDollarCommitWhileAnOlderVersionsPatientReadFails_WhenRun_ThenTheOlderIsSkippedAsSupersededWithoutAReceiptAndTheCheckpointAdvances(
+        string failure)
+    {
+        // The pre-check finds v1 stored (older), so v2's Patient is read; during that read the EHR is relinked to p2 and
+        // $commit stores v3 for p2, and the read then fails. v2 never reaches the commit's ordered write, yet v3 supersedes
+        // it: recording the failure would hold the checkpoint (or the run) for a version that will never be applied.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2"))]);
+        int reads = 0;
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), async () =>
+        {
+            reads++;
+            await _harness.RelinkAsync(from: "p1", to: "p2");
+            (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            return failure switch
+            {
+                "not found" => new FhirSourceRead.NotFound(),
+                "gone" => new FhirSourceRead.Gone(),
+                "too large" => new FhirSourceRead.TooLarge(),
+                _ => new FhirSourceRead.Failed("The FHIR source could not be reached, or broke off its response."),
+            };
+        });
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        reads.ShouldBe(1);
+        view.Outcome.ShouldBe(FhirSyncRunOutcome.Completed);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await CheckpointAsync()).ShouldBe(view.Window.End);
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
     [Fact]
     public async Task GivenDeleteModeAndDollarCommitCommittedANewerVersionTheWalkDoesNotHold_WhenAnOlderDeletionIsSynced_ThenItIsSkippedAsSupersededAndTheCompositionStays()
     {

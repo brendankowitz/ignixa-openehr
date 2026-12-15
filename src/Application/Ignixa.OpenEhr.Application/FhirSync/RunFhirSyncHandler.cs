@@ -54,7 +54,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is first ordered against the
 /// stored composition (<see cref="FhirSourceCommitter.IsSupersededAsync"/>, the order below): one a stored version
 /// supersedes is <see cref="FhirSyncItemOutcome.Skipped"/> before it is converted, before its Patient is read and before
-/// any refusal that depends on its subject, nothing read or recorded. Otherwise it is converted on its own first
+/// any refusal that depends on its subject, nothing read or recorded; and it is ordered again before a failure is
+/// recorded for it (or the run stopped for its Patient read's transport failure), so one a version stored meanwhile
+/// supersedes (a relink and a <c>$commit</c> landing during its Patient read) is skipped rather than failed (replayed when
+/// the stored version is this very one). Otherwise it
+/// is converted on its own first
 /// (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
@@ -124,7 +128,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
 /// when the walk stops (for a reason other than a window or page too large, or for <see cref="WindowTooDense"/> or
 /// <see cref="PageTooLarge"/>), a Patient read
-/// fails for a reason other than 404, 410 or a response too large (the client's fixed reason), the run
+/// fails for a reason other than 404, 410 or a response too large (the client's fixed reason) and no version stored
+/// during the read supersedes the entry, the run
 /// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
 /// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
@@ -536,11 +541,43 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         // that depends on its subject, which may have moved on with the newer version (a relink, then a $commit for the
         // new Patient), so it never fails and holds the checkpoint for a Patient or EHR it will never be applied to. The
         // commit orders again, atomically with its write.
-        if (await _committer.IsSupersededAsync(tenant.TenantId, KeyOf(tenant, entry), entry.LastUpdated, cancellationToken).ConfigureAwait(false))
+        if (await IsSupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false))
         {
             return Step.Done(FhirSyncItemOutcome.Skipped);
         }
 
+        // Ordered again before a failure is recorded: a newer version stored while this one was converted or its Patient
+        // read (a relink and a $commit for the new Patient, say) supersedes it, yet a failure decided before the commit's
+        // ordered write (the Patient missing or too large, a subject the job does not read, a refusal for its subject)
+        // never meets that order and would hold the checkpoint for a version that will never be applied.
+        Step step = await ConvertAndCommitAsync(run, entry, cancellationToken).ConfigureAwait(false);
+        return step.Error is not null && await SupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false) is { } superseded
+            ? superseded
+            : step;
+    }
+
+    private Task<bool> IsSupersededAsync(FhirSyncTenant tenant, FhirHistoryEntry entry, CancellationToken cancellationToken) =>
+        _committer.IsSupersededAsync(tenant.TenantId, KeyOf(tenant, entry), entry.LastUpdated, cancellationToken);
+
+    // The entry ordered again after it was handled, before a failure is recorded or the run stopped for it: null when no
+    // stored version supersedes it; else replayed when that version is this very one ($commit committed it meanwhile, as
+    // recording the failure would have found) and skipped otherwise, nothing recorded either way.
+    private async Task<Step?> SupersededAsync(FhirSyncTenant tenant, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    {
+        if (!await IsSupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, KeyOf(tenant, entry), cancellationToken).ConfigureAwait(false);
+        return Step.Done(receipt?.State == ReceiptState.Committed ? FhirSyncItemOutcome.Replayed : FhirSyncItemOutcome.Skipped);
+    }
+
+    // Converts the entry (hydrating it with its Patient when the engine names one) and commits it, ordered; the step to
+    // take, before UpsertAsync orders a failure again.
+    private async Task<Step> ConvertAndCommitAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    {
+        FhirSyncTenant tenant = run.Tenant;
         OpenEhrResult<FhirConversion> probe = await _committer
             .ConvertAsync(tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
             .ConfigureAwait(false);
@@ -585,8 +622,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                     // network: the entry fails (and holds the checkpoint until it is poison), not the run.
                     return Step.Fail(PatientTooLargeError);
                 case FhirSourceRead.Failed failed:
-                    // The source or the network failed, not the entry: nothing is recorded against it.
-                    return Step.Stop(failed.Reason);
+                    // The source or the network failed, not the entry: nothing is recorded against it, and the run stops
+                    // unless a version stored during the read supersedes the entry, which no retry would apply.
+                    return await SupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false) ?? Step.Stop(failed.Reason);
                 default:
                     throw new InvalidOperationException($"The FHIR source client returned an unknown outcome: {read.GetType().Name}.");
             }
