@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { listTrackedPaths } from '../../scripts/sync-docs.mjs';
 import { CONFIGURED_SUITE_IDS, evidenceHref, parseConformanceReport, referenceHref, summarizeReport } from './conformance.mjs';
 
 // The committed report (docs/conformance-report.json), the page's single source. Only its structure is asserted: its
@@ -823,6 +827,47 @@ const TRACKED = trackedPaths(
   'test/conformance/evidence/ne-005-not-run.json',
 );
 const noGit = () => assert.fail('a URL must not be looked up in git');
+
+const scratch = mkdtempSync(path.join(tmpdir(), 'conformance-git-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let repoCount = 0;
+/**
+ * What ConformanceReport.astro builds from `git ls-files`, over a new git repository whose index tracks exactly `names`.
+ * The names are staged from a blob, not written to disk, so a name the file system refuses (a trailing space on
+ * Windows) can still be tracked, as git allows.
+ */
+const gitTracking = (...names) => {
+  const root = path.join(scratch, String((repoCount += 1)));
+  const git = (...args) => execFileSync('git', ['-c', 'core.protectNTFS=false', '-C', root, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  execFileSync('git', ['init', '--quiet', root]);
+  const blob = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], { input: '', encoding: 'utf8' }).trim();
+  for (const name of names) git('update-index', '--add', '--cacheinfo', '100644', blob, name);
+  const tracked = listTrackedPaths(root);
+  return { isTracked: (p) => (tracked.files.has(p) ? 'file' : tracked.directories.has(p) ? 'directory' : undefined) };
+};
+
+describe('referenceHref with # in a tracked file name, against a git repository', () => {
+  it('links the whole reference when git tracks it as given, encoding # as %23', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a#b.md')), `${BLOB}docs/a%23b.md`);
+  });
+
+  it('prefers the whole tracked name over a tracked file named by the part before the #', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a', 'docs/a#b.md')), `${BLOB}docs/a%23b.md`);
+  });
+
+  it('otherwise splits at the first #, keeping the rest as the anchor, as before', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a')), `${BLOB}docs/a#b.md`);
+    // Neither the whole reference nor the part before its first # is tracked.
+    assert.equal(referenceHref('docs/a#b.md#top', gitTracking('docs/a#b.md')), null);
+  });
+
+  it('asks git about the whole reference first, then the part before the first #', () => {
+    const asked = [];
+    const isTracked = (p) => (asked.push(p), undefined);
+    assert.equal(referenceHref('docs/a#b.md#top', { isTracked }), null);
+    assert.deepEqual(asked, ['docs/a#b.md#top', 'docs/a']);
+  });
+});
 
 describe('referenceHref', () => {
   it('links a tracked file to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {

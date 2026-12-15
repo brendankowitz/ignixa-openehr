@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { extractRepoLinks, findBadRepoLinks } from './github-links.mjs';
+import { listTrackedPaths } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -167,6 +172,23 @@ describe('findBadRepoLinks', () => {
 
   it('rejects an invalid percent-escape', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/bad%zz.md`), ['its path has an invalid percent-escape']);
+  });
+
+  // In a URL a raw # starts the fragment, and a # in a file name is written %23, which is part of the path.
+  it('reads %23 in the path as part of a tracked file name, and a raw # as the fragment, against a git repository', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'github-links-'));
+    try {
+      mkdirSync(path.join(root, 'docs'));
+      writeFileSync(path.join(root, 'docs', 'a#b.md'), '');
+      execFileSync('git', ['init', '--quiet', root]);
+      execFileSync('git', ['-C', root, 'add', '--', 'docs/a#b.md']);
+      const inRepo = (url) => findBadRepoLinks(extractRepoLinks(`<a href="${url}">x</a>`), listTrackedPaths(root)).map((b) => b.reason);
+      assert.deepEqual(inRepo(`${REPO}/blob/main/docs/a%23b.md#L1`), []);
+      assert.deepEqual(inRepo(`${RAW}/docs/a%23b.md?x=1`), []);
+      assert.deepEqual(inRepo(`${REPO}/blob/main/docs/a#b.md`), [NOT_A_FILE]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   // A browser's URL parser drops a tab or line feed inside a URL and percent-encodes a C1 control (U+0085 NEL, which JS

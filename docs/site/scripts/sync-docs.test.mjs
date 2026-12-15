@@ -1497,6 +1497,21 @@ describe('syncDocs', () => {
       }
     });
 
+    // A Markdown destination is a URL: a raw # starts the fragment, so a # in a file name is written %23, which the sync
+    // decodes into the path only after splitting off the fragment, and encodes again exactly once.
+    it('links a tracked file whose name holds #, written %23, and reads a raw # as the start of the fragment', async () => {
+      const repoRoot = await fixture();
+      await writeTracked(repoRoot, 'src/a#b.cs', '');
+      try {
+        await syncWithLink(repoRoot, '../../src/a%23b.cs#L3');
+        const page = await readFile(path.join(repoRoot, 'docs/site/src/content/docs/guides/links.md'), 'utf8');
+        assert.ok(page.includes(`[t](${REPO}/blob/main/src/a%23b.cs#L3)`), page);
+        await assert.rejects(syncWithLink(repoRoot, '../../src/a#b.cs'), notTracked);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
     it('fails naming the source position for an image of a tracked directory', async () => {
       const repoRoot = await fixture();
       await writeTracked(repoRoot, 'docs/guides/pics.md', '# Pics\n\n![all](../../src)\n');

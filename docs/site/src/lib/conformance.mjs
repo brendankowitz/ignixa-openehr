@@ -293,8 +293,9 @@ const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f-\x9f]/g;
 /**
  * Where a named exception's reference links to, or null when it is shown as text. named_exceptions.py accepts any
  * non-blank reference; only two shapes become links:
- * - a repository path, decided by git and not by its shape: the part before any `#anchor` names a tracked file (GitHub
- *   blob) or a tracked directory (GitHub tree), each segment percent-encoded and the `#anchor` kept, with any
+ * - a repository path, decided by git and not by its shape: the whole reference, or else the part before its first
+ *   `#anchor`, names a tracked file (GitHub blob) or a tracked directory (GitHub tree), each segment percent-encoded
+ *   (a `#` in a tracked name as %23) and the `#anchor` kept, with any
  *   whitespace or control character (C1 included) in it encoded. A bare word such as `TBD` therefore stays text, `README.md` links
  *   because it is tracked, and so does a tracked name with spaces. Control characters are not excluded either: git can
  *   track such names, so only what git tracks decides;
@@ -315,10 +316,13 @@ export function referenceHref(reference, { isTracked }) {
     const url = new URL(reference);
     return url.hostname !== '' && url.username === '' && url.password === '' ? url.href : null;
   }
+  // Git can track a name holding `#`, so the whole reference is looked up first (its `#` then encoded as %23); only when
+  // git does not track it is the part after the first `#` read as an anchor.
+  const whole = repoHref(reference, isTracked);
   const anchorAt = reference.indexOf('#');
-  const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
-  const href = repoHref(path, isTracked);
-  return href === null || anchorAt === -1 ? href : `${href}${reference.slice(anchorAt).replace(NOT_IN_FRAGMENT, encodeURIComponent)}`;
+  if (whole !== null || anchorAt === -1) return whole;
+  const href = repoHref(reference.slice(0, anchorAt), isTracked);
+  return href === null ? null : `${href}${reference.slice(anchorAt).replace(NOT_IN_FRAGMENT, encodeURIComponent)}`;
 }
 
 function readAdaptation(value, where) {
