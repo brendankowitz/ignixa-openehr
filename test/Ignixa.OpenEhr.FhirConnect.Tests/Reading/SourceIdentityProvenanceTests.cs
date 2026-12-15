@@ -94,4 +94,43 @@ public class SourceIdentityProvenanceTests
         index.Find(Url, null).Failure.ShouldBe(ReferenceFailure.NotRead);
         index.Find("HTTPS://EXAMPLE.ORG/Basic/a", null).Failure.ShouldBe(ReferenceFailure.NotRead);
     }
+
+    [Theory]
+    [InlineData("A")]
+    [InlineData("B")]
+    public void GivenAbsoluteMissFromIncompleteOrigin_WhenCheckingSubjects_ThenAgreementNeedsIndependentEvidence(string otherIdentifier)
+    {
+        // Even when both visits mean the same person, the no-base chart isn't a direct fullUrl hit.
+        var source = SourceFixture.Read($$$$$"""
+            {"resourceType":"Bundle","entry":[
+              {"fullUrl":"https://h.example/Observation/o","_fullUrl":{"id":5},
+               "resource":{"resourceType":"Observation","id":"o","subject":{"reference":"https://h.example/Patient/p"}}},
+              {"resource":{"resourceType":"Patient","id":"p","identifier":[{"system":"urn:mrn","value":"A"}]}},
+              {"resource":{"resourceType":"Observation","subject":{"identifier":{"system":"urn:mrn","value":"{{{{{otherIdentifier}}}}}"}}}}]}
+            """);
+        source.Entries.Count.ShouldBe(0);
+        source.IsRefused.ShouldBeTrue();
+        source.Codes().Last().ShouldBe((FhirConnectIssueCodes.InvalidValue, "Bundle.entry"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenAbsoluteMissFromIncompleteOrigin_WhenResolving_ThenOnlyTheIncompleteOriginIsRejected(bool incompleteFirst)
+    {
+        var source = SourceFixture.Read("""
+            {"resourceType":"Bundle","entry":[
+              {"fullUrl":"https://h.example/Observation/o","_fullUrl":{"id":5},"resource":{"resourceType":"Observation","id":"o","focus":[{"reference":"https://h.example/Patient/p"}]}},
+              {"resource":{"resourceType":"Observation","focus":[{"reference":"https://h.example/Patient/p"}]}},
+              {"resource":{"resourceType":"Patient","id":"p"}}]}
+            """);
+        var query = source.Compile("focus.resolve()", SourceFixture.Origin).ShouldNotBeNull();
+        foreach (var i in incompleteFirst ? new[] { 0, 1 } : [1, 0])
+        {
+            var focus = source.Entries[i].Element;
+            source.Evaluate(query, focus, new SourceScope(focus, focus), ReferenceTrail.Empty, SourceFixture.Origin,
+                out var status, out _, out _).ShouldNotBeNull().ShouldBeEmpty();
+            status.ShouldBe(i == 0 ? SourceReadStatus.RejectedData : SourceReadStatus.UnresolvedReference);
+        }
+    }
 }

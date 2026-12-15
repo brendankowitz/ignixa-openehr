@@ -30,6 +30,20 @@ public partial class SourceSubjectInvariantTests
             yield return new Example(Layout.Flat, Address.Shared, true, first with { Form = Mode.Absolute },
                 new("o2", Person.Alice, Mode.Identifier, 0)) { MustRead = true };
 
+            // Same absolute spelling, but the only Patient/p claim is a no-base candidate, not a fullUrl.
+            var fallback = first with { Form = Mode.Alias, Wire = new Wire(Rest + "Patient/p", "p") };
+            foreach (var patient in Enum.GetValues<Person>())
+            {
+                yield return new Example(Layout.Flat, Address.Shared, true, fallback,
+                    new("o2", patient, Mode.Identifier, 0)) { MustRefuse = true };
+            }
+
+            // An intact non-REST origin and an incomplete one have the same raw lookup key and both
+            // fail the strict base grammar. Only the incomplete one makes this absolute miss opaque.
+            var intact = fallback with { Id = "o2", OriginFullUrl = "urn:fixture:o2", OriginMetadata = null };
+            yield return new Example(Layout.Flat, Address.Shared, true, intact, fallback) { MustRefuse = true };
+            yield return new Example(Layout.Flat, Address.Shared, true, fallback, intact) { MustRefuse = true };
+
             // Reverse the provenance: an intact absolute reference, but incomplete metadata on its target alias.
             foreach (var patient in Enum.GetValues<Person>())
             {

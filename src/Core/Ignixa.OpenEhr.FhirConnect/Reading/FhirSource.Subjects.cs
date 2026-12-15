@@ -218,7 +218,7 @@ internal sealed partial class FhirSource
     {
         ReferenceFailure.None or ReferenceFailure.NotFound => false,
         ReferenceFailure.UnsupportedForm or ReferenceFailure.Ambiguous or ReferenceFailure.NotRead
-            or ReferenceFailure.WrongVersion or ReferenceFailure.IdentityUnknown => true,
+            or ReferenceFailure.WrongVersion or ReferenceFailure.IdentityUnknown or ReferenceFailure.IncompleteOrigin => true,
         ReferenceFailure.NoLiteral or ReferenceFailure.WrongType or ReferenceFailure.Cycle => true,
     };
 #pragma warning restore CS8524
@@ -262,7 +262,7 @@ internal sealed partial class FhirSource
         private readonly Dictionary<SourceResource, int[]> _targets = new(ReferenceEqualityComparer.Instance);
         // A null fact set means the literal is opaque. Cache that verdict, not an origin-specific fact, since
         // identical canonical lookup keys can have different written REST bases.
-        private readonly Dictionary<(object? Scope, string? Base, bool UnusableBase, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
+        private readonly Dictionary<(object? Scope, string? Base, bool UnusableBase, bool IncompleteOrigin, string Text), (int[]? Facts, bool NamesUnread, int TargetFacts)> _literals = [];
         private int _valueOnly;
 
         public int Count => _kindOf.Count;
@@ -312,7 +312,7 @@ internal sealed partial class FhirSource
                 // One literal in one lookup scope (the one the reference index caches by) always names the same thing, so
                 // it is looked up once however many subjects repeat it: a single patient named thousands of times does not
                 // spend the call's reference resolutions. Distinct literals are each looked up.
-                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, resource.SubjectOrigin.Unusable, text);
+                var key = (text.StartsWith('#') ? (object?)resource : resource.Namespace, resource.ServiceBase, resource.SubjectOrigin.Unusable, resource.IncompleteOrigin, text);
                 if (!_literals.TryGetValue(key, out var named))
                 {
                     if (LiteralFacts(resource, text) is not { } built)

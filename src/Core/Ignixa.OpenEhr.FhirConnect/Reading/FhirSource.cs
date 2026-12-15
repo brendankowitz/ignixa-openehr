@@ -465,6 +465,12 @@ internal sealed partial class FhirSource
             }
 
             var lookup = Locate(reference.Owner, text);
+            if (lookup.Failure == ReferenceFailure.IncompleteOrigin)
+            {
+                RejectResolution(DiagnosticPath(reference), origin);
+                return null;
+            }
+
             var target = lookup.Target;
             failure = target is null ? lookup.Failure
                 : !Allows(element, text, declaredType, expectedType, target) ? ReferenceFailure.WrongType
@@ -829,7 +835,11 @@ internal sealed partial class FhirSource
             _lookups[key] = lookup = Lookup(origin, text);
         }
 
-        return lookup;
+        // The raw index answer can be shared. Its meaning cannot: an incomplete origin may have
+        // lost the REST base needed for the same-base fallback. Only a direct fullUrl hit is independent.
+        return origin.IncompleteOrigin && UriIdentity.HasScheme(text) && lookup is not { Target: not null, UriKey: not null }
+            ? ReferenceLookup.Fail(ReferenceFailure.IncompleteOrigin)
+            : lookup;
     }
 
     private static ReferenceLookup Lookup(SourceResource origin, string text)

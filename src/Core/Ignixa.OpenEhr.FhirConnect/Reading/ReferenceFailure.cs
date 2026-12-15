@@ -37,4 +37,7 @@ internal enum ReferenceFailure
 
     /// <summary>An entry of the namespace has a type or id that cannot be read, so no target is certain.</summary>
     IdentityUnknown,
+
+    /// <summary>The origin fullUrl is incomplete and the absolute name has no independent fullUrl hit.</summary>
+    IncompleteOrigin,
 }
