@@ -29,7 +29,8 @@ namespace Ignixa.OpenEhr.Application;
 /// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
 /// <see cref="BootstrapFhirConnectHandler"/> fills: the host sends <see cref="BootstrapFhirConnectCommand"/> for each
 /// tenant of the settings before it serves requests; and the <see cref="FhirConnectToOpenEhrTransformer"/> over it as
-/// the single <see cref="IFhirToOpenEhrTransformer"/>.
+/// the single <see cref="IFhirToOpenEhrTransformer"/>. The <c>FhirSourceCommitter</c> that <c>$commit</c> and the FHIR
+/// sync job share is registered per dependency, like the handlers, since it holds the unit of work they use.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -71,5 +72,7 @@ public sealed class OpenEhrApplicationModule : Module
             .As<IFhirToOpenEhrTransformer>()
             .SingleInstance()
             .IfNotRegistered(typeof(IFhirToOpenEhrTransformer));
+        builder.RegisterType<FhirSourceCommitter>()
+            .InstancePerDependency();
     }
 }

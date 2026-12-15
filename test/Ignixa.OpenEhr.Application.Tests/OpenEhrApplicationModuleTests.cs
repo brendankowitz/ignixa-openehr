@@ -81,6 +81,16 @@ public sealed class OpenEhrApplicationModuleTests
     }
 
     [Fact]
+    public void GivenModules_WhenResolvingTheFhirSourceCommitter_ThenEachResolutionIsANewInstance()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSourceCommitter committer = container.Resolve<FhirSourceCommitter>();
+
+        committer.ShouldNotBeSameAs(container.Resolve<FhirSourceCommitter>());
+    }
+
+    [Fact]
     public void GivenTheHostsOwnCodeMembershipRegistryRegisteredBeforeTheModule_WhenResolving_ThenItIsKept()
     {
         var hostRegistry = new TenantCodeMembershipRegistry();
