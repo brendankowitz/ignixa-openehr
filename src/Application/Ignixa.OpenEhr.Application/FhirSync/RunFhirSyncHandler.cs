@@ -44,7 +44,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// no empty composition is ever committed; any other is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
-/// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none).
+/// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
+/// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's).
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
@@ -94,6 +95,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
     public const string NotModifiableError = "The Patient's EHR is not modifiable.";
     public const string NotCommittedError = "The FHIR resource version could not be committed.";
+    public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
 
     private const string PatientType = "Patient";
 
@@ -311,7 +313,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         OpenEhrResult<FhirSourceDeletion> deleted = await _committer.DeleteAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
         if (!deleted.IsSuccess)
         {
-            return ProblemStep(deleted.Problem);
+            // The committer refuses a deletion as unprocessable for one reason alone: the composition's EHR is no longer
+            // linked to the Patient it was committed for.
+            return deleted.Problem is OpenEhrProblem.Unprocessable ? Step.Fail(PatientRelinkedError) : ProblemStep(deleted.Problem);
         }
 
         return deleted.Value switch

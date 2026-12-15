@@ -550,10 +550,14 @@ Entries are handled oldest first.
   empty composition is ever filed in the Patient's EHR. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
-  version, committed with the deletion's receipt, the association unchanged as its precondition and the EHR's Patient
-  link as its subject precondition (**deleted**); a resource with no association, or whose composition is already
-  deleted, is **skipped** with nothing recorded (no receipt without a contribution). The associated EHR must still be
-  linked to a FHIR Patient of the tenant's source.
+  version, committed with the deletion's receipt, the association unchanged as its precondition and the Patient the
+  composition was committed for as its subject precondition (**deleted**); a resource with no association, or whose
+  composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution). That
+  Patient is the one the composition's latest version's `FEEDER_AUDIT` names, never the EHR's present link, and the
+  associated EHR must still be linked to exactly that Patient (a FHIR Patient link: scheme `fhir`, party type `PERSON`,
+  namespace the `SourceBaseUrl`, the Patient's id). An EHR relinked to anyone else (seen first, or only on a retry after
+  the store refused the commit) is never adopted: the entry fails with `The deleted FHIR resource's EHR is no longer
+  linked to the Patient its composition was committed for.` and the composition stays.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
   on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
   (after `MaxAttempts` attempts), so each source version is counted poison exactly once. The receipt's `LastError` is
@@ -562,7 +566,8 @@ Entries are handled oldest first.
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
-  not modifiable.` or `The FHIR resource version could not be committed.` (never a problem's or the engine's text).
+  not modifiable.`, `The FHIR resource version could not be committed.` or (a deletion) `The deleted FHIR resource's
+  EHR is no longer linked to the Patient its composition was committed for.` (never a problem's or the engine's text).
   While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
   longer holds the checkpoint, and later runs that read it again count it **skipped**.
 - Entries the walker could not use (no version, no instant, another method) are counted **skipped**.

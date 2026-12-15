@@ -118,6 +118,47 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenDeleteModeAndTheCompositionsEhrRelinkedToAnotherPatientOfTheSource_WhenTheDeletionIsRun_ThenTheCompositionStaysAndTheEntryFails()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        await ShouldHaveRefusedTheDeletionAsync(view);
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndTheEhrRelinkedToAnotherPatientBetweenTheDeletionsReadAndItsCommit_WhenTheDeletionIsRetried_ThenTheCompositionStaysAndTheEntryFails()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        await _harness.RunAsync();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
+        int relinks = 0;
+        var relinking = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            // Once, before the first attempt's commit: the store refuses it, and the retry reads the EHR linked to p2.
+            if (relinks++ == 0)
+            {
+                await _harness.RelinkAsync(from: "p1", to: "p2");
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: relinking).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        await ShouldHaveRefusedTheDeletionAsync(view);
+        relinks.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenDeleteModeAndADeletionAlreadyApplied_WhenReadAgain_ThenItIsReplayed()
     {
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
@@ -544,6 +585,21 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    // A deletion refused because its composition's EHR is no longer its Patient's: nothing deleted, the entry failed and
+    // pending (so the checkpoint stays), with the fixed text.
+    private async Task ShouldHaveRefusedTheDeletionAsync(FhirSyncRunView view)
+    {
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBe(new SourceReceipt(
+            Key("bp", "2"),
+            ReceiptState.Pending,
+            1,
+            "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.",
+            null));
+    }
 
     // Listens to this harness's meter alone, copying every measurement with its tags into measurements.
     private MeterListener Listen(List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements)

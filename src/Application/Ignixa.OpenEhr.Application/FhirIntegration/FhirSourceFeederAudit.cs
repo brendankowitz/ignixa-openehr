@@ -62,4 +62,22 @@ internal static class FhirSourceFeederAudit
         return string.Equals(named?.Namespace, subject.Namespace, StringComparison.Ordinal)
             && string.Equals(named?.Id?.Value, subject.Id, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The Patient of the source at <paramref name="sourceBaseUrl"/> that <paramref name="composition"/>'s feeder audit
+    /// names as the one it was committed for: its <c>originating_system_audit.subject</c> is a FHIR Patient link
+    /// (<see cref="FhirSubjectReference.IsPatientLink"/>) in that namespace (ordinal) with an id. Null otherwise (no
+    /// feeder audit, no subject, another shape or another source).
+    /// </summary>
+    public static SubjectKey? SubjectOf(Composition composition, string sourceBaseUrl)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        ArgumentException.ThrowIfNullOrEmpty(sourceBaseUrl);
+        PartyProxy? subject = composition.FeederAudit?.OriginatingSystemAudit?.Subject;
+        return FhirSubjectReference.IsPatientLink(subject)
+            && subject!.ExternalRef is { Namespace: { } named, Id.Value: { Length: > 0 } id }
+            && string.Equals(named, sourceBaseUrl, StringComparison.Ordinal)
+                ? new SubjectKey(named, id)
+                : null;
+    }
 }
