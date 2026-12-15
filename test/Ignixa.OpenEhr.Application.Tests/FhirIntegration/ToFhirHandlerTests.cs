@@ -22,7 +22,8 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 /// <summary>
 /// Ruling 9: <see cref="ToFhirHandler"/> converts an inline COMPOSITION, or one stored in the tenant read by the rules of
 /// the composition read, with the tenant's real FHIR Connect engine (the vendored blood pressure slice), giving each
-/// top-level resource the deterministic id of <see cref="DeterministicFhirResourceIds"/> when the COMPOSITION has a uid.
+/// top-level resource the deterministic id and <c>urn:uuid</c> fullUrl of <see cref="DeterministicFhirResourceIds"/> when
+/// the COMPOSITION has a uid.
 /// The parameter checks, the configuration, the template and the read's problems are fixed-text problems.
 /// </summary>
 public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
@@ -157,7 +158,7 @@ public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenAnInlineCompositionWithoutUid_WhenConverting_ThenTheBundleHasItsResourcesWithoutIds()
+    public async Task GivenAnInlineCompositionWithoutUid_WhenConverting_ThenTheBundleHasItsResourcesWithoutIdsOrFullUrls()
     {
         ToFhirView view = (await HandleAsync(Inline(Tenant, Json(_bloodPressure)))).Value;
 
@@ -165,6 +166,63 @@ public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
         resources.ShouldNotBeEmpty();
         resources.ShouldAllBe(resource => resource["id"] == null);
         resources.Select(resource => (string?)resource["resourceType"]).ShouldContain("Observation");
+        Entries(view).ShouldAllBe(entry => !entry.ContainsKey("fullUrl"));
+    }
+
+    [Fact]
+    public async Task GivenAStoredComposition_WhenConvertingTwice_ThenEveryEntryHasTheSameDistinctVersion8UrnUuidFullUrl()
+    {
+        (Guid ehrId, VersionView stored) = await StoreBloodPressureAsync();
+
+        string[] first = FullUrls((await HandleAsync(Stored(ehrId, stored.Uid.ObjectIdPart))).Value);
+        string[] second = FullUrls((await HandleAsync(Stored(ehrId, stored.Uid.ToString()))).Value);
+
+        first.ShouldNotBeEmpty();
+        first.ShouldAllBe(fullUrl => UrnUuid().IsMatch(fullUrl) && fullUrl[23] == '8' && "89ab".Contains(fullUrl[28]));
+        first.Distinct().Count().ShouldBe(first.Length);
+        second.ShouldBe(first);
+    }
+
+    [Fact]
+    public async Task GivenAStoredComposition_WhenTheBundleIsWritten_ThenEveryResourceEntryHasAFullUrlAndOnlyTheOutcomeEntryHasNone()
+    {
+        (Guid ehrId, VersionView stored) = await StoreBloodPressureAsync();
+        ToFhirView view = (await HandleAsync(Stored(ehrId, stored.Uid.ObjectIdPart))).Value;
+
+        JsonArray entries = JsonNode.Parse(FhirConnectBundleJsonTests.Write(view))!["entry"]!.AsArray();
+
+        int resources = view.Issues.Count > 0 ? entries.Count - 1 : entries.Count;
+        resources.ShouldBeGreaterThan(0);
+        entries.Take(resources).ShouldAllBe(entry => UrnUuid().IsMatch((string)entry!["fullUrl"]!));
+        entries.Skip(resources).ShouldAllBe(entry => (string?)entry!["resource"]!["resourceType"] == "OperationOutcome" && entry["fullUrl"] == null);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAMappingThatReferencesAnotherEntry_WhenConvertingAnIdentifiedComposition_ThenTheReferenceResolvesThroughItsFullUrlOrTypeAndId(bool byFullUrl)
+    {
+        Composition composition = Copy(_bloodPressure);
+        composition.Uid = new ObjectVersionId { Value = "8849182c-82ad-4088-a07f-48ead4180515::ignixa-openehr::1" };
+        JsonObject patientEntry = Entries(await ConvertWithPatientReferenceAsync(composition, "urn:uuid:00000000-0000-8000-8000-000000000000"))[0];
+        string target = byFullUrl
+            ? (string)patientEntry["fullUrl"]!
+            : "Patient/" + (string)patientEntry["resource"]!["id"]!;
+
+        ToFhirView resolved = await ConvertWithPatientReferenceAsync(composition, target);
+        ToFhirView withheld = await ConvertWithPatientReferenceAsync(composition, target, withholdPatient: true);
+
+        // Published: the Patient entry carries the identity the reference names, and the reference is kept.
+        Entries(resolved).Select(entry => (string?)entry["resource"]!["resourceType"]).ShouldBe(["Patient", "Observation"]);
+        Entries(resolved)[0].ToJsonString().ShouldBe(patientEntry.ToJsonString());
+        UrnUuid().IsMatch((string)patientEntry["fullUrl"]!).ShouldBeTrue();
+        UrnUuid().IsMatch((string)Entries(resolved)[1]["fullUrl"]!).ShouldBeTrue();
+        ((string?)Resources(resolved)[1]["subject"]!["reference"]).ShouldBe(target);
+        resolved.Issues.ShouldNotContain(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference);
+
+        // Withheld: the engine resolves the reference to the omitted Patient by that identity and removes it.
+        Resources(withheld).ShouldHaveSingleItem()["subject"].ShouldBeNull();
+        withheld.Issues.ShouldContain(issue => issue.Code == FhirConnectIssueCodes.UnresolvedReference);
     }
 
     [Fact]
@@ -294,6 +352,78 @@ public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
     [GeneratedRegex(@"\A[A-Za-z0-9\-\.]{1,64}\z")]
     private static partial Regex FhirId();
 
+    [GeneratedRegex(@"\Aurn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z")]
+    private static partial Regex UrnUuid();
+
+    /// <summary>
+    /// Converts <paramref name="composition"/> with mappings of its template that write two entries: a Patient, then an
+    /// Observation whose <c>subject.reference</c> is the literal <paramref name="reference"/>. With
+    /// <paramref name="withholdPatient"/> the Patient also gets a security label the tenant does not carry, so the engine
+    /// omits it.
+    /// </summary>
+    private static async Task<ToFhirView> ConvertWithPatientReferenceAsync(Composition composition, string reference, bool withholdPatient = false)
+    {
+        // Interpolated text is not unindented with the raw string around it, so these lines carry the YAML indentation.
+        string withhold = withholdPatient ? "\n        - name: refused\n          with: { fhir: '$fhirRoot.meta.security', value: TEST }" : string.Empty;
+        using var harness = new FhirIntegrationHarness();
+        harness.Write(Tenant, Path.Combine("templates", BloodPressureOptFile), BloodPressureOptText);
+        harness.Write(Tenant, Path.Combine("mappings", "referencing.context.yml"), """
+            grammar: FHIRConnect/v1.0.0
+            type: context
+            metadata:
+              name: "Referencing"
+              version: 0.0.1
+            spec:
+              system: FHIR
+              version: R4
+            context:
+              profile:
+                url: "Bundle"
+              template:
+                id: "Blood Pressure"
+              archetypes:
+                - "openEHR-EHR-COMPOSITION.blood_pressure.v0"
+              start: "openEHR-EHR-COMPOSITION.blood_pressure.v0"
+            """);
+        harness.Write(Tenant, Path.Combine("mappings", "referencing.model.yml"), $$"""
+            grammar: FHIRConnect/v1.0.0
+            type: model
+            metadata:
+              name: "openEHR-EHR-COMPOSITION.blood_pressure.v0"
+              version: 0.0.1
+            spec:
+              system: FHIR
+              version: R4
+              openEhrConfig:
+                archetype: "openEHR-EHR-COMPOSITION.blood_pressure.v0"
+              fhirConfig:
+                structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle
+            mappings:
+              - name: patient
+                with: { fhir: '$resource.entry.resource' }
+                reference:
+                  resourceType: Patient
+                  mappings:
+                    - name: active
+                      with: { fhir: '$fhirRoot.active', value: 'true' }{{withhold}}
+              - name: observation
+                with: { fhir: '$resource.entry.resource' }
+                reference:
+                  resourceType: Observation
+                  mappings:
+                    - name: status
+                      with: { fhir: '$fhirRoot.status', value: final }
+                    - name: subject
+                      with: { fhir: '$fhirRoot.subject.reference', value: '{{reference}}' }
+            """);
+        (await harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
+        var handler = new ToFhirHandler(harness.Registry, harness.Store, harness.Store);
+
+        OpenEhrResult<ToFhirView> result = await handler.HandleAsync(Inline(Tenant, Json(composition)), CancellationToken.None);
+
+        return result.Value;
+    }
+
     private static ToFhirQuery Inline(TenantId tenantId, string json) => new(tenantId, json, null, null, PatientSupplied: false);
 
     private static ToFhirQuery Stored(Guid ehrId, string uid) => new(Tenant, null, ehrId, uid, PatientSupplied: false);
@@ -306,7 +436,12 @@ public sealed partial class ToFhirHandlerTests : IAsyncLifetime, IDisposable
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors;
 
     private static JsonObject[] Resources(ToFhirView view) =>
-        [.. view.Bundle.ShouldNotBeNull()["entry"]!.AsArray().Select(entry => entry!["resource"]!.AsObject())];
+        [.. Entries(view).Select(entry => entry["resource"]!.AsObject())];
+
+    private static JsonObject[] Entries(ToFhirView view) =>
+        [.. view.Bundle.ShouldNotBeNull()["entry"]!.AsArray().Select(entry => entry!.AsObject())];
+
+    private static string[] FullUrls(ToFhirView view) => [.. Entries(view).Select(entry => (string)entry["fullUrl"]!)];
 
     private static string[] Ids(ToFhirView view) => [.. Resources(view).Select(resource => (string)resource["id"]!)];
 

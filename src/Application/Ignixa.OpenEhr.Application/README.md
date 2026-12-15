@@ -374,16 +374,21 @@ nothing. The template is the COMPOSITION's `archetype_details.template_id`. In o
 | The COMPOSITION names no template | `Invalid` | 400 | `The composition names no template (archetype_details.template_id).` |
 | The template is not among the engine's templates | `Invalid` | 400 | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
 
-**Resource ids.** Each top-level resource gets the id `DeterministicFhirResourceIds` computes: the lower-case RFC 4648
-base32 text, without padding, of the SHA-256 of (versioned object uid, mapping name, occurrence key), each as UTF-8
-prefixed with its 4-byte big-endian length. Ids are 52 characters of `[a-z2-7]`, valid FHIR ids, and the same for every
-revision of a composition and on every request, so a client can update the resources it stored from an earlier call.
-A COMPOSITION without a uid, or with one that is not an OBJECT_VERSION_ID (an inline composition can be either), yields
-resources without ids. The tenant is not hashed (ADR 2612: the uid, the mapping name and the occurrence key): stored
-uids are UUIDs this server mints, so two tenants share one with negligible probability. Entries have no `fullUrl`.
+**Resource ids and fullUrls.** Each top-level resource gets the id and entry `fullUrl` `DeterministicFhirResourceIds`
+computes from one SHA-256 of (versioned object uid, mapping name, occurrence key), each as UTF-8 prefixed with its
+4-byte big-endian length. The id is the lower-case RFC 4648 base32 text of the digest, without padding: 52 characters
+of `[a-z2-7]`, a valid FHIR id. The `fullUrl` is `urn:uuid:` and an RFC 9562 version 8 UUID (lower-case, hyphenated):
+the first 16 bytes of the digest with the version nibble set to `8` and the variant bits to `10`. Both are the same for
+every revision of a composition and on every request, so a client can update the resources it stored from an earlier
+call, and another entry may reference a resource by its `fullUrl` or by `Type/id`. A COMPOSITION without a uid, or with
+one that is not an OBJECT_VERSION_ID (an inline composition can be either), yields entries with neither an id nor a
+`fullUrl`. The tenant is not hashed (ADR 2612: the uid, the mapping name and the occurrence key): stored uids are UUIDs
+this server mints, so two tenants share one with negligible probability.
 
 **Bundle.** The engine's collection Bundle, unchanged, plus, when the conversion has issues, one last entry
-`{"resource": OperationOutcome}` (the IG allows an OperationOutcome entry). The OperationOutcome carries the fidelity
+`{"resource": OperationOutcome}` without a `fullUrl` (the IG allows an OperationOutcome entry; it describes this
+response, not a resource of the composition, so it has no deterministic identity). The OperationOutcome carries the
+fidelity
 as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fidelity` (`valueCode` `lossy` or
 `unmapped`; an R4 Bundle cannot carry extensions) and the issues as above, so a Bundle without one is lossless. When
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
