@@ -1052,6 +1052,32 @@ describe('transformMarkdown links', () => {
     });
   });
 
+  // Raw HTML already refuses a URL with userinfo: docs have no reason to embed credentials, and such a URL is
+  // phishing-shaped. A Markdown link is copied as written too, so it gets the same rule, by position and kind only.
+  describe('external Markdown URLs with userinfo fail, by position and kind only', () => {
+    const USERINFO = 'target is a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+    const redacted = (expected) => (error) => error.message === expected && !/MARKER|example\.org/.test(error.message);
+
+    for (const [label, markdown, where] of [
+      ['a link with a user and password', 'See [x](https://MARKERUSER:MARKERPW@example.org/MARKER?q=MARKER#MARKER)', '3:5: link'],
+      ['a link with an empty userinfo', '[x](https://@example.org/MARKER)', '3:1: link'],
+      ['a link with an @ in the userinfo', '[x](HTTP://MARKER@b@example.org/)', '3:1: link'],
+      ['a protocol-relative link', '[x](//MARKERUSER@example.org/MARKER)', '3:1: link'],
+      ['an autolink', '<https://MARKERUSER:MARKERPW@example.org/>', '3:1: link'],
+      ['an image', '![i](https://MARKERUSER@example.org/i.png)', '3:1: image'],
+      ['a definition', '[r]\n\n[r]: <https://MARKERUSER@example.org/a b> "t"', '5:1: definition'],
+    ]) {
+      it(`rejects ${label}`, () => {
+        assert.throws(() => transformIn([], `# T\n\n${markdown}\n`), redacted(`docs/guides/g.md:${where} ${USERINFO}`));
+      });
+    }
+
+    it('accepts an @ after the host, a mailto: link and an email autolink, unchanged', () => {
+      const body = '[x](https://example.org/@user?by=a@b#c@d) [m](mailto:a@b.c) <a@b.c> [y](//example.org/@x)\n';
+      assert.ok(transformIn([], `# T\n\n${body}`).endsWith(body));
+    });
+  });
+
   describe('targets that are not synced docs must exist', () => {
     // `where` is the source file, the node's line:column and its kind; the target itself is never named.
     const missing = (where) => (error) => error.message.startsWith(`${where} target does not exist in the repository`);

@@ -242,17 +242,25 @@ const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 const CONTROL_IN_URL =
   'an `http:`, `https:` or protocol-relative (`//`) URL with a control character (such as U+0085 NEL), which a browser drops or percent-encodes, so the link is not the URL as written; remove it';
+const USERINFO_IN_URL = 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
 // A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so it is checked as one.
 const asAbsolute = (url) => (url.startsWith('//') ? `https:${url}` : url);
 
 /**
  * Why an external Markdown destination (one with a scheme, or protocol-relative) is refused, as the rest of a sentence
- * (`... target is <reason>`), or undefined if it passes. Only http(s) URLs are judged; the reason never quotes the URL.
+ * (`... target is <reason>`), or undefined if it passes: an http(s) URL with a control character or with userinfo, as
+ * in raw HTML (urlProblem). Other schemes are not judged; the reason never quotes the URL.
  */
 function externalUrlProblem(url) {
   const absolute = asAbsolute(url);
-  if (/^https?:/i.test(absolute) && CONTROL_CHARACTER.test(absolute)) {
+  if (!/^https?:/i.test(absolute)) {
+    return undefined;
+  }
+  if (CONTROL_CHARACTER.test(absolute)) {
     return CONTROL_IN_URL;
+  }
+  if (hasUserinfo(absolute)) {
+    return USERINFO_IN_URL;
   }
   return undefined;
 }
@@ -281,7 +289,7 @@ function urlProblem(url, attribute) {
     return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
   }
   if (hasUserinfo(absolute)) {
-    return 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+    return USERINFO_IN_URL;
   }
   return undefined;
 }
