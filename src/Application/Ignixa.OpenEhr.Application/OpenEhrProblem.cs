@@ -101,8 +101,9 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr</c></term>
 /// <description>
 /// <see cref="Invalid"/> (invalid audit input, or a supplied EHR_STATUS without a <c>subject</c>; an absent one is
-/// defaulted): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
-/// <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
+/// defaulted): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422, which the Api answers 400 on
+/// this route (its <c>UnprocessableAsBadRequest</c> context: the ITS-REST response set lists 400 but no 422), with the
+/// same message and errors. <see cref="AlreadyExists"/> (the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -110,7 +111,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <description>
 /// <see cref="Invalid"/> (the nil UUID as EHR id, invalid audit input, or a supplied EHR_STATUS without a <c>subject</c>): 400; a nil EHR id is answered on its own,
 /// before the EHR_STATUS and audit are planned, so their errors are not listed with it. <see cref="Unprocessable"/> (the
-/// EHR_STATUS breaks an RM rule): 422. <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
+/// EHR_STATUS breaks an RM rule): 422, which the Api answers 400 on this route (<c>UnprocessableAsBadRequest</c>, as
+/// for <c>POST /ehr</c>). <see cref="AlreadyExists"/> (the EHR id is taken, or the subject already has an EHR): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -135,7 +137,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <c>subject</c>, or a content uid that does not
 /// name the EHR's EHR_STATUS: an OBJECT_VERSION_ID of another object, or a HIER_OBJECT_ID that is not its bare UUID,
 /// extensions included, or the preceding version is the last version number (<c>int.MaxValue</c>), which no version can
-/// follow): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422.
+/// follow): 400. <see cref="Unprocessable"/> (the EHR_STATUS breaks an RM rule): 422, which the Api answers 400 on
+/// this route (<c>UnprocessableAsBadRequest</c>, as for <c>POST /ehr</c>).
 /// <see cref="EhrNotFound"/>: 404. <see cref="VersionConflict"/> (stale
 /// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (another EHR has the subject):
 /// 409. Allowed when the EHR is not modifiable, so never <see cref="NotModifiable"/>.
@@ -190,7 +193,8 @@ namespace Ignixa.OpenEhr.Application;
 /// a terminal finding (a work-limit finding, the command's finding or template limits; see (b2) above) and each except
 /// an update whose preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the
 /// store instead; each error prefixed with its <c>versions[i]</c>, but a fixed finding at <c>/</c> about the command's
-/// limits): 422. Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// limits): 422, which the Api answers 400 on this route (<c>UnprocessableAsBadRequest</c>, as for <c>POST /ehr</c>).
+/// Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
 /// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
@@ -396,7 +400,9 @@ public abstract record OpenEhrProblem
     /// <see cref="RmValidator.Validate"/>), names its EHR_STATUS subject with an incomplete external reference, is not of a
     /// registered RM type, or has no canonical JSON form; or a COMPOSITION does not conform to its operational template (it
     /// names no template, the tenant has not provisioned the one it names, or the template validator reports a finding,
-    /// an unsupported constraint included). HTTP 422 on every endpoint that takes content;
+    /// an unsupported constraint included). HTTP 422 on every endpoint that takes content, except the routes whose
+    /// ITS-REST response set lists no 422 (<c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c>, <c>PUT /ehr/{ehr_id}/ehr_status</c>
+    /// and <c>POST /ehr/{ehr_id}/contribution</c>), where the Api answers 400 with the same message and errors;
     /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
     /// reads <c>{path}: {message} ({code})</c>, its message a fixed sentence chosen by its code (never the validator's
     /// text, which can quote the uploaded OPT), its path rendered from RM vocabulary alone (every predicate dropped, and
