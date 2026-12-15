@@ -261,6 +261,52 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Theory]
+    [InlineData("version")]
+    [InlineData("type")]
+    [InlineData("method")]
+    [InlineData("status")]
+    [InlineData("next")]
+    [InlineData("bundle-type")]
+    public async Task GivenAStringThatCannotBeDecoded_WhenWalked_ThenItIsTreatedAsInvalidWithTheFixedOutcome(string member)
+    {
+        const string Lone = "LONE-SURROGATE";
+        JsonObject entry = Upsert("Observation", "a", "1", T1);
+        string? next = null;
+        switch (member)
+        {
+            case "version": entry["resource"]!["meta"]!["versionId"] = Lone; break;
+            case "type": entry["resource"]!["resourceType"] = Lone; break;
+            case "method": entry["request"]!["method"] = Lone; break;
+            case "status": entry["response"]!["status"] = Lone; break;
+            case "next": next = Lone; break;
+            case "bundle-type": break;
+            default: throw new ArgumentOutOfRangeException(nameof(member), member, "Unknown member.");
+        }
+
+        string page = Page(next, entry);
+        page = member == "bundle-type" ? page.Replace("\"history\"", $"\"{Lone}\"", StringComparison.Ordinal) : page;
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, page.Replace(Lone, "\\ud800", StringComparison.Ordinal));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        object outcome = walk switch
+        {
+            FhirHistoryWalk.Completed completed => completed.Skipped.ShouldHaveSingleItem(),
+            FhirHistoryWalk.Stopped stopped => stopped.Reason,
+            _ => walk,
+        };
+        outcome.ShouldBe(member switch
+        {
+            "version" => FhirHistoryWalker.SkipNoVersion,
+            "type" => FhirHistoryWalker.SkipNoIdentity,
+            "method" => FhirHistoryWalker.SkipMethod,
+            "status" => FhirHistoryWalker.EntryFailed,
+            "next" => FhirHistoryWalker.BadNextLink,
+            _ => FhirHistoryWalker.NotHistory,
+        });
+    }
+
+    [Theory]
     [MemberData(nameof(RefusedNextLinks))]
     public async Task GivenANextLinkNotUnderTheBase_WhenWalked_ThenTheWalkStopsWithoutFollowingIt(string next)
     {

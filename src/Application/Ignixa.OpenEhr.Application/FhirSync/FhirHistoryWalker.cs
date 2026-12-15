@@ -329,7 +329,8 @@ internal sealed partial class FhirHistoryWalker
     {
         JsonElement value = Property(element, name);
         return value.ValueKind == JsonValueKind.String
-            && InstantPattern().IsMatch(value.GetString()!)
+            && Decode(value) is { } text
+            && InstantPattern().IsMatch(text)
             && value.TryGetDateTimeOffset(out DateTimeOffset instant)
                 ? instant
                 : null;
@@ -357,7 +358,22 @@ internal sealed partial class FhirHistoryWalker
     private static string? String(JsonElement element, string name)
     {
         JsonElement value = Property(element, name);
-        return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        return value.ValueKind == JsonValueKind.String ? Decode(value) : null;
+    }
+
+    // A JSON string, or null when it cannot be decoded: JSON's grammar allows an escaped unpaired surrogate ("\ud800"),
+    // which a .NET string cannot hold, and GetString throws for it (its only failure on a string). Such a value is as
+    // unusable as a missing one, so it takes the same fixed path; the exception's text is not kept.
+    private static string? Decode(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static bool IsTypeName(string type) => TypeNamePattern().IsMatch(type);

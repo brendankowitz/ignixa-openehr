@@ -343,6 +343,9 @@ public sealed class HttpFhirSourceClientTests
     [InlineData(200, """{"access_token":"abc"}""")]
     [InlineData(200, """{"access_token":"abc","token_type":"Bearer","expires_in":"soon"}""")]
     [InlineData(200, """["access_token"]""")]
+    [InlineData(200, """{"access_token":"\ud800","token_type":"Bearer"}""")]
+    [InlineData(200, """{"access_token":"abc","token_type":"\ud800"}""")]
+    [InlineData(200, """{"access_token":"abc","token_type":"Bearer","expires_in":"\ud800"}""")]
     [InlineData(302, "")]
     public async Task GivenATokenEndpointThatIssuesNoUsableToken_WhenRead_ThenItFailsWithoutAskingTheSource(int status, string body)
     {

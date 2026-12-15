@@ -236,9 +236,24 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     private static bool TryGetString(JsonElement element, string name, [NotNullWhen(true)] out string? value)
     {
         value = element.TryGetProperty(name, out JsonElement property) && property.ValueKind == JsonValueKind.String
-            ? property.GetString()
+            ? Decode(property)
             : null;
         return value is not null;
+    }
+
+    // A JSON string, or null when it cannot be decoded: JSON's grammar allows an escaped unpaired surrogate ("\ud800"),
+    // which a .NET string cannot hold, and GetString throws for it (its only failure on a string). The token response is
+    // then unusable like any other malformed one (TokenNotIssued); the exception's text is not kept.
+    private static string? Decode(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // RFC 6749 makes expires_in a number of seconds; some servers send it as a string of digits.
@@ -248,7 +263,7 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
         return expiry.ValueKind switch
         {
             JsonValueKind.Number => expiry.TryGetInt32(out seconds),
-            JsonValueKind.String => int.TryParse(expiry.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out seconds),
+            JsonValueKind.String => int.TryParse(Decode(expiry), NumberStyles.None, CultureInfo.InvariantCulture, out seconds),
             _ => false,
         };
     }
