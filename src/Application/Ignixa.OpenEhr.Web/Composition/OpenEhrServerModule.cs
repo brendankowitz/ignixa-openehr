@@ -6,6 +6,7 @@
 using Autofac;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -14,9 +15,10 @@ using Microsoft.Extensions.Options;
 namespace Ignixa.OpenEhr.Web.Composition;
 
 /// <summary>
-/// Composes the server behind the Api: the Application layer with the bound <see cref="OpenEhrApplicationOptions"/>, and
-/// the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one place a storage provider is selected and
-/// registered. Pair it with <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
+/// Composes the server behind the Api: the Application layer with the bound <see cref="OpenEhrApplicationOptions"/> and
+/// <see cref="FhirIntegrationOptions"/>, and the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one
+/// place a storage provider is selected and registered. Pair it with
+/// <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
 /// </summary>
 internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
 {
@@ -29,6 +31,12 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         // invalid settings fail the host build with an OptionsValidationException.
         builder.Register(context => context.Resolve<IOptions<OpenEhrApplicationOptions>>().Value)
             .As<OpenEhrApplicationOptions>()
+            .SingleInstance();
+
+        // Likewise for the FHIR integration: the module snapshots these options into FhirIntegrationSettings while the
+        // container is built, so a malformed OpenEhr:FhirIntegration section fails the host build.
+        builder.Register(context => context.Resolve<IOptions<FhirIntegrationOptions>>().Value)
+            .As<FhirIntegrationOptions>()
             .SingleInstance();
         builder.RegisterModule<OpenEhrApplicationModule>();
 
