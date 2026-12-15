@@ -15,23 +15,26 @@ function findById(node, id, parent = undefined) {
 }
 
 /**
- * The check ids in the primary run's runner-check table: the body rows of the table that directly follows the
- * "Runner checks" heading (`#runner-checks`), first cell of each row, in order. Variant runs render their own check
- * tables with the same ids further down the page, so a page-wide search would miss a primary row that went missing.
+ * The primary run's runner-check table: the table that directly follows the "Runner checks" heading (`#runner-checks`),
+ * with the first cell of each body row, in order. Variant runs render their own check tables with the same ids further
+ * down the page, so a page-wide search would miss a primary row that went missing.
  * @param {string} html the built dist/conformance/index.html
- * @returns {string[]} empty when the heading is missing or not directly followed by a table
+ * @returns {{ ids: string[], line: number | undefined, column: number | undefined } | undefined} the ids and where the
+ *   table starts in `html` (check-build reports a mismatch by this position, never by the cell text); undefined when the
+ *   heading is missing or not directly followed by a table
  */
-export function primaryRunnerCheckIds(html) {
+export function primaryRunnerCheckTable(html) {
   const heading = findById(fromHtml(html), 'runner-checks');
-  if (heading === undefined || heading.parent === undefined) return [];
+  if (heading === undefined || heading.parent === undefined) return undefined;
   const siblings = heading.parent.children.filter((child) => isElement(child));
   const table = siblings[siblings.indexOf(heading.node) + 1];
-  if (table === undefined || !isElement(table, 'table')) return [];
-  return table.children
+  if (table === undefined || !isElement(table, 'table')) return undefined;
+  const ids = table.children
     .filter((child) => isElement(child, 'tbody'))
     .flatMap((tbody) => tbody.children.filter((child) => isElement(child, 'tr')))
     .map((tr) => {
       const firstCell = tr.children.find((cell) => isElement(cell, 'td') || isElement(cell, 'th'));
       return firstCell === undefined ? '' : textOf(firstCell).trim();
     });
+  return { ids, line: table.position?.start.line, column: table.position?.start.column };
 }
