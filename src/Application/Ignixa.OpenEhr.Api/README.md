@@ -153,7 +153,9 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   start.` and no inner exception, and is logged at Error as that line followed by `Exception types: <every type in the
   chain>.` and either `Stack frames:` (method signatures) or, for a database failure, `Database error numbers: <numbers>.`
   (as the schema deployment and the exception middleware describe a failure): its messages, which can carry operational
-  paths, reach no log. Without a `BootstrapPath`, or
+  paths, reach no log. Like the schema deployment's, the failure's exception is never thrown in this repository's code,
+  so the host's `Hosting failed to start` entry carries no source file, build path or line of ours (see
+  [Startup failures](#startup-failures)). Without a `BootstrapPath`, or
   without a tenant's folder, the tenant has no engine and its FHIR Connect routes answer 501. No tenants: nothing is
   sent. A later change of the folder is applied per tenant with the admin reload (see [FHIR Connect](#fhir-connect)).
 
@@ -162,6 +164,25 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   (`MapInboundClaims` is off).
 - `LocalDemo` authenticates every request as a fixed `local-demo` principal and is allowed **only in the Development
   environment**; any other environment fails startup. Never put it in an appsettings file; use the `LocalDemo` launch profile.
+
+### Startup failures
+
+A failing lifecycle service (the schema deployment, the FHIR Connect bootstrap) hands the host a task faulted with an
+`InvalidOperationException` of fixed text and no inner exception that no code of this repository throws. The host logs
+it at Error (`Microsoft.Extensions.Hosting.Internal.Host`, event 11, `Hosting failed to start`) with a stack that holds
+only the host's own frame (`Host.ForeachService`), so no log entry names a source file, build path or line of ours. A
+cancellation of the start token surfaces as a cancellation; a fault of the service's own error handling (a log
+provider that throws, say) fails startup with the same fixed text, its message unlogged.
+
+Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
+runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
+ends with the entry point's frame, `Program.<Main>$(String[] args) in <build path>/Program.cs:line <n>`. Every startup
+failure that leaves the entry point does so, an `OptionsValidationException` from the options validation `Program.cs`
+runs included; its message carries no configured value (for a lifecycle service, it is the fixed text the host
+logged). It is not caught: an in-process host such as
+`WebApplicationFactory` (`DeferredHostBuilder`) takes a normal return from the entry point for a successful start, so
+catching it and returning an exit code would hide the failure from it. A build that maps source paths (`PathMap`)
+shows the mapped path instead.
 
 ## Storage
 
@@ -213,8 +234,10 @@ transaction under a database-wide lock, so concurrent deployers run one after an
   failure (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
   error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
   and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
-  logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
-  same way.
+  logs whatever a starting service fails with. A database at a newer schema version than this build fails startup the
+  same way. That exception is never thrown in this repository's code (the service hands the host a task already faulted
+  with it), so the stack the host logs with it (`Hosting failed to start`) holds only the host's own frames, never a
+  source file, build path or line of ours; see [Startup failures](#startup-failures) for what the process itself prints.
 - With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
   step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
 

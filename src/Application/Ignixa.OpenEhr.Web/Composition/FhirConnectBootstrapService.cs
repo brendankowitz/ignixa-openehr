@@ -29,12 +29,13 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <para>
 /// An exception from the bootstrap (the store, the file system, the container) also fails startup, but its text never
 /// reaches a log: its messages and inner exceptions can carry operational paths or, from a database, the server or
-/// login, and the host logs the exception a lifecycle service throws ("Hosting failed to start") with all of them. It
-/// is logged as a fixed message with the tenant, the type of every exception in its chain and either its stack frames
+/// login, and the host logs the exception a lifecycle service fails with ("Hosting failed to start") with all of them.
+/// It is logged as a fixed message with the tenant, the type of every exception in its chain and either its stack frames
 /// as method signatures or, for a database failure, its error numbers (<see cref="ExceptionDescription"/>, as the Api's
 /// exception middleware and <see cref="SqlServerSchemaDeploymentService"/> describe a failure), and replaced by an
 /// <see cref="InvalidOperationException"/> with a fixed message and no inner exception. A cancellation of the start
-/// token surfaces as itself.
+/// token surfaces as a cancellation. The failure's exception is never thrown (<see cref="StartupFailure"/>), so the
+/// stack the host logs with it names no source file of ours.
 /// </para>
 /// </remarks>
 internal sealed partial class FhirConnectBootstrapService(
@@ -43,35 +44,16 @@ internal sealed partial class FhirConnectBootstrapService(
     IDatabaseErrorDescriber databaseErrors,
     ILogger<FhirConnectBootstrapService> logger) : IHostedLifecycleService
 {
+    // Only a fault of the bootstrap's own code (its loop, its logging), which names no tenant, gets this message.
+    private const string UnexpectedFailure = "FHIR Connect bootstrap failed; the host will not start.";
+
     /// <inheritdoc />
-    /// <exception cref="InvalidOperationException">The bootstrap of a tenant returned a problem or failed.</exception>
-    public async Task StartingAsync(CancellationToken cancellationToken)
-    {
-        if (settings.Tenants.Count == 0)
-        {
-            return;
-        }
-
-        foreach (FhirIntegrationTenant tenant in settings.Tenants.OrderBy(tenant => tenant.TenantId.Value))
-        {
-            OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapAsync(tenant.TenantId.Value, cancellationToken);
-            if (!result.IsSuccess)
-            {
-                throw new InvalidOperationException($"{Failed(tenant.TenantId.Value)} {Describe(result.Problem)}");
-            }
-
-            FhirConnectBootstrapView view = result.Value;
-            Bootstrapped(
-                logger,
-                tenant.TenantId.Value,
-                view.EngineRegistered,
-                view.TemplatesProvisioned,
-                view.TemplatesUnchanged,
-                view.MappingDocumentsLoaded,
-                view.MappableTemplates,
-                view.Warnings);
-        }
-    }
+    /// <remarks>
+    /// The task is faulted with an <see cref="InvalidOperationException"/> of fixed text when the bootstrap of a tenant
+    /// returned a problem or failed, and canceled when the start token canceled it.
+    /// </remarks>
+    public Task StartingAsync(CancellationToken cancellationToken) =>
+        StartupFailure.Surface(BootstrapAllAsync(cancellationToken), UnexpectedFailure);
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -91,15 +73,31 @@ internal sealed partial class FhirConnectBootstrapService(
     private static string Failed(int tenantId) =>
         string.Create(CultureInfo.InvariantCulture, $"FHIR Connect bootstrap of tenant {tenantId} failed; the host will not start.");
 
-    // One scope per tenant, created and disposed inside the handler: a scoped service that throws when it is disposed is
-    // a bootstrap failure like any other, and cannot replace the fixed exception from a finally block outside it.
-    private async Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapAsync(int tenantId, CancellationToken cancellationToken)
+    // Null when every tenant is bootstrapped; the first failing tenant's fixed failure message when one is not.
+    private async Task<string?> BootstrapAllAsync(CancellationToken cancellationToken)
     {
+        foreach (FhirIntegrationTenant tenant in settings.Tenants.OrderBy(tenant => tenant.TenantId.Value))
+        {
+            if (await BootstrapAsync(tenant.TenantId.Value, cancellationToken) is { } failure)
+            {
+                return failure;
+            }
+        }
+
+        return null;
+    }
+
+    // Null when the tenant is bootstrapped, its fixed failure message (logged first when it is an exception) when not.
+    // One scope per tenant, created and disposed inside the handler: a scoped service that throws when it is disposed is
+    // a bootstrap failure like any other.
+    private async Task<string?> BootstrapAsync(int tenantId, CancellationToken cancellationToken)
+    {
+        OpenEhrResult<FhirConnectBootstrapView> result;
         try
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
 
-            return await scope.ServiceProvider.GetRequiredService<IMediator>()
+            result = await scope.ServiceProvider.GetRequiredService<IMediator>()
                 .SendAsync(new BootstrapFhirConnectCommand(new TenantId(tenantId)), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -118,8 +116,25 @@ internal sealed partial class FhirConnectBootstrapService(
                 Failure(logger, tenantId, ExceptionDescription.TypeNames(exception), ExceptionDescription.StackFrames(exception));
             }
 
-            throw new InvalidOperationException(Failed(tenantId));
+            return Failed(tenantId);
         }
+
+        if (!result.IsSuccess)
+        {
+            return $"{Failed(tenantId)} {Describe(result.Problem)}";
+        }
+
+        FhirConnectBootstrapView view = result.Value;
+        Bootstrapped(
+            logger,
+            tenantId,
+            view.EngineRegistered,
+            view.TemplatesProvisioned,
+            view.TemplatesUnchanged,
+            view.MappingDocumentsLoaded,
+            view.MappableTemplates,
+            view.Warnings);
+        return null;
     }
 
     // The bootstrap answers Invalid (fixed sentences) or NotSupported (a fixed message); any other kind is named by type.
