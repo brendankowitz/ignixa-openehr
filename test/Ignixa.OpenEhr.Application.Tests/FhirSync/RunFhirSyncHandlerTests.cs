@@ -21,6 +21,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 {
     private static readonly SubjectKey PatientOne = new(Base, "p1");
 
+    // Only bounds a wait that the test's own steps make finish; a wall-clock guard against a hang, never what is tested.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+
     private readonly FhirSyncRunHarness _harness = new();
 
     public Task InitializeAsync() => _harness.BootstrapAsync();
@@ -1872,25 +1875,32 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenARunThatOutlivesItsRunTimeout_WhenRun_ThenTheRunFailsWithTheTimeoutAndTheCheckpointStays()
+    public async Task GivenARunWhoseDeadlinePassesWhileTheSourceHoldsAPage_WhenRun_ThenTheRunFailsWithTheTimeoutWithoutRequestingTheNextPageAndTheCheckpointStays()
     {
-        _harness.Options.RequestTimeout = TimeSpan.FromMilliseconds(50);
-        _harness.Options.RunTimeout = TimeSpan.FromMilliseconds(50);
         string[] uris = await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1"))], [Upsert(Observation("bp-2", "1"))]);
-        string first = HistoryPage(uris[1], Upsert(Observation("bp-1", "1")));
-        _harness.Source.Serve(new Uri(uris[0]), () =>
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _harness.Source.ServeAwaiting(new Uri(uris[0]), async cancellationToken =>
         {
-            // The source is slow: the run's deadline passes before the next page is requested.
-            Thread.Sleep(TimeSpan.FromMilliseconds(500));
-            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(first));
+            // The source does not answer the first page until the run cancels the read.
+            reading.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The read was not canceled.");
         });
+        var clock = new TimerClock(_harness.Time);
+        TimeSpan runTimeout = _harness.Options.RunTimeout;
 
-        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+        Task<OpenEhrResult<FhirSyncRunView>> running = _harness.Handler(timeProvider: clock).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None);
+        await reading.Task.WaitAsync(HangGuard);
+        clock.Advance(runTimeout - TimeSpan.FromTicks(1));
+        running.IsCompleted.ShouldBeFalse();
+        clock.Advance(TimeSpan.FromTicks(1));
+        FhirSyncRunView view = (await running.WaitAsync(HangGuard)).Value;
 
         view.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
             v => v.Reason.ShouldBe(RunFhirSyncHandler.RunTimedOut),
             v => v.CheckpointAdvanced.ShouldBeFalse());
+        _harness.Source.Requested.ShouldBe([uris[0]]);
         (await CheckpointAsync()).ShouldBeNull();
     }
 
@@ -2258,5 +2268,77 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         public Task<IReadOnlyList<SourceReceipt>> ListReceiptsAsync(
             TenantId tenantId, ReceiptState state, string? sourceEndpoint, int limit, SourceVersionKey? after, CancellationToken cancellationToken) =>
             inner.ListReceiptsAsync(tenantId, state, sourceEndpoint, limit, after, cancellationToken);
+    }
+
+    // The harness's clock with timers that fire only when Advance moves the clock to or past their due time, so a deadline
+    // the handler sets through its TimeProvider (CancellationTokenSource(delay, timeProvider)) passes exactly when the test
+    // says and never by the wall clock. One-shot timers only (what a deadline uses); a callback runs on Advance's thread.
+    private sealed class TimerClock(ManualTimeProvider clock) : TimeProvider
+    {
+        private readonly List<ManualTimer> _pending = [];
+
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            clock.Advance(by);
+            ManualTimer[] due;
+            lock (_pending)
+            {
+                due = [.. _pending.Where(timer => timer.DueAt <= clock.Now)];
+                _pending.RemoveAll(timer => timer.DueAt <= clock.Now);
+            }
+
+            foreach (ManualTimer timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private void Schedule(ManualTimer timer, TimeSpan dueTime)
+        {
+            lock (_pending)
+            {
+                _pending.Remove(timer);
+                if (dueTime != Timeout.InfiniteTimeSpan)
+                {
+                    timer.DueAt = clock.Now + dueTime;
+                    _pending.Add(timer);
+                }
+            }
+        }
+
+        private sealed class ManualTimer(TimerClock owner, TimerCallback callback, object? state) : ITimer
+        {
+            public DateTimeOffset DueAt { get; set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (period != Timeout.InfiniteTimeSpan)
+                {
+                    throw new NotSupportedException("The test clock has one-shot timers only.");
+                }
+
+                owner.Schedule(this, dueTime);
+                return true;
+            }
+
+            public void Fire() => callback(state);
+
+            public void Dispose() => owner.Schedule(this, Timeout.InfiniteTimeSpan);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
 /// </summary>
 internal sealed class FakeFhirSourceClient : IFhirSourceClient
 {
-    private readonly Dictionary<string, Func<Task<FhirSourceRead>>> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<CancellationToken, Task<FhirSourceRead>>> _answers = new(StringComparer.Ordinal);
     private readonly List<(string Prefix, Func<Uri, FhirSourceRead> Answer)> _prefixAnswers = [];
     private readonly List<string> _requested = [];
 
@@ -44,7 +44,13 @@ internal sealed class FakeFhirSourceClient : IFhirSourceClient
     public FakeFhirSourceClient Serve(Uri uri, Func<FhirSourceRead> answer) => ServeAwaiting(uri, () => Task.FromResult(answer()));
 
     /// <summary>Serves an answer the request awaits, so a run can be held (at a barrier) while it is requested.</summary>
-    public FakeFhirSourceClient ServeAwaiting(Uri uri, Func<Task<FhirSourceRead>> answer)
+    public FakeFhirSourceClient ServeAwaiting(Uri uri, Func<Task<FhirSourceRead>> answer) => ServeAwaiting(uri, _ => answer());
+
+    /// <summary>
+    /// Serves an answer the request awaits, given the token the request was made with, so the answer can wait until the
+    /// caller cancels it (a source that does not answer).
+    /// </summary>
+    public FakeFhirSourceClient ServeAwaiting(Uri uri, Func<CancellationToken, Task<FhirSourceRead>> answer)
     {
         _answers[uri.AbsoluteUri] = answer;
         return this;
@@ -73,9 +79,9 @@ internal sealed class FakeFhirSourceClient : IFhirSourceClient
             _requested.Add(requestUri.AbsoluteUri);
         }
 
-        if (_answers.TryGetValue(requestUri.AbsoluteUri, out Func<Task<FhirSourceRead>>? answer))
+        if (_answers.TryGetValue(requestUri.AbsoluteUri, out Func<CancellationToken, Task<FhirSourceRead>>? answer))
         {
-            return answer();
+            return answer(cancellationToken);
         }
 
         foreach ((string prefix, Func<Uri, FhirSourceRead> prefixAnswer) in _prefixAnswers)

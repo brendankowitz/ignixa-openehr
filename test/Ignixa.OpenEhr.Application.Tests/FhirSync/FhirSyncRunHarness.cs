@@ -87,9 +87,12 @@ internal sealed class FhirSyncRunHarness : IDisposable
         bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
     }
 
-    /// <summary>Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's.</summary>
-    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null) =>
-        new(SyncSettings(), Source, Committer(unitOfWork, ingestion), Integration.Registry, ingestion ?? Store, Time, Metrics);
+    /// <summary>
+    /// Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's, and
+    /// a clock in place of <see cref="Time"/> for the handler alone (its run deadline, say).
+    /// </summary>
+    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null, TimeProvider? timeProvider = null) =>
+        new(SyncSettings(), Source, Committer(unitOfWork, ingestion), Integration.Registry, ingestion ?? Store, timeProvider ?? Time, Metrics);
 
     /// <summary>
     /// Commits <paramref name="resource"/> as <c>$commit</c> does (a separate writer from the sync job, straight to the
