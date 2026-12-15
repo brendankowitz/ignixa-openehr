@@ -406,12 +406,13 @@ found against the store carry no version label.
    `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
    The per-request template-count limit ends it with
    `/: The request names more templates than the server checks per request.`.
-   By contrast, both work limits, per COMPOSITION and per request, end the check. If it fits within the per-request
-   reporting limits, the work-limit finding is reported with that version's label; otherwise the unlabelled per-request
-   limit finding replaces it:
+   By contrast, both work limits, per COMPOSITION and per request, end the check, and the work-limit finding takes the
+   place of that version's other findings. If it fits within the per-request reporting limits, it is reported with that
+   version's label; otherwise the unlabelled per-request limit finding replaces it:
    `versions[i]: /: The composition exceeds the server's template validation work limit. (unsupported-constraint)`.
-   The per-COMPOSITION diagnostic-limit finding does not itself stop later versions, but the per-request reporting
-   limits still apply:
+   A COMPOSITION whose findings exceed the validator's diagnostic text limit for one COMPOSITION gets, after the
+   findings that fit, a labelled diagnostic-limit finding. It does not itself stop later versions, but the per-request
+   reporting limits still apply:
    `versions[i]: /: The findings exceed the diagnostic text limit; the remaining findings are not reported. (diagnostic-limit)`.
 4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
    `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
