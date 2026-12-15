@@ -45,7 +45,7 @@ robotframework-requests==0.9.1
 # Must stay below 81: RESTinstance's dependency flex imports pkg_resources, and the suite imports distutils.util,
 # which Python 3.12 only provides through setuptools' shim. Dependabot #55 (84.1.0) breaks `import REST`; see README.md,
 # "Python packages".
-setuptools==75.8.0
+setuptools==84.1.0
 six==1.17.0
 strict-rfc3339==0.7
 text-unidecode==1.3
