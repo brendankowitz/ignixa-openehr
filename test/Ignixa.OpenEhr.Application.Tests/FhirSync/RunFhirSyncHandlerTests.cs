@@ -1050,7 +1050,6 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [InlineData("not found")]
     [InlineData("gone")]
     [InlineData("too large")]
-    [InlineData("transport failure")]
     public async Task GivenARelinkAndANewerDollarCommitWhileAnOlderVersionsPatientReadFails_WhenRun_ThenTheOlderIsSkippedAsSupersededWithoutAReceiptAndTheCheckpointAdvances(
         string failure)
     {
@@ -1073,7 +1072,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
                 "not found" => new FhirSourceRead.NotFound(),
                 "gone" => new FhirSourceRead.Gone(),
                 "too large" => new FhirSourceRead.TooLarge(),
-                _ => new FhirSourceRead.Failed("The FHIR source could not be reached, or broke off its response."),
+                _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, null),
             };
         });
 
@@ -1084,6 +1083,37 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         (await CheckpointAsync()).ShouldBe(view.Window.End);
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenARelinkAndANewerDollarCommitWhileAnOlderVersionsPatientReadFailsInTransport_WhenRun_ThenTheRunStopsWithTheClientReasonAndCheckpointUnchanged()
+    {
+        const string Reason = "The FHIR source could not be reached, or broke off its response.";
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        DateTimeOffset checkpoint = (await CheckpointAsync()).ShouldNotBeNull();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2"))]);
+        int reads = 0;
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), async () =>
+        {
+            reads++;
+            await _harness.RelinkAsync(from: "p1", to: "p2");
+            (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+            return new FhirSourceRead.Failed(Reason);
+        });
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        reads.ShouldBe(1);
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(Reason),
+            v => v.CheckpointAdvanced.ShouldBeFalse());
+        (await CheckpointAsync()).ShouldBe(checkpoint);
         (await ReceiptAsync("bp", "2")).ShouldBeNull();
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
     }

@@ -54,12 +54,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="FhirSyncItemOutcome.Skipped"/>, neither attempted again. A create or update is first ordered against the
 /// stored composition (<see cref="FhirSourceCommitter.IsSupersededAsync"/>, the order below): one a stored version
 /// supersedes is <see cref="FhirSyncItemOutcome.Skipped"/> before it is converted, before its Patient is read and before
-/// any refusal that depends on its subject, nothing read or recorded; and it is ordered again before a failure is
-/// recorded for it (or the run stopped for its Patient read's transport failure), so one a version stored meanwhile
-/// supersedes (a relink and a <c>$commit</c> landing during its Patient read) is skipped rather than failed (replayed when
-/// the stored version is this very one). Otherwise it
-/// is converted on its own first
-/// (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
+/// any refusal that depends on its subject, nothing read or recorded. It is ordered again before an item failure is
+/// recorded, so a version superseded meanwhile (for example, by a relink and a <c>$commit</c> during its Patient read) is
+/// skipped rather than failed (replayed when the stored version is this very one). A Patient read's transport failure
+/// always stops the run with the client's reason, without a supersession re-check. Otherwise it is converted on its own
+/// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
 /// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and
@@ -559,9 +558,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private Task<bool> IsSupersededAsync(FhirSyncTenant tenant, FhirHistoryEntry entry, CancellationToken cancellationToken) =>
         _committer.IsSupersededAsync(tenant.TenantId, KeyOf(tenant, entry), entry.LastUpdated, cancellationToken);
 
-    // The entry ordered again after it was handled, before a failure is recorded or the run stopped for it: null when no
-    // stored version supersedes it; else replayed when that version is this very one ($commit committed it meanwhile, as
-    // recording the failure would have found) and skipped otherwise, nothing recorded either way.
+    // The entry ordered again after it was handled, before an item failure is recorded: null when no stored version
+    // supersedes it; else replayed when that version is this very one ($commit committed it meanwhile, as recording the
+    // failure would have found) and skipped otherwise, nothing recorded either way.
     private async Task<Step?> SupersededAsync(FhirSyncTenant tenant, FhirHistoryEntry entry, CancellationToken cancellationToken)
     {
         if (!await IsSupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false))
@@ -623,8 +622,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                     return Step.Fail(PatientTooLargeError);
                 case FhirSourceRead.Failed failed:
                     // The source or the network failed, not the entry: nothing is recorded against it, and the run stops
-                    // unless a version stored during the read supersedes the entry, which no retry would apply.
-                    return await SupersededAsync(tenant, entry, cancellationToken).ConfigureAwait(false) ?? Step.Stop(failed.Reason);
+                    // regardless of whether a version stored during the read supersedes it.
+                    return Step.Stop(failed.Reason);
                 default:
                     throw new InvalidOperationException($"The FHIR source client returned an unknown outcome: {read.GetType().Name}.");
             }
