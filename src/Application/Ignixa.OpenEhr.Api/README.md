@@ -92,10 +92,38 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   first>. Database error numbers: <numbers>.`, without its message, the exception object, its inner exceptions or its
   stack. The numbers are each `SqlException`'s SQL Server error numbers (the Web host registers a SqlClient
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
-  same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
-  with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation. The
-  schema deployment logs its failures with the same description (`ExceptionDescription`). Other unexpected exceptions
-  are logged with the exception, as before.
+  same line says `after the response started` and the request is aborted; after a client abort the request is aborted
+  as for any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
+- Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
+  and request data, and a provider given the exception renders them all, with source file names when symbols are
+  deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
+  types: <every type in the chain, outermost first>. Stack frames:` followed, for each exception in the chain, by its
+  type and its frames as method signatures (`   at Type.Method(ParameterType name)`, no file names or line numbers);
+  a stored template that no longer reads is logged the same way, starting `A stored template could not be read`. No
+  message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
+  exception after the response started` and the request is aborted.
+- A failure that no error body can answer: no exception leaves the middleware, not even a fresh one of fixed text.
+  Kestrel (event 13), the developer exception page in Development (which logs before it checks whether the response
+  has started) and the host's `Microsoft.AspNetCore` diagnostic listener (`Microsoft.AspNetCore.Hosting.UnhandledException`,
+  which telemetry SDKs can record with its stack) would each record it with its stack, whose frames name source files
+  (the symbols are embedded). The middleware calls `HttpContext.Abort()` instead: Kestrel resets an HTTP/1.1
+  connection (an RST before the response ends) and an HTTP/2 stream (`RST_STREAM` with `INTERNAL_ERROR`), so a client
+  never takes a truncated response for a complete one. Once the response has started, it does so after the Error line
+  above. When writing the error body itself fails (the response body stream fails, the connection drops mid-write), it
+  logs, after the failure's own line, `Writing the error response failed; trace id <id>. Exception types: <every type
+  in the write failure's chain>. Stack frames:` with the write failure's frames as above, at Error and without the
+  exception, and aborts; only the write is guarded, and a client abort during it is handled as below. After a client
+  abort, whatever the failure (database, cancellation or other), it writes no body, sets the
+  status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
+  Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
+  its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before
+  anything was sent), and its metrics and traces carry no exception type; the middleware's line, with the trace id, is
+  the record of the failure.
+- What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
+  logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
+  request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger
+  factory), and the diagnostic listener's events still hand the `HttpContext`, path and query included, to any
+  subscriber.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
 
@@ -269,7 +297,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none), with the content message and each error prefixed with its `versions[i]`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -342,6 +370,69 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
   `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
   `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+#### Commit errors
+
+Every error above is the Api's, found while reading the body: one error, naming its field by its path in the body
+(`versions[0].signature is not supported.`), 400 `The request is not valid.`. A body that reads is then judged by the
+Application (`CommitContributionHandler`) in the phases below; the first phase that fails is the answer and nothing
+is committed. An error the Application reports about one version starts with its label and a colon
+(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) and every error
+found against the store carry no version label.
+
+1. **No versions.** `"versions": []` is 400 `The request is not valid.` with the one error
+   `A contribution needs at least one version.`.
+2. **Planning**, without reading the store. Every error it detects is listed, in this order: a nil contribution uid
+   (`The nil UUID is not a valid contribution uid.`), the contribution audit's errors after `audit: `
+   (`audit: change_type is not an openEHR audit change type.`), each version's request errors after its label
+   (`versions[0]: A creation (change_type 249) has no preceding_version_uid.`), then each version's content errors after
+   its label (`versions[1]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.`). Any request error makes the
+   answer 400 `The request is not valid.` with all of these; content errors alone are 400
+   `The request content is not acceptable openEHR content.`. Two versions of one versioned object are a request error
+   of the later one, after its other request errors:
+   `versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.`,
+   reported even when either version has other errors. Only a version whose object planning can tell is compared: one
+   whose `preceding_version_uid` parses as an OBJECT_VERSION_ID with a UUID object id (a branch version included),
+   unless its change type is a creation (an unknown change type still names its object). A creation that carries a
+   `preceding_version_uid` (an error itself), a `preceding_version_uid` that does not parse or has no UUID object id,
+   and a missing version name no object, so they are never reported as a second version of one.
+3. **Templates**, only when planning found no error, so a template finding never accompanies a planning error. Each
+   COMPOSITION a version creates or updates is validated against the template it names, as provisioned in the tenant
+   (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
+   it); findings are listed in version order after their label
+   (`versions[0]: /archetype_details/template_id: The composition's template is not known.`), 400 with the content
+   message. Two per-request limits on what is reported, the number of findings and their characters (labels
+   included), end the check with one unlabelled finding in place of the one that would exceed them:
+   `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
+   The per-request template-count limit ends it with
+   `/: The request names more templates than the server checks per request.`.
+   By contrast, both work limits, per COMPOSITION and per request, end the check, and the work-limit finding takes the
+   place of that version's other findings. If it fits within the per-request reporting limits, it is reported with that
+   version's label; otherwise the unlabelled per-request limit finding replaces it:
+   `versions[i]: /: The composition exceeds the server's template validation work limit. (unsupported-constraint)`.
+   A COMPOSITION whose findings exceed the validator's diagnostic text limit for one COMPOSITION gets, after the
+   findings that fit, a labelled diagnostic-limit finding. It does not itself stop later versions, but the per-request
+   reporting limits still apply:
+   `versions[i]: /: The findings exceed the diagnostic text limit; the remaining findings are not reported. (diagnostic-limit)`.
+4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
+   `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
+   read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
+   any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
+   rather than the commit's failure.
+5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
+   modifiability when a version writes a COMPOSITION (409; a contribution that only updates the EHR_STATUS is
+   accepted), then each update or delete in version order: a versioned object the EHR does not have (404, e.g.
+   `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
+   `The request is not valid.` with the one error
+   `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
+   preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
+   a delete of a deleted composition (400 `The request is not valid.` with the one error
+   `The composition is already deleted.`), and a preceding version numbered the last a version can have (400
+   `The request is not valid.` with the one error
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). The commit
+   repeats these checks atomically, so a concurrent commit to the same
+   versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
+   (409), and nothing of the contribution is stored.
 
 ## AQL
 
@@ -568,9 +659,11 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side (a database
-failure as its types and error numbers only; see the logging note under [Configuration](#configuration)). A stored template
-that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side as their types,
+trace id and stack frames, never their messages (a database failure as its types and error numbers only; see the
+logging notes under [Configuration](#configuration)). A stored template
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error the
+same way; the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
 well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of
