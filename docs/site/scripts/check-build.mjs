@@ -238,7 +238,7 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no URL attribute, meta refresh or CSS url() in them has userinfo)`,
+    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no URL attribute, meta refresh or CSS URL or string in them has userinfo)`,
   );
 }
 
