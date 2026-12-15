@@ -85,6 +85,20 @@ is in [`src/Application/Ignixa.OpenEhr.Api/README.md`](../src/Application/Ignixa
 the stack exercises `/query`: read its "SQL workload isolation" section before enabling AQL for tenants that do not
 trust each other.
 
+## Credentials
+
+This is a development-only stack that runs as the SQL Server `sa` login. A separate least-privilege health-check login
+is deliberately not used: it would add setup for a stack that already trusts `sa` throughout.
+
+- The password never appears in a process's arguments. The `sqlserver` health check and `db-init` pass it to `sqlcmd`
+  through the `SQLCMDPASSWORD` environment variable (expanded inside the container from `MSSQL_SA_PASSWORD`), not as a
+  `-P` argument, so it does not show up in the host's process list. A test (`DeployCredentialArgumentTests`) fails if a
+  file under `deploy/` passes a password argument.
+- The password does live in `deploy/.env` and in the containers' environment, and the server's connection string carries
+  it too, so `docker inspect` and `docker compose config` show it. Protect `deploy/.env` and access to the Docker daemon
+  like any secret: keep the file out of version control and out of shared locations, and do not give other users access
+  to the Docker socket.
+
 ## Authentication and going to production
 
 `LocalDemo` is the only no-token mode the server has, and it is accepted only when `ASPNETCORE_ENVIRONMENT` is
