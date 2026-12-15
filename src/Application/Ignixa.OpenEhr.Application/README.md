@@ -491,8 +491,9 @@ caller's token is thrown). The caller builds the URI and parses the body.
   system history (`FhirSyncTenant.IsHistoryContinuation`): an absolute URL on the source's origin (scheme, host and
   port compared canonically; no user information) whose path, as written, is exactly `{SourceBaseUrl}/_history`, so
   only its query differs from the first page's (`;` parameters, percent-encoding, dot segments, backslashes and empty
-  segments are refused). A followed `next` link must also keep the window: every `_since` and `_until` it carries must
-  be the window's own start and end (the same instants, in any format or offset); a link that changes either, or
+  segments are refused). A followed `next` link must also keep the window: every `_since` and `_until` it carries (the
+  names percent-decoded and compared ignoring case, as the source reads them: `_SINCE` and `_Until` are bounds too)
+  must be the window's own start and end (the same instants, in any format or offset); a link that changes either, or
   carries one that is not an instant, stops the walk (`The FHIR source's next link changes the window's _since or
   _until.`). A link that carries neither (an opaque continuation token) is followed. Either way the window is enforced
   locally on every entry (**Window** above), so a `next` link can never make a run apply a version outside its window;

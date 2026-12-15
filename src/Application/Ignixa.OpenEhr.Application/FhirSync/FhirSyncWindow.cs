@@ -83,7 +83,8 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
 
     /// <summary>
     /// Whether <paramref name="next"/>, a <c>next</c> link of this window's history, keeps the window's bounds: each
-    /// <c>_since</c> and <c>_until</c> parameter it has (names and values percent-decoded) is an instant equal to
+    /// <c>_since</c> and <c>_until</c> parameter it has (names and values percent-decoded, names in any case, since the
+    /// source reads them case-insensitively) is an instant equal to
     /// <see cref="Start"/> and <see cref="End"/>, in whatever format or offset. A link without them (an opaque
     /// continuation) keeps them as far as can be seen; the walker enforces the window on every entry regardless
     /// (<see cref="Contains"/>).
@@ -94,12 +95,13 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
         foreach (string parameter in next.Query.TrimStart('?').Split('&'))
         {
             string[] pair = parameter.Split('=', 2);
-            DateTimeOffset? bound = Uri.UnescapeDataString(pair[0]) switch
-            {
-                "_since" => Start,
-                "_until" => End,
-                _ => null,
-            };
+            string name = Uri.UnescapeDataString(pair[0]);
+
+            // The source reads query names case-insensitively (as ASP.NET Core does), so _SINCE or _Until is a bound too.
+            DateTimeOffset? bound =
+                string.Equals(name, "_since", StringComparison.OrdinalIgnoreCase) ? Start
+                : string.Equals(name, "_until", StringComparison.OrdinalIgnoreCase) ? End
+                : null;
             if (bound is { } expected
                 && !(pair.Length == 2
                     && DateTimeOffset.TryParse(Uri.UnescapeDataString(pair[1]), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset written)

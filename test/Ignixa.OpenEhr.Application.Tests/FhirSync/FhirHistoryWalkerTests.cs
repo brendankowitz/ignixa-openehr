@@ -461,6 +461,35 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Theory]
+    [InlineData("_SINCE", "2025-12-01T00%3A00%3A00Z")]
+    [InlineData("_Until", "2026-12-15T05%3A00%3A00Z")]
+    [InlineData("%5FsInCe", "2025-12-01T00%3A00%3A00Z")]
+    public async Task GivenANextLinkThatChangesABoundUnderAnotherCaseOfItsName_WhenWalked_ThenTheWalkStopsWithoutFollowingIt(string name, string value)
+    {
+        // The source reads query names case-insensitively (ASP.NET Core), so _SINCE is the window's _since.
+        string next = NextLink("2026-01-01T00:00:00Z", "2026-12-15T04:04:36Z") + $"&{name}={value}";
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(next, Upsert("Observation", "a", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("The FHIR source's next link changes the window's _since or _until.", 1));
+        _source.Requested.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenANextLinkThatKeepsTheWindowsBoundsUnderAnotherCaseOfTheirNames_WhenWalked_ThenItIsFollowed()
+    {
+        string next = $"{Base}/_history?_SINCE=2026-01-01T00%3A00%3A00Z&_Until=2026-12-15T04%3A04%3A36Z&_count=100&ct=page-2";
+        _source
+            .Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(next, Upsert("Observation", "a", "1", T1)))
+            .Serve(next, Page(null, Upsert("Observation", "b", "1", T1)));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => e.LogicalId).ShouldBe(["a", "b"]);
+    }
+
+    [Theory]
     [InlineData("2026-01-01T00:00:00.0000000+00:00", "2026-12-15T04:04:36.0000000+00:00")]
     [InlineData("2026-01-01T00:00:00Z", "2026-12-15T04:04:36Z")]
     [InlineData("2026-01-01T01:00:00+01:00", "2026-12-15T04:04:36.000Z")]
