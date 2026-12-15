@@ -343,11 +343,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
         TryMembers(wrapper, out var members);
         var suppliedFullUrl = members.Any(member => member.Key is "fullUrl" or "_fullUrl");
         var admittedUrl = admitted["fullUrl"] is JsonValue text ? text.GetValue<string>() : null;
-        if (resource is not null)
-        {
-            resource.IncompleteOrigin = suppliedFullUrl &&
-                (admittedUrl is null || Rejections.Overflowed || Rejections.Reached(admitted, "fullUrl") is not null);
-        }
+        var incomplete = suppliedFullUrl && (admittedUrl is null || Rejections.Overflowed || Rejections.Reached(admitted, "fullUrl") is not null);
 
         // A fullUrl whose element was not read (its _fullUrl is malformed, say) still claims the URL it spells, so no other
         // entry answers a reference to that URL alone: the claim is recovered as one that is never a target.
@@ -359,7 +355,7 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
             unknown = !TryMembers(supplied, out var claims) || !TryClaim(claims, "resourceType", out type) || !TryClaim(claims, "id", out id);
         }
 
-        return new SourceEntry(index, resource, fullUrl, suppliedFullUrl && admittedUrl is null, type, id, unknown);
+        return new SourceEntry(index, resource, fullUrl, incomplete, type, id, unknown);
     }
 
     // An absent member claims nothing; a present one claims its text, or anything when it is not readable text.

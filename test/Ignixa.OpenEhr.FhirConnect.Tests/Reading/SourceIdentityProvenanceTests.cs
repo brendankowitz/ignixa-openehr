@@ -76,4 +76,22 @@ public class SourceIdentityProvenanceTests
             out var status, out _, out _).ShouldNotBeNull().ShouldBeEmpty();
         status.ShouldBe(SourceReadStatus.RejectedData);
     }
+
+    [Theory]
+    [InlineData("""{"id":5}""")]
+    [InlineData("""{"unknown":true}""")]
+    [InlineData("""{"extension":false}""")]
+    [InlineData("false")]
+    public void GivenIncompleteFullUrl_WhenIndexingEntry_ThenOnlyNegativeClaimsRemain(string metadata)
+    {
+        const string Url = "https://example.org/Basic/a";
+        var source = SourceFixture.Read($$$"""
+            {"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Basic","id":"a"},"fullUrl":"{{{Url}}}","_fullUrl":{{{metadata}}}}]}
+            """);
+        var entry = source.Entries.Single();
+        entry.FullUrl.ShouldBeNull();
+        var index = entry.Namespace.ShouldNotBeNull();
+        index.Find(Url, null).Failure.ShouldBe(ReferenceFailure.NotRead);
+        index.Find("HTTPS://EXAMPLE.ORG/Basic/a", null).Failure.ShouldBe(ReferenceFailure.NotRead);
+    }
 }

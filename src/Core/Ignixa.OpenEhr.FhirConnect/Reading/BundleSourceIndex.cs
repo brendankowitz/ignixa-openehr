@@ -68,7 +68,7 @@ internal sealed partial class BundleSourceIndex
                             SourcePath.ForDiagnostics(SourcePath.Child(SourcePath.Parent(resource.ViewPath), "fullUrl"), bareType), Fidelity.Unmapped);
                     }
                 }
-                else
+                else if (target)
                 {
                     serviceBase = RestParts(fullUrl)?.Base;
                 }
@@ -95,12 +95,12 @@ internal sealed partial class BundleSourceIndex
 
             if (resource is not null)
             {
-                // Keep D4 provenance even for rejected fullUrls. General reference resolution still indexes
-                // exactly the same claims and sets a service base only for an accepted target.
-                resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target && !resource.IncompleteOrigin, serviceBase, subjectBases);
+                // Claims retain negative evidence; only a complete identity supplies a resolution base.
+                resource.IncompleteOrigin = entry.FullUrlUnreadable;
+                resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target, serviceBase, subjectBases);
                 if (target)
                 {
-                    resource.ServiceBase = resource.IncompleteOrigin ? null : serviceBase;
+                    resource.ServiceBase = serviceBase;
                     resource.FullUrl = entry.FullUrl;
                 }
             }

@@ -37,6 +37,7 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null, bool ChoiceSubject = false)
     {
         public string? OriginMetadata { get; init; }
+        public string? TargetMetadata { get; init; }
     }
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
@@ -382,6 +383,11 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 }
 
                 var entry = Entry(patient, url);
+                if (visit.TargetMetadata is { } targetMetadata)
+                {
+                    entry["_fullUrl"] = JsonNode.Parse(targetMetadata);
+                }
+
                 AddCandidate(entry);
                 if (visit.Form is Mode.Ambiguous or Mode.AmbiguousAlias or Mode.AmbiguousAbsolute or Mode.AmbiguousHistory)
                 {

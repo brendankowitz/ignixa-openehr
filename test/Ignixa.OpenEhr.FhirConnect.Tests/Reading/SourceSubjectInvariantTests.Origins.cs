@@ -29,6 +29,14 @@ public partial class SourceSubjectInvariantTests
             // A direct absolute hit needs no evidence from the visit's origin.
             yield return new Example(Layout.Flat, Address.Shared, true, first with { Form = Mode.Absolute },
                 new("o2", Person.Alice, Mode.Identifier, 0)) { MustRead = true };
+
+            // Reverse the provenance: an intact absolute reference, but incomplete metadata on its target alias.
+            foreach (var patient in Enum.GetValues<Person>())
+            {
+                yield return new Example(Layout.Siblings, Address.Shared, true,
+                    new Visit("o1", Person.Alice, Mode.Absolute, 0) { TargetMetadata = metadata },
+                    new("o2", patient, Mode.Identifier, 1)) { MustRefuse = true };
+            }
         }
 
         var random = new Random(12011);
