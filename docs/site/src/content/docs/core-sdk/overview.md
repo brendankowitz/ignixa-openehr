@@ -65,4 +65,5 @@ REST ◄──Client──► openEHR server
 `RmValidator` (RM rules) and `TemplateValidator` (against the OPT) are separate, and success from the composition builder
 does not establish template validity. An SDK caller that needs a valid composition runs both validators itself.
 
-The server runs both validators on every composition it commits, before storing it, and answers 422 on any finding.
+The server runs both validators on every composition it commits, before storing it, and answers 422 on any finding (400
+in a contribution).

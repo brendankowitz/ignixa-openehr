@@ -1,0 +1,343 @@
+{
+  "schemaVersion": "1.0",
+  "exceptions": [
+    {
+      "id": "NE-001",
+      "title": "Upstream Fail placeholders",
+      "category": "upstream-not-ready",
+      "reason": "Upstream tags these tests TODO (`Force Tags` in each file), and each test body calls the keyword `THIS IS JUST A PLACEHOLDER!` (vendor/openehr-cnf-robot/robot/_resources/keywords/generic_keywords.robot:652), whose body is `Fail    Placeholder - no impact on CI!` and whose teardown adds the tags not-ready and TODO (specifications-CNF 239dfb4); the four delete-OPT tests first log `NOT IMPLEMENTED` as a warning. They never exercise a server.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_existing.robot::Delete OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_latest_version.robot::Delete Last Version Of OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_non_existing.robot::Delete Non Existing OPT",
+        "I_DEFINITION_ADL14/delete_opt/I_DEFINITION_ADL14.delete_opt-delete_specific_version.robot::Delete Specified Version Of OPT",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-existing_subject_id.robot::Check has EHR with existing EHR by subject_id",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_ehr_id.robot::Check has EHR with non existing EHR by ehr_id",
+        "I_EHR_SERVICE/has_ehr/I_EHR_SERVICE.has_ehr-non_existing_subject_id.robot::Check has EHR with non-existing EHR by subject_id"
+      ]
+    },
+    {
+      "id": "NE-002",
+      "title": "Upstream not-ready tests for open upstream bug 295",
+      "category": "upstream-not-ready",
+      "reason": "Upstream tags these tests `not-ready`, `bug` and `295` (an open upstream issue about invalid subject variants), marking them as not ready for conformance use.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-025 - Create new EHR (POST /ehr invalid subject variants)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-031 - Create new EHR providing an ehr_id (PUT /ehr/ehr_id invalid variants)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-050 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ]
+    },
+    {
+      "id": "NE-003",
+      "title": "Canonical XML",
+      "category": "out-of-scope",
+      "reason": "Each request sends Accept and/or Content-Type application/xml (one reuses the XML session from `upload OPT`, so its GET accepts only application/xml). The server supports canonical JSON only and answers 406/415 as documented.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-003 - Create new EHR (XML, Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-005 - Create new EHR (XML, Prefer header: representation)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-035 - Create new EHR providing an ehr_id (XML, Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-037 - Create new EHR providing an ehr_id (XML, Prefer header: representation)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-same_ehr_twice.robot::Create Same EHR Twice (XML)",
+        "I_EHR_STATUS/get_ehr_status/I_EHR_STATUS.get_ehr_status-get_by_ehr_id.robot::Get Status Of Existing EHR (XML)",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_ehr.robot::Alternative flow 6 create new event COMPOSITION EHR doesnt exist CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_ehr.robot::Alternative flow 6 create new persistent COMPOSITION EHR doesnt exist CANONICAL_XML",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_at_time-bad_ehr.robot::Alternative flow 3 get COMPOSITION at time, on non-existent EHR"
+      ]
+    },
+    {
+      "id": "NE-004",
+      "title": "204 No Content expected for EHR create",
+      "category": "upstream-defect",
+      "reason": "The tests expect 204 No Content for POST /ehr and PUT /ehr/{ehr_id} without Prefer or with return=minimal (EHRbase's legacy behaviour). ITS-REST 1.1 defines only 201 (with 400 and 409) for ehr_create and ehr_create_with_id; the server answers 201. `005 - POST /ehr (no headers)` (I_EHR_SERVICE.create_ehr-main.robot:208) sends a malformed `Prefer=WLADISLAW` (line 209), which carries no return preference, so the server applies the default return=minimal.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::002 - POST /ehr (no accept header, content-type=xml)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::003 - POST /ehr (no content header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::004 - POST /ehr (no accept/content-type headers)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::005 - POST /ehr (no headers)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-001 - Create new EHR (without Prefer header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-001a - Create new EHR (without Prefer and Accept header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-002 - Create new EHR (Prefer header: minimal)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-033 - Create new EHR providing an ehr_id (without Prefer header)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-034 - Create new EHR providing an ehr_id (Prefer header: minimal)"
+      ]
+    },
+    {
+      "id": "NE-005",
+      "title": "Booleans sent as JSON strings",
+      "category": "upstream-defect",
+      "reason": "The data-driven template passes is_modifiable and is_queryable as JSON strings (\"true\"), not booleans. Canonical JSON and the ITS-REST 1.1 EhrStatus schema type them as boolean; the server answers 400 (not canonical JSON at /is_modifiable).",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::001 - Create EHR (Valid Data Sets)"
+      ]
+    },
+    {
+      "id": "NE-006",
+      "title": "Missing root _type expected to be rejected",
+      "category": "upstream-defect",
+      "reason": "The tests expect 400 when the EHR_STATUS body omits its root `_type`. ITS-REST 1.1 does not require `_type` in the EhrStatus request schema, and ADR 2612 decision 2 reads a missing `_type` as the static type; the server accepts it (201).",
+      "reference": "docs/adr/adr-2612-ignixa-openehr-architecture.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-007 - Create new EHR (invalid ehr_status)",
+        "I_EHR_SERVICE/create_ehr/I_EHR_SERVICE.create_ehr-main.robot::MF-039 - Create new EHR providing an ehr_id (invalid ehr_status)"
+      ]
+    },
+    {
+      "id": "NE-007",
+      "title": "If-Match carries an ehr_id",
+      "category": "upstream-defect",
+      "reason": "Keyword `update ehr_status of fake EHR (with body)` sends `If-Match: <ehr_id>` (a bare UUID); ITS-REST requires the preceding version uid. The server validates If-Match before looking up the EHR (the documented order of checks) and answers 400; the tests expect 404.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#ehr-endpoints",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/clear_ehr_modifiable/I_EHR_STATUS.clear_ehr_modifiable-bad_ehr.robot::Clear EHR modifiable of non existent EHR (with body)",
+        "I_EHR_STATUS/clear_ehr_queryable/I_EHR_STATUS.clear_ehr_queryable-bad_ehr.robot::Clear EHR queryable of non existent EHR (with body)",
+        "I_EHR_STATUS/set_ehr_modifiable/I_EHR_STATUS.set_ehr_modifiable-bad_ehr.robot::Set EHR queryable of non existing EHR",
+        "I_EHR_STATUS/set_ehr_queryable/I_EHR_STATUS.set_ehr_queryable-bad_ehr.robot::Set EHR queryable of non existing EHR"
+      ]
+    },
+    {
+      "id": "NE-008",
+      "title": "Malformed ehr_id answers 400",
+      "category": "spec-deviation",
+      "reason": "A malformed ehr_id is 400, also on reads whose spec lists only 200 and 404, as the Api README documents; the test expects 404.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__A)_Get_Versioned_EHR_STATUS.robot::4. Get Versioned Status Of Invalid EHR_ID (JSON)"
+      ]
+    },
+    {
+      "id": "NE-010",
+      "title": "Template re-upload within one suite file",
+      "category": "sut-configuration",
+      "reason": "Within one suite file the same template id is uploaded a second time; the server answers 409, which ITS-REST permits (template overwrite is not supported; EHRbase's test SUT ran with allow-template-overwrite). Each is a POST /definition/template/adl1.4 409 in the Robot log and is the test's only failure.",
+      "reference": "test/conformance/README.md",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_ADL14/validate_opt/I_DEFINITION_ADL14.validate_opt-valid_opt.robot::Removed Optional Elements",
+        "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION and works without accept header",
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_composition.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<COMPOSITION> withtout accept header"
+      ]
+    },
+    {
+      "id": "NE-011",
+      "title": "EHR_STATUS embedded in the EHR resource (compatibility setting)",
+      "category": "sut-configuration",
+      "reason": "The CNF keyword `create new EHR` reads `ehr_status uid value`, EHRbase's representation. ITS-REST 1.1 writes ehr_status as an OBJECT_REF. The runner enables OpenEhr:Api:Compatibility:EmbedEhrStatusInEhr=true (default false, interoperability testing only), a documented deviation, so the suites exercise the server; recorded under server.compatibility.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": []
+    },
+    {
+      "id": "NE-012",
+      "title": "Upstream ADL 1.4 placeholders that pass without exercising the server",
+      "category": "upstream-not-ready",
+      "reason": "Each test is a template call to a keyword that runs `Pass Execution    NOT APPLICABLE FOR ADL 1.4    not-ready` (template_opt1.4_keywords.robot, `retrieve versioned OPT` and its siblings), so Robot reports PASS with the message \"NOT APPLICABLE FOR ADL 1.4\" and sends no request. The suite files are tagged `future` and say \"THIS IS NOT APPLICABLE FOR ADL 1.4 ... SKIPPING IMPLEMENTATION FOR NOW\" (versioning is not supported in ADL 1.4). A pass through Pass Execution is reported as a skip, not a conformance pass.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_latest_version.robot::Retrieve Versioned OPT",
+        "I_DEFINITION_ADL14/get_opt/I_DEFINITION_ADL14.get_opt-retrieve_specific_version.robot::Retrieve Versioned OPT",
+        "I_DEFINITION_ADL14/upload_opt/I_DEFINITION_ADL14.upload_opt-valid_opt_twice_no_conflict.robot::All Types"
+      ]
+    },
+    {
+      "id": "NE-013",
+      "title": "Template re-upload in a precondition; later steps not executed",
+      "category": "sut-configuration",
+      "reason": "Each test's precondition re-uploads a template that an earlier test in the same suite file already uploaded to its tenant; the server answers 409 (ITS-REST permits it; template overwrite is not supported) and Robot aborts the test there, so the remaining steps never ran: among them the canonical-XML composition commit and update (NE-014) and, for the three 'using AQL' time-zone tests, the ad-hoc AQL query (verified on SqlServer with AQL enabled). The complete ordered list of steps that did not run, per test, is in test/conformance/evidence/ne-013-not-run.json; every run and every --report-only checks it against the Robot output.",
+      "reference": "test/conformance/README.md",
+      "evidence": "test/conformance/evidence/ne-013-not-run.json",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_Berlin_time_zone.robot::COMPOSITION JSON with Berlin time zone using AQL",
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_no_time_zone.robot::COMPOSITION JSON with no time zone using AQL",
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_utc.robot::COMPOSITION JSON with utc time zone using AQL",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::2. Get Versioned Composition Of Existing EHR With Two Status Versions (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::3. Get Versioned Composition Of Non-Existing EHR (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::4. Get Versioned Composition Of Invalid EHR_ID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::5. Get Versioned Composition Of Non-Existing Composition (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::6. Get Versioned Composition Of Invalid Composition ID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__B)_Get_Versioned_COMPOSITION_Revision_History.robot::2. Get Revision History of Versioned Composition Of Existing EHR With Two Composition Versions (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__B)_Get_Versioned_COMPOSITION_Revision_History.robot::3. Get Correct Ordered Revision History of Versioned Composition Of Existing EHR With Two Composition Versions (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__B)_Get_Versioned_COMPOSITION_Revision_History.robot::4. Get Revision History of Versioned Composition Of Non-Existing EHR (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__B)_Get_Versioned_COMPOSITION_Revision_History.robot::5. Get Revision History of Versioned Composition Of Non-Existing Composition (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::2. Get Composition via Versioned Composition Of Existing EHR by Time With Query (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::3. Get Composition via Versioned Composition Of Existing EHR by Time With Query (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::4. Get Composition via Versioned Composition Of Existing EHR by Time Check Lifecycle State (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::5a. Get Composition via Versioned Composition Of Existing EHR by Time Check Preceding Version (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::5b. Get Composition via Versioned Composition Of Existing EHR by Time Check Preceding Version (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::6. Get Composition via Versioned Composition Of Existing EHR by Time Check Data (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7a. Get Composition via Versioned Composition Of Existing EHR by Time With Parameter Check (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7b. Get Composition via Versioned Composition Of Existing EHR With Invalid Timestamp As Parameter (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7c. Get Composition via Versioned Composition Of Non-Existent EHR by Time With Parameter Check (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7d. Get Composition via Versioned Composition Of Non-Existent Composition by Time With Parameter Check (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7e. Get Composition via Versioned Composition Of Existing EHR by Timestamp From The Past As Parameter (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::7f. Get Composition via Versioned Composition Of Existing EHR by Timestamp From The Future As Parameter (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1b. Get Versioned Composition Of Existing EHR With 2 Versions by Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1c. Get Versioned Composition Of Existing EHR With 2 Versions by Invalid Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1d. Get Versioned Composition Of Existing EHR by Invalid Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1e. Get Versioned Composition Of Existing EHR by Invalid Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1f. Get Versioned Composition Of Existing EHR by Invalid Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::2. Get Versioned Composition Of EHR by Version UID Invalid EHR (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::3. Get Versioned Composition Of EHR by Version UID Invalid Versioned Object UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::4. Get Versioned Composition Of Existing EHR by Version UID Invalid Version UID (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::5. Get Versioned Composition Of Existing EHR With 2 Versions by Version UID Invalid Version UID (JSON)"
+      ]
+    },
+    {
+      "id": "NE-014",
+      "title": "COMPOSITION commit keyword posts canonical XML",
+      "category": "out-of-scope",
+      "reason": "Upstream keyword `commit composition (JSON)` (and `update composition (JSON)`) send the XML fixture with Content-Type application/xml despite their name (the keyword carries its own `TODO: FIX ME! rename/replace KW`). Likewise `update non-existent composition (JSON)` (composition_keywords.robot:522) PUTs the XML fixture and expects 404, while the commit keywords POST it and expect 201. The server accepts canonical JSON only and answers 415 to all of them, as documented.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_Berlin_time_zone.robot::COMPOSITION JSON with Berlin time zone using Get",
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_no_time_zone.robot::COMPOSITION JSON with no time zone using Get",
+        "I_EHR_COMPOSITION/COMPOSITION_WITH_DIFFERENT_TIME_ZONES/COMPOSITION_JSON_utc.robot::COMPOSITION JSON with utc time zone using Get",
+        "I_EHR_COMPOSITION/delete_composition/I_EHR_COMPOSITION.delete_composition-event.robot::Main flow delete event COMPOSITION",
+        "I_EHR_COMPOSITION/delete_composition/I_EHR_COMPOSITION.delete_composition-persistent.robot::Alternative flow 1 delete persistent COMPOSITION",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_at_time-no_time_arg.robot::Alternative flow 1 get existing COMPOSITION at time, without given time",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_at_time.robot::Main flow get existing COMPOSITION at time",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_at_times.robot::Alternative flow 4 get existing COMPOSITION at time, cover different times",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_latest.robot::Main flow get existing COMPOSITION latest",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_version.robot::Main flow get existing COMPOSITION at version",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_composition_versions.robot::Alternative flow 3 get COMPOSITION at version cover different versions",
+        "I_EHR_COMPOSITION/get_composition/I_EHR_COMPOSITION.get_versioned_composition.robot::Main flow get existing VERSIONED COMPOSITION",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__A)_Get_Versioned_COMPOSITION.robot::1. Get Versioned Composition Of Existing EHR (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__B)_Get_Versioned_COMPOSITION_Revision_History.robot::1. Get Revision History of Versioned Composition Of Existing EHR (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__C)_Get_Versioned_COMPOSITION_By_Time.robot::1. Get Composition via Versioned Composition Of Existing EHR by Time Without Query (JSON)",
+        "I_EHR_COMPOSITION/get_versioned_composition/C.6__D)_Get_Versioned_COMPOSITION_By_Version.robot::1. Get Versioned Composition Of Existing EHR by Version UID (JSON)",
+        "I_EHR_COMPOSITION/has_composition/I_EHR_COMPOSITION.has_composition.robot::Main flow has existing COMPOSITION (JSON)",
+        "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-event.robot::Main flow update an existing event COMPOSITION",
+        "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-non_existent.robot::Alternative flow 2 update a non-existent COMPOSITION",
+        "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-persistent.robot::Alternative flow 1 update an existing persistent COMPOSITION",
+        "I_EHR_COMPOSITION/update_composition/I_EHR_COMPOSITION.update_composition-wrong_template.robot::Alternative flow 3 update an existing persistent COMPOSITION referencing different template"
+      ]
+    },
+    {
+      "id": "NE-015",
+      "title": "Non-canonical-JSON COMPOSITION formats",
+      "category": "out-of-scope",
+      "reason": "The test uses a format the server does not support in v0.1: canonical XML, RAW_XML, TDD (application/openehr.tds2+xml), STRUCTURED (application/openehr.wt.structured+json) or FLAT (sent to EHRbase's proprietary ECIS endpoint `${ECISURL}`, not an ITS-REST route). The server answers 406/415 for the openEHR formats; most of these tests are also tagged `future` upstream.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event.robot::Main flow create new event COMPOSITION CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_opt.robot::Alternative flow 5 create new event COMPOSITION referenced opt doesnt exist CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event_bad_opt.robot::Alternative flow 5 create new event COMPOSITION referenced opt doesnt exist TDD",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_event.robot::Alternative flow 3 create new invalid event COMPOSITION RAW_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_event.robot::Alternative flow 3 create new invalid event COMPOSITION FLAT",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_event.robot::Alternative flow 3 create new invalid event COMPOSITION TDD",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_event.robot::Alternative flow 3 create new invalid event COMPOSITION STRUCTURED",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION FLAT",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION TDD",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-invalid_persistent.robot::Alternative flow 4 create new invalid persistent COMPOSITION STRUCTURED",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION FLAT",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION TDD",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION STRUCTURED"
+      ]
+    },
+    {
+      "id": "NE-016",
+      "title": "Strong ETag expected",
+      "category": "upstream-defect",
+      "reason": "Keyword `check the successful result of commit composition` strips the first and last character of the ETag (`Get Substring ... 1 -1`), assuming the pre-1.1 strong form `\"uid\"`. ITS-REST 1.1 (overview, 'ETag and Last-Modified' and its deprecation note) requires every ETag holding a resource identifier to carry the weakness indicator `W/`; the server sends `W/\"uid\"` (ADR 2612 decision 5), so the test's comparison fails although the uid is correct.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/overview.html#tag/Requests_and_responses/HTTP-headers/ETag-and-Last-Modified",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-event.robot::Main flow create new event COMPOSITION CANONICAL_JSON",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-persistent.robot::Alternative flow 1 create new persistent COMPOSITION CANONICAL_JSON"
+      ]
+    },
+    {
+      "id": "NE-017",
+      "title": "Upstream future/not-ready tests",
+      "category": "upstream-not-ready",
+      "reason": "Upstream tags these files `future` (create_composition-same_opt_twice also `125`; commit_contribution-two_commits_second_invalid also `not-ready`, `bug`, `71`; list_contributions-empty also `future` and calls GET /ehr/{ehr_id}/contributions, which ITS-REST 1.1 does not define).",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice CANONICAL_JSON",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice CANONICAL_XML",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice FLAT",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice TDD",
+        "I_EHR_COMPOSITION/create_composition/I_EHR_COMPOSITION.create_composition-same_opt_twice.robot::Alternative flow 2 create persistent COMPOSITION for the same opt twice STRUCTURED",
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-two_commits_second_invalid.robot::Alternative flow 7: commit CONTRIBUTIONS for versioning, but second commit contains errors",
+        "I_EHR_CONTRIBUTION/list_contributions/I_EHR_CONTRIBUTION.list_contributions-empty.robot::Alternative flow 1: get CONTRIBUTIONS of existing EHR with no CONTRIBUTIONS"
+      ]
+    },
+    {
+      "id": "NE-018",
+      "title": "REVISION_HISTORY expected as a JSON array",
+      "category": "upstream-defect",
+      "reason": "The tests take `Get Length` of the response body and index `[0]`, expecting a JSON array. ITS-REST 1.1 defines REVISION_HISTORY as an object with an `items` array (RevisionHistory schema, 200_REVISION_HISTORY), which the server returns.",
+      "reference": "https://specifications.openehr.org/releases/ITS-REST/latest/ehr.html (computable/OAS/ehr-validation.openapi.yaml)",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::1. Get Revision History of Versioned Status Of Existing EHR (JSON)",
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::2. Get Revision History of Versioned Status Of Existing EHR With Two Status Versions (JSON)",
+        "I_EHR_STATUS/get_versioned_ehr_status/C.6__B)_Get_Versioned_EHR_STATUS_Revision_History.robot::3. Get Correct Ordered Revision History of Versioned Status Of Existing EHR With Two Status Versions (JSON)"
+      ]
+    },
+    {
+      "id": "NE-019",
+      "title": "EHRbase-specific error text asserted",
+      "category": "upstream-defect",
+      "reason": "The server rejects a CONTRIBUTION without versions with 400 as expected, but the test compares the error text with EHRbase's own message ('Invalid Contribution, must have at least one Version object.'); ITS-REST does not define error message text.",
+      "reference": "vendor/openehr-cnf-robot/SOURCE.md",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-empty.robot::Alternative flow 2: commit invalid CONTRIBUTION (no VERSION<COMPOSITION>)"
+      ]
+    },
+    {
+      "id": "NE-020",
+      "title": "Fixture change_type code contradicts its value",
+      "category": "upstream-defect",
+      "reason": "Fixture contributions/valid/minimal/status.contribution.modification.json sets change_type value 'modification' with code_string 249 (creation). The server decides the operation by the code (documented) and answers 400 (a creation cannot carry a preceding_version_uid, and an EHR_STATUS is created only with its EHR).",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#contributions",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-minimal_ehr_status.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<EHR_STATUS> to modify"
+      ]
+    },
+    {
+      "id": "NE-021",
+      "title": "Fixture carries an unknown attribute",
+      "category": "upstream-defect",
+      "reason": "Fixture contributions/invalid/ref_to_non_existent_OPT.json contains `invalid_text`, which is not an RM attribute, so the body is not canonical JSON and the server answers 400 before it can check the template reference; the test expects 422.",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#contributions",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-non_exiting_opt.robot::Alternative flow 9. commit CONTRIBUTION with COMPOSITION referencing a non existing OPT"
+      ]
+    },
+    {
+      "id": "NE-023",
+      "title": "DIRECTORY (FOLDER) versions",
+      "category": "out-of-scope",
+      "reason": "The CONTRIBUTION carries a FOLDER version (directory); DIRECTORY is deferred in v0.1 (ADR 2612 decision 5) and the server answers 400 (data must be a COMPOSITION or an EHR_STATUS).",
+      "reference": "src/Application/Ignixa.OpenEhr.Api/README.md#deviations-from-the-specification",
+      "approval": "approved",
+      "tests": [
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_directory.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<FOLDER> to create",
+        "I_EHR_CONTRIBUTION/commit_contribution/I_EHR_CONTRIBUTION.commit_contribution-valid_directory.robot::Main flow: successfully commit CONTRIBUTION with single valid VERSION<FOLDER> to modify"
+      ]
+    }
+  ]
+}

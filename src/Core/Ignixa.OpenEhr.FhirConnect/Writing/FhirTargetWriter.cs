@@ -28,6 +28,29 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </remarks>
 public sealed class FhirTargetWriter
 {
+    /// <summary>
+    /// The most JSON containers (objects and arrays) that may be open around any written content, counted at their
+    /// emitted depth: <see cref="FhirJson"/> refuses to open a 65th. Every resource is charged as published in a Bundle,
+    /// whatever its caller does with it: a top-level resource inside <see cref="TopLevelEnclosingContainers"/>, a
+    /// contained one inside <see cref="ContainedEnclosingContainers"/>.
+    /// </summary>
+    internal const int MaxJsonContainers = 64;
+
+    // Bundle object, entry array, entry object.
+    internal const int TopLevelEnclosingContainers = 3;
+
+    // ... then the owning resource object and its contained array.
+    private const int ContainedEnclosingContainers = 5;
+
+    // Bounds the inspection of a refused payload's contained resources, which FHIR does not nest at all.
+    private const int MaxInspectedContainedDepth = 8;
+
+    // Bounds the contained resources inspected in a refused payload; more than this is assumed to carry a label.
+    private const int MaxInspectedContainedResources = 256;
+
+    // Reads a lifted Coding's complete content for comparison: no occurrence is omitted and nothing is pruned.
+    private static readonly ResourceEmitter CodingContent = new(_ => null, pruneReferences: false);
+
     private readonly ICollection<FhirConnectIssue> _issues;
     private readonly WriteJournal _journal = new();
     private readonly WriteNode _root;
@@ -36,10 +59,13 @@ public sealed class FhirTargetWriter
     private readonly SecurityLabelLedger _labelLedger = new();
     private bool _built;
 
+    // Null outside WriteLeaf; inside it, whether a write of the unit populated its target (only then are its resolves kept).
+    private bool? _leafWritten;
+
     private FhirTargetWriter(string resourceType, FhirWriteOrigin origin, ICollection<FhirConnectIssue> issues)
     {
         _issues = issues;
-        _root = WriteNode.CreateRoot(_journal, resourceType);
+        _root = WriteNode.CreateRoot(_journal, resourceType, TopLevelEnclosingContainers);
         ResourceType = resourceType;
         Root = new FhirWriteTarget(this, _root, resourceType, origin);
     }
@@ -67,7 +93,8 @@ public sealed class FhirTargetWriter
         ArgumentNullException.ThrowIfNull(issues);
         if (!R4Schema.IsConcreteResource(resourceType))
         {
-            issues.Add(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type").ToIssue(FhirConnectIssueSeverity.Fatal, origin, resourceType));
+            // The type text is the caller's and names nothing in R4, so the diagnostic does not repeat it.
+            issues.Add(WriteFailure.Schema("the resource type is not a concrete FHIR R4 resource type").ToIssue(FhirConnectIssueSeverity.Fatal, origin, "Resource.resourceType"));
             return null;
         }
 
@@ -140,8 +167,46 @@ public sealed class FhirTargetWriter
             return current == parent ? ResolveCore(parent, string.Empty, false, origin) : current;
         });
 
+    /// <summary>
+    /// Runs a leaf mapping's resolve and the write through the handle it returns as one change. A resolve has effects of
+    /// its own (new pending occurrences, the type of a choice cast, the caller's cache entries); inside the unit they are
+    /// kept only when a write of the unit succeeds and leaves its target populated. A leaf that is refused, accepted as a
+    /// no-op (an empty complex value), or never written because its value did not convert, therefore leaves no choice
+    /// typed behind it for a later write to another branch. A refused operation inside
+    /// the unit undoes only its own changes. Units do not nest, and a handle resolved inside one must not be used after it.
+    /// </summary>
+    internal void WriteLeaf(Action leaf)
+    {
+        EnsureWritable();
+        if (_leafWritten is not null)
+        {
+            throw new InvalidOperationException("Leaf write units do not nest.");
+        }
+
+        var mark = _journal.Mark();
+        _leafWritten = false;
+        try
+        {
+            leaf();
+        }
+        finally
+        {
+            var keep = _leafWritten == true;
+            _leafWritten = null;
+            if (keep)
+            {
+                _journal.Commit();
+            }
+            else
+            {
+                _journal.Rollback(mark);
+            }
+        }
+    }
+
     private FhirWriteTarget? ResolveAtomically(Func<FhirWriteTarget?> resolve)
     {
+        var mark = _journal.Mark();
         FhirWriteTarget? result = null;
         try
         {
@@ -150,7 +215,7 @@ public sealed class FhirTargetWriter
         }
         finally
         {
-            Finish(result is not null);
+            Finish(result is not null, mark);
         }
     }
 
@@ -184,7 +249,20 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        return new FhirWriteTarget(this, node, path, origin);
+        // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
+        // it was resolved from a handle that did: the selector may have found a populated Meta, which then records no
+        // selector of its own, yet everything written through or below it is a label write, as with a pending one.
+        var firstElement = -1;
+        for (var index = 0; index < steps.Count && firstElement < 0; index++)
+        {
+            firstElement = steps[index].Kind == PathStepKind.Element ? index : -1;
+        }
+
+        var selectsSecurity = parent.SelectsSecurity
+            || (parent.Node.Parent is null && firstElement >= 0 && steps[firstElement].Name == "meta"
+                && steps.Skip(firstElement + 1).TakeWhile(step => step.Kind != PathStepKind.Element)
+                    .Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security"));
+        return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
     }
 
     /// <summary>
@@ -204,24 +282,64 @@ public sealed class FhirTargetWriter
     /// when the value does not fit the schema or contradicts content already written; nothing is written then.
     /// </summary>
     /// <remarks>The JSON is copied, so the caller may keep or change its nodes.</remarks>
-    public bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    public bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement) =>
+        SetValue(target, fhirType, value, primitiveElement, requireContent: false);
+
+    /// <summary>
+    /// <see cref="SetValue(FhirWriteTarget, string, JsonNode, JsonObject?)"/>; with <paramref name="requireContent"/>, a
+    /// value that validates but carries no content (an empty complex value, which is otherwise a no-op) is refused with
+    /// an issue too. The mapping engine writes converted values this way: an empty conversion maps nothing.
+    /// </summary>
+    internal bool SetValue(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement, bool requireContent)
     {
         EnsureOwned(target);
         ArgumentNullException.ThrowIfNull(fhirType);
         ArgumentNullException.ThrowIfNull(value);
         EnsureWritable();
         var carriesSecurity = CarriesSecurity(target.Node, value, fhirType);
-        return Atomically(target, () => SetValueCore(target, fhirType, value, primitiveElement)
-            && (!carriesSecurity || HasSuppliedLabels()), carriesSecurity);
+        var empty = false;
+        return Atomically(target, () => WithinDepth() && SetValueCore(target, fhirType, value, primitiveElement, out empty)
+            && (!carriesSecurity || HasSuppliedLabels()) && WroteLabel() && HasContent(), carriesSecurity);
+
+        // Checked before the import, which recurses: nothing past the budget is ever committed, so nothing built from it
+        // later (the lift's comparison, the caller's serialization) meets the JSON writer's nesting limit. The value's
+        // own containers sit inside those enclosing the target: a complex value's object is the target's object, and a
+        // primitive's '_' object is its sibling.
+        bool WithinDepth()
+        {
+            var budget = MaxJsonContainers - target.Node.EnclosingContainers;
+            return (!NestsDeeper(value, budget) && (primitiveElement is null || !NestsDeeper(primitiveElement, budget)))
+                || Refuse(WriteFailure.TooDeep, target);
+        }
 
         bool HasSuppliedLabels()
         {
             // A whole-resource payload is not a meta.security *path*. Check its actual validated data:
             // the importer treats empty complex objects as no-ops, which cannot commit a supplied label.
             var meta = IsResourceMeta(target.Node) ? value : value["meta"];
-            return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(CommittedSecurityLabel.HasContent))
+            return meta?["security"] is not JsonArray labels || (labels.Count > 0 && labels.All(FhirJson.HasContent))
                 || Refuse(WriteFailure.Schema("a supplied security label is empty"), target);
         }
+
+        // At a label, below one, or through a security selector, the same no-op would report a label write that wrote
+        // nothing. The submitted value decides, not the target's earlier state: an empty write through a handle whose
+        // label is already written still writes nothing, and is a failed label write. Merely resolving such a target
+        // carries no obligation.
+        bool WroteLabel()
+        {
+            if (!empty || !(IsSecurityTarget(target.Node) || SelectsSecurity(target.Node) || target.SelectsSecurity))
+            {
+                return true;
+            }
+
+            Refuse(WriteFailure.Schema("an empty value does not write the security label"), target);
+            WithholdOwner(target.Origin, target.Path);
+            return false;
+        }
+
+        // Decided on the validated import, never by walking the caller's JSON (a lazy object may hold duplicate members).
+        bool HasContent() => !requireContent || !empty
+            || Refuse(WriteFailure.Schema("the value is empty, so nothing is written"), target);
     }
 
     /// <summary>
@@ -249,7 +367,7 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         if (!R4Schema.IsConcreteResource(resourceType))
         {
-            Report(WriteFailure.Schema($"'{resourceType}' is not a concrete FHIR R4 resource type"), origin, resourceType);
+            Report(WriteFailure.Schema("the contained resource type is not a concrete FHIR R4 resource type"), origin, ResourceType + ".contained");
             return null;
         }
 
@@ -259,7 +377,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        var node = WriteNode.CreateRoot(_journal, resourceType);
+        var node = WriteNode.CreateRoot(_journal, resourceType, ContainedEnclosingContainers);
         var contained = new ContainedRef(this, node, new FhirWriteTarget(this, node, resourceType, origin), _contained.Count);
         _contained.Add(contained);
         return contained;
@@ -349,6 +467,7 @@ public sealed class FhirTargetWriter
     /// reaches from <paramref name="parent"/> (an empty path names <paramref name="parent"/> itself, a root its resource
     /// type); null when the path does not parse or reaches no populated occurrence. This is FHIRPath
     /// <c>path[0].type().name</c> on the content written so far, which openFHIR's fhirCondition type guard evaluates.
+    /// A pending <paramref name="parent"/> is not content, even when a cast already typed its choice; a resource root is.
     /// </summary>
     internal string? PopulatedTypeAt(FhirWriteTarget parent, string fhirPath)
     {
@@ -359,7 +478,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        IEnumerable<WriteNode> nodes = [parent.Node];
+        IEnumerable<WriteNode> nodes = parent.Node.Parent is null || parent.Node.Populated ? [parent.Node] : [];
         foreach (var step in steps)
         {
             nodes = step.Kind switch
@@ -422,6 +541,15 @@ public sealed class FhirTargetWriter
         EnsureWritable();
         _built = true;
         _identities.ReportRetiredLinks(_issues);
+        if (!_root.IsWithheld)
+        {
+            CheckIncrementalExtensions(_root);
+            foreach (var contained in _contained)
+            {
+                CheckIncrementalExtensions(contained.Node);
+            }
+        }
+
         if (_root.IsWithheld)
         {
             return null;
@@ -480,6 +608,11 @@ public sealed class FhirTargetWriter
             }
         });
         var resource = numbering.EmitResource(_root, null, containedJson);
+        if (bundleEntry?.Root.Exhausted == true)
+        {
+            return null;
+        }
+
         if (containedJson.Count == 0)
         {
             resource.Remove("contained");
@@ -500,6 +633,11 @@ public sealed class FhirTargetWriter
         }
 
         var keep = CanRelease(bundlePruned: false);
+        if (bundleEntry?.Root.Exhausted == true)
+        {
+            return null;
+        }
+
         ReportContainedLabels(labels, moved: keep);
         if (keep && bundleEntry is not null)
         {
@@ -510,7 +648,13 @@ public sealed class FhirTargetWriter
 
         bool CanRelease(bool bundlePruned)
         {
-            if (integrity.Apply(resource) || bundlePruned)
+            var localPruned = integrity.Apply(resource);
+            if (bundleEntry?.Root.Exhausted == true)
+            {
+                return false;
+            }
+
+            if (localPruned || bundlePruned)
             {
                 integrity.TrimNumberedOrphans(resource);
             }
@@ -525,6 +669,31 @@ public sealed class FhirTargetWriter
                 && (resource["meta"] is not JsonObject meta || (meta.All(p => p.Key == "security")
                     && meta["security"] is JsonArray codings && codings.OfType<JsonObject>().All(liftedJson.Contains)));
             return !onlyLifted;
+        }
+    }
+
+    // A URL may be written first and its value in a later mapping. Only now is the write complete.
+    // Check before contained-label lifting and liveness probes, which may omit the occurrence altogether.
+    private void CheckIncrementalExtensions(WriteNode node)
+    {
+        if (node.PopulationOrigin is not { } origin)
+        {
+            return;
+        }
+
+        if (node.ExtensionBodyProblem is { } problem)
+        {
+            var path = ContainedIdentities.PathOf(node);
+            Report(new WriteFailure(FhirConnectIssueCodes.IncompleteExtension, problem), origin, path);
+            if (IsSecurityTarget(node))
+            {
+                WithholdOwner(origin, path);
+            }
+        }
+
+        foreach (var child in node.ChildNames.SelectMany(node.ChildrenOf))
+        {
+            CheckIncrementalExtensions(child);
         }
     }
 
@@ -615,6 +784,14 @@ public sealed class FhirTargetWriter
 
     private static bool Contradicts(WriteNode node, WriteNode incoming, string name)
     {
+        // A writer link is an identity; its provisional text is a placeholder a literal can spell. Content holding a
+        // link therefore never equals an import, which holds literals only. Only the content the comparison below sees
+        // counts: a separately reserved occurrence is neither compared with the import nor replaced by it.
+        if (node.ChildrenOf(name).Concat(incoming.ChildrenOf(name)).Any(child => child.Populated && !child.IsReserved && HoldsLink(child, omitReservations: true)))
+        {
+            return true;
+        }
+
         var element = incoming.ChildrenOf(name)[0].Element!;
         var existingJson = new JsonObject();
         var incomingJson = new JsonObject();
@@ -623,8 +800,9 @@ public sealed class FhirTargetWriter
         return !JsonNode.DeepEquals(existingJson, incomingJson);
     }
 
-    private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement)
+    private bool SetValueCore(FhirWriteTarget target, string fhirType, JsonNode value, JsonObject? primitiveElement, out bool empty)
     {
+        empty = false;
         var allowed = target.Node.AllowedTypes;
         if (R4Schema.MatchType(allowed, fhirType) is not { } type)
         {
@@ -636,7 +814,7 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage), target);
         }
 
-        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement);
+        return R4Schema.IsPrimitive(type) ? SetPrimitiveValue(target, type, value, primitiveElement) : MergeComplexValue(target, type, value, primitiveElement, out empty);
     }
 
     private bool SetPrimitiveCore(FhirWriteTarget target, string text)
@@ -676,6 +854,12 @@ public sealed class FhirTargetWriter
         {
             var targets = referenceType.TargetProfiles.Select(profile => profile[(profile.LastIndexOf('/') + 1)..]);
             return Refuse(WriteFailure.Schema($"a {contained.ResourceType} is not a target of this Reference (allowed: {string.Join(", ", targets)})"), target);
+        }
+
+        // The link stages a reference slot inside the Reference object, which no earlier charge covered: charge it first.
+        if (node.EnclosingContainers + 1 > MaxJsonContainers)
+        {
+            return Refuse(WriteFailure.TooDeep, target);
         }
 
         discarded = replaceContent && node.Type == "Reference" && DiscardContent(node, contained);
@@ -792,8 +976,9 @@ public sealed class FhirTargetWriter
         return true;
     }
 
-    private bool MergeComplexValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement)
+    private bool MergeComplexValue(FhirWriteTarget target, string type, JsonNode value, JsonObject? primitiveElement, out bool empty)
     {
+        empty = false;
         if (value is not JsonObject json)
         {
             return Refuse(WriteFailure.Schema($"a {type} value must be a JSON object, not a JSON {PrimitiveText.KindName(value)}"), target);
@@ -811,6 +996,8 @@ public sealed class FhirTargetWriter
             return Refuse(WriteFailure.Schema($"the {type} value does not fit the schema: {error}"), target);
         }
 
+        // The importer attaches only occurrences with content, so an empty import is a value without any.
+        empty = !incoming.ChildNames.Any();
         var added = false;
         foreach (var name in incoming.ChildNames)
         {
@@ -990,34 +1177,94 @@ public sealed class FhirTargetWriter
             _root.PopulationOrigin ??= meta.PopulationOrigin;
         }
 
-        Dictionary<(string? System, string? Code), WriteNode> keys = [];
-        foreach (var existing in meta.ChildrenOf("security").Where(n => n.Populated))
-        {
-            keys.TryAdd(SecurityKey(existing), existing);
-        }
-
+        // Only an entirely equal Coding is a duplicate: a shared (system, code) can differ in version, display,
+        // userSelected, id, extensions or primitive metadata, and a lifted Coding is never truncated to the owner's.
+        // Labels without a code, and Codings holding a link, are always kept separately. Without a ledger to record
+        // duplicates (the reference-order probe) nothing is coalesced: a coalesced Coding holds no link to order.
+        var kept = duplicates is null ? null : IndexCodings(meta.ChildrenOf("security").Where(n => n.Populated));
         foreach (var (label, _) in labels)
         {
-            var key = SecurityKey(label);
-            if (key.Code is null || keys.TryAdd(key, label))
+            if (kept is not null && ComparableText(label) is { } text)
             {
-                // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
-                meta.Attach(label);
+                // The text only finds a candidate; equal content is confirmed occurrence by occurrence. On a collision
+                // the label is kept beside the indexed Coding: never a loss, at worst a repeat.
+                if (kept.TryGetValue(text, out var same) && SameContent(same, label))
+                {
+                    duplicates!.Add(label, same);
+                    continue;
+                }
+
+                kept.TryAdd(text, label);
             }
-            else
+
+            // Both positions are Meta.security: move the entire validated Coding, including extensions and primitive metadata.
+            meta.Attach(label);
+        }
+
+        return true;
+
+        // Each comparable Coding is emitted once, in schema order, as a lookup key. A number spelled differently
+        // (1.0, 1.00) gives another key, which keeps both Codings.
+        static Dictionary<string, WriteNode> IndexCodings(IEnumerable<WriteNode> codings)
+        {
+            Dictionary<string, WriteNode> index = new(StringComparer.Ordinal);
+            foreach (var coding in codings)
             {
-                duplicates?.Add(label, keys[key]);
+                if (ComparableText(coding) is { } text)
+                {
+                    index.TryAdd(text, coding);
+                }
+            }
+
+            return index;
+        }
+
+        static string? ComparableText(WriteNode coding) =>
+            coding.ChildrenOf("code").Any(node => node.Populated && node.Value is not null) && !HoldsLink(coding)
+                ? CodingContent.EmitContent(coding).ToJsonString()
+                : null;
+    }
+
+    // Entire equality of two link-free occurrences: type, value, primitive metadata and every populated child in order,
+    // compared directly rather than through a serialization that could map distinct content to the same text.
+    private static bool SameContent(WriteNode left, WriteNode right)
+    {
+        if (left.Type != right.Type || !SameValue(left.Value, right.Value)
+            || !JsonNode.DeepEquals(left.PrimitiveElement?.Content, right.PrimitiveElement?.Content))
+        {
+            return false;
+        }
+
+        foreach (var name in left.ChildNames.Union(right.ChildNames))
+        {
+            var leftChildren = left.ChildrenOf(name).Where(child => child.Populated).ToList();
+            var rightChildren = right.ChildrenOf(name).Where(child => child.Populated).ToList();
+            if (leftChildren.Count != rightChildren.Count || leftChildren.Where((child, index) => !SameContent(child, rightChildren[index])).Any())
+            {
+                return false;
             }
         }
 
         return true;
 
-        static (string? System, string? Code) SecurityKey(WriteNode coding) =>
-            (ValueOf(coding, "system"), ValueOf(coding, "code"));
+        static bool SameValue(JsonValue? left, JsonValue? right)
+        {
+            if (left is null || right is null)
+            {
+                return left is null && right is null;
+            }
 
-        static string? ValueOf(WriteNode coding, string field) =>
-            coding.ChildrenOf(field).FirstOrDefault(node => node.Populated)?.Value?.GetValue<string>();
+            return left.GetValueKind() == JsonValueKind.String && right.GetValueKind() == JsonValueKind.String
+                ? string.Equals(left.GetValue<string>(), right.GetValue<string>(), StringComparison.Ordinal)
+                : JsonNode.DeepEquals(left, right);
+        }
     }
+
+    // Provisional link text is a placeholder, not an identity: a literal can spell it. Content holding a writer link
+    // therefore never equals other content. omitReservations mirrors the emitter filter of the content being compared.
+    private static bool HoldsLink(WriteNode node, bool omitReservations = false) =>
+        node.Link is not null || node.ChildNames.SelectMany(node.ChildrenOf)
+            .Any(child => child.Populated && !(omitReservations && child.IsReserved) && HoldsLink(child, omitReservations));
 
     /// <summary>
     /// Returns the contained resources with content: own content, or (repeatedly) a reference to one that has content.
@@ -1121,6 +1368,7 @@ public sealed class FhirTargetWriter
     /// </summary>
     private bool Atomically(FhirWriteTarget target, Func<bool> write, bool carriesSecurity = false, bool deferOrdinals = false)
     {
+        var mark = _journal.Mark();
         var succeeded = false;
         try
         {
@@ -1136,13 +1384,18 @@ public sealed class FhirTargetWriter
         finally
         {
             _labelLedger.EndWrite();
-            Finish(succeeded);
+            Finish(succeeded, mark);
+            if (succeeded && _leafWritten is not null && target.Node.Populated)
+            {
+                _leafWritten = true;
+            }
+
             if (succeeded && !deferOrdinals)
             {
                 PinObservedOrdinals();
             }
 
-            if (!succeeded && (carriesSecurity || IsSecurityTarget(target.Node)))
+            if (!succeeded && (carriesSecurity || target.SelectsSecurity || IsSecurityTarget(target.Node)))
             {
                 WithholdOwner(target.Origin, target.Path);
             }
@@ -1168,17 +1421,103 @@ public sealed class FhirTargetWriter
 
         try
         {
-            return (metaValue && json.ContainsKey("security"))
-                || (resourceValue && json.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")));
+            return (metaValue && json.ContainsKey("security")) || (resourceValue && MayCarryLabel(json));
         }
         catch (ArgumentException)
         {
             // A lazy object with duplicate keys cannot establish that the refused payload was unlabelled.
             return true;
         }
+
+        // A value cannot carry resources, so a payload with contained resources is refused whole. Their labels would
+        // have been lifted to the owner (dom-5), so they protect it like its own. An embedded resource's label
+        // (Parameters.parameter.resource) protects only that resource, which is not written either. Inspection is
+        // bounded in depth (FHIR does not nest contained resources at all) and in resources visited; an inspection that
+        // cannot finish assumes the worst.
+        static bool MayCarryLabel(JsonObject payload)
+        {
+            var budget = MaxInspectedContainedResources;
+            Stack<(JsonObject Resource, int Depth)> pending = new([(payload, 0)]);
+            while (pending.TryPop(out var next))
+            {
+                var (resource, depth) = next;
+                if (resource.TryGetPropertyValue("meta", out var member) && (member is not JsonObject meta || meta.ContainsKey("security")))
+                {
+                    return true;
+                }
+
+                if (!resource.TryGetPropertyValue("contained", out var contained))
+                {
+                    continue;
+                }
+
+                if (depth == MaxInspectedContainedDepth)
+                {
+                    return true;
+                }
+
+                IEnumerable<JsonNode?> children = contained switch { JsonArray items => items, JsonObject child => [child], _ => [] };
+                foreach (var child in children)
+                {
+                    // Every slot is charged, whatever it holds: a malformed entry is inspected too.
+                    if (--budget < 0)
+                    {
+                        return true;
+                    }
+
+                    if (child is JsonObject containedResource)
+                    {
+                        pending.Push((containedResource, depth + 1));
+                    }
+                }
+            }
+
+            return false;
+        }
     }
 
     internal static bool IsResourceMeta(WriteNode node) => node is { Element.Name: "meta", Parent.Parent: null };
+
+    // Whether a JSON value opens more than budget nested containers (objects and arrays alike, as emitted). Iterative,
+    // and stops at the first container past the budget, whatever the value's actual depth.
+    private static bool NestsDeeper(JsonNode value, int budget)
+    {
+        Stack<(JsonNode Node, int Level)> pending = new([(value, 1)]);
+        while (pending.TryPop(out var next))
+        {
+            var (node, level) = next;
+            if (node is not (JsonObject or JsonArray))
+            {
+                continue;
+            }
+
+            if (level > budget)
+            {
+                return true;
+            }
+
+            try
+            {
+                IEnumerable<JsonNode?> children = node is JsonObject json ? json.Select(member => member.Value) : (JsonArray)node;
+                foreach (var child in children)
+                {
+                    if (child is not null)
+                    {
+                        pending.Push((child, level + 1));
+                    }
+                }
+            }
+            catch (ArgumentException)
+            {
+                // A lazy object with duplicate members: the importer refuses that object before reading below it.
+            }
+        }
+
+        return false;
+    }
+
+    // A resource Meta occurrence resolved through a where(security...) selector, whether or not it is populated yet.
+    private static bool SelectsSecurity(WriteNode node) => IsResourceMeta(node) && node.Discriminators.Any(d => d.Path[0].Name == "security");
 
     internal static bool IsSecurityTarget(WriteNode node)
     {
@@ -1196,7 +1535,7 @@ public sealed class FhirTargetWriter
 
     private void CheckRefusedPath(FhirWriteTarget parent, string path, FhirWriteOrigin origin)
     {
-        if (IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
+        if (parent.SelectsSecurity || IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
         {
             WithholdOwner(origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
         }
@@ -1227,7 +1566,10 @@ public sealed class FhirTargetWriter
                 }
             }
 
-            return false;
+            // The parsed steps stop at the resource's own Meta (meta[0].security, meta.first().security): whether the
+            // unparsed rest named a label is unknown. A refused write target is a write failure, classified
+            // conservatively, even when the rest would have named other metadata (meta[0].tag).
+            return atMeta && !FhirPathParser.TryParse(path, out _, out _);
         }
     }
 
@@ -1241,9 +1583,20 @@ public sealed class FhirTargetWriter
         }
     }
 
-    private void Finish(bool succeeded)
+    /// <summary>
+    /// Ends one operation that started at journal position <paramref name="mark"/>. Outside a leaf unit it commits or
+    /// rolls back the whole log; inside one, success leaves the changes to the unit and failure undoes only its own.
+    /// </summary>
+    private void Finish(bool succeeded, int mark)
     {
-        if (succeeded)
+        if (_leafWritten is not null)
+        {
+            if (!succeeded)
+            {
+                _journal.Rollback(mark);
+            }
+        }
+        else if (succeeded)
         {
             _journal.Commit();
         }

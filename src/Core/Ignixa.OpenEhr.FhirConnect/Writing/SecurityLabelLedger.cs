@@ -105,7 +105,7 @@ internal sealed class SecurityLabelLedger
             var expected = reader.EmitContent(snapshot);
             var representative = duplicates.GetValueOrDefault(occurrence) ?? occurrence;
             if (!unresolved && actual is not null && emitted.TryGetValue(representative, out var json) && json.Parent == actual
-                && CommittedSecurityLabel.HasContent(expected) && JsonNode.DeepEquals(expected, json))
+                && FhirJson.HasContent(expected) && JsonNode.DeepEquals(expected, json))
             {
                 return true;
             }

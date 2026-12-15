@@ -53,13 +53,14 @@ tenant number, and on an integer setting that is not a positive integer.
 | `DefaultCommitterName` | `Ignixa openEHR` | The committer recorded when a commit names none. Not blank. |
 | `TemplateIdMaxUtf8Bytes` | 256 | The most UTF-8 bytes of a template id, on upload and on the get route alike. Lowering it makes stored templates with longer ids unreadable by id. |
 | `TemplateCatalogMaxEntries` | 256 | The most parsed templates the template catalog keeps, across all tenants. The least recently used is evicted and parsed again when next needed. |
-| `TemplateValidationMaxWorkUnitsPerComposition` | 100000 | Validator work for one COMPOSITION. A COMPOSITION that needs more fails with 422. |
+| `TemplateValidationMaxWorkUnitsPerComposition` | 100000 | Validator work for one COMPOSITION. A COMPOSITION that needs more fails with 422 (400 in a contribution). |
 | `TemplateValidationMaxWorkUnitsPerCommand` | 1000000 | Validator work shared by every COMPOSITION of one request (a direct write or a contribution). |
 | `TemplateValidationMaxFindingsPerCommand` | 1000 | Template findings one request reports. |
 | `TemplateValidationMaxFindingCharactersPerCommand` | 262144 | Characters of template findings one request reports. |
 | `TemplateValidationMaxTemplatesPerCommand` | 16 | Distinct template ids one request looks up. |
 
-Reaching a per-request template limit ends the check: the request is 422 and nothing is committed.
+Reaching a per-request template limit ends the check: the request is 422 (400 for a contribution) and nothing is
+committed.
 
 The template catalog caches each tenant's parsed templates by template id. A stored template never changes, so an entry
 never goes stale; an unknown id is not cached, so a template uploaded later is found. An upload hands its parsed template

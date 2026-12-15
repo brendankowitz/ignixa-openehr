@@ -17,6 +17,7 @@ internal sealed class WriteNode
 {
     private readonly Dictionary<string, List<WriteNode>> _children = new(StringComparer.Ordinal);
     private readonly WriteJournal _journal;
+    private readonly string? _parentDefinitionPath;
     private WriteNode? _parent;
     private string? _type;
     private FhirWriteOrigin? _populationOrigin;
@@ -25,11 +26,15 @@ internal sealed class WriteNode
     private (JsonObject Content, FhirWriteOrigin Origin)? _primitiveElement;
     private ContainedRef? _link;
     private WriteNode? _forward;
+    private int _rootContainers;
 
     private WriteNode(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type, IReadOnlyList<Discriminator> discriminators, bool isReserved = false)
     {
         _journal = journal;
         _parent = parent;
+        // Merges can change the parent occurrence, but not its schema position. Keep the definition here so
+        // resolving the next field never has to recursively resolve the definitions of all its ancestors.
+        _parentDefinitionPath = parent?.DefinitionPath;
         Element = element;
         _type = type;
         Discriminators = discriminators;
@@ -61,6 +66,36 @@ internal sealed class WriteNode
     public bool IsReserved { get; }
 
     public bool Populated => PopulationOrigin is not null;
+
+    /// <summary>
+    /// Gets the JSON containers (objects and arrays) that enclose this occurrence's own value when its resource is
+    /// published: those above the resource root (see <see cref="CreateRoot"/>), then per element step the parent's
+    /// object, and the element's array when it repeats. The occurrence's own object, if it has one, is not counted.
+    /// </summary>
+    public int EnclosingContainers
+    {
+        get
+        {
+            var count = 0;
+            var node = this;
+            for (; node._parent is { } parent; node = parent)
+            {
+                count += node.Element!.ContainerCost;
+            }
+
+            return count + node._rootContainers;
+        }
+    }
+
+    // R4 ext-1: exactly one of a value and child extensions. Pending handles do not count. A detached import contains
+    // only normalized, populated children; the same test applies to a field-by-field write once the writer closes.
+    public string? ExtensionBodyProblem => Type != "Extension" ? null
+        : (ChildrenOf("value").Any(child => child.Populated), ChildrenOf("extension").Any(child => child.Populated)) switch
+        {
+            (false, false) => WriteFailure.MissingExtensionBody,
+            (true, true) => WriteFailure.BothExtensionBodies,
+            _ => null,
+        };
 
     // Resource-root disposition, not a journaled content change. A successful retry cannot undo withholding.
     public bool IsWithheld { get; private set; }
@@ -169,7 +204,7 @@ internal sealed class WriteNode
         (_, null) => null,
         (null, { } resourceType) => resourceType,
         ({ } element, { } type) when R4Schema.IsPrimitive(type) => null,
-        ({ } element, { } type) => R4Schema.ChildDefinitionPath(Parent!.DefinitionPath!, element, type),
+        ({ } element, { } type) => R4Schema.ChildDefinitionPath(_parentDefinitionPath!, element, type),
     };
 
     /// <summary>Gets the profile the occurrence's type is constrained to (SimpleQuantity); null for none.</summary>
@@ -204,7 +239,9 @@ internal sealed class WriteNode
     /// <summary>Gets the names of the elements that have occurrences.</summary>
     public IEnumerable<string> ChildNames => _children.Where(pair => pair.Value.Count > 0).Select(pair => pair.Key);
 
-    public static WriteNode CreateRoot(WriteJournal journal, string resourceType) => new(journal, null, null, resourceType, []);
+    /// <summary>Creates a resource root; <paramref name="enclosingContainers"/> are the JSON objects and arrays it is published inside.</summary>
+    public static WriteNode CreateRoot(WriteJournal journal, string resourceType, int enclosingContainers = 0) =>
+        new(journal, null, null, resourceType, []) { _rootContainers = enclosingContainers };
 
     /// <summary>Creates an occurrence positioned under <paramref name="parent"/> but not yet one of its children (see <see cref="Attach"/>).</summary>
     public static WriteNode CreateDetached(WriteJournal journal, WriteNode? parent, FhirElement? element, string? type) => new(journal, parent, element, type, []);

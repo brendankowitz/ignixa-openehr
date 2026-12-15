@@ -99,9 +99,10 @@ internal sealed class ResourceEmitter(Func<ContainedRef, string?> linkText, bool
             EmitElement(json, node, element);
         }
 
+        // An Extension written with both a value and child extensions is omitted whole (R4 ext-1), not repaired by its
+        // pruned descendants; one emptied by pruning, or never given a body, has nothing left to emit.
         if (pruneReferences && node.Type == "Extension"
-            && (node.ChildrenOf("value").Any(child => child.Populated) || node.ChildrenOf("extension").Any(child => child.Populated))
-            && !LocalReferenceIntegrity.HasExtensionContent(json))
+            && (node.ExtensionBodyProblem == WriteFailure.BothExtensionBodies || !LocalReferenceIntegrity.HasExtensionContent(json)))
         {
             return null;
         }

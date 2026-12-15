@@ -22,7 +22,7 @@ internal sealed record CommittedSecurityLabel(JsonNode? Coding, FhirWriteOrigin 
         // occurrence in order, not just the count, the (system, code) key, or a surviving sibling.
         foreach (var label in committed)
         {
-            if (label.Coding is not JsonObject coding || !HasContent(coding) || actual is null || index >= actual.Count
+            if (label.Coding is not JsonObject coding || !FhirJson.HasContent(coding) || actual is null || index >= actual.Count
                 || !JsonNode.DeepEquals(coding, actual[index]))
             {
                 return ReportMissing(owner, label.Origin, issues);
@@ -41,12 +41,4 @@ internal sealed record CommittedSecurityLabel(JsonNode? Coding, FhirWriteOrigin 
             .ToIssue(FhirConnectIssueSeverity.Warning, origin, type + ".meta.security"));
         return false;
     }
-
-    public static bool HasContent(JsonNode? node) => node switch
-    {
-        JsonObject obj => obj.Any(property => HasContent(property.Value)),
-        JsonArray array => array.Any(HasContent),
-        JsonValue scalar => !scalar.TryGetValue<string>(out var text) || !string.IsNullOrEmpty(text),
-        _ => false,
-    };
 }

@@ -1,0 +1,168 @@
+# Ignixa openEHR reference deployment: SQL Server + the openEHR server.
+#
+#   cp deploy/.env.example deploy/.env      # then edit it (see the comments there)
+#   docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+#
+# *** DEVELOPMENT AND LOCAL USE ONLY. ***
+# This file runs the server with no authentication (OpenEhr__Authentication__Mode=LocalDemo, see below), the SQL
+# Server `sa` login and a password in an environment variable. None of that is acceptable on a shared network or in
+# production. See deploy/README.md, "Authentication", for the production configuration.
+#
+# Works under any compose project name (`-p <name>`); every name below is project-scoped.
+
+name: ignixa-openehr
+
+services:
+  # One-shot, runs FIRST: validates the two values that are interpolated into T-SQL (database name) and into the
+  # server's ADO.NET connection string (password). It must precede sqlserver: SQL Server fixes the sa password when it
+  # first initialises the data volume, so a bad value caught only afterwards would stay in the volume. A rejected
+  # value stops the stack here, before SQL Server starts. Messages never echo the value. The mssql image is reused
+  # (already pulled for sqlserver) with bash as entrypoint, and no network is attached.
+  config-check:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    network_mode: none
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
+      OPENEHR_SQL_DATABASE: ${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -eu
+        export LC_ALL=C
+        name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'
+        if ! [[ "$$OPENEHR_SQL_DATABASE" =~ $$name_re ]]; then
+          echo "OPENEHR_SQL_DATABASE is invalid: use 1 to 64 letters, digits or underscores, starting with a letter." >&2
+          exit 1
+        fi
+        # Password: printable ASCII (0x21-0x7E, so no spaces) without ; ' " { } or the dollar sign. Checked byte-wise
+        # (LC_ALL=C), so any multibyte character, such as U+00A0 which SqlClient trims as whitespace, falls outside
+        # the range. Characters are checked first, so the length below counts characters. [^!-~] is "outside 0x21-0x7E".
+        case "$$MSSQL_SA_PASSWORD" in
+          *[^!-~]* | *[\;\'\"\{\}\$$]*)
+            echo "MSSQL_SA_PASSWORD is invalid: use printable ASCII without spaces, excluding ; ' \" { } and \$$ (they break the connection string or compose)." >&2
+            exit 1
+            ;;
+        esac
+        if [ "$${#MSSQL_SA_PASSWORD}" -lt 8 ] || [ "$${#MSSQL_SA_PASSWORD}" -gt 128 ]; then
+          echo "MSSQL_SA_PASSWORD is invalid: it must be 8 to 128 characters long." >&2
+          exit 1
+        fi
+    restart: "no"
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      config-check:
+        condition: service_completed_successfully
+    environment:
+      ACCEPT_EULA: "Y"
+      # Required: no default is shipped, so the stack never starts with a password from the repository.
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    ports:
+      # Loopback only: the sa login must not be reachable from the network.
+      - "127.0.0.1:${OPENEHR_SQL_PORT:-14333}:1433"
+    healthcheck:
+      # $$ stops compose interpolating; the shell inside the container expands the variable. The password reaches sqlcmd
+      # through its SQLCMDPASSWORD environment variable, never as an argument, so it is neither repeated in this file nor
+      # visible in the process list (a process's arguments are visible to other users of a Linux Docker host). -C trusts
+      # the container's self-signed certificate (sqlcmd 18 encrypts by default).
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b -Q \"SELECT 1\" >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  # One-shot: the server never creates its database (Api README, "Schema deployment"), so create it here, idempotently.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
+      OPENEHR_SQL_DATABASE: ${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr}
+    # Only creates the database; the values were already validated by config-check, which runs before sqlserver.
+    command:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        # The password reaches sqlcmd through SQLCMDPASSWORD (inherited by every sqlcmd below), never as an argument,
+        # so it does not appear in the host's process list.
+        export SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa "$$@"; }
+        sql -Q "IF DB_ID(N'$$OPENEHR_SQL_DATABASE') IS NULL CREATE DATABASE [$$OPENEHR_SQL_DATABASE]"
+        # After a restart the database persisted in the volume is still recovering when sqlserver first reports
+        # healthy, and logins to it fail until it is online. Wait for that, so the server's schema deployment never
+        # races the recovery.
+        for _ in $$(seq 1 60); do
+          if sql -d "$$OPENEHR_SQL_DATABASE" -Q "SELECT 1" >/dev/null 2>&1; then exit 0; fi
+          sleep 2
+        done
+        echo "Database $$OPENEHR_SQL_DATABASE did not come online." >&2
+        exit 1
+    restart: "no"
+
+  openehr:
+    image: ignixa-openehr:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        # Override in deploy/.env when api.nuget.org is not reachable from containers.
+        NUGET_SOURCE: ${NUGET_SOURCE:-https://api.nuget.org/v3/index.json}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
+    environment:
+      # --- Authentication: DEVELOPMENT / LOCAL ONLY -------------------------------------------------------------
+      # LocalDemo authenticates EVERY request as a fixed `local-demo` principal: there is no token and no tenant
+      # authorization. The server allows it only when ASPNETCORE_ENVIRONMENT=Development (any other environment
+      # fails startup), which also turns on Debug logging. It is the only no-token mode the server has.
+      #
+      # Production alternative (non-Development environment, JwtBearer):
+      #   ASPNETCORE_ENVIRONMENT: Production
+      #   OpenEhr__Authentication__Mode: JwtBearer
+      #   OpenEhr__Authentication__Authority: https://login.example.com/realms/ehr   # your OIDC issuer
+      #   OpenEhr__Authentication__Audience: ignixa-openehr                           # required with an Authority
+      #   OpenEhr__Authentication__TenantClaim: tenant_id                             # claim listing the caller's tenants
+      # and put TLS in front of the server (RequireHttpsMetadata must stay true outside Development).
+      ASPNETCORE_ENVIRONMENT: Development
+      OpenEhr__Authentication__Mode: LocalDemo
+      # Development defaults to Debug, which logs every health probe; keep the container log readable.
+      Logging__LogLevel__Default: Information
+
+      # --- Tenancy: tenants 1 and 2 (the E2E tests use tenant 2 to prove isolation; tenant 0 is reserved) -------
+      OpenEhr__Tenancy__Mode: MultiTenant
+      OpenEhr__Tenancy__Tenants__0__TenantId: "1"
+      OpenEhr__Tenancy__Tenants__1__TenantId: "2"
+
+      # --- Storage: SQL Server ----------------------------------------------------------------------------------
+      OpenEhr__Storage__Provider: SqlServer
+      # DEVELOPMENT ONLY: the sa login and a password from deploy/.env. In production use a least-privilege login
+      # (or Managed Identity) and supply the connection string from a secret store.
+      # The password must not contain ; ' " { or } (config-check refuses them). TrustServerCertificate accepts the container's self-signed cert.
+      OpenEhr__Storage__SqlServer__ConnectionString: "Server=sqlserver,1433;Database=${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true"
+      # Applies the embedded schema migrations while the host starts. Idempotent: a current database is left as is.
+      OpenEhr__Storage__SqlServer__ApplySchemaOnStartup: "true"
+
+      # --- AQL ---------------------------------------------------------------------------------------------------
+      # Enabled so the stack exercises /query. One AQL query can cost far more than any other request and tenants
+      # share this one database; before enabling it for tenants that do not trust each other read "SQL workload
+      # isolation" in src/Application/Ignixa.OpenEhr.Api/README.md (Resource Governor plus the executor caps).
+      OpenEhr__Api__Aql__Enabled: "true"
+    # The probe (bash /dev/tcp against /health/live) is the HEALTHCHECK in deploy/Dockerfile; only the timing is set here.
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  sqlserver-data:

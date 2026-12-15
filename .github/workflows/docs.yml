@@ -1,18 +1,14 @@
 name: Docs
 
+# No `paths` filters: the build (about 30s) runs on every pull request and every push to main. The sync and
+# check-build verify that links from the docs to repository files (blob, tree, edit and raw GitHub URLs) name tracked
+# paths, and those files live anywhere in the repository, so a change outside docs/ (deleting or renaming a linked
+# file) must also run this check. Only pushes to main deploy (see the deploy job).
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'src/**/README.md'
-      - '.github/workflows/docs.yml'
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'src/**/README.md'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -32,12 +28,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -57,7 +53,7 @@ jobs:
 
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/site/dist
 
@@ -78,4 +74,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
