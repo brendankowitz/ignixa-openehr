@@ -50,14 +50,18 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
-            CommitResult? failure = CheckContributionUid(contribution) ?? CheckEhr(contribution);
+            CommitResult? failure = CheckEhr(contribution);
             if (failure is not null)
             {
                 return failure;
             }
 
+            // The contract's order (ContributionWrite.ExpectedSubject): the EHR's existence, then the subject link, then
+            // every other precondition, the contribution uid included.
             ThrowIfBeforeEhrCreation(contribution);
-            failure = CheckExpectedSubject(contribution, versions) ?? CheckModifiable(contribution, versions);
+            failure = CheckExpectedSubject(contribution, versions)
+                ?? CheckContributionUid(contribution)
+                ?? CheckModifiable(contribution, versions);
             if (failure is not null)
             {
                 return failure;

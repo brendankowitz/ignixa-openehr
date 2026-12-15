@@ -148,6 +148,26 @@ public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContrac
         result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
     }
 
+    // F165: the subject precondition comes before every precondition other than the EHR's existence, the duplicate
+    // contribution uid included, so a writer that lost the EHR to another subject learns that rather than a uid clash.
+    [Fact]
+    public async Task GivenAnEhrRelinkedToAnotherSubject_WhenACommitExpectsTheFirstSubjectWithAContributionUidAlreadyUsed_ThenSubjectLinkMismatchIsReportedBeforeContributionAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        ContributionWrite relink = TestWrites.UpdateEhrStatus(ehr.EhrId, ehr.StatusUid, 2, SubjectB, TestRm.At(1));
+        await CommitAsync(stores, Tenant1, relink);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = Expecting(
+            TestWrites.Contribution(ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))], uid: relink.Uid),
+            SubjectA);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenACommitExpectsASubject_ThenEhrNotFoundIsReportedFirst()
     {
