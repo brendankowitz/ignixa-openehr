@@ -627,7 +627,10 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
 - **Tenancy.** The routes are tenant-qualified only, also in `SingleTenant` mode, and use the openEHR routes' tenant scope
   (`WithOpenEhrTenantScope`): canonical tenant ids (tenant 0 never matches), the `OpenEhrTenantAccess` policy, tenant
   resolution (404 for a tenant the host does not serve) and the media type filter. A served tenant without a FHIR Connect
-  engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.`
+  engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.` The Api
+  admits to `$toopenehr` and `$commit` every caller that passes `OpenEhrTenantAccess` and treats it as the tenant's FHIR
+  source at `SourceBaseUrl` (Application README, ruling 5); issue tokens with the tenant claim only to callers that speak
+  for that source.
 - **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
   types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
   application/json.`). Success answers are `application/fhir+json; charset=utf-8` when `Accept` allows
