@@ -2,6 +2,9 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain.Templates;
 using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
@@ -192,6 +195,47 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task GivenABootstrappedTenantWhoseFolderWasReplacedByAFile_WhenReloaded_ThenInvalidAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+        Directory.Delete(_harness.TenantFolder(Tenant), recursive: true);
+        await File.WriteAllTextAsync(_harness.TenantFolder(Tenant), Marker);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await _harness.BootstrapAsync(Tenant);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The tenant's bootstrap folder is not a folder."]);
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
+    public async Task GivenABootstrappedTenantWhoseFolderCannotBeInspected_WhenReloaded_ThenInvalidAndTheOldEngineIsKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
+
+        OpenEhrResult<FhirConnectBootstrapView> result;
+        SetTenantFolderInspectable(false);
+        try
+        {
+            // The precondition the test relies on: the folder's existence cannot be told, and Directory.Exists says false.
+            Directory.Exists(_harness.TenantFolder(Tenant)).ShouldBeFalse();
+            result = await _harness.BootstrapAsync(Tenant);
+        }
+        finally
+        {
+            SetTenantFolderInspectable(true);
+        }
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["The FHIR integration bootstrap folders cannot be read."]);
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? kept).ShouldBeTrue();
+        kept.ShouldBeSameAs(installed);
+    }
+
+    [Fact]
     public async Task GivenABootstrapPathThatDoesNotExist_WhenBootstrapped_ThenInvalid()
     {
         Directory.Delete(_harness.Root, recursive: true);
@@ -260,5 +304,46 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
         (await _harness.Store.ListAsync(Tenant, CancellationToken.None)).ShouldBeEmpty();
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
+    // Makes whether the tenant folder exists impossible to tell, or possible again. On Windows the user is denied listing
+    // the bootstrap path and reading the tenant folder's attributes (listing its parent would grant that too), so neither
+    // GetFileAttributesEx nor the FindFirstFile fallback can read it; elsewhere the bootstrap path loses its search
+    // permission, so stat of the tenant folder fails with EACCES.
+    private void SetTenantFolderInspectable(bool inspectable)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            SetWindowsDenials(applied: !inspectable);
+            return;
+        }
+
+        const UnixFileMode Listable = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        File.SetUnixFileMode(_harness.Root, inspectable ? Listable | UnixFileMode.UserExecute : Listable);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void SetWindowsDenials(bool applied)
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        SecurityIdentifier user = identity.User!;
+        SetDenial(new DirectoryInfo(_harness.Root), new FileSystemAccessRule(user, FileSystemRights.ListDirectory, AccessControlType.Deny), applied);
+        SetDenial(new DirectoryInfo(_harness.TenantFolder(Tenant)), new FileSystemAccessRule(user, FileSystemRights.ReadAttributes, AccessControlType.Deny), applied);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void SetDenial(DirectoryInfo folder, FileSystemAccessRule denial, bool applied)
+    {
+        DirectorySecurity security = folder.GetAccessControl();
+        if (applied)
+        {
+            security.AddAccessRule(denial);
+        }
+        else
+        {
+            security.RemoveAccessRule(denial);
+        }
+
+        folder.SetAccessControl(security);
     }
 }

@@ -22,7 +22,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// The tenant folder is <c>{BootstrapPath}/{tenantId}</c> (the tenant number, invariant culture). A tenant the
 /// integration does not serve is <see cref="OpenEhrProblem.NotSupported"/>. No bootstrap path configured, or no folder
 /// for the tenant, is not a failure: the tenant then has no engine (an engine a previous bootstrap installed is removed),
-/// so its FHIR operations answer that FHIR Connect is not configured. A bootstrap path configured that does not exist is
+/// so its FHIR operations answer that FHIR Connect is not configured. Only a confirmed absence removes the engine: a
+/// tenant folder whose existence cannot be told (access denied, an I/O error) is <see cref="OpenEhrProblem.Invalid"/>
+/// like any other read failure, as is a file in its place. A bootstrap path configured that does not exist is
 /// <see cref="OpenEhrProblem.Invalid"/>, as is a bootstrap path that is itself a link, a tenant folder without both a
 /// <c>templates</c> and a <c>mappings</c> folder, or one of the three that is a link (symbolic link or junction):
 /// bootstrap reads only inside the tenant folder and follows no link (see <see cref="BootstrapOptFiles"/> for the OPT
@@ -109,9 +111,14 @@ public sealed class BootstrapFhirConnectHandler(
             }
 
             var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
-            if (!tenantFolder.Exists)
+            if (AttributesOrAbsent(tenantFolder.FullName) is not { } attributes)
             {
                 return NoEngine(tenantId, ticket);
+            }
+
+            if (!attributes.HasFlag(FileAttributes.Directory))
+            {
+                return Invalid("The tenant's bootstrap folder is not a folder.");
             }
 
             if (tenantFolder.LinkTarget is not null)
@@ -187,6 +194,22 @@ public sealed class BootstrapFhirConnectHandler(
     }
 
     private static OpenEhrProblem.Invalid Invalid(string failure) => new([failure]);
+
+    // Null only when nothing is at the path. Directory.Exists and FileSystemInfo.Exists also answer false for an entry
+    // they cannot inspect (access denied, an I/O error), which must not remove the engine in place; reading the attributes
+    // tells absence (FileNotFoundException, DirectoryNotFoundException) from those failures, which propagate as
+    // UnauthorizedAccessException or IOException.
+    private static FileAttributes? AttributesOrAbsent(string path)
+    {
+        try
+        {
+            return File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
 
     private static string? Subfolder(DirectoryInfo tenantFolder, string name, out DirectoryInfo folder)
     {
