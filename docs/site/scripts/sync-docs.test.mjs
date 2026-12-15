@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, srcsetUrls, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Map(
@@ -381,6 +381,32 @@ describe('buildReferenceIndex', () => {
 
   it('has no edit link, because the page is generated into a gitignored folder', () => {
     assert.match(buildReferenceIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
+  });
+});
+
+// The URLs of an HTML `srcset`: a run of non-whitespace, trailing commas not part of it, then descriptors up to a comma.
+describe('srcsetUrls', () => {
+  // A URL that ends in commas has no descriptors, so what follows it starts the next candidate.
+  it('strips the trailing commas of a URL and reads each candidate', () => {
+    assert.deepEqual(srcsetUrls('a.png 1x, b.png 2x,c.png,d.png,, 3x'), ['a.png', 'b.png', 'c.png,d.png', '3x']);
+    assert.deepEqual(srcsetUrls('a.png,, 1x, b.png'), ['a.png', '1x', 'b.png']);
+  });
+
+  // A trailing-run regex retries at every position of an interior comma run, which is quadratic in its length.
+  it('reads a long interior comma run in linear time', () => {
+    const started = performance.now();
+    const urls = srcsetUrls(`a${','.repeat(100_000)}b`);
+    const took = performance.now() - started;
+    assert.deepEqual(urls, [`a${','.repeat(100_000)}b`]);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+
+  it('reads a long trailing comma run in linear time', () => {
+    const started = performance.now();
+    const urls = srcsetUrls(`a${','.repeat(100_000)} 1x`);
+    const took = performance.now() - started;
+    assert.deepEqual(urls, ['a', '1x']);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
   });
 });
 

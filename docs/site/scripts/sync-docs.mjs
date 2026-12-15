@@ -342,7 +342,9 @@ export function srcsetUrls(srcset) {
   let rest = srcset.replace(/^[\t\n\f\r ,]+/, '');
   while (rest !== '') {
     const candidate = rest.match(/^[^\t\n\f\r ]+/)[0];
-    const url = candidate.replace(/,+$/, '');
+    let urlEnd = candidate.length; // by index: a trailing-run regex retries at each position of an interior comma run
+    while (urlEnd > 0 && candidate[urlEnd - 1] === ',') urlEnd -= 1;
+    const url = candidate.slice(0, urlEnd);
     urls.push(url);
     rest = rest.slice(candidate.length);
     if (url === candidate) {
