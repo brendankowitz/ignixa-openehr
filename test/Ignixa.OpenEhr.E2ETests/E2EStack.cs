@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using Ignixa.OpenEhr.Client;
 using Ignixa.OpenEhr.Rm;
 
@@ -13,7 +14,7 @@ internal static class E2EStack
     public const int TenantOne = 1;
     public const int TenantTwo = 2;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+    private static readonly HttpClient Http = CreateHttpClient();
 
     // Templates are per tenant and a second upload of an id is 409. Each run has its own template id, so the upload
     // happens once per run, to tenant 1 only, and a 409 would be a real failure. Tenant 2 never gets it, which keeps
@@ -21,6 +22,13 @@ internal static class E2EStack
     private static readonly Lazy<Task> TemplateReady = new(() => Client(TenantOne).UploadTemplateAsync(E2EData.TemplateXml()));
 
     public static OpenEhrClient Client(int tenantId) => new(Http, OpenEhrServiceAddress.ForTenant(E2EEnvironment.RequireHealthyBaseUri(), tenantId));
+
+    /// <summary>
+    /// Builds the transport every E2E request uses (the SDK clients and raw requests alike). It ignores the system proxy,
+    /// as the health probe does, so the probe and the tests take the same route to the stack.
+    /// </summary>
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HttpClient owns the handler and disposes it with itself.")]
+    internal static HttpClient CreateHttpClient() => new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(60) };
 
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to tenant 1 on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;
