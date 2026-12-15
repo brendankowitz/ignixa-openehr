@@ -42,4 +42,11 @@ public enum FhirSyncItemOutcome
     /// whose attempt failed it.
     /// </summary>
     Poison,
+
+    /// <summary>
+    /// An older version of the same resource failed in this run and will be retried, so this version was left for a later
+    /// run with nothing recorded, and it holds the checkpoint like that failure (tag <c>deferred</c>): versions are
+    /// applied in the order they were made.
+    /// </summary>
+    Deferred,
 }

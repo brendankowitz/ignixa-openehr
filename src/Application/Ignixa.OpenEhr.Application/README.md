@@ -495,10 +495,13 @@ caller's token is thrown). The caller builds the URI and parses the body.
 
 `RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. Bison's
 `BackgroundService` sends it for every tenant of `FhirSyncSettings.Tenants` whose `Enabled` is true, every `Interval`,
-and **must run at most one run per tenant at a time**: the Application does not serialise runs. Concurrent runs of a
-tenant stay correct (receipts deduplicate entries and the checkpoint moves by compare-and-set, so only one of them
-advances it) but read and convert the same window twice. A run enforces its own `RunTimeout`; the host's token
-cancels it too (shutdown), and that cancellation propagates.
+and **must run at most one sync run per tenant at a time, across every instance of the server** (with several
+instances, a lease or a single scheduling instance per tenant): the Application does not serialise runs. The ordering
+guarantees below (a resource's versions are applied in the order they were made: deferral and superseded skips) rely
+on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
+one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
+another run had already failed for good. A run enforces its own `RunTimeout`; the host's token cancels it too
+(shutdown), and that cancellation propagates.
 
 **Refusals** are problems, checked before anything is read from the store or the source, in this order; nothing is
 committed and the checkpoint does not move:
@@ -514,13 +517,14 @@ A refused run records no metrics. The host logs the message and tries again on t
 reload may fix the last two).
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
-`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`),
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`),
 `CheckpointAdvanced` and `Reason` (null when the checkpoint advanced, else a fixed sentence).
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` unless `Reason` is
   `The window holds no instant yet, so nothing was read.`, `An entry of the window failed and will be retried, so the
-  checkpoint stays for the next run.`, `Another run moved the checkpoint after this run read it.` or `The checkpoint is
-  already at or after the window's end.`
+  checkpoint stays for the next run.` (an entry is **failed** with its receipt `Pending`, or **deferred**),
+  `Another run moved the checkpoint after this run read it.` or `The checkpoint is already at or after the window's
+  end.`
 - `Failed`: the run stopped part way; the checkpoint did not move, and the next run reads the window again (entries
   already committed are replayed without a read). `Reason` is the walker's (see above), a Patient read's transport
   failure (the client's sentence), `The run read as many Patients as one run may (MaxPagesPerRun × PageSize).`,
@@ -533,6 +537,16 @@ reload may fix the last two).
 
 Entries are handled oldest first.
 
+- **Order.** A resource's versions (same type and id) are applied in the order they were made (this relies on one run
+  per tenant at a time, above):
+  - A version without a committed receipt is **skipped** as superseded, with nothing written or recorded, when a newer
+    version of the same resource in the window already has a committed receipt. So a version that becomes visible
+    late, or a deletion skipped for want of an association before a newer version created one, read again in the
+    overlap, never overwrites or deletes the newer composition.
+  - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
+    **deferred**: not converted, committed or recorded, and it holds the checkpoint like the failure, so the next run
+    reads them again and applies them in order once the older one succeeds. A version whose older version failed for
+    good (poison) is not deferred.
 - A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
@@ -579,13 +593,14 @@ single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemet
 
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
-| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`) |
+| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`) |
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
 stays `Pending` (it will be retried); `poison` counts the attempt that makes a receipt `Failed`, once per source
 version, so alerting on `poison` alerts once per version that failed for good (a version read again after that is
-`skipped`). Failed attempts in all are `failed` + `poison`.
+`skipped`). Failed attempts in all are `failed` + `poison`. `deferred` counts versions left for a later run behind an
+older version of the same resource that is still to be retried.
 
 No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,
 failed, or ended by an exception) records its duration.

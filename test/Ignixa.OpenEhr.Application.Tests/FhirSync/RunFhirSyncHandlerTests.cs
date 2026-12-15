@@ -159,6 +159,87 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAVersionThatFailsAndANewerVersionOfTheSameResource_WhenRun_ThenTheNewerIsDeferredHoldingTheCheckpointAndTheNextRunAppliesBothInOrder()
+    {
+        // The Patient read fails once (v1's), then succeeds: without deferral v2 would be committed before v1.
+        int patientReads = 0;
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), () => patientReads++ == 0
+            ? new FhirSourceRead.NotFound()
+            : new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1"))));
+        string[] versions = [Upsert(Observation("bp", "1")), Upsert(Observation("bp", "2", minutes: 1))];
+        await _harness.ServeHistoryAsync(versions);
+
+        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1, Deferred = 1 });
+        first.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+        (await AssociationAsync("bp")).ShouldBeNull();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync(versions);
+
+        FhirSyncRunView second = (await _harness.RunAsync()).Value;
+
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1 });
+        second.CheckpointAdvanced.ShouldBeTrue();
+        (await VersionsAsync("bp"))[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
+            .ShouldBe("Observation/bp/_history/2");
+    }
+
+    [Fact]
+    public async Task GivenAVersionThatFailsForGoodAndANewerVersionOfTheSameResource_WhenRun_ThenTheNewerIsCommitted()
+    {
+        _harness.Options.MaxAttempts = 1;
+        int patientReads = 0;
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), () => patientReads++ == 0
+            ? new FhirSourceRead.NotFound()
+            : new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1"))));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1, Committed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenANewerVersionCommittedByAnEarlierRun_WhenALateOlderVersionIsReadWithItInTheOverlap_ThenTheOlderIsSkippedAndTheNewerStaysTheLatest()
+    {
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 1))]);
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
+            .ShouldBe("Observation/bp/_history/2");
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndADeletionSkippedForWantOfAnAssociationBeforeANewerVersionCreatedOne_WhenBothAreReadAgainInTheOverlap_ThenTheNewerCompositionIsNotDeleted()
+    {
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        _harness.ServePatient("p1");
+        string[] versions = [Delete("Observation", "bp", "2"), Upsert(Observation("bp", "3", minutes: 2))];
+        await _harness.ServeHistoryAsync(versions);
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Committed = 1 });
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync(versions);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().IsDeleted.ShouldBeFalse();
+        (await ReceiptAsync("bp", "2")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenDeleteModeAndADeletionAlreadyApplied_WhenReadAgain_ThenItIsReplayed()
     {
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;

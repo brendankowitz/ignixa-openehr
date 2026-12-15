@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// The FHIR sync job's metrics, on the <see cref="MeterName"/> meter for the host to export: the
 /// <see cref="ItemsInstrument"/> counter of history entries by <see cref="OutcomeTag"/> (the lower-case
 /// <see cref="FhirSyncItemOutcome"/>: <c>committed</c>, <c>updated</c>, <c>replayed</c>, <c>deleted</c>,
-/// <c>skipped</c>, <c>failed</c>, <c>poison</c>) and the <see cref="RunDurationInstrument"/> histogram of run durations
+/// <c>skipped</c>, <c>failed</c>, <c>poison</c>, <c>deferred</c>) and the <see cref="RunDurationInstrument"/> histogram of run durations
 /// in seconds. Every measurement is tagged with <see cref="TenantTag"/>, the tenant number (an <see cref="int"/>), and
 /// nothing else: no source value. Registered as a single instance; thread-safe; disposing it disposes the meter.
 /// </summary>
@@ -64,6 +64,7 @@ public sealed class FhirSyncMetrics : IDisposable
         FhirSyncItemOutcome.Skipped => "skipped",
         FhirSyncItemOutcome.Failed => "failed",
         FhirSyncItemOutcome.Poison => "poison",
+        FhirSyncItemOutcome.Deferred => "deferred",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "The outcome is not a FhirSyncItemOutcome."),
     };
 }

@@ -48,6 +48,17 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="PatientRelinkedError"/> when the composition's EHR is no longer its Patient's).
 /// </para>
 /// <para>
+/// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
+/// host's duty; across runners there is no such guarantee). A version without a committed receipt is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> as superseded, with nothing written or recorded, when a newer version of
+/// the same resource in the walk already has a committed receipt: a version that became visible late, or a deletion
+/// skipped for want of an association before a newer version created one, read again in the overlap, never overwrites
+/// or deletes the newer composition. A version of a resource one of whose older versions failed in this run and is
+/// still pending is <see cref="FhirSyncItemOutcome.Deferred"/>: nothing is written or recorded, and it holds the
+/// checkpoint like that failure, so the next run reads both again and applies them in order. An older version that
+/// failed for good (poison) defers nothing.
+/// </para>
+/// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
 /// read that is not that Patient) is recorded with <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
@@ -64,7 +75,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// a view rather than a problem: no problem kind fits a source that misbehaves (there is no 502).
 /// </para>
 /// <para>
-/// The checkpoint. A run that handled every entry with no failed entry still pending advances the checkpoint to the
+/// The checkpoint. A run that handled every entry with no failed entry still pending and no deferred entry advances the
+/// checkpoint to the
 /// window's end with <see cref="IIngestionCheckpointStore.TryAdvanceCheckpointAsync"/>, expecting the checkpoint it
 /// read at the start; when another run moved it meanwhile, or it is already at or past the window's end, it is not
 /// advanced and the view says why. Any exception or cancellation of the caller propagates before that, leaving the
@@ -240,9 +252,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             run.Count(FhirSyncItemOutcome.Skipped);
         }
 
-        foreach (FhirHistoryEntry entry in completed.Entries)
+        IReadOnlyList<FhirHistoryEntry> entries = completed.Entries;
+        bool[] superseded = await SupersededAsync(tenant, entries, cancellationToken).ConfigureAwait(false);
+        for (int i = 0; i < entries.Count; i++)
         {
-            if (await HandleEntryAsync(run, entry, cancellationToken).ConfigureAwait(false) is { } stop)
+            if (await HandleEntryAsync(run, entries[i], superseded[i], cancellationToken).ConfigureAwait(false) is { } stop)
             {
                 return run.Failed(stop);
             }
@@ -264,8 +278,47 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         return run.Completed(advanced, advanced ? null : CheckpointMoved);
     }
 
-    // Handles one entry; returns why the run stops, or null to go on.
-    private async Task<string?> HandleEntryAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    // For each entry of the walk (oldest first), whether a newer version of the same resource, a later entry, had a
+    // committed receipt before any entry was handled. Exact for one runner per tenant: this run records receipts only for
+    // entries it has handled, which are all older than the entries still to come, so the answer for an entry cannot change
+    // before it is handled. Reads the receipts of every version that has an older one in the walk, newest first, until
+    // one is committed.
+    private async Task<bool[]> SupersededAsync(FhirSyncTenant tenant, IReadOnlyList<FhirHistoryEntry> entries, CancellationToken cancellationToken)
+    {
+        var olderVersions = new Dictionary<SourceResourceKey, int>();
+        foreach (FhirHistoryEntry entry in entries)
+        {
+            SourceResourceKey resource = KeyOf(tenant, entry).Resource;
+            olderVersions[resource] = olderVersions.GetValueOrDefault(resource, -1) + 1;
+        }
+
+        var superseded = new bool[entries.Count];
+        var newerCommitted = new HashSet<SourceResourceKey>();
+        for (int i = entries.Count - 1; i >= 0; i--)
+        {
+            SourceVersionKey key = KeyOf(tenant, entries[i]);
+            superseded[i] = newerCommitted.Contains(key.Resource);
+            if (superseded[i] || olderVersions[key.Resource]-- == 0)
+            {
+                continue;
+            }
+
+            SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+            if (receipt?.State == ReceiptState.Committed)
+            {
+                newerCommitted.Add(key.Resource);
+            }
+        }
+
+        return superseded;
+    }
+
+    private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
+        new(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
+
+    // Handles one entry; returns why the run stops, or null to go on. A superseded entry has a newer version of its
+    // resource committed (see SupersededAsync).
+    private async Task<string?> HandleEntryAsync(Run run, FhirHistoryEntry entry, bool superseded, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
         if (entry.Operation == FhirHistoryOperation.Delete && tenant.DeleteMode == FhirSyncDeleteMode.Ignore)
@@ -274,12 +327,28 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
-        var key = new SourceVersionKey(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
+        SourceVersionKey key = KeyOf(tenant, entry);
         SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
         if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
         {
             // A receipt that failed for good was counted poison by the run that failed it; it is not a new poison now.
             run.Count(receipt.State == ReceiptState.Committed ? FhirSyncItemOutcome.Replayed : FhirSyncItemOutcome.Skipped);
+            return null;
+        }
+
+        // Versions apply in the order they were made: an older version is never applied over a newer one (a late-visible
+        // version, or a deletion skipped before a newer version created the association, read again in the overlap), and
+        // a newer one waits while an older one is still to be retried.
+        if (superseded)
+        {
+            run.Count(FhirSyncItemOutcome.Skipped);
+            return null;
+        }
+
+        if (run.PendingResources.Contains(key.Resource))
+        {
+            run.Count(FhirSyncItemOutcome.Deferred);
+            run.HasPendingFailure = true;
             return null;
         }
 
@@ -301,6 +370,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             bool pending = failed.State == ReceiptState.Pending;
             run.Count(pending ? FhirSyncItemOutcome.Failed : FhirSyncItemOutcome.Poison);
             run.HasPendingFailure |= pending;
+            if (pending)
+            {
+                run.PendingResources.Add(key.Resource);
+            }
+
             return null;
         }
 
@@ -442,6 +516,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         public long PatientReads { get; set; }
 
         public bool HasPendingFailure { get; set; }
+
+        // The resources one of whose versions failed in this run and will be retried: their newer versions are deferred.
+        public HashSet<SourceResourceKey> PendingResources { get; } = [];
 
         public void Count(FhirSyncItemOutcome outcome)
         {
