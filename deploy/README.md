@@ -23,7 +23,7 @@ A single-host stack for trying the server, running the E2E tests and developing 
 ## Start
 
 Run from the repository root. Copy the example env file only if `deploy/.env` does not exist yet, so an existing file
-(and the password in it) is never overwritten, then edit it if you need to:
+(and the password in it) is never overwritten:
 
 ```powershell
 if (-not (Test-Path deploy/.env)) { Copy-Item deploy/.env.example deploy/.env }
@@ -33,7 +33,10 @@ if (-not (Test-Path deploy/.env)) { Copy-Item deploy/.env.example deploy/.env }
 [ -f deploy/.env ] || cp deploy/.env.example deploy/.env
 ```
 
-Then start the stack:
+**Set `MSSQL_SA_PASSWORD` in `deploy/.env` before the first start.** The example leaves it empty on purpose, so no
+password ships in this repository, and compose refuses to start while it is empty (`MSSQL_SA_PASSWORD` is a required
+variable). Choose your own value; the rules are under [Configuration](#configuration). SQL Server keeps the password it
+first initialises its volume with, so choose it now. Then start the stack:
 
 ```powershell
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
@@ -71,7 +74,7 @@ Everything is in [`.env.example`](.env.example):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). 8 to 128 characters of printable ASCII without spaces, excluding `;` `'` `"` `{` `}` `$`, and SQL Server's complexity policy. The first five break the connection string; whitespace (Unicode spaces such as U+00A0 included) is trimmed by its parser; compose interpolates `$` (a bare `$name` is expanded before the check, so do not use `$` at all). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
+| `MSSQL_SA_PASSWORD` | none, required; empty in `.env.example` | SQL Server `sa` password (dev only). You must set it before the first start: compose refuses an empty value. 8 to 128 characters of printable ASCII without spaces, excluding `;` `'` `"` `{` `}` `$`, and SQL Server's complexity policy. The first five break the connection string; whitespace (Unicode spaces such as U+00A0 included) is trimmed by its parser; compose interpolates `$` (a bare `$name` is expanded before the check, so do not use `$` at all). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
 | `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `config-check`. |
 | `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
@@ -125,9 +128,10 @@ to.
   reachable from containers and carries every package in `Directory.Packages.props` (a corporate NuGet proxy or
   mirror), then `up -d --build` again.
 - **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
-- **`MSSQL_SA_PASSWORD` is required**: `deploy/.env` is missing or has no password. If the file does not exist, copy
-  `deploy/.env.example` to it as in [Start](#start). If it exists, edit it rather than copying the example over it:
-  SQL Server keeps the password it first initialised the volume with, so replacing the file can lock you out.
+- **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing, or the variable is empty, which is
+  how `.env.example` ships it. Set a value of your own in `deploy/.env` (create the file as in [Start](#start) if it
+  does not exist). Edit an existing file rather than copying the example over it: SQL Server keeps the password it first
+  initialised the volume with, so replacing the file can lock you out.
 - **`config-check` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env`
   breaks the rules above. The message names the variable and never prints its value. `config-check` runs before SQL
   Server, so a rejected value stops the stack before SQL Server initialises its volume; fix `deploy/.env` and `up`
