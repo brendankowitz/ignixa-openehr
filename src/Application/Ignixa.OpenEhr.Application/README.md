@@ -594,7 +594,7 @@ reload may fix the last two).
 `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
 or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
 foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
-the checkpoint advanced).
+the checkpoint advanced, and in a `Failed` run whose walk completed).
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
   the run read, shrunk or not) unless `Reason` is
@@ -676,7 +676,9 @@ Entries are handled oldest first.
   that supersedes another version (**Order** above). It counts **failed**, records nothing and does not hold the
   checkpoint (it has no receipt to retry, and the source answers the same every time); the run view reports it as
   `ForeignEntryError` (`The history entry's fullUrl is not the FHIR source's URL of its resource.`), whether or not the
-  checkpoint advanced, and `Reason` is unaffected. It is diagnosed again by every run that reads it (**Known limits**
+  checkpoint advanced, and `Reason` is unaffected. Every such entry of a completed walk is counted before any other
+  entry is handled, so a run that stops at an earlier entry (a Patient read's transport failure, say) still counts and
+  reports it. It is diagnosed again by every run that reads it (**Known limits**
   below).
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient

@@ -105,7 +105,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="FhirSyncDeleteMode.Ignore"/> mode too) or deferred, defers no newer version, counts
 /// <see cref="FhirSyncItemOutcome.Failed"/>, and does not hold the checkpoint (it has no receipt to retry); the run view
 /// says so with <see cref="ForeignFullUrlError"/> as its <see cref="FhirSyncRunView.ForeignEntryError"/>, in every run that
-/// reads it, whether or not the checkpoint advanced (its <see cref="FhirSyncRunView.Reason"/> is unaffected). A recorded
+/// reads it, whether or not the checkpoint advanced (its <see cref="FhirSyncRunView.Reason"/> is unaffected): every foreign
+/// entry of a completed walk is counted before any other entry is handled, so a run that stops at an earlier entry still
+/// reports it. A recorded
 /// failure counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
 /// that makes it <see cref="ReceiptState.Failed"/> (once per source version); when the store answers with a
@@ -312,10 +314,30 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         IReadOnlyList<FhirHistoryEntry> entries = completed.Entries;
+
+        // Another server's entry (or another resource's) fails as an item, not the walk: the rest of the window is the
+        // source's own and is still applied. Its key names a version of this source the entry may not be, so it touches no
+        // receipt: recording on one would spend the attempts of the real version (failing it for good before that version
+        // is read, which would then be skipped) or overwrite its error, and no receipt of the key makes the entry replayed
+        // or skipped. So it is decided before anything else (Ignore mode, a receipt, an older failure), counts failed,
+        // defers nothing and holds nothing (it has no receipt to retry): the run view's ForeignEntryError diagnoses it, in
+        // every run that reads it. All of them are counted before any valid entry is handled, so the diagnosis does not
+        // depend on where they sort: a run that stops at an earlier entry still reports them.
+        foreach (FhirHistoryEntry _ in entries.Where(entry => entry.HasForeignFullUrl))
+        {
+            run.Count(FhirSyncItemOutcome.Failed);
+            run.HasForeignEntry = true;
+        }
+
         SourceVersionKey?[] keys = [.. entries.Select(entry => entry.HasForeignFullUrl ? null : KeyOf(tenant, entry))];
         var versions = new FhirWalkVersions(_ingestion, tenant.TenantId, keys);
         for (int i = 0; i < entries.Count; i++)
         {
+            if (entries[i].HasForeignFullUrl)
+            {
+                continue;
+            }
+
             if (await HandleEntryAsync(run, entries[i], versions, i, cancellationToken).ConfigureAwait(false) is { } stop)
             {
                 return run.Failed(stop);
@@ -382,26 +404,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
     }
 
-    // Handles one entry, the walk's entry number index; returns why the run stops, or null to go on. versions answers
-    // whether a newer version of the entry's resource in the walk is committed (FhirWalkVersions).
+    // Handles one entry of the source's own (not a foreign one, which RunAsync counted), the walk's entry number index;
+    // returns why the run stops, or null to go on. versions answers whether a newer version of the entry's resource in the
+    // walk is committed (FhirWalkVersions).
     private async Task<string?> HandleEntryAsync(
         Run run, FhirHistoryEntry entry, FhirWalkVersions versions, int index, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
-        if (entry.HasForeignFullUrl)
-        {
-            // Another server's entry (or another resource's) fails as an item, not the walk: the rest of the window is the
-            // source's own and is still applied. Its key names a version of this source the entry may not be, so it
-            // touches no receipt: recording on one would spend the attempts of the real version (failing it for good
-            // before that version is read, which would then be skipped) or overwrite its error, and no receipt of the key
-            // makes the entry replayed or skipped. So it is decided before anything else (Ignore mode, a receipt, an older
-            // failure), counts failed, defers nothing and holds nothing (it has no receipt to retry): the run view's
-            // ForeignEntryError diagnoses it, in every run that reads it.
-            run.Count(FhirSyncItemOutcome.Failed);
-            run.HasForeignEntry = true;
-            return null;
-        }
-
         SourceVersionKey key = KeyOf(tenant, entry);
         if (entry.Operation == FhirHistoryOperation.Delete && tenant.DeleteMode == FhirSyncDeleteMode.Ignore)
         {

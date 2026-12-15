@@ -1413,6 +1413,30 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAValidEntryWhosePatientReadFailsInTheNetworkBeforeAForeignEntry_WhenRun_ThenTheRunFailsWithTheClientsReasonAndReportsTheForeignEntry()
+    {
+        // Kite R24b-r2: the completed walk already holds the foreign entry (04:03), so the run view reports it although the
+        // run stops at the valid entry before it (04:02), whose Patient read fails in transport.
+        const string Reason = "The FHIR source did not answer within the request timeout.";
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.Failed(Reason));
+        await _harness.ServeHistoryAsync([
+            Upsert(Observation("bp", "1")),
+            WithFullUrl(Upsert(Observation("bp-other", "1", minutes: 1)), "https://other.example/fhir/Observation/bp-other")]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(Reason),
+            v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }),
+            v => v.CheckpointAdvanced.ShouldBeFalse());
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+        (await ReceiptAsync("bp-other", "1")).ShouldBeNull();
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAPageWithMoreEntriesThanThePageSize_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
     {
         _harness.Options.PageSize = 1;
