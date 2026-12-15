@@ -9,6 +9,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { attributeUserinfo } from './attribute-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
@@ -229,7 +230,7 @@ function strikesThrough(text, offset, repoRelativePath) {
 
 // hast property name -> HTML attribute name, for the URL-bearing attributes the check inspects. `href` covers
 // inline SVG too, which parses `href` and `xlink:href` (as `xLinkHref`) in the SVG and HTML namespaces alike.
-export const HTML_URL_ATTRIBUTES = new Map([
+const HTML_URL_ATTRIBUTES = new Map([
   ['href', 'href'],
   ['src', 'src'],
   ['srcSet', 'srcset'],
@@ -244,11 +245,11 @@ export const HTML_URL_ATTRIBUTES = new Map([
   ['ping', 'ping'],
   ['xLinkHref', 'xlink:href'],
 ]);
-export const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
+const SRCSET_ATTRIBUTES = new Set(['srcset', 'imagesrcset']);
 // `ping` is a list of URLs separated by ASCII whitespace.
 const SPACE_SEPARATED_ATTRIBUTES = new Set(['ping']);
 // `data` is a URL only on <object>; elsewhere it is an unknown attribute with no URL meaning.
-export const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
+const appliesTo = (attribute, tagName) => attribute !== 'data' || tagName === 'object';
 // A URL with a scheme, a protocol-relative URL or a `#fragment` means the same on the site as on GitHub; HTTP(S)
 // schemes need a non-empty authority because `https:manual.md` resolves against the page URL in a browser, and
 // `https:///x` or `https://\x` (a browser reads `\` as `/` there) names no host as written. The prefix test catches those
@@ -426,7 +427,7 @@ export function refreshUrl(content) {
  * @param {string} [styleContinuation] CSS that follows `node` in the source when it is an unclosed `<style>` (see assertNoRelativeHtmlUrls)
  * @returns {{ subject: 'meta refresh URL' | 'style URL', values: { value: string, kind: 'url' | 'string' }[] }[]}
  */
-export function embeddedUrls(node, styleContinuation = '') {
+function embeddedUrls(node, styleContinuation = '') {
   const found = [];
   const { httpEquiv, content, style } = node.properties;
   if (node.tagName === 'meta' && [httpEquiv ?? []].flat().join(' ').toLowerCase() === 'refresh' && typeof content === 'string') {
@@ -491,8 +492,17 @@ const untilStyleEnd = (rest) => {
  * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
  * `<style>` this fragment leaves unclosed reads on in `rest`, the Markdown source after the node, up to the first
  * `</style>` (or the end of the document): the CSS the browser reads however mdast split the nodes.
+ * After an element's URL rules, every one of its attributes is scanned for userinfo anywhere in its value, with the CSS
+ * urls and strings in it and its data: payloads decoded (attributeUserinfo): a URL loads from attributes these rules do
+ * not know (`srcdoc`, SVG `fill`, `manifest`) and from inside a data: URL. That scan adds userinfo refusal only.
  */
 function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
+  const assertNoUserinfo = (element) => {
+    const [found] = attributeUserinfo(element, html);
+    if (found !== undefined) {
+      throw new Error(`${repoRelativePath}: raw HTML ${found.attribute} attribute ${found.reason}`);
+    }
+  };
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
@@ -516,6 +526,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
           }
         }
       }
+      assertNoUserinfo(node);
     }
     // A <template>'s parsed children live in `content`, not `children`.
     for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
@@ -523,6 +534,10 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
     }
   };
   visit(parseHtmlFragment(html, where, { verbose: true }));
+  // A fragment parse (its context is a <template>) drops the attributes of an <html>, <head> or <body> tag, which a
+  // browser adds to the page's own elements, so a document parse reads those.
+  const page = parsedOrFail(where, HTML_PARSER_FAILED, () => fromHtml(html, { verbose: true })).children.find((node) => node.tagName === 'html');
+  [page, ...page.children.filter((node) => node.type === 'element')].forEach(assertNoUserinfo);
 }
 
 /**

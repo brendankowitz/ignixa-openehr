@@ -153,19 +153,20 @@ describe('userinfoProblems', () => {
     assert.deepEqual(attributes, ['poster', 'data', 'action', 'formaction', 'cite', 'background', 'longdesc', 'imagesrcset', 'ping', 'xlink:href', 'href']);
   });
 
-  // `data` is a URL only on <object> (the sync's appliesTo); elsewhere, and in a custom data-* attribute, it is not one.
-  it('judges data on <object> only, as the sync does, and never a data-* attribute', () => {
+  // Every attribute is scanned, failing closed: `data` outside <object> and a data-* attribute have no URL meaning, but
+  // userinfo in them is refused too.
+  it('reports data on <object> and anywhere else, and a data-* attribute', () => {
     const html = [
       '<object data="https://author@example.org/o.svg"></object>',
       '<div data="https://author@example.org/d">d</div>',
       '<embed data="https://author@example.org/e">',
       '<div data-src="https://author@example.org/s" data-href="//author@example.org/h">s</div>',
     ].join('\n');
-    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'data')]);
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'data'), at('2:1', 'data'), at('3:1', 'data'), at('4:1', 'data-src'), at('4:1', 'data-href')]);
   });
 
   // A meta refresh navigates to its URL and a CSS url() loads one, so a credential there is published as surely as in
-  // an attribute. Both are reported once per element, by position and a fixed reason.
+  // a link. Each is reported once per attribute that holds it, by position and a fixed reason.
   it('reports a meta refresh URL with userinfo, with or without url=, in any case and quoting', () => {
     const html = [
       '<meta http-equiv="refresh" content="0; url=https://MARKER@example.org/">',
@@ -174,7 +175,7 @@ describe('userinfoProblems', () => {
       '<meta http-equiv="refresh" content="0; url=&quot;https://MARKER@example.org/">',
     ].join('\n');
     const problems = userinfoProblems(PAGE_PATH, html);
-    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '4:1'].map((where) => `${PAGE_PATH}:${where}: meta refresh URL has userinfo`));
+    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '4:1'].map((where) => at(where, 'content')));
     assert.doesNotMatch(problems.join('\n'), /MARKER|example|pw/);
   });
 
@@ -186,10 +187,10 @@ describe('userinfoProblems', () => {
       '.a { background: url("data:image/png;base64,AA") } .b { background: url(https://MARKER\\40 example.org/d.png) }',
       '</style>',
       '<template><div style="mask: url(&quot;https://MARKER@example.org/e.svg&quot;)"></div></template>',
-      '<p style="background: \\75 rl(https://MARKER@example.org/f.png)">f</p>',
+      '<p style="background: \\75 rl(https://MARKER\\40 example.org/f.png)">f</p>',
     ].join('\n');
     const problems = userinfoProblems(PAGE_PATH, html);
-    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '6:11', '7:1'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
+    assert.deepEqual(problems, [at('1:1', 'style'), at('2:1', 'style'), `${PAGE_PATH}:3:1: style URL has userinfo`, at('6:11', 'style'), at('7:1', 'style')]);
     assert.doesNotMatch(problems.join('\n'), /MARKER|example/);
   });
 
@@ -205,7 +206,8 @@ describe('userinfoProblems', () => {
       '<style>@font-face { src: src("https://MARKER@example.org/d.woff") }</style>',
     ].join('\n');
     const problems = userinfoProblems(PAGE_PATH, html);
-    assert.deepEqual(problems, ['1:1', '2:1', '3:1', '4:1', '5:1', '6:1', '7:1', '8:1'].map((where) => `${PAGE_PATH}:${where}: style URL has userinfo`));
+    const styleUrl = (where) => `${PAGE_PATH}:${where}: style URL has userinfo`;
+    assert.deepEqual(problems, [...['1:1', '2:1', '3:1', '4:1'].map((where) => at(where, 'style')), ...['5:1', '6:1', '7:1', '8:1'].map(styleUrl)]);
     assert.doesNotMatch(problems.join('\n'), /MARKER|example|pw/);
   });
 
@@ -218,17 +220,25 @@ describe('userinfoProblems', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
   });
 
-  it('accepts a clean meta refresh and CSS url(), an @ after the host, data: URLs, and look-alikes that are not refreshes or url() calls', () => {
+  it('accepts a clean meta refresh and CSS url(), an @ after the host, data: URLs, and <style> look-alikes that load nothing', () => {
     const html = [
       '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',
       '<meta http-equiv="refresh" content="0; url=\'https://example.org/\'x@y">',
-      '<meta name="refresh" content="0; url=https://author@example.org/"> <meta property="og:url" content="https://author@example.org/">',
       '<p style="background: url(data:image/svg+xml;utf8,<svg/>) url(\'data:text/plain,a@b\') url(https://example.org/a@b.png)">x</p>',
       '<style>.a { background: url(&quot;https://author@example.org/&quot;) } .b { x: myurl(https://author@example.org/) }</style>',
       '<p>url(https://author@example.org/) as text</p>',
-      '<p style=\'content: "url(https://author@example.org/)"\'>x</p> <style>/* url(https://author@example.org/) */</style>',
+      '<style>/* url(https://author@example.org/) */</style>',
     ].join('\n');
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+  });
+
+  // An attribute is scanned as text, so userinfo in one that loads nothing is refused as well.
+  it('reports look-alikes in attributes that load nothing: a meta that is not a refresh, a CSS string of prose', () => {
+    const html = [
+      '<meta name="refresh" content="0; url=https://author@example.org/"> <meta property="og:url" content="https://author@example.org/">',
+      '<p style=\'content: "url(https://author@example.org/)"\'>x</p>',
+    ].join('\n');
+    assert.deepEqual(userinfoProblems(PAGE_PATH, html), [at('1:1', 'content'), at('1:68', 'content'), at('2:1', 'style')]);
   });
 
   it('names neither the userinfo, the host nor the URL in a message', () => {
@@ -238,7 +248,7 @@ describe('userinfoProblems', () => {
     assert.doesNotMatch(problem, /author|secret|example|MARKER|manual/);
   });
 
-  it('accepts a clean page, an @ after the host, and a scheme hasUserinfo does not judge', () => {
+  it('accepts a clean page, an @ after the host, a scheme hasUserinfo does not judge, and userinfo in text', () => {
     const html = [
       '<a href="https://example.org/a@b">a</a>',
       '<a href="https://example.org/?q=a@b#c@d">b</a>',
@@ -246,7 +256,6 @@ describe('userinfoProblems', () => {
       '<a href="/guides/x/#a@b">c</a>',
       '<img srcset="/a.png 1x, https://example.org/b@c.png 2x" src="/a.png" alt="">',
       '<p>https://author@example.org/manual as text</p>',
-      '<a title="https://author@example.org/x">t</a>',
     ].join('\n');
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
   });
@@ -264,6 +273,82 @@ describe('userinfoProblems', () => {
 
   it('reports a page the HTML parser fails on by page and a fixed reason, never the parser message', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://author@example.org/">x</a>${DEEP}`), [`${PAGE_PATH}: ${UNPARSABLE}`]);
+  });
+
+  // A URL also loads from an attribute the sync's URL rules do not know, or from inside a data: URL, so every attribute
+  // value is scanned for userinfo as text, failing closed, with each CSS url and string in it and each data: payload
+  // decoded. One problem per attribute, by position, attribute name and a fixed reason; never the value.
+  describe('every attribute is scanned, failing closed', () => {
+    const URL = 'https://MARKER:pw@example.org/a.png';
+    const b64 = (text) => Buffer.from(text, 'latin1').toString('base64');
+    const HAS = 'has userinfo';
+    const DATA = 'has a data: URL with userinfo';
+    const BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+    // A data: URL `levels` deep, each level an HTML page whose iframe loads the next, the last an image of `src`.
+    const nested = (levels, src) =>
+      levels === 1 ? `data:text/html;base64,${b64(`<img src='${src}'>`)}` : `data:text/html;base64,${b64(`<iframe src="${nested(levels - 1, src)}"></iframe>`)}`;
+
+    // [channel, page, where the element starts, attribute, reason]
+    for (const [channel, html, where, attribute, reason] of [
+      ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, ':1:1', 'srcdoc', HAS],
+      ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', ':1:1', 'srcdoc', HAS],
+      ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, ':1:1', 'href', HAS],
+      ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", ':1:1', 'href', HAS],
+      ['link href data:text/css with @import, percent-encoded', '<link rel="stylesheet" href="data:text/css,@import%20\'https://MARKER%3Apw%40example.org/x.css\';">', ':1:1', 'href', DATA],
+      ['object data data:text/html', `<object data="data:text/html,<img src='${URL}'>"></object>`, ':1:1', 'data', HAS],
+      ['object data data:text/html, base64', `<object data="data:text/html;base64,${b64(`<img src='${URL}'>`)}"></object>`, ':1:1', 'data', DATA],
+      ['svg fill', `<svg><rect fill="url(${URL}#p)"/></svg>`, ':1:6', 'fill', HAS],
+      ['svg fill, CSS-escaped', '<svg><rect fill="url(https://MARKER\\40 example.org/p.svg#p)"/></svg>', ':1:6', 'fill', HAS],
+      ['svg mask', `<svg><rect mask="url(${URL}#m)"/></svg>`, ':1:6', 'mask', HAS],
+      ['svg filter', `<svg><rect filter="url(${URL}#f)"/></svg>`, ':1:6', 'filter', HAS],
+      ['svg clip-path', `<svg><rect clip-path="url(${URL}#c)"/></svg>`, ':1:6', 'clip-path', HAS],
+      ['svg marker-start', `<svg><path marker-start="url(${URL}#m)"/></svg>`, ':1:6', 'marker-start', HAS],
+      ['svg marker-mid', `<svg><path marker-mid="url(${URL}#m)"/></svg>`, ':1:6', 'marker-mid', HAS],
+      ['svg marker-end', `<svg><path marker-end="url(${URL}#m)"/></svg>`, ':1:6', 'marker-end', HAS],
+      ['svg cursor', `<svg><rect cursor="url(${URL}), auto"/></svg>`, ':1:6', 'cursor', HAS],
+      ['html manifest', `<html manifest="${URL}"></html>`, ':1:1', 'manifest', HAS],
+      // The parser merges a later <html> tag's attributes into the root element it implied, which has no source position.
+      ['html manifest after content', `<p>x</p><html manifest="${URL}">`, '', 'manifest', HAS],
+      ['an unknown attribute', `<div data-src="${URL}">x</div>`, ':1:1', 'data-src', HAS],
+      ['a title', `<a title="${URL}">t</a>`, ':1:1', 'title', HAS],
+      ['a template', `<template><p title="${URL}">x</p></template>`, ':1:11', 'title', HAS],
+      ['a data: URL nested in a data: URL', `<object data="${nested(2, URL)}"></object>`, ':1:1', 'data', DATA],
+      ['a data: URL nested 4 deep', `<object data="${nested(4, URL)}"></object>`, ':1:1', 'data', DATA],
+      ['a data: URL nested 5 deep, clean', `<object data="${nested(5, 'https://example.org/a.png')}"></object>`, ':1:1', 'data', BOUND],
+      ['a data: URL over 1 MiB decoded, clean', `<img src="data:text/plain;base64,${'QUFB'.repeat(350_000)}">`, ':1:1', 'src', BOUND],
+    ]) {
+      it(`reports userinfo in ${channel}`, () => {
+        assert.deepEqual(userinfoProblems(PAGE_PATH, html), [`${PAGE_PATH}${where}: ${attribute} attribute ${reason}`]);
+      });
+    }
+
+    it('reports each attribute once, in order, however many URLs in it have userinfo', () => {
+      const html = `<img src="${URL}" srcset="${URL} 1x, ${URL} 2x" alt="${URL}" title="clean">`;
+      assert.deepEqual(userinfoProblems(PAGE_PATH, html), ['src', 'srcset', 'alt'].map((name) => `${PAGE_PATH}:1:1: ${name} attribute ${HAS}`));
+    });
+
+    it('scans a 200k adversarial attribute value in linear time', () => {
+      const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
+      const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);
+      const started = performance.now();
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="${value}">x</p>`), []);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="${value}//MARKER@example.org/">x</p>`), [`${PAGE_PATH}:1:1: title attribute ${HAS}`]);
+      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+    });
+
+    it('accepts a clean page, an @ that is not in an authority, and clean data: URLs', () => {
+      const html = [
+        '<p alt="Contact a@b" title="see https://example.org/a@b">x</p> <a href="mailto:a@b">m</a>',
+        `<object data="${nested(4, 'https://example.org/a.png')}"></object>`,
+        '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E" alt="">',
+        '<svg><rect fill="url(#p)" clip-path="url(https://example.org/c.svg#c)"/></svg>',
+      ].join('\n');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+    });
+
+    it('names an attribute whose name is not printable by a fixed phrase', () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p x\x1b[2J="${URL}">x</p>`), [`${PAGE_PATH}:1:1: (unprintable name) attribute ${HAS}`]);
+    });
   });
 });
 

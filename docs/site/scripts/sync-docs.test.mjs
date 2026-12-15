@@ -1164,6 +1164,76 @@ describe('transformMarkdown links', () => {
         const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
+
+      // The URL rules above judge the attributes known to hold a URL. A URL also loads from an attribute they do not
+      // know, or from inside a data: URL, so every attribute value is scanned for userinfo as text, failing closed, with
+      // each CSS url and string in it and each data: payload decoded. The reason is fixed and never quotes the value.
+      describe('every attribute is scanned for userinfo, failing closed', () => {
+        const URL = 'https://MARKER:pw@example.org/a.png';
+        const b64 = (text) => Buffer.from(text, 'latin1').toString('base64');
+        const refusedAs = (attribute, reason) => (error) => {
+          assert.equal(error.message, `docs/adr/adr-1.md: raw HTML ${attribute} attribute ${reason}`);
+          return true;
+        };
+        const HAS = 'has userinfo';
+        const DATA = 'has a data: URL with userinfo';
+        const BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+        // A data: URL `levels` deep, each level an HTML page whose iframe loads the next, the last an image of `src`.
+        const nested = (levels, src) =>
+          levels === 1 ? `data:text/html;base64,${b64(`<img src='${src}'>`)}` : `data:text/html;base64,${b64(`<iframe src="${nested(levels - 1, src)}"></iframe>`)}`;
+
+        for (const [channel, html, attribute, reason] of [
+          ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, 'srcdoc', HAS],
+          ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', 'srcdoc', HAS],
+          ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, 'href', HAS],
+          ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", 'href', HAS],
+          ['link href data:text/css with @import, percent-encoded', '<link rel="stylesheet" href="data:text/css,@import%20\'https://MARKER%3Apw%40example.org/x.css\';">', 'href', DATA],
+          ['object data data:text/html', `<object data="data:text/html,<img src='${URL}'>"></object>`, 'data', HAS],
+          ['object data data:text/html, base64', `<object data="data:text/html;base64,${b64(`<img src='${URL}'>`)}"></object>`, 'data', DATA],
+          ['svg fill', `<svg><rect fill="url(${URL}#p)"/></svg>`, 'fill', HAS],
+          ['svg fill, CSS-escaped', '<svg><rect fill="url(https://MARKER\\40 example.org/p.svg#p)"/></svg>', 'fill', HAS],
+          ['svg mask', `<svg><rect mask="url(${URL}#m)"/></svg>`, 'mask', HAS],
+          ['svg filter', `<svg><rect filter="url(${URL}#f)"/></svg>`, 'filter', HAS],
+          ['svg clip-path', `<svg><rect clip-path="url(${URL}#c)"/></svg>`, 'clip-path', HAS],
+          ['svg marker-start', `<svg><path marker-start="url(${URL}#m)"/></svg>`, 'marker-start', HAS],
+          ['svg marker-mid', `<svg><path marker-mid="url(${URL}#m)"/></svg>`, 'marker-mid', HAS],
+          ['svg marker-end', `<svg><path marker-end="url(${URL}#m)"/></svg>`, 'marker-end', HAS],
+          ['svg cursor', `<svg><rect cursor="url(${URL}), auto"/></svg>`, 'cursor', HAS],
+          ['html manifest', `<html manifest="${URL}"></html>`, 'manifest', HAS],
+          ['body background, which only the document parse sees', `<body background="${URL}">`, 'background', HAS],
+          ['an unknown attribute', `<div data-src="${URL}">x</div>`, 'data-src', HAS],
+          ['a template', `<template><p title="${URL}">x</p></template>`, 'title', HAS],
+          ['a data: URL nested in a data: URL', `<object data="${nested(2, URL)}"></object>`, 'data', DATA],
+          ['a data: URL nested 4 deep', `<object data="${nested(4, URL)}"></object>`, 'data', DATA],
+          ['a data: URL nested 5 deep, clean', `<object data="${nested(5, 'https://example.org/a.png')}"></object>`, 'data', BOUND],
+          ['a data: URL over 1 MiB decoded, clean', `<img src="data:text/plain;base64,${'QUFB'.repeat(350_000)}">`, 'src', BOUND],
+        ]) {
+          it(`refuses userinfo in ${channel}, by attribute and a fixed reason`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), refusedAs(attribute, reason));
+          });
+        }
+
+        it('scans a 200k adversarial attribute value in linear time', () => {
+          const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
+          const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);
+          const started = performance.now();
+          const body = `<p title="${value}">x</p>\n`;
+          assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+          assert.throws(() => transform(`# T\n\n<p title="${value}//MARKER@example.org/">x</p>\n`), refusedAs('title', HAS));
+          assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+        });
+
+        it('accepts a clean page, an @ that is not in an authority, and clean data: URLs, leaving the HTML byte-identical', () => {
+          const body = [
+            '<p alt="Contact a@b" title="see https://example.org/a@b">x</p> <a href="mailto:a@b">m</a>',
+            `<object data="${nested(4, 'https://example.org/a.png')}"></object>`,
+            '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E" alt="">',
+            '<svg><rect fill="url(#p)" clip-path="url(https://example.org/c.svg#c)"/></svg>',
+            '',
+          ].join('\n');
+          assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        });
+      });
     });
 
     it('takes the title from the first top-level H1, not one inside a blockquote or HTML block', () => {

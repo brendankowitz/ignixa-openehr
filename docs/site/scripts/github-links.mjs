@@ -3,7 +3,9 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { appliesTo, embeddedUrls, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls, trimAsciiWhitespace } from './sync-docs.mjs';
+import { attributeUserinfo } from './attribute-userinfo.mjs';
+import { cssUrls } from './css-urls.mjs';
+import { trimAsciiWhitespace } from './sync-docs.mjs';
 
 const OWNER = 'brendankowitz';
 const REPOSITORY = 'ignixa-openehr';
@@ -19,10 +21,10 @@ const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 
 const HTML_PARSER_FAILED = 'the HTML parser failed on this page (its message is not shown, as it can quote the page)';
 
-/** The parsed tree of `html`; a parser failure becomes an error with a fixed message and no cause. */
-function parseHtml(html) {
+/** The parsed tree of `html` (`options` as fromHtml takes them); a parser failure becomes an error with a fixed message and no cause. */
+function parseHtml(html, options) {
   try {
-    return fromHtml(html);
+    return fromHtml(html, options);
   } catch {
     throw new Error(HTML_PARSER_FAILED);
   }
@@ -122,46 +124,38 @@ export function extractRepoLinks(html) {
   return [...links.values()];
 }
 
-/** The URLs in a parsed attribute value: `srcset` entries, `ping` tokens (hast splits them), or the one value. */
-function urlsOf(attribute, value) {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value];
-}
-
 /**
- * Every URL-bearing attribute of `html` that holds a URL with userinfo (hasUserinfo), template content included. The
- * attributes are the ones the sync checks in raw HTML (HTML_URL_ATTRIBUTES), `srcset`/`imagesrcset` by entry and `ping`
- * by token, plus the URLs the sync also checks outside them (embeddedUrls): a `<meta http-equiv="refresh">` URL and
- * each CSS url() and CSS string of a `style` attribute or `<style>` text (a string is judged too, as image-set(), src()
- * and @import load one; prose such as `"Segoe UI"` has no userinfo, so it passes). So a URL that reached the page by another road (a GFM
- * autolink in prose, a hand-written page) is judged too.
+ * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
+ * Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
+ * SVG `fill="url(...)"`, `manifest`, a meta refresh `content` or a `title` all count), in a CSS url or string in it,
+ * or in a data: payload in either, decoded. That holds every URL the sync checks in an attribute (HTML_URL_ATTRIBUTES,
+ * a meta refresh URL, a `style` attribute's CSS), so they need no pass of their own here. A `<style>` element's text is
+ * read as CSS (cssUrls), each url() and string judged by hasUserinfo, as the sync judges it (a string is judged too, as
+ * image-set(), src() and @import load one; prose such as `"Segoe UI"` has no userinfo, so it passes). So a URL that
+ * reached the page by another road (a GFM autolink in prose, a hand-written page) is judged too.
  * Reported by what holds it and element position only, never by the URL, which can hold credentials.
  * @param {string} html a built page
- * @returns {{ subject: string, line: number | undefined, column: number | undefined }[]}
- *   in document order, one per attribute, meta refresh or element's CSS however many of its URLs have userinfo;
- *   `subject` is `<attribute> attribute`, `meta refresh URL` or `style URL`; `line`:`column` where the element
- *   starts (both undefined when the parser supplied it, so it has no source position)
+ * @returns {{ problem: string, line: number | undefined, column: number | undefined }[]}
+ *   in document order, one per attribute, or per `<style>` element however many of its URLs have userinfo; `problem`
+ *   is `<attribute> attribute <reason>` (attributeUserinfo) or `style URL has userinfo`; `line`:`column` where the
+ *   element starts (both undefined when the parser supplied it, so it has no source position)
  * @throws {Error} with a fixed message and no `cause` when the HTML parser fails, as extractRepoLinks does
  */
 export function findUserinfoUrls(html) {
   const found = [];
-  walk(parseHtml(html), (node) => {
+  walk(parseHtml(html, { verbose: true }), (node) => {
     if (node.type !== 'element') {
       return;
     }
     const start = node.position?.start;
-    const report = (subject) => found.push({ subject, line: start?.line, column: start?.column });
-    for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
-      const value = node.properties[property];
-      if ((typeof value === 'string' || Array.isArray(value)) && appliesTo(attribute, node.tagName) && urlsOf(attribute, value).some(hasUserinfo)) {
-        report(`${attribute} attribute`);
-      }
+    const report = (problem) => found.push({ problem, line: start?.line, column: start?.column });
+    for (const { attribute, reason } of attributeUserinfo(node, html)) {
+      report(`${attribute} attribute ${reason}`);
     }
-    for (const { subject, values } of embeddedUrls(node)) {
-      if (values.some(({ value }) => hasUserinfo(value))) {
-        report(subject);
+    if (node.tagName === 'style') {
+      const css = node.children.map((child) => (child.type === 'text' ? child.value : '')).join('');
+      if (cssUrls(css).some(({ value }) => hasUserinfo(value))) {
+        report('style URL has userinfo');
       }
     }
   });
