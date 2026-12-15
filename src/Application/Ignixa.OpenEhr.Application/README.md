@@ -576,7 +576,9 @@ reload may fix the last two).
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
 `PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`),
-`CheckpointAdvanced` and `Reason` (null when the checkpoint advanced, else a fixed sentence).
+`CheckpointAdvanced` and `Reason` (null when the checkpoint advanced, else a fixed sentence; a run that advanced it
+after failing an entry with a foreign `fullUrl` without recording it, below, says so with `The history entry's fullUrl
+is not the FHIR source's URL of its resource.`).
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
   the run read, shrunk or not) unless `Reason` is
@@ -656,7 +658,12 @@ Entries are handled oldest first.
   version of the resource, and is no evidence that supersedes another version (**Order** above). When the key's receipt
   is already `Committed` or `Failed` nothing can be recorded (the store keeps a committed receipt unchanged, and one
   failed for good keeps its reason), so the entry counts **poison** (failed for good, holding nothing), in every run
-  that reads it. A standing deletion refusal on the key's receipt is kept (above).
+  that reads it. A standing deletion refusal on the key's receipt is kept (above). When an entry of the same walk whose
+  `fullUrl` is the source's names the same key, that entry governs the receipt: the foreign entry counts **failed**,
+  records nothing and does not hold the checkpoint (whatever the receipt's state), so it never spends the receipt's
+  last attempt and fails it for good before the valid entry is handled; a run that then advances the checkpoint says
+  so with the foreign text as its `Reason`. A foreign entry whose key no valid entry of the walk names is handled as
+  above.
 - A create or update is first converted on its own (a probe). When the engine admits it, the template maps nothing of
   it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
   could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
@@ -736,9 +743,13 @@ single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemet
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
-stays `Pending` (it will be retried); `poison` counts the attempt that makes a receipt `Failed`, once per source
+stays `Pending` (it will be retried), and an entry with a foreign `fullUrl` whose key a valid entry of the same walk
+names (nothing recorded); `poison` counts the attempt that makes a receipt `Failed`, once per source
 version, so alerting on `poison` alerts once per version that failed for good (a version read again after that is
-`skipped`). Failed attempts in all are `failed` + `poison`. `deferred` counts versions left for a later run behind an
+`skipped`). The one exception: an entry with a foreign `fullUrl` whose key's receipt is already terminal (`Committed`
+or `Failed`) and that no valid entry of the walk names counts `poison` per occurrence, in every run that reads it: a
+per-run diagnostic of a foreign entry, not a newly poisoned receipt (nothing is recorded, and the receipt is
+unchanged). Failed attempts in all are `failed` + `poison`. `deferred` counts versions left for a later run behind an
 older version of the same resource that is still to be retried.
 
 No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,

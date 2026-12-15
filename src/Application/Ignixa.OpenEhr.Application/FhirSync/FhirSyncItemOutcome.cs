@@ -32,14 +32,16 @@ public enum FhirSyncItemOutcome
 
     /// <summary>
     /// The attempt failed and was recorded on the source version's receipt, which stays pending: a later run tries it
-    /// again (tag <c>failed</c>).
+    /// again (tag <c>failed</c>). An entry whose <c>fullUrl</c> is not the source's, when a valid entry of the same walk
+    /// names its source version, counts failed with nothing recorded (the valid entry governs the receipt).
     /// </summary>
     Failed,
 
     /// <summary>
     /// The attempt failed and was recorded on the source version's receipt, and it was the receipt's last attempt
     /// (<c>MaxAttempts</c>): the version failed for good (tag <c>poison</c>). Counted once per source version, by the run
-    /// whose attempt failed it.
+    /// whose attempt failed it; except an entry whose <c>fullUrl</c> is not the source's and whose source version's
+    /// receipt is already committed or failed for good, which counts poison every time a run reads it.
     /// </summary>
     Poison,
 

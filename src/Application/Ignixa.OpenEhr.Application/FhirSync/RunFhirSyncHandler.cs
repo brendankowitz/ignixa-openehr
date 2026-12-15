@@ -97,7 +97,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. An entry with a foreign <c>fullUrl</c> fails
 /// before anything else is decided for it: never replayed, skipped (in <see cref="FhirSyncDeleteMode.Ignore"/> mode too) or
 /// deferred, deferring no newer version, and counted <see cref="FhirSyncItemOutcome.Poison"/> when its key's receipt is
-/// already committed or failed for good (nothing can be recorded then). It counts <see cref="FhirSyncItemOutcome.Failed"/>
+/// already committed or failed for good (nothing can be recorded then; in every run that reads it). When a valid entry of
+/// the same walk names its key, that entry governs the receipt: the foreign one counts
+/// <see cref="FhirSyncItemOutcome.Failed"/>, records nothing and does not hold the checkpoint, and a run that advances
+/// the checkpoint says so with <see cref="ForeignFullUrlError"/> as its reason. It counts <see cref="FhirSyncItemOutcome.Failed"/>
 /// while its receipt stays <see cref="ReceiptState.Pending"/>, and <see cref="FhirSyncItemOutcome.Poison"/> on the attempt
 /// that makes it <see cref="ReceiptState.Failed"/> (once per source version); when the store answers with a
 /// <see cref="ReceiptState.Committed"/> receipt (<c>$commit</c> committed the same version meanwhile, and a committed
@@ -300,11 +303,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         IReadOnlyList<FhirHistoryEntry> entries = completed.Entries;
-        var versions = new FhirWalkVersions(
-            _ingestion, tenant.TenantId, [.. entries.Select(entry => entry.HasForeignFullUrl ? null : KeyOf(tenant, entry))]);
+        SourceVersionKey?[] keys = [.. entries.Select(entry => entry.HasForeignFullUrl ? null : KeyOf(tenant, entry))];
+        var versions = new FhirWalkVersions(_ingestion, tenant.TenantId, keys);
+
+        // The keys the walk's own entries (not foreign) name: each governs its receipt, which a foreign entry claiming the
+        // same key never records on.
+        HashSet<SourceVersionKey> ownKeys = [.. keys.OfType<SourceVersionKey>()];
         for (int i = 0; i < entries.Count; i++)
         {
-            if (await HandleEntryAsync(run, entries[i], versions, i, cancellationToken).ConfigureAwait(false) is { } stop)
+            if (await HandleEntryAsync(run, entries[i], versions, ownKeys, i, cancellationToken).ConfigureAwait(false) is { } stop)
             {
                 return run.Failed(stop);
             }
@@ -323,7 +330,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         bool advanced = await checkpoints
             .TryAdvanceCheckpointAsync(tenant.TenantId, endpoint, checkpoint, run.Window.End, cancellationToken)
             .ConfigureAwait(false);
-        return run.Completed(advanced, advanced ? null : CheckpointMoved);
+
+        // A foreign entry that failed without being recorded (its key is a valid entry's) is seen only here and in the counts.
+        return run.Completed(advanced, !advanced ? CheckpointMoved : run.HasUnrecordedForeignFailure ? ForeignFullUrlError : null);
     }
 
     private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
@@ -365,15 +374,16 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     }
 
     // Handles one entry, the walk's entry number index; returns why the run stops, or null to go on. versions answers
-    // whether a newer version of the entry's resource in the walk is committed (FhirWalkVersions).
+    // whether a newer version of the entry's resource in the walk is committed (FhirWalkVersions); ownKeys are the keys
+    // the walk's entries that are not foreign name.
     private async Task<string?> HandleEntryAsync(
-        Run run, FhirHistoryEntry entry, FhirWalkVersions versions, int index, CancellationToken cancellationToken)
+        Run run, FhirHistoryEntry entry, FhirWalkVersions versions, HashSet<SourceVersionKey> ownKeys, int index, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
         SourceVersionKey key = KeyOf(tenant, entry);
         if (entry.HasForeignFullUrl)
         {
-            await FailForeignAsync(run, key, cancellationToken).ConfigureAwait(false);
+            await FailForeignAsync(run, key, ownKeys.Contains(key), cancellationToken).ConfigureAwait(false);
             return null;
         }
 
@@ -463,9 +473,19 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     // FhirWalkVersions). The failure is on the receipt (pending, then poison after MaxAttempts) where an operator finds
     // it, holding the checkpoint until then, rather than being skipped past it unseen. When the key's receipt is already
     // committed or failed for good nothing can be recorded (the store keeps a committed receipt, and one failed for good
-    // keeps the reason it failed with), so the entry fails for good: poison, holding nothing.
-    private async Task FailForeignAsync(Run run, SourceVersionKey key, CancellationToken cancellationToken)
+    // keeps the reason it failed with), so the entry fails for good: poison, holding nothing, in every run that reads it.
+    // When the key is also a valid entry's in the same walk (governed), that entry governs the receipt: the foreign one
+    // counts failed and records nothing, so it can neither spend the receipt's last attempt (failing it for good, which
+    // would make the valid entry skipped) nor hold the checkpoint; the run view's reason says so when the run advances.
+    private async Task FailForeignAsync(Run run, SourceVersionKey key, bool governed, CancellationToken cancellationToken)
     {
+        if (governed)
+        {
+            run.Count(FhirSyncItemOutcome.Failed);
+            run.HasUnrecordedForeignFailure = true;
+            return;
+        }
+
         FhirSyncTenant tenant = run.Tenant;
         SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
         if (receipt?.State is ReceiptState.Committed or ReceiptState.Failed)
@@ -640,6 +660,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         public int PagesRead { get; set; }
 
         public bool HasPendingFailure { get; set; }
+
+        // A foreign entry failed without being recorded, since a valid entry of the walk names its key.
+        public bool HasUnrecordedForeignFailure { get; set; }
 
         // The resources one of whose versions failed in this run and will be retried: their newer versions are deferred.
         public HashSet<SourceResourceKey> PendingResources { get; } = [];

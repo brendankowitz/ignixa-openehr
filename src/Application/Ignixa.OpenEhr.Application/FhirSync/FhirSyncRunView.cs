@@ -20,8 +20,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="Counts">How many entries ended in each outcome.</param>
 /// <param name="CheckpointAdvanced">Whether the run moved the tenant's checkpoint to the window's end.</param>
 /// <param name="Reason">
-/// Null when the checkpoint advanced; otherwise a fixed sentence: why the run failed, or why a completed run did not
-/// advance it (an empty window, a failed entry that will be retried, another run moved it first).
+/// Null when the checkpoint advanced, unless an entry whose <c>fullUrl</c> is not the source's failed without being
+/// recorded (a valid entry of the walk names the same source version, and governs its receipt): then the fixed sentence
+/// of that failure. Otherwise a fixed sentence: why the run failed, or why a completed run did not advance it (an empty
+/// window, a failed entry that will be retried, another run moved it first).
 /// </param>
 public sealed record FhirSyncRunView(
     TenantId TenantId,

@@ -10,7 +10,8 @@ public enum FhirSyncRunOutcome
 {
     /// <summary>
     /// Every entry of the window was handled (each committed, updated, replayed, deleted, skipped, failed or poison);
-    /// the checkpoint advanced unless <see cref="FhirSyncRunView.Reason"/> says why not.
+    /// the checkpoint advanced unless <see cref="FhirSyncRunView.Reason"/> says why not (<see cref="FhirSyncRunView.CheckpointAdvanced"/>
+    /// tells which).
     /// </summary>
     Completed,
 
