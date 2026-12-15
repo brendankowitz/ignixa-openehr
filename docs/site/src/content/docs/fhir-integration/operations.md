@@ -103,8 +103,9 @@ not refused. See [`$toopenehr`](/ignixa-openehr/reference/application/#toopenehr
   made for that Patient; otherwise 422. A new resource creates a composition (201); a resource already associated
   with a composition in the Patient's EHR commits its next version (200); one associated with another EHR is 422. A
   root without a logical id and version id commits a new composition each time, with no receipt and a warning.
-- **Identity.** The composition's `feeder_audit` names `SourceBaseUrl` and the resource as
-  `{type}/{id}/_history/{versionId}`.
+- **Identity.** When the source root has a logical id, the composition's `feeder_audit` names `SourceBaseUrl` and the
+  resource as `{type}/{id}/_history/{versionId}`, or as `{type}/{id}` when the root has no version id. A root without a
+  logical id adds no source identity.
 - **Concurrency.** A commit invalidated by a concurrent writer is planned again, at most 3 attempts in all, then 409.
 
 `$commit` relies on the store enforcing its commit preconditions. Both stores do; the SQL Server store checks them under
