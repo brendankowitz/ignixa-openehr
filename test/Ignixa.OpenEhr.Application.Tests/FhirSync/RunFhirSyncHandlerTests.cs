@@ -1437,6 +1437,27 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAPatientReadLargerThanOneResponse_WhenRun_ThenTheEntryFailsWithTheFixedTextHoldingTheCheckpointAndTheRunCompletes()
+    {
+        // Kite R24b-r2: the client's typed TooLarge for a Patient is the entry's failure (that Patient answers the same
+        // every time), not the run's: the rest of the window is applied.
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.TooLarge());
+        _harness.ServePatient("p2");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(Observation("bp-2", "1", patient: "p2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 }),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError
+            .ShouldBe("The FHIR source's response is larger than the sync job reads (MaxResponseBytes).");
+        (await ReceiptAsync("bp-2", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
     public async Task GivenAPageWithMoreEntriesThanThePageSize_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
     {
         _harness.Options.PageSize = 1;
@@ -1577,8 +1598,9 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     public async Task GivenAPageLargerThanMaxResponseBytesInTheWholeWindowButNotInAShrunkOne_WhenRunRepeatedly_ThenEveryRunAdvancesTheCheckpointUntilEveryEntryIsCommitted()
     {
         // Two entries fit one page (PageSize 2) but not one response (MaxResponseBytes holds a page of one), so the
-        // window holding both can never be read; one holding a single entry can. The run shrinks the window as for too
-        // many pages or bytes, so the backlog is caught up over successive runs instead of failing every run.
+        // window holding both can never be read; one holding a single entry can. The harness answers the larger page with
+        // the client's typed FhirSourceRead.TooLarge, and the run shrinks the window as for too many pages or bytes, so
+        // the backlog is caught up over successive runs instead of failing every run.
         string first = Upsert(Observation("bp-a", "1", minutes: -60));
         string second = Upsert(Observation("bp-b", "1"));
         _harness.Options.PageSize = 2;

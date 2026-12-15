@@ -15,9 +15,10 @@ public interface IFhirSourceClient
 {
     /// <summary>
     /// GETs <paramref name="requestUri"/> from the FHIR source of <paramref name="tenantId"/>. A URI that is not under the
-    /// tenant's source base URL (<see cref="FhirSyncTenant.IsUnderSourceBase"/>) is refused without being sent. Every
-    /// failure the source or the network can cause (a status other than success, 404 or 410, a redirect, a body over
-    /// the bound, a timeout, an unreachable host, refused credentials) is a <see cref="FhirSourceRead.Failed"/> with a
+    /// tenant's source base URL (<see cref="FhirSyncTenant.IsUnderSourceBase"/>) is refused without being sent. A success
+    /// body over the tenant's <c>MaxResponseBytes</c> is a <see cref="FhirSourceRead.TooLarge"/>; every other failure the
+    /// source or the network can cause (a status other than success, 404 or 410, a redirect, a timeout, an unreachable
+    /// host, refused credentials) is a <see cref="FhirSourceRead.Failed"/> with a
     /// fixed reason, never an exception.
     /// </summary>
     /// <param name="tenantId">A tenant of <see cref="FhirSyncSettings"/>.</param>

@@ -673,6 +673,18 @@ public sealed class FhirHistoryWalkerTests
         walk.ShouldBe(new FhirHistoryWalk.Stopped(HttpFhirSourceClient.TimedOut, 2));
     }
 
+    [Fact]
+    public async Task GivenASecondPageLargerThanOneResponse_WhenWalked_ThenTheWalkStopsWithItsOwnTooLargeReason()
+    {
+        _source
+            .Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(Page2, Upsert("Observation", "a", "1", T1)))
+            .Serve(new Uri(Page2), new FhirSourceRead.TooLarge());
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBe(new FhirHistoryWalk.Stopped("A history page is larger than one response holds (MaxResponseBytes).", 2));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

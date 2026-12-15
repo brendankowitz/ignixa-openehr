@@ -29,4 +29,10 @@ public abstract record FhirSourceRead
     /// <summary>The request failed or was refused before it was sent.</summary>
     /// <param name="Reason">A fixed sentence (see <see cref="HttpFhirSourceClient"/>'s constants).</param>
     public sealed record Failed(string Reason) : FhirSourceRead;
+
+    /// <summary>
+    /// The response exceeds <c>MaxResponseBytes</c>: its body was not read past the bound. A failure of the response
+    /// rather than of the source, so a caller may ask for less (a history window with fewer versions) instead of failing.
+    /// </summary>
+    public sealed record TooLarge : FhirSourceRead;
 }

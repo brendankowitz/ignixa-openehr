@@ -145,7 +145,7 @@ public sealed class HttpFhirSourceClientTests
 
         FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/_history"), CancellationToken.None);
 
-        read.ShouldBe(new FhirSourceRead.Failed("The FHIR source's response is larger than the sync job reads (MaxResponseBytes)."));
+        read.ShouldBe(new FhirSourceRead.TooLarge());
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public sealed class HttpFhirSourceClientTests
 
         FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/_history"), CancellationToken.None);
 
-        read.ShouldBe(new FhirSourceRead.Failed(HttpFhirSourceClient.TooLarge));
+        read.ShouldBe(new FhirSourceRead.TooLarge());
     }
 
     [Theory]

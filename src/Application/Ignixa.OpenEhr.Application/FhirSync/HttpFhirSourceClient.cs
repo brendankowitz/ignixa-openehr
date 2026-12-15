@@ -32,7 +32,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Bounds. Each request, and each token request, has the tenant's <c>RequestTimeout</c> (a timeout is a typed failure; a
 /// cancellation of the caller's token is thrown). A success body is read as a stream and the read is abandoned, closing
-/// the connection, once it would exceed <c>MaxResponseBytes</c>, or before reading when the declared length does. The
+/// the connection, once it would exceed <c>MaxResponseBytes</c>, or before reading when the declared length does: the
+/// read is <see cref="FhirSourceRead.TooLarge"/>. The
 /// body of any other answer is not read. An abandoned response is not drained (<c>MaxResponseDrainSize</c> is 0): its
 /// connection is closed. The run's own timeout is the caller's, through the token it passes.
 /// </para>
@@ -44,7 +45,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// the token per tenant until a minute before it expires (a token without <c>expires_in</c>, or living a minute or less,
 /// is used for one request). A 401 from the source renews the token and retries once; a second 401 is
 /// <see cref="Unauthorized"/>. Concurrent reads of one tenant may each fetch a token; both are valid. No credential, header,
-/// URL or response content appears in any result: every failure is one of the fixed sentences below. The client does
+/// URL or response content appears in any result: every other failure is one of the fixed sentences below. The client does
 /// not log.
 /// </para>
 /// </remarks>
@@ -52,7 +53,6 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
 {
     public const string OutsideBase = "The request is not under the FHIR source's configured base URL, so the sync job does not send it.";
     public const string Redirected = "The FHIR source answered with a redirect, which the sync job does not follow.";
-    public const string TooLarge = "The FHIR source's response is larger than the sync job reads (MaxResponseBytes).";
     public const string TimedOut = "The FHIR source did not answer within the request timeout.";
     public const string Unreachable = "The FHIR source could not be reached, or broke off its response.";
     public const string Unauthorized = "The FHIR source refused the sync job's credentials.";
@@ -166,7 +166,7 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     private static FhirSourceRead SourceRead(Exchange exchange) => exchange.Failure switch
     {
         Failure.Redirect => new FhirSourceRead.Failed(Redirected),
-        Failure.TooLarge => new FhirSourceRead.Failed(TooLarge),
+        Failure.TooLarge => new FhirSourceRead.TooLarge(),
         Failure.TimedOut => new FhirSourceRead.Failed(TimedOut),
         Failure.Unreachable => new FhirSourceRead.Failed(Unreachable),
         _ => exchange.Status switch

@@ -475,8 +475,10 @@ caller's token is thrown). The caller builds the URI and parses the body.
   the sync job does not send it.`
 - Redirects are never followed: any 3xx is `The FHIR source answered with a redirect, which the sync job does not
   follow.`
-- A success body over `MaxResponseBytes` (declared or streamed) is abandoned: `The FHIR source's response is larger
-  than the sync job reads (MaxResponseBytes).` A request over `RequestTimeout`: `The FHIR source did not answer within
+- A success body over `MaxResponseBytes` (declared or streamed) is abandoned, and the read is the typed
+  `FhirSourceRead.TooLarge` rather than a failure with a sentence: the caller decides what it means (the walk stops at
+  it and the run shrinks the window, **Shrinking** below; a Patient read fails the entry, **Entries** below). A request
+  over `RequestTimeout`: `The FHIR source did not answer within
   the request timeout.` A network failure: `The FHIR source could not be reached, or broke off its response.` Any
   other status: `The FHIR source answered with HTTP status {status}.` (the number only; the body is not read).
 - `Accept: application/fhir+json`. Bearer sends the configured token; ClientCredentials POSTs the form to the token
@@ -496,8 +498,9 @@ caller's token is thrown). The caller builds the URI and parses the body.
   page is `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the
   round-trip format and percent-encoded.
 - **Shrinking.** A walk that stops only because the window has more pages than `MaxPagesPerRun` or more bytes than
-  `MaxWindowBytes`, or because one of its pages is larger than `MaxResponseBytes` (the client's `The FHIR source's
-  response is larger than the sync job reads (MaxResponseBytes).`; a window holding fewer versions answers smaller
+  `MaxWindowBytes`, or because one of its pages is larger than `MaxResponseBytes` (the client's typed `TooLarge`, at
+  which the walker stops with `A history page is larger than one response holds (MaxResponseBytes).`; a window holding
+  fewer versions answers smaller
   pages), does not end the run: the run halves the window's span after the checkpoint (after its start when
   there is no checkpoint), never below 5 seconds (`FhirSyncWindow.MinimumSpan`), keeps its start, and walks the shrunk
   window again, until one fits; it then handles that window's entries and moves the checkpoint to that window's end
@@ -538,8 +541,9 @@ caller's token is thrown). The caller builds the URI and parses the body.
   `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
   than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`; these two make the run
   shrink the window and walk again, **Shrinking** above, rather than fail), 404 or 410 (`The FHIR
-  source has no system history at its base URL.`), or any client failure (its reason; a page over `MaxResponseBytes`
-  makes the run shrink the window too).
+  source has no system history at its base URL.`), a page over `MaxResponseBytes` (`A history page is larger than one
+  response holds (MaxResponseBytes).`, which makes the run shrink the window too), or any other client failure (its
+  reason).
 - **Entries.** `POST`, `PUT` and `PATCH` are upserts identified by the resource's `resourceType`, `id`,
   `meta.versionId` (else the `response.etag` version) and `meta.lastUpdated` (else `response.lastModified`); `DELETE`
   is identified by `request.url` (`Type/id`), `response.etag` and `response.lastModified`. An entry with another
@@ -608,7 +612,7 @@ the checkpoint advanced, and in a `Failed` run whose walk completed).
   not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
   or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
   MaxResponseBytes.`), a Patient read's transport
-  failure (the client's sentence), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
+  failure (the client's sentence; not 404, 410 or a Patient over `MaxResponseBytes`, which fail the entry), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
   configuration changed during the run.`
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
 - Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
@@ -740,6 +744,7 @@ Entries are handled oldest first.
   one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
+  FHIR source's response is larger than the sync job reads (MaxResponseBytes).` (the Patient read), `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a

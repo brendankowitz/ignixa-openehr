@@ -25,7 +25,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>_until</c> it carries is the window's own instant (<see cref="FhirSyncWindow.KeepsBounds"/>: a source that rewrites
 /// the window stops the walk with <see cref="RewrittenWindow"/>; one that carries neither, an opaque continuation, is
 /// followed, since every entry is checked against the window anyway); otherwise, or when the page is not JSON, not a history Bundle,
-/// or the client fails (404 and 410 mean the source has no system history), the walk stops with a fixed reason. A window
+/// or the client fails (404 and 410 mean the source has no system history; a page over <c>MaxResponseBytes</c>, the
+/// client's <see cref="FhirSourceRead.TooLarge"/>, is <see cref="ResponseTooLarge"/>), the walk stops with a fixed reason. A window
 /// with more pages than <see cref="FhirSyncTenant.MaxPagesPerRun"/> stops after that many pages, and one whose pages add
 /// up to more than <see cref="FhirSyncTenant.MaxWindowBytes"/> stops at the page that exceeds it. A page with more
 /// entries than <see cref="FhirSyncTenant.PageSize"/> stops the walk whatever <c>_count</c> its link asked for, so a run
@@ -71,6 +72,7 @@ internal sealed partial class FhirHistoryWalker
     public const string UndecodableLink = "A history page has a link whose relation or url is not a valid string.";
     public const string TooManyPages = "The history window has more pages than one run reads (MaxPagesPerRun).";
     public const string TooManyBytes = "The history window is larger than one run holds (MaxWindowBytes).";
+    public const string ResponseTooLarge = "A history page is larger than one response holds (MaxResponseBytes).";
     public const string TooManyEntries = "A history page has more entries than the sync job asks for (PageSize).";
     public const string NoHistory = "The FHIR source has no system history at its base URL.";
     public const string EntryFailed = "A history entry reports that the FHIR source failed, so the window cannot be read completely.";
@@ -130,6 +132,7 @@ internal sealed partial class FhirHistoryWalker
             {
                 FhirSourceRead.Succeeded succeeded => ReadPage(succeeded.Body, tenant, window, entries, skipped),
                 FhirSourceRead.NotFound or FhirSourceRead.Gone => Page.Stop(NoHistory),
+                FhirSourceRead.TooLarge => Page.Stop(ResponseTooLarge),
                 FhirSourceRead.Failed failed => Page.Stop(failed.Reason),
                 _ => throw new InvalidOperationException($"The FHIR source client returned an unknown outcome: {read.GetType().Name}."),
             };

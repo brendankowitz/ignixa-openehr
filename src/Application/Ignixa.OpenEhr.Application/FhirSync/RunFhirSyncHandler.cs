@@ -35,7 +35,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// initial start (<see cref="FhirSyncWindow.Plan"/>); an empty window reads nothing. <see cref="FhirHistoryWalker"/>
 /// reads every page of it, and its entries are handled oldest first. A window with more pages than
 /// <see cref="FhirSyncTenant.MaxPagesPerRun"/> or more bytes than <see cref="FhirSyncTenant.MaxWindowBytes"/>, or with a
-/// page larger than <see cref="FhirSyncTenant.MaxResponseBytes"/> (the client's <see cref="HttpFhirSourceClient.TooLarge"/>:
+/// page larger than <see cref="FhirSyncTenant.MaxResponseBytes"/> (the client's <see cref="FhirSourceRead.TooLarge"/>,
+/// which the walker stops at with <see cref="FhirHistoryWalker.ResponseTooLarge"/>:
 /// a window with fewer versions answers smaller pages), is not
 /// given up: its span after the checkpoint (after its start when there is none) is halved, down to
 /// <see cref="FhirSyncWindow.MinimumSpan"/>, and walked again until it fits (<see cref="FhirSyncWindow.TryShrink"/>), and
@@ -95,7 +96,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
-/// read that is not that Patient, content that depends on a subject the job does not read) is recorded with
+/// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, content that depends on
+/// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
 /// <see cref="FhirSyncTenant.MaxAttempts"/>; it does not stop the run. An entry with a foreign <c>fullUrl</c> (not the
@@ -118,7 +120,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
 /// when the walk stops (for a reason other than a window or page too large, or for <see cref="WindowTooDense"/> or
 /// <see cref="PageTooLarge"/>), a Patient read
-/// fails for a reason other than 404 or 410 (the client's fixed reason), the run
+/// fails for a reason other than 404, 410 or a response too large (the client's fixed reason), the run
 /// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
 /// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
@@ -157,6 +159,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
     public const string PatientMissingError = "The FHIR source has no Patient the resource names (404 or 410).";
     public const string NotThePatientError = "The FHIR source's answer to the Patient read is not that Patient.";
+    public const string PatientTooLargeError = "The FHIR source's response is larger than the sync job reads (MaxResponseBytes).";
     public const string RefusedError = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
     public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
     public const string NotModifiableError = "The Patient's EHR is not modifiable.";
@@ -387,7 +390,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             };
             if (walk is not FhirHistoryWalk.Stopped
                 {
-                    Reason: FhirHistoryWalker.TooManyPages or FhirHistoryWalker.TooManyBytes or HttpFhirSourceClient.TooLarge,
+                    Reason: FhirHistoryWalker.TooManyPages or FhirHistoryWalker.TooManyBytes or FhirHistoryWalker.ResponseTooLarge,
                 } overflowed)
             {
                 return walk;
@@ -397,7 +400,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             {
                 // The operator's action differs: a page too large for one response needs fewer entries per page or a
                 // larger response bound; too many pages or bytes need larger walk bounds.
-                return overflowed with { Reason = overflowed.Reason == HttpFhirSourceClient.TooLarge ? PageTooLarge : WindowTooDense };
+                return overflowed with { Reason = overflowed.Reason == FhirHistoryWalker.ResponseTooLarge ? PageTooLarge : WindowTooDense };
             }
 
             run.Window = shrunk;
@@ -562,6 +565,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                     break;
                 case FhirSourceRead.NotFound or FhirSourceRead.Gone:
                     return Step.Fail(PatientMissingError);
+                case FhirSourceRead.TooLarge:
+                    // This Patient's answer is over the response bound every time, not a failure of the source or the
+                    // network: the entry fails (and holds the checkpoint until it is poison), not the run.
+                    return Step.Fail(PatientTooLargeError);
                 case FhirSourceRead.Failed failed:
                     // The source or the network failed, not the entry: nothing is recorded against it.
                     return Step.Stop(failed.Reason);
