@@ -567,7 +567,10 @@ Entries are handled oldest first.
     composition version it read as its preceding version, so a `$commit` landing after that read makes the store
     refuse the write, and the replan reads and compares again.
   - A version without a committed receipt is also **skipped** as superseded, before any work, when a newer version of
-    the same resource in the window has a committed receipt. A deletion version has no `FEEDER_AUDIT`, so this is what
+    the same resource in the window has a committed receipt. The receipts of a resource's versions in the window are
+    read once per run, newest first and stopping at the first committed one, when its first entry is handled, so this
+    costs at most one read per entry of the window; it is not refreshed during the run, which the ordering above makes
+    safe (it only ever skips). A deletion version has no `FEEDER_AUDIT`, so this is what
     orders an entry against a newer deletion: a version that becomes visible late, or a deletion skipped for want of an
     association before a newer version created one, read again in the overlap together with the newer version or
     deletion, never overwrites or deletes it. (A deletion an earlier run applied is always in a window that holds an
@@ -721,4 +724,6 @@ to its contract suite) lands.
   and never quoted. Every reason in a result, a receipt or a metric is fixed text.
 - **Memory:** a run holds its whole window (to sort it oldest first), at most `MaxWindowBytes` of pages, plus one
   Patient read and the Bundle built from it at a time, and an index of its entries' version keys linear in their
-  number (each resource's keys held once, each entry an offset into them).
+  number (each resource's keys held once, each entry an offset into them). The store reads it makes are linear in the
+  window's entries too: per entry its own receipt and the committer's constant reads, plus each window version's
+  receipt at most once for the superseded pre-check.

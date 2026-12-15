@@ -16,7 +16,7 @@ public sealed class FhirWalkVersionsTests
     private static readonly SourceResourceKey Bp = new(Base, "Observation", "bp");
 
     [Fact]
-    public void GivenAWalkOfTenThousandVersionsOfOneResource_WhenIndexed_ThenItsMemoryIsLinearInTheWalk()
+    public async Task GivenAWalkOfTenThousandVersionsOfOneResource_WhenIndexed_ThenItsMemoryIsLinearInTheWalk()
     {
         SourceVersionKey[] keys = Versions(Bp, 10_000);
         IIngestionStore ingestion = Substitute.For<IIngestionStore>();
@@ -29,8 +29,7 @@ public sealed class FhirWalkVersionsTests
         // A copy of the later versions per entry would be n(n-1)/2 references (about 400 MB here); the keys held once and
         // an offset per entry stay well under 64 bytes per entry.
         allocated.ShouldBeLessThan(64L * keys.Length);
-        index.HasNewer(0).ShouldBeTrue();
-        index.HasNewer(keys.Length - 1).ShouldBeFalse();
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]
@@ -47,28 +46,45 @@ public sealed class FhirWalkVersionsTests
             (await index.IsSupersededAsync(entry, CancellationToken.None)).ShouldBeTrue();
         }
 
-        // A committed receipt stays committed, so the first answer serves every older version of the resource.
+        // Read newest first, the committed newest answers for every older version of the resource.
         ingestion.ReceivedCalls().Count().ShouldBe(1);
         (await index.IsSupersededAsync(keys.Length - 1, CancellationToken.None)).ShouldBeFalse();
         ingestion.ReceivedCalls().Count().ShouldBe(1);
     }
 
     [Fact]
-    public async Task GivenNoNewerVersionCommitted_WhenAskedAgainAfterOneIsCommitted_ThenTheReceiptsAreReadAgainAndTheAnswerIsTrue()
+    public async Task GivenFiveThousandVersionsNoneCommitted_WhenEveryVersionAsksInTurn_ThenEachReceiptIsReadOnceForTheRun()
+    {
+        SourceVersionKey[] keys = Versions(Bp, 5_000);
+        IIngestionStore ingestion = Substitute.For<IIngestionStore>();
+        var index = new FhirWalkVersions(ingestion, Tenant, keys);
+
+        for (int entry = 0; entry < keys.Length; entry++)
+        {
+            (await index.IsSupersededAsync(entry, CancellationToken.None)).ShouldBeFalse();
+        }
+
+        ingestion.ReceivedCalls().Count().ShouldBe(keys.Length);
+    }
+
+    [Fact]
+    public async Task GivenNoNewerVersionCommittedWhenFirstAsked_WhenOneIsCommittedLater_ThenTheAnswerStandsWithoutAnotherRead()
     {
         SourceVersionKey[] keys = Versions(Bp, 3);
         IIngestionStore ingestion = Substitute.For<IIngestionStore>();
         var index = new FhirWalkVersions(ingestion, Tenant, keys);
 
         (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeFalse();
-        ingestion.ReceivedCalls().Count().ShouldBe(2);
+        ingestion.ReceivedCalls().Count().ShouldBe(3);
 
-        // Another writer ($commit) commits the middle version: a negative answer is never kept, so it is seen.
+        // Another writer ($commit) commits the middle version: the pre-filter is not refreshed (the committer's ordering
+        // against the stored composition catches it, atomically with its write).
         ingestion.GetReceiptAsync(Tenant, keys[1], Arg.Any<CancellationToken>())
             .Returns(new SourceReceipt(keys[1], ReceiptState.Committed, 0, null, Guid.NewGuid()));
 
-        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeTrue();
+        (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeFalse();
         (await index.IsSupersededAsync(1, CancellationToken.None)).ShouldBeFalse();
+        ingestion.ReceivedCalls().Count().ShouldBe(3);
     }
 
     [Fact]
@@ -83,10 +99,9 @@ public sealed class FhirWalkVersionsTests
 
         (await index.IsSupersededAsync(0, CancellationToken.None)).ShouldBeTrue();
         (await index.IsSupersededAsync(1, CancellationToken.None)).ShouldBeFalse();
-        index.HasNewer(2).ShouldBeFalse();
-        index.HasNewer(3).ShouldBeFalse();
+        (await index.IsSupersededAsync(2, CancellationToken.None)).ShouldBeFalse();
+        (await index.IsSupersededAsync(3, CancellationToken.None)).ShouldBeFalse();
     }
-
     private static SourceVersionKey[] Versions(SourceResourceKey resource, int count) =>
         [.. Enumerable.Range(1, count).Select(v => new SourceVersionKey(resource, v.ToString(CultureInfo.InvariantCulture)))];
 }

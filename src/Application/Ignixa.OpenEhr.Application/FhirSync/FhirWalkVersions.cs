@@ -10,19 +10,21 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
 /// For each entry of one run's walk (oldest first), whether a newer version of the same resource in the walk has a
-/// committed receipt: such an entry is superseded, and <see cref="RunFhirSyncHandler"/> skips it.
+/// committed receipt: such an entry is superseded, and <see cref="RunFhirSyncHandler"/> skips it before any work.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Each resource's version keys are held once, in walk order, and an entry is its resource's list and its offset in it
-/// (its newer versions are the keys after that offset), so the index is linear in the walk: a copy of the later versions
-/// per entry would be quadratic in a window holding many versions of one resource.
+/// (its newer versions are the keys after that offset), so the index is linear in the walk.
 /// </para>
 /// <para>
-/// A negative answer is never kept: another writer (<c>$commit</c>) can commit a newer version at any moment of the run,
-/// so every question reads the newer versions' receipts again, newest first. A positive one is kept for the run: a
-/// committed receipt stays committed, so the newest version found committed answers for every older version of its
-/// resource without a read.
+/// The receipts are read once per resource, when the first of its entries asks: newest first, stopping at the first
+/// committed one, so at most one read per version of the walk for the whole run, and every later question about the
+/// resource is answered from memory. The answer is not refreshed: it is a pre-filter that only ever skips (a committed
+/// receipt stays committed), and it is not what keeps an older version from overwriting a newer one another writer
+/// commits during the run; the committer orders every write against the stored composition's source version, atomically
+/// with the write (<see cref="FhirIntegration.FhirSourceCommitter"/>). A newer version of the walk is never
+/// committed by the run itself before an older one asks, since a run handles its entries oldest first.
 /// </para>
 /// <para>Belongs to one run, which asks one question at a time; not thread-safe.</para>
 /// </remarks>
@@ -56,40 +58,43 @@ internal sealed class FhirWalkVersions
         }
     }
 
-    /// <summary>Gets whether the walk holds a newer version of the resource of entry number <paramref name="entry"/>.</summary>
-    public bool HasNewer(int entry) => _offsets[entry] < _resources[entry].Keys.Count - 1;
-
     /// <summary>
     /// Gets whether a newer version of the resource of entry number <paramref name="entry"/> in the walk has a committed
-    /// receipt, read now unless one was already found committed in this run.
+    /// receipt, as read when the first entry of the resource asked (see the remarks).
     /// </summary>
     public async Task<bool> IsSupersededAsync(int entry, CancellationToken cancellationToken)
     {
         ResourceVersions versions = _resources[entry];
-        int offset = _offsets[entry];
-        if (versions.NewestCommitted > offset)
+        if (versions.NewestCommitted is not { } newest)
         {
-            return true;
+            newest = await NewestCommittedAsync(versions, cancellationToken).ConfigureAwait(false);
+            versions.NewestCommitted = newest;
         }
 
-        for (int newer = versions.Keys.Count - 1; newer > offset; newer--)
+        return newest > _offsets[entry];
+    }
+
+    // The offset of the newest version with a committed receipt, or -1 when none has one.
+    private async Task<int> NewestCommittedAsync(ResourceVersions versions, CancellationToken cancellationToken)
+    {
+        for (int version = versions.Keys.Count - 1; version >= 0; version--)
         {
-            SourceReceipt? receipt = await _ingestion.GetReceiptAsync(_tenantId, versions.Keys[newer], cancellationToken).ConfigureAwait(false);
+            SourceReceipt? receipt = await _ingestion.GetReceiptAsync(_tenantId, versions.Keys[version], cancellationToken).ConfigureAwait(false);
             if (receipt?.State == ReceiptState.Committed)
             {
-                versions.NewestCommitted = newer;
-                return true;
+                return version;
             }
         }
 
-        return false;
+        return -1;
     }
 
-    /// <summary>One resource's version keys in walk order, and the offset of the newest found committed (-1 for none).</summary>
+    /// <summary>One resource's version keys in walk order, and the offset of its newest committed version once read.</summary>
     private sealed class ResourceVersions
     {
         public List<SourceVersionKey> Keys { get; } = [];
 
-        public int NewestCommitted { get; set; } = -1;
+        // Null until the receipts are read; then the offset of the newest committed version, or -1 for none.
+        public int? NewestCommitted { get; set; }
     }
 }

@@ -64,7 +64,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// preceding version, so a <c>$commit</c> landing after the read refuses it atomically and the replan orders again.
 /// Sync commits record the entry's instant in the <c>FEEDER_AUDIT</c> for that comparison. Before any work, a version
 /// without a committed receipt is also skipped as superseded when a newer version of the same resource in the walk has a
-/// committed receipt (<see cref="FhirWalkVersions"/>): that is the one check that sees a deletion's own version (a
+/// committed receipt (<see cref="FhirWalkVersions"/>, which reads each resource's receipts once per run, so the run's
+/// store reads stay linear in its entries): that is the one check that sees a deletion's own version (a
 /// deletion version has no <c>FEEDER_AUDIT</c>), so a version that became visible late, or a deletion skipped for want of
 /// an association before a newer version created one, read again in the overlap with a newer deletion or version, never
 /// overwrites or deletes it. A version of a resource one of whose older versions failed in this run and is

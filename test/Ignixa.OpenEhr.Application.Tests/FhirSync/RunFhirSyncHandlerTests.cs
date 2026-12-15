@@ -1217,6 +1217,26 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await VersionsAsync("bp")).ShouldHaveSingleItem();
     }
 
+    [Fact]
+    public async Task GivenAWalkOfFiveThousandVersionsOfOneResourceNoneCommitted_WhenRun_ThenTheStoreReadsAreLinearInTheWalk()
+    {
+        // The oldest version fails (its Patient is missing), so every newer one is deferred and nothing is committed: a
+        // supersession check that read every newer version's receipt for every entry would read n(n-1)/2 receipts here
+        // (about 12.5 million).
+        const int Count = 5_000;
+        _harness.Options.PageSize = 1_000;
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.NotFound());
+        string[] versions = [.. Enumerable.Range(1, Count).Select(v => Upsert(Observation("bp", v.ToString(CultureInfo.InvariantCulture))))];
+        await _harness.ServeHistoryAsync([.. versions.Chunk(1_000)]);
+        var counting = new CountingIngestionStore(_harness.Store);
+
+        FhirSyncRunView view = (await _harness.Handler(ingestion: counting).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1, Deferred = Count - 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (counting.ReceiptReads + counting.AssociationReads).ShouldBeLessThanOrEqualTo(3 * Count);
+    }
+
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
 
     // An answer that waits until `parties` requests are waiting for it, then gives each the JSON (or fails the test after
@@ -1308,12 +1328,15 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         return await _harness.Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
     }
 
-    // The in-memory store's ingestion and checkpoint ports, counting receipt reads.
+    // The in-memory store's ingestion and checkpoint ports, counting receipt and association reads.
     private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner) : IIngestionStore, IIngestionCheckpointStore
     {
         private int _receiptReads;
+        private int _associationReads;
 
         public int ReceiptReads => Volatile.Read(ref _receiptReads);
+
+        public int AssociationReads => Volatile.Read(ref _associationReads);
 
         public Task<SourceReceipt?> GetReceiptAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken)
         {
@@ -1325,8 +1348,11 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, CancellationToken cancellationToken) =>
             inner.RecordFailureAsync(tenantId, key, errorMessage, maxAttempts, cancellationToken);
 
-        public Task<SourceAssociation?> GetAssociationAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken) =>
-            inner.GetAssociationAsync(tenantId, key, cancellationToken);
+        public Task<SourceAssociation?> GetAssociationAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _associationReads);
+            return inner.GetAssociationAsync(tenantId, key, cancellationToken);
+        }
 
         public Task<DateTimeOffset?> GetCheckpointAsync(TenantId tenantId, string sourceEndpoint, CancellationToken cancellationToken) =>
             inner.GetCheckpointAsync(tenantId, sourceEndpoint, cancellationToken);
