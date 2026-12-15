@@ -29,4 +29,19 @@ public sealed class OpenEhrAuthenticationOptions
     /// ignored in single-tenant mode and in <see cref="OpenEhrAuthenticationMode.LocalDemo"/>.
     /// </summary>
     public string TenantClaim { get; set; } = "tenant_id";
+
+    /// <summary>
+    /// Gets or sets the token claim type that carries the caller's roles, read for the admin endpoints
+    /// (<c>OpenEhrAdmin</c> policy). The claim may repeat, and each value may hold several roles separated by spaces.
+    /// Required in <see cref="OpenEhrAuthenticationMode.JwtBearer"/> mode; ignored in
+    /// <see cref="OpenEhrAuthenticationMode.LocalDemo"/>, which allows the admin endpoints in Development.
+    /// </summary>
+    public string AdminRoleClaim { get; set; } = "roles";
+
+    /// <summary>
+    /// Gets or sets the role (a value of <see cref="AdminRoleClaim"/>, compared ordinal) a caller needs for the admin
+    /// endpoints, besides access to the route's tenant. One value without white space; required in
+    /// <see cref="OpenEhrAuthenticationMode.JwtBearer"/> mode.
+    /// </summary>
+    public string AdminRole { get; set; } = "openehr.admin";
 }
