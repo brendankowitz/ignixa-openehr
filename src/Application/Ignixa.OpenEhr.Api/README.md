@@ -653,7 +653,9 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   not a UUID.`), `uid` is checked as the composition read's `{uid_based_id}` (`The uid parameter is neither a version uid
   (uuid::system_id::version) nor a versioned object uid (a UUID).`) and passed as text, and `patient` in any form sets
   `PatientSupplied`. An absent parameter is null. 400 with a fixed sentence: not JSON, duplicate member names included
-  (`The request body is not valid JSON.`); not that shape (`The request body is not a FHIR Parameters resource.`); a name
+  (`The request body is not valid JSON.`); a string or member name that is not valid Unicode, such as a lone surrogate
+  escape or a byte that is not UTF-8, wherever it is (`The request body has text that is not valid Unicode.`); not that
+  shape (`The request body is not a FHIR Parameters resource.`); a name
   other than those four, compared exactly (`The Parameters resource has an unknown parameter.`, never naming it); a known
   one repeated (`The {name} parameter is repeated.`). Other members of the resource and of a parameter are not read. The
   Application decides the rest (exactly one source, `patient` not supported yet).

@@ -19,15 +19,16 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// (exactly one source, <c>patient</c> not supported yet) is the Application's to decide.
 /// </summary>
 /// <remarks>
-/// A body that is not JSON (duplicate member names included), not a JSON object with <c>resourceType</c>
-/// <c>Parameters</c>, or whose <c>parameter</c> is not an array of objects each with a string <c>name</c>, an unknown or
-/// repeated parameter, or a known one without its <c>valueString</c> is <see cref="OpenEhrProblem.Invalid"/> with a fixed
-/// sentence: a known parameter is named, an unknown one is not, and no value is ever quoted. Other members of the
-/// resource and of a parameter are not read.
+/// A body that is not JSON (duplicate member names included), has a string or member name that is not valid Unicode, is
+/// not a JSON object with <c>resourceType</c> <c>Parameters</c>, or whose <c>parameter</c> is not an array of objects
+/// each with a string <c>name</c>, an unknown or repeated parameter, or a known one without its <c>valueString</c> is
+/// <see cref="OpenEhrProblem.Invalid"/> with a fixed sentence: a known parameter is named, an unknown one is not, and no
+/// value is ever quoted. Other members of the resource and of a parameter are not read.
 /// </remarks>
 internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string? Uid, bool PatientSupplied)
 {
     public const string NotJson = "The request body is not valid JSON.";
+    public const string NotUnicode = "The request body has text that is not valid Unicode.";
     public const string NotParameters = "The request body is not a FHIR Parameters resource.";
     public const string UnknownParameter = "The Parameters resource has an unknown parameter.";
     public const string UidInvalid = "The uid parameter is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).";
@@ -42,19 +43,23 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
     /// <summary>Reads <paramref name="body"/>, or the problem with it.</summary>
     public static OpenEhrResult<ToFhirParameters> Read(ReadOnlyMemory<byte> body)
     {
-        JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(body, DocumentOptions);
+            using JsonDocument document = JsonDocument.Parse(body, DocumentOptions);
+
+            return Read(document.RootElement);
         }
         catch (JsonException)
         {
             return Invalid(NotJson);
         }
-
-        using (document)
+        catch (InvalidOperationException)
         {
-            return Read(document.RootElement);
+            // JsonDocument decodes a string value or a member name only when it is read: the duplicate-name check of
+            // Parse, TryGetProperty, GetString. Text that is not valid Unicode (a lone surrogate escape, a byte that is not
+            // UTF-8) then throws InvalidOperationException, so this one handler covers every decoding point of the walk,
+            // which checks each value's kind before it reads it and throws nothing else of the kind.
+            return Invalid(NotUnicode);
         }
     }
 
@@ -66,7 +71,7 @@ internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("resourceType", out JsonElement resourceType)
             || resourceType.ValueKind != JsonValueKind.String
-            || !resourceType.ValueEquals("Parameters"))
+            || resourceType.GetString() != "Parameters")
         {
             return Invalid(NotParameters);
         }

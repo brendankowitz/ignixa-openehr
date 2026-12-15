@@ -355,6 +355,37 @@ public sealed class FhirConnectEndpointsTests : IDisposable
         Sent(requests).ShouldBeEmpty();
     }
 
+    // Text that is not valid Unicode (a lone surrogate escape, or a byte that is not UTF-8, written here as <FF>) is read
+    // lazily, when a value is decoded: wherever it is, it is the fixed 400, never a 500, and nothing is sent.
+    [Theory]
+    [InlineData("{\"resourceType\":\"Param\\uD800\"}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"\\uD800\",\"valueString\":\"x\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"composition\",\"valueString\":\"{\\uDC00}\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"ehr_id\",\"valueString\":\"\\uD800\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"uid\",\"valueString\":\"a\\uD800::b\"}]}")]
+    [InlineData("{\"resourceType\":\"Param<FF>\"}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"<FF>\",\"valueString\":\"x\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"composition\",\"valueString\":\"{<FF>}\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"ehr_id\",\"valueString\":\"<FF>\"}]}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"name\":\"uid\",\"valueString\":\"a<FF>::b\"}]}")]
+    [InlineData("{\"\\uD800\":1,\"resourceType\":\"Parameters\"}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"\\uD800\":1,\"\\uDBFF\":2}")]
+    [InlineData("{\"resourceType\":\"Parameters\",\"parameter\":[{\"\\uD800\":1,\"name\":\"composition\",\"valueString\":\"x\"}]}")]
+    public async Task GivenParameterTextThatIsNotValidUnicode_WhenConvertedToFhir_Then400WithAFixedSentence(string body)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Factory().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        byte[][] parts = [.. body.Split("<FF>").Select(Encoding.UTF8.GetBytes)];
+        byte[] bytes = [.. parts.SelectMany((part, index) => index == 0 ? part : [0xFF, .. part])];
+
+        using HttpResponseMessage response = await PostAsync(client, ToFhir(), bytes);
+
+        (_, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        errors.ShouldBe(["The request body has text that is not valid Unicode."]);
+        Sent(requests).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task GivenAnEhrIdThatIsNotAnEhr_WhenConvertedToFhir_Then404()
     {
