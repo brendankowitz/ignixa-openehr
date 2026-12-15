@@ -353,7 +353,8 @@ namespace Ignixa.OpenEhr.Application;
 /// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
 /// composition's latest version is the last version number, <c>int.MaxValue</c>): 400. <see cref="AlreadyExists"/>
 /// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
-/// <see cref="VersionConflict"/>): 409.
+/// <see cref="VersionConflict"/>; or a committed receipt's contribution does not hold exactly one composition version
+/// with content, so it cannot be replayed): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -395,7 +396,8 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
     /// versioned object exists, the tenant already has a template with the template id, or a FHIR <c>$commit</c> was
-    /// invalidated by concurrent commits on every attempt it is allowed. HTTP 409 on every endpoint.
+    /// invalidated by concurrent commits on every attempt it is allowed or found a committed receipt it cannot replay.
+    /// HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 

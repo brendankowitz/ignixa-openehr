@@ -40,6 +40,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
     private const string OtherPatient = "The FHIR resource version was committed for another Patient.";
     private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
+    private const string NotReplayable = "The committed FHIR resource version cannot be replayed.";
 
     private static readonly SubjectKey Subject = new(SourceBaseUrl, Patient);
     private static readonly SourceResourceKey ResourceKey = new(SourceBaseUrl, "Observation", LogicalId);
@@ -295,6 +296,45 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
 
         Errors(result).ShouldBe([OtherPatient]);
+        _unitOfWork.Commits.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAReceiptWhoseContributionHasTwoCompositionVersions_WhenCommittedAgain_ThenAlreadyExistsAndNothingOfItIsReturnedOrWritten()
+    {
+        // Another writer recorded the receipt with a contribution $commit would never make.
+        Guid ehrId = (await CreatePatientEhrAsync(isModifiable: true)).EhrId;
+        DateTimeOffset time = _harness.Time.GetUtcNow().AddMinutes(1);
+        var first = Guid.NewGuid();
+        (await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.Contribution(
+                ehrId, time, [OpenEhrTestWrites.CreateCompositionVersion(first, time), OpenEhrTestWrites.CreateCompositionVersion(Guid.NewGuid(), time)]),
+            new IngestionWrite(Receipt("2"), new SourceAssociation(ResourceKey, ehrId, first), checkpoint: null),
+            CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(NotReplayable));
+        _unitOfWork.Commits.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAReceiptWhoseContributionOnlyDeletesAComposition_WhenCommittedAgain_ThenAlreadyExistsAndNothingOfItIsReturnedOrWritten()
+    {
+        Guid ehrId = (await CreatePatientEhrAsync(isModifiable: true)).EhrId;
+        var compositionUid = Guid.NewGuid();
+        await _harness.Store.CommitAsync(
+            Tenant, OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, _harness.Time.GetUtcNow().AddMinutes(1)), null, CancellationToken.None);
+        (await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.DeleteComposition(ehrId, compositionUid, 2, _harness.Time.GetUtcNow().AddMinutes(2)),
+            new IngestionWrite(Receipt("2"), new SourceAssociation(ResourceKey, ehrId, compositionUid), checkpoint: null),
+            CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(NotReplayable));
         _unitOfWork.Commits.ShouldBeEmpty();
     }
 

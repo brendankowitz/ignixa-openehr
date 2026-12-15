@@ -312,6 +312,7 @@ In order:
 | COMPOSITION breaks an RM rule, or a template gate finding | `Unprocessable` | 422 | as for the composition routes |
 | The Patient's EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
+| Source version already committed, but its receipt's contribution does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
 
 An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
@@ -320,7 +321,8 @@ applies to `details.coding`; any other code is left out), which together are the
 and pointer can be the mapping's own text and its message can quote the mapping file, so none of them is repeated in
 the problem (the engine issues are not otherwise returned on a refusal). The 409 for exhausted retries is
 `AlreadyExists` because it maps to 409 on every endpoint and needs no `ETag`; `VersionConflict` would have needed a
-latest version uid and maps to 412 on routes with `If-Match`. A `Location` header for 201 is the Api's choice (the
+latest version uid and maps to 412 on routes with `If-Match`. The unreplayable receipt is `AlreadyExists` too: the
+request conflicts with what another writer stored, and there is no server-error problem type to answer with. A `Location` header for 201 is the Api's choice (the
 composition's openEHR URL can be built from `EhrId` and `VersionUid`).
 
 The Parameters carry `ehr_id` (`valueString`), `composition_uid` (`valueString`, the version uid; for a replay the one

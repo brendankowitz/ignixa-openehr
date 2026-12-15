@@ -53,7 +53,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// composition version its contribution committed, nothing written) when that contribution is in the EHR linked to this
 /// request's Patient and its composition's <c>FEEDER_AUDIT</c> names this request's Patient as the one it was committed
 /// for; otherwise (the version was committed for another Patient, or its EHR was relinked since) the answer
-/// is Unprocessable and nothing of the commit is returned. Otherwise the resource's association decides:
+/// is Unprocessable and nothing of the commit is returned. A receipt whose contribution does not hold exactly one
+/// COMPOSITION version with content (one another writer recorded; <c>$commit</c> never makes such a contribution) names
+/// nothing to replay: <see cref="OpenEhrProblem.AlreadyExists"/> (409, the request conflicts with what is stored; there
+/// is no server-error problem) with a fixed message, nothing written. Otherwise the resource's association decides:
 /// none creates a new versioned COMPOSITION; one in the subject's EHR updates its composition (the next version of its
 /// latest, change type modification); one in another EHR is Unprocessable. The commit records the receipt and the
 /// association with the association read as its precondition. A root without a logical id or version id commits a new
@@ -107,6 +110,7 @@ public sealed class CommitFhirHandler(
     private const string Contended = "Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.";
     private const string UnsafeStorage = "This server's storage cannot commit FHIR sources safely.";
     private const string NotPatientLink = "The EHR subject is not a FHIR Patient link.";
+    private const string NotReplayable = "The committed FHIR resource version cannot be replayed.";
 
     // The commit is safe only when the store enforces its subject and association preconditions; checked on the unit of
     // work the committer commits through.
@@ -367,8 +371,16 @@ public sealed class CommitFhirHandler(
             return new OpenEhrProblem.Unprocessable([OtherPatient]);
         }
 
-        ObjectVersionId version = contribution.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).Uid;
-        Composition composition = await ReadCompositionAsync(source.TenantId, contribution.EhrId, version, cancellationToken).ConfigureAwait(false);
+        // $commit's own receipts hold exactly one COMPOSITION version with content; a receipt another writer recorded with a
+        // contribution shaped otherwise (more or fewer compositions, or a deletion) names no version to replay, so it is a
+        // fixed conflict rather than a guess at one of them.
+        if (contribution.Versions.Where(v => v.Kind == VersionedObjectKind.Composition).ToList() is not [{ Uid: var version }]
+            || await _versionedObjects.GetVersionAsync(source.TenantId, contribution.EhrId, version, cancellationToken).ConfigureAwait(false)
+                is not { Data: Composition composition })
+        {
+            return new OpenEhrProblem.AlreadyExists(NotReplayable);
+        }
+
         if (!FhirSourceFeederAudit.IsForSubject(composition, source.Subject))
         {
             return new OpenEhrProblem.Unprocessable([OtherPatient]);
@@ -390,9 +402,8 @@ public sealed class CommitFhirHandler(
         return FhirSubjectReference.IsPatientLink(((EhrStatus)status.Data!).Subject);
     }
 
-    // The composition is the persisted version read back, so the response carries what is stored (for a replay, the
-    // earlier commit's content, not this request's conversion). The version is one a commit made, a create or an update,
-    // so it always has content.
+    // The composition is the persisted version read back, so the response carries what is stored. The version is one this
+    // commit made, a create or an update, so it always has content.
     private async Task<Composition> ReadCompositionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId version, CancellationToken cancellationToken)
     {
         VersionRecord persisted = await _versionedObjects
