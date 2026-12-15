@@ -70,6 +70,15 @@ public abstract record CommitResult
     public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
 
     /// <summary>
+    /// The ingestion write states an <see cref="IngestionWrite.ExpectedAssociation"/>, and the stored association of its
+    /// receipt's resource is not the expected one: another write created or replaced it after the writer read it.
+    /// <paramref name="CurrentAssociation"/> is the stored association, or null when none exists. Checked last, after
+    /// <see cref="ReceiptAlreadyCommitted"/>, so a replay of a committed receipt is <see cref="ReceiptAlreadyCommitted"/>
+    /// whatever its precondition, and a write that fails another precondition reports that one.
+    /// </summary>
+    public sealed record AssociationConflict(SourceAssociation? CurrentAssociation) : CommitResult;
+
+    /// <summary>
     /// The contribution uid is already used by a contribution of the tenant (to any EHR). Contribution uids are unique
     /// per tenant; the same uid in another tenant is unrelated.
     /// </summary>

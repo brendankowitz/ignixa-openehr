@@ -72,7 +72,7 @@ internal sealed class TenantState
                 }
             }
 
-            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion) ?? CheckAssociation(ingestion);
             if (failure is not null)
             {
                 return failure;
@@ -411,6 +411,19 @@ internal sealed class TenantState
         ingestion is not null && _receipts.GetValueOrDefault(ingestion.Receipt)?.State == ReceiptState.Committed
             ? new CommitResult.ReceiptAlreadyCommitted(ingestion.Receipt)
             : null;
+
+    // The stated precondition is compared with the association as it stands under the lock, so of writers that planned
+    // against the same association exactly one commits; the others see the one it stored.
+    private CommitResult? CheckAssociation(IngestionWrite? ingestion)
+    {
+        if (ingestion?.ExpectedAssociation is not { } precondition)
+        {
+            return null;
+        }
+
+        SourceAssociation? current = _associations.GetValueOrDefault(ingestion.Receipt.Resource);
+        return current == precondition.Expected ? null : new CommitResult.AssociationConflict(current);
+    }
 
     // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
     private void Apply(
