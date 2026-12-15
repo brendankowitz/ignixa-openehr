@@ -72,7 +72,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.ServePatient("p1");
         await _harness.RunAsync();
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
-        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 5))]);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 2))]);
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
@@ -85,7 +85,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [Fact]
     public async Task GivenTwoVersionsOfAResourceNewestFirstAcrossPages_WhenRun_ThenTheOlderIsCommittedFirstAndTheNewerIsTheLatest()
     {
-        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 5))], [Upsert(Observation("bp", "1"))]);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "2", minutes: 2))], [Upsert(Observation("bp", "1"))]);
         _harness.ServePatient("p1");
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;

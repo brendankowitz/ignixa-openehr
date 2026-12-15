@@ -26,8 +26,13 @@ internal sealed class FhirSyncRunHarness : IDisposable
 
     public static readonly TenantId Tenant = FhirIntegrationHarness.Tenant;
 
-    /// <summary>When the fixture's resources were last updated: inside every window the tests plan.</summary>
-    public static readonly DateTimeOffset Updated = new(2026, 12, 10, 8, 0, 0, TimeSpan.Zero);
+    /// <summary>
+    /// When the fixture's resources were last updated (offsets of at most 2 minutes are added): inside every window the
+    /// tests plan, including, after a first run, the overlap the next run reads again. The harness clock starts at
+    /// 04:05:06.789 and Skew is 30 s, so a first window ends at 04:04:36.789, and a run a minute or two after a checkpoint
+    /// starts its window at 03:59:36.789 or 04:01:36.789 (Overlap is 5 minutes).
+    /// </summary>
+    public static readonly DateTimeOffset Updated = new(2026, 12, 15, 4, 2, 0, TimeSpan.Zero);
 
     public FhirIntegrationHarness Integration { get; } = new();
 
@@ -146,7 +151,7 @@ internal sealed class FhirSyncRunHarness : IDisposable
             {
                 ["status"] = "204",
                 ["etag"] = $"W/\"{version}\"",
-                ["lastModified"] = Instant(Updated.AddMinutes(30)),
+                ["lastModified"] = Instant(Updated.AddMinutes(1)),
             },
         }.ToJsonString();
 

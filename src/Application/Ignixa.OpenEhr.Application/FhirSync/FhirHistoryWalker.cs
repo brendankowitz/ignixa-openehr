@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>response.etag</c>, the instant <c>response.lastModified</c>. An entry with another method, an upsert without a
 /// resource, or one without a valid type name, FHIR id, version id or instant (with an offset) is skipped and counted
 /// with a fixed reason: without a version it cannot be deduplicated by a receipt, without an instant it cannot be
-/// ordered, and its ids would otherwise reach receipt keys and request URLs. The resource is the exact UTF-8 bytes of
+/// ordered, and its ids would otherwise reach receipt keys and request URLs. An entry whose instant is outside the window
+/// (<see cref="FhirSyncWindow.Contains"/>: the source's <c>_until</c> is inclusive, the window's end is not) is dropped
+/// without being counted: the window it belongs to reads it. The resource is the exact UTF-8 bytes of
 /// its JSON value in the page (the same text <see cref="JsonElement.GetRawText"/> gives, without transcoding); the host
 /// interprets nothing of it beyond its identity, and the engine measures it again through its raw ingress bounds.
 /// </para>
@@ -110,7 +112,7 @@ internal sealed partial class FhirHistoryWalker
             }
             Page page = read switch
             {
-                FhirSourceRead.Succeeded succeeded => ReadPage(succeeded.Body, tenant, entries, skipped),
+                FhirSourceRead.Succeeded succeeded => ReadPage(succeeded.Body, tenant, window, entries, skipped),
                 FhirSourceRead.NotFound or FhirSourceRead.Gone => Page.Stop(NoHistory),
                 FhirSourceRead.Failed failed => Page.Stop(failed.Reason),
                 _ => throw new InvalidOperationException($"The FHIR source client returned an unknown outcome: {read.GetType().Name}."),
@@ -126,7 +128,8 @@ internal sealed partial class FhirHistoryWalker
         return new FhirHistoryWalk.Completed([.. entries.OrderBy(e => e.LastUpdated).ThenBy(e => e.VersionId, VersionOrder)], pages, skipped);
     }
 
-    private static Page ReadPage(ReadOnlyMemory<byte> body, FhirSyncTenant tenant, List<FhirHistoryEntry> entries, List<string> skipped)
+    private static Page ReadPage(
+        ReadOnlyMemory<byte> body, FhirSyncTenant tenant, FhirSyncWindow window, List<FhirHistoryEntry> entries, List<string> skipped)
     {
         JsonDocument document;
         try
@@ -170,9 +173,9 @@ internal sealed partial class FhirHistoryWalker
                     {
                         skipped.Add(skip);
                     }
-                    else
+                    else if (window.Contains(read!.LastUpdated))
                     {
-                        entries.Add(read!);
+                        entries.Add(read);
                     }
                 }
             }

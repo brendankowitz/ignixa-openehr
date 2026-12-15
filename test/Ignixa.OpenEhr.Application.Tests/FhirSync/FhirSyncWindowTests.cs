@@ -61,6 +61,21 @@ public sealed class FhirSyncWindowTests
         tenant.IsUnderSourceBase(uri).ShouldBeTrue();
     }
 
+    [Fact]
+    public void GivenAWindow_WhenAskingWhetherItHoldsAnInstant_ThenItsStartIsInAndItsEndIsOut()
+    {
+        var start = new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero);
+        var end = new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero);
+        var window = new FhirSyncWindow(start, end);
+
+        window.Contains(start).ShouldBeTrue();
+        window.Contains(new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.FromHours(1))).ShouldBeTrue();
+        window.Contains(end.AddTicks(-1)).ShouldBeTrue();
+        window.Contains(end).ShouldBeFalse();
+        window.Contains(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.FromHours(1))).ShouldBeFalse();
+        window.Contains(start.AddTicks(-1)).ShouldBeFalse();
+    }
+
     private static FhirSyncTenant Tenant() =>
         FhirSyncTestSettings.Settings(null, FhirSyncTestSettings.ValidTenant()).Tenants.ShouldHaveSingleItem();
 }

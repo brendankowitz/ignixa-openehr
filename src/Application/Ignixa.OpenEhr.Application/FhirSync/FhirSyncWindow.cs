@@ -7,9 +7,11 @@ using System.Globalization;
 namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
-/// The span of source history one run reads: versions whose <c>meta.lastUpdated</c> is from <see cref="Start"/> to
-/// <see cref="End"/>, both inclusive (FHIR's <c>_since</c> and <c>_until</c> are). The overlap with the previous window,
-/// and a version on a shared bound, are read again; receipts make the re-read a no-op.
+/// The span of source history one run reads: versions whose instant (<c>meta.lastUpdated</c>, or a deletion's
+/// <c>response.lastModified</c>) is from <see cref="Start"/>, inclusive, to <see cref="End"/>, exclusive. The source's
+/// <c>_since</c> and <c>_until</c> are both inclusive, so the walker drops what the source returns outside the window
+/// (<see cref="Contains"/>): a version at <see cref="End"/> belongs to the next window, which starts at most there. The
+/// overlap with the previous window is read again; receipts make the re-read a no-op.
 /// </summary>
 /// <param name="Start">Where the window starts: the checkpoint minus the overlap, or the initial start.</param>
 /// <param name="End">Where the window ends: now minus the skew.</param>
@@ -17,6 +19,9 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
 {
     /// <summary>Gets whether the window holds no instant (<see cref="End"/> is not after <see cref="Start"/>), so a run reads nothing.</summary>
     public bool IsEmpty => End <= Start;
+
+    /// <summary>Whether <paramref name="instant"/> is in the window: not before <see cref="Start"/> and before <see cref="End"/>.</summary>
+    public bool Contains(DateTimeOffset instant) => Start <= instant && instant < End;
 
     /// <summary>
     /// Plans the window of <paramref name="tenant"/>: from <paramref name="checkpoint"/> minus the tenant's

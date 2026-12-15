@@ -105,6 +105,27 @@ public sealed class FhirHistoryWalkerTests
     }
 
     [Fact]
+    public async Task GivenEntriesOnAndAroundTheWindowsBounds_WhenWalked_ThenOnlyThoseFromItsStartToBeforeItsEndAreReturned()
+    {
+        var window = new FhirSyncWindow(new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero));
+        _source.Serve(
+            window.FirstPageUri(Tenant()).AbsoluteUri,
+            Page(
+                null,
+                Upsert("Observation", "before-start", "1", "2026-03-01T09:59:59.999Z"),
+                Upsert("Observation", "on-start", "1", "2026-03-01T10:00:00.000+00:00"),
+                Upsert("Observation", "before-end", "1", "2026-03-01T10:59:59.999Z"),
+                Upsert("Observation", "on-end", "1", "2026-03-01T12:00:00.000+01:00"),
+                Delete("Observation/deleted-on-end", "W/\"2\"", "2026-03-01T11:00:00Z")));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), window, CancellationToken.None);
+
+        FhirHistoryWalk.Completed completed = walk.ShouldBeOfType<FhirHistoryWalk.Completed>();
+        completed.Entries.Select(e => e.LogicalId).ShouldBe(["on-start", "before-end"]);
+        completed.Skipped.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenAWindowOfTwoPages_WhenWalked_ThenEveryEntryOfBothIsReturned()
     {
         Uri first = Window.FirstPageUri(Tenant());
