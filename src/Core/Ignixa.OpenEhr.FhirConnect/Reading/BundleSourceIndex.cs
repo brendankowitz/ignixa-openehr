@@ -97,7 +97,7 @@ internal sealed partial class BundleSourceIndex
             {
                 // Keep D4 provenance even for rejected fullUrls. General reference resolution still indexes
                 // exactly the same claims and sets a service base only for an accepted target.
-                resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target, serviceBase, subjectBases);
+                resource.SubjectOrigin = SubjectOriginOf(entry.FullUrl, resource.Ordinal, target && !resource.IncompleteOrigin, serviceBase, subjectBases);
                 if (target)
                 {
                     resource.ServiceBase = serviceBase;

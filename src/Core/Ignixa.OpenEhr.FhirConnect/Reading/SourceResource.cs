@@ -18,6 +18,7 @@ internal sealed class SourceResource
     private Dictionary<string, (int Count, SourceResource? Only)>? _containedById;
     private SourceElement? _element;
     private string? _serviceBase;
+    private bool _incompleteOrigin;
     private (bool Unusable, string? Scope) _subjectOrigin;
 
     internal SourceResource(int ordinal, string resourceType, JsonObject json, string viewPath, IReadOnlyList<SourceEntry> entryRecords)
@@ -91,6 +92,13 @@ internal sealed class SourceResource
 
     /// <summary>Gets the namespace the resource's references resolve in: its Bundle's entries, or those of the resource it is part of.</summary>
     internal BundleSourceIndex? Namespace => NamespaceOwner?.Index;
+
+    /// <summary>Whether the enclosing entry supplied a fullUrl that admission could not read in full.</summary>
+    internal bool IncompleteOrigin
+    {
+        get => IsEntry ? _incompleteOrigin : Parent?.IncompleteOrigin == true;
+        set => _incompleteOrigin = value;
+    }
 
     /// <summary>Gets the Bundle whose entries are the resource's namespace: the Bundle of an entry, or that of the resource it is part of.</summary>
     internal SourceResource? NamespaceOwner => IsEntry ? Parent : Parent?.NamespaceOwner;

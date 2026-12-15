@@ -16,6 +16,17 @@ public partial class SourceSubjectInvariantTests
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA5394", Justification = "Fixed-seed chart and origin fixtures must be reproducible.")]
     private static IEnumerable<Example> OriginExamples()
     {
+        foreach (var metadata in new[] { """{"id":5}""", """{"unknown":true}""", """{"extension":false}""" })
+        {
+            // Same chart and same service; agreement still cannot be established from two incomplete origins.
+            var first = new Visit("o1", Person.Alice, Mode.Relative, 0) { OriginMetadata = metadata };
+            foreach (var patient in Enum.GetValues<Person>())
+            {
+                yield return new Example(Layout.Flat, Address.Shared, true, first,
+                    new Visit("o2", patient, Mode.Relative, 0) { OriginMetadata = metadata }) { MustRefuse = true };
+            }
+        }
+
         var random = new Random(12011);
         for (var i = 0; i < 16; i++)
         {

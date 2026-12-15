@@ -43,4 +43,21 @@ public class SourceIdentityProvenanceTests
         var source = SourceFixture.Read("""{"resourceType":"Observation","contained":[{"resourceType":"Patient","id":"p"}],"focus":[{"reference":"#p"}]}""");
         source.Select("focus.resolve().id", source.Entries.Single().Element).Values().ShouldBe(["p"]);
     }
+
+    [Theory]
+    [InlineData("""{"id":5}""")]
+    [InlineData("""{"unknown":true}""")]
+    [InlineData("""{"extension":false}""")]
+    public void GivenIncompleteFullUrl_WhenScopingSubjects_ThenEachOriginIsIsolated(string metadata)
+    {
+        var source = SourceFixture.Read($$$"""
+            {"resourceType":"Bundle","entry":[
+              {"resource":{"resourceType":"Basic","id":"a"},"fullUrl":"https://example.org/Basic/a","_fullUrl":{{{metadata}}}},
+              {"resource":{"resourceType":"Basic","id":"b"},"fullUrl":"https://example.org/Basic/b","_fullUrl":{{{metadata}}}}]}
+            """);
+        source.Entries.Count.ShouldBe(2);
+        var origins = source.Entries.Select(entry => entry.SubjectOrigin).ToArray();
+        origins.ShouldAllBe(origin => origin.Unusable && origin.Scope != null);
+        origins[0].Scope.ShouldNotBe(origins[1].Scope);
+    }
 }

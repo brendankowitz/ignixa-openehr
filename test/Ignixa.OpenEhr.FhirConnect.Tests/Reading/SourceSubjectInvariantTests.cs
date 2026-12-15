@@ -34,7 +34,10 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     // reuse the same REST id for different charts; distinct people NEVER share a business identifier in this world.
     private enum Person { Alice, Bob }
 
-    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null, bool ChoiceSubject = false);
+    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null, bool ChoiceSubject = false)
+    {
+        public string? OriginMetadata { get; init; }
+    }
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
     {
@@ -390,7 +393,13 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 }
             }
 
-            Entries.Add(Entry(observation, origin));
+            var visitEntry = Entry(observation, origin);
+            if (visit.OriginMetadata is { } metadata)
+            {
+                visitEntry["_fullUrl"] = JsonNode.Parse(metadata);
+            }
+
+            Entries.Add(visitEntry);
         }
 
         private void AddCandidate(JsonObject entry, bool duplicate = false)

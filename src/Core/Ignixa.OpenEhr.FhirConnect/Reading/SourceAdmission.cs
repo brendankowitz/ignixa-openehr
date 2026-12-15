@@ -338,11 +338,16 @@ internal sealed class SourceAdmission(SourceDiagnostics diagnostics, string? bar
 
     // What an entry claims to be. A resource that was not read still claims its fullUrl and type/id, so no other entry
     // can answer a reference meant for it; one whose type or id cannot be read could be anything.
-    private static SourceEntry Entry(int index, JsonObject wrapper, JsonObject admitted, SourceResource? resource)
+    private SourceEntry Entry(int index, JsonObject wrapper, JsonObject admitted, SourceResource? resource)
     {
         TryMembers(wrapper, out var members);
         var suppliedFullUrl = members.Any(member => member.Key is "fullUrl" or "_fullUrl");
         var admittedUrl = admitted["fullUrl"] is JsonValue text ? text.GetValue<string>() : null;
+        if (resource is not null)
+        {
+            resource.IncompleteOrigin = suppliedFullUrl &&
+                (admittedUrl is null || Rejections.Overflowed || Rejections.Reached(admitted, "fullUrl") is not null);
+        }
 
         // A fullUrl whose element was not read (its _fullUrl is malformed, say) still claims the URL it spells, so no other
         // entry answers a reference to that URL alone: the claim is recovered as one that is never a target.
