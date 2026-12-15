@@ -4,10 +4,29 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import { assertRepoRoot } from './repo-root.mjs';
+import { assertRepoRoot, topLevelFromGitOutput } from './repo-root.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'repo-root-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
+
+// The local git ends the path with LF; a git that writes CRLF must give the same path, and whitespace that belongs to
+// the directory name must survive.
+describe('topLevelFromGitOutput', () => {
+  for (const [label, stdout, expected] of [
+    ['an LF', 'C:/src/repo\n', 'C:/src/repo'],
+    ['a CRLF', 'C:/src/repo\r\n', 'C:/src/repo'],
+    ['a space before an LF', '/src/repo \n', '/src/repo '],
+    ['a space before a CRLF', '/src/repo \r\n', '/src/repo '],
+    ['a no-break space before an LF', 'C:/src/repo\u00a0\n', 'C:/src/repo\u00a0'],
+    ['a no-break space before a CRLF', 'C:/src/repo\u00a0\r\n', 'C:/src/repo\u00a0'],
+    ['two LFs', '/src/repo\n\n', '/src/repo\n'],
+    ['two CRLFs', '/src/repo\r\n\r\n', '/src/repo\r\n'],
+  ]) {
+    it(`removes exactly one line ending from a path followed by ${label}`, () => {
+      assert.equal(topLevelFromGitOutput(stdout), expected);
+    });
+  }
+});
 
 const gitRepo = (name) => {
   const dir = path.join(scratch, name);
