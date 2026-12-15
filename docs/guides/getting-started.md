@@ -28,22 +28,35 @@ The `curl` commands below work in PowerShell and in bash. In Windows PowerShell 
 
 ## 2. Start the stack
 
-Copy the example env file, then build and start the stack:
+**Copy the example env file.** Copy it only if `deploy/.env` does not exist yet, so an existing file (and the password
+in it) is never overwritten:
 
 ```powershell
-Copy-Item deploy/.env.example deploy/.env
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait
+if (-not (Test-Path deploy/.env)) { Copy-Item deploy/.env.example deploy/.env }
 ```
 
 ```bash
-cp deploy/.env.example deploy/.env
-docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait
+[ -f deploy/.env ] || cp deploy/.env.example deploy/.env
 ```
 
-`deploy/.env` is git-ignored. The example values are for development only: `MSSQL_SA_PASSWORD` is the SQL Server `sa`
-password, so change it if the machine is shared. Set it before the first start, because SQL Server keeps the password it
-first initialised its volume with. If the build cannot restore packages (a proxy that intercepts TLS to `api.nuget.org`),
-set `NUGET_SOURCE` in `deploy/.env` to a feed the containers can reach; see [Troubleshooting](#13-troubleshooting).
+`deploy/.env` is git-ignored; never commit it.
+
+**Edit it before the first start.** Change `MSSQL_SA_PASSWORD`, the SQL Server `sa` password. The value in the example
+is for development only. SQL Server fixes the password when it first creates its data volume and ignores later changes,
+so choose it now. The rules, which `config-check` enforces:
+
+- 8 to 128 characters that meet SQL Server's complexity policy (three of: upper case, lower case, digit, symbol);
+- printable ASCII without spaces, excluding `;` `'` `"` `{` `}` and `$` (the first five break the server's connection
+  string, and compose interpolates `$`).
+
+Set `NUGET_SOURCE` in the same file if the image build cannot reach `api.nuget.org` (for example behind a proxy that
+intercepts TLS); see [Troubleshooting](#13-troubleshooting).
+
+**Build and start.**
+
+```shell
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait
+```
 
 The first build takes a few minutes. `--wait` returns when `sqlserver` and `openehr` are healthy and the one-shot
 services have exited with 0. Check the state:
@@ -88,15 +101,20 @@ $base = "http://localhost:18080/tenant/1/openehr/v1"
 BASE=http://localhost:18080/tenant/1/openehr/v1
 ```
 
-The commands below spell the variable the PowerShell way (`$base`); in bash read it as `$BASE`.
+Every command from here on is given for both shells, with that shell's variable names (`$base` and `$ehrId` in
+PowerShell, `$BASE` and `$EHR_ID` in bash).
 
 ## 4. Upload a template
 
 Compositions are validated against an operational template (OPT, ADL 1.4), so upload one first. The repository vendors
 the CNF `nested` template:
 
-```shell
-curl -i -X POST "$base/definition/template/adl1.4" -H "Content-Type: application/xml" --data-binary "@vendor/openehr-cnf-templates/valid_templates/nested/nested.opt"
+```powershell
+curl.exe -i -X POST "$base/definition/template/adl1.4" -H "Content-Type: application/xml" --data-binary "@vendor/openehr-cnf-templates/valid_templates/nested/nested.opt"
+```
+
+```bash
+curl -i -X POST "$BASE/definition/template/adl1.4" -H "Content-Type: application/xml" --data-binary "@vendor/openehr-cnf-templates/valid_templates/nested/nested.opt"
 ```
 
 A new template answers `201 Created` with `Location: /tenant/1/openehr/v1/definition/template/adl1.4/nested.en.v1`. **409
@@ -104,20 +122,28 @@ means the template is already there** (the E2E tests upload the same one), which
 
 List the templates of the tenant:
 
-```shell
-curl "$base/definition/template/adl1.4"
+```powershell
+curl.exe "$base/definition/template/adl1.4"
+```
+
+```bash
+curl "$BASE/definition/template/adl1.4"
 ```
 
 ```json
 [{"template_id":"nested.en.v1","concept":"nested","archetype_id":"openEHR-EHR-COMPOSITION.nesting.v1","created_timestamp":"2026-12-15T08:55:23.504Z"}]
 ```
 
-`GET $base/definition/template/adl1.4/nested.en.v1` returns the OPT XML itself.
+`GET {base}/definition/template/adl1.4/nested.en.v1` returns the OPT XML itself.
 
 ## 5. Create an EHR
 
-```shell
-curl -i -X POST "$base/ehr" -H "Prefer: return=representation"
+```powershell
+curl.exe -i -X POST "$base/ehr" -H "Prefer: return=representation"
+```
+
+```bash
+curl -i -X POST "$BASE/ehr" -H "Prefer: return=representation"
 ```
 
 ```text
@@ -147,8 +173,12 @@ To capture it without copying, in PowerShell use
 
 Commit the canonical JSON composition that matches the `nested.en.v1` template:
 
-```shell
-curl -i -X POST "$base/ehr/$ehrId/composition" -H "Content-Type: application/json" -H "Prefer: return=minimal" --data-binary "@vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json"
+```powershell
+curl.exe -i -X POST "$base/ehr/$ehrId/composition" -H "Content-Type: application/json" -H "Prefer: return=minimal" --data-binary "@vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json"
+```
+
+```bash
+curl -i -X POST "$BASE/ehr/$EHR_ID/composition" -H "Content-Type: application/json" -H "Prefer: return=minimal" --data-binary "@vendor/openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json"
 ```
 
 ```text
@@ -272,18 +302,26 @@ code. Authentication, `Prefer`, versions and errors are in the client README.
 Tenant 1 and tenant 2 share one database but are separate data spaces: templates, EHRs, compositions and AQL results
 of one are never visible to the other.
 
-```shell
-curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:18080/tenant/1/openehr/v1/ehr/$ehrId"    # 200
-curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:18080/tenant/2/openehr/v1/ehr/$ehrId"    # 404
+```powershell
+curl.exe -s -o NUL -w "%{http_code}\n" "http://localhost:18080/tenant/1/openehr/v1/ehr/$ehrId"    # 200
+curl.exe -s -o NUL -w "%{http_code}\n" "http://localhost:18080/tenant/2/openehr/v1/ehr/$ehrId"    # 404
 ```
 
-(On PowerShell use `curl.exe`, `-o NUL` and `$ehrId`; in bash `$EHR_ID`.) The same AQL query under
-`/tenant/2/openehr/v1/query/aql` returns `"rows": []`.
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:18080/tenant/1/openehr/v1/ehr/$EHR_ID"    # 200
+curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:18080/tenant/2/openehr/v1/ehr/$EHR_ID"    # 404
+```
+
+The same AQL query under `/tenant/2/openehr/v1/query/aql` returns `"rows": []`.
 
 Tenant 0 is reserved and never exposed: `/tenant/0/...` answers 404, including `OPTIONS /tenant/0/openehr/v1/`.
 
-```shell
-curl -i "http://localhost:18080/tenant/0/openehr/v1/ehr/$ehrId"
+```powershell
+curl.exe -i "http://localhost:18080/tenant/0/openehr/v1/ehr/$ehrId"
+```
+
+```bash
+curl -i "http://localhost:18080/tenant/0/openehr/v1/ehr/$EHR_ID"
 ```
 
 Templates are per tenant too, so a tenant needs its own upload before it can store compositions. The E2E tests (step 10)
@@ -345,13 +383,18 @@ This section is added with the FHIR integration (Ignixa FHIR in the compose stac
   `api.nuget.org`, often behind a TLS-intercepting proxy. Set `NUGET_SOURCE` in `deploy/.env` to a NuGet proxy or
   mirror that is reachable from containers and carries every package in `Directory.Packages.props`, then run
   `up -d --build` again.
-- **`config-check` exits 1** (`... is invalid`): `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks the
-  rules in `.env.example`. The message names the variable and never prints its value. Fix `deploy/.env` and run `up`
-  again; nothing else has started yet.
+- **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing or has no password. Copy
+  `deploy/.env.example` to `deploy/.env` as in step 2.
+- **`config-check` exits 1** (`... is invalid`): `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks its
+  rules: the database name is 1 to 64 letters, digits or underscores starting with a letter; the password is 8 to 128
+  printable ASCII characters without spaces, excluding `;` `'` `"` `{` `}` `$`. The message names the variable and never
+  prints its value. Fix `deploy/.env` and run `up` again; `config-check` runs before SQL Server, so nothing else has
+  started.
 - **`sqlserver` never gets healthy**: SQL Server needs about 2 GB of memory (give Docker 4 GB) and rejects passwords that
   fail its complexity policy. Read `docker compose -f deploy/compose.yaml --env-file deploy/.env logs sqlserver`.
 - **Login fails after you changed `MSSQL_SA_PASSWORD`**: SQL Server keeps the password it first initialised the volume
   with. Put the old password back, or run `down -v` (deletes the data) and start again.
 - **`openehr` exits at startup**: read `docker compose -f deploy/compose.yaml --env-file deploy/.env logs openehr`.
   Database failures are logged as error numbers only (18456 login failed, 4060 cannot open the database).
+
 More in [`deploy/README.md`](../../deploy/README.md#troubleshooting).
