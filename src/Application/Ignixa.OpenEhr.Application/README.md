@@ -510,7 +510,11 @@ instances, a lease or a single scheduling instance per tenant): the Application 
 guarantees below (a resource's versions are applied in the order they were made: deferral and superseded skips) rely
 on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
 one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
-another run had already failed for good. A run enforces its own `RunTimeout`; the host's token cancels it too
+another run had already failed for good. `$commit` is a separate writer the job does not serialise with: a newer
+version `$commit` commits during a run is seen when the run re-reads the newer versions' receipts immediately before
+applying an older one and before each replan of its commit (below), but one committed between that last read and the
+commit's own reads can still be overwritten by the older version (closing that window needs a store precondition,
+parked as C-DOMAIN@2). A run enforces its own `RunTimeout`; the host's token cancels it too
 (shutdown), and that cancellation propagates.
 
 **Refusals** are problems, checked before anything is read from the store or the source, in this order; nothing is
@@ -550,9 +554,10 @@ Entries are handled oldest first.
 - **Order.** A resource's versions (same type and id) are applied in the order they were made (this relies on one run
   per tenant at a time, above):
   - A version without a committed receipt is **skipped** as superseded, with nothing written or recorded, when a newer
-    version of the same resource in the window already has a committed receipt. So a version that becomes visible
-    late, or a deletion skipped for want of an association before a newer version created one, read again in the
-    overlap, never overwrites or deletes the newer composition.
+    version of the same resource in the window has a committed receipt, read again immediately before the version is
+    applied and before each replan after a write conflict. So a version that becomes visible late, or a deletion skipped
+    for want of an association before a newer version created one, read again in the overlap, or an older version whose
+    newer version `$commit` committed during the run, never overwrites or deletes the newer composition.
   - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
     **deferred**: not converted, committed or recorded, and it holds the checkpoint like the failure, so the next run
     reads them again and applies them in order once the older one succeeds. A version whose older version failed for

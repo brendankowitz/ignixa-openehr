@@ -51,9 +51,12 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
 /// host's duty; across runners there is no such guarantee). A version without a committed receipt is
 /// <see cref="FhirSyncItemOutcome.Skipped"/> as superseded, with nothing written or recorded, when a newer version of
-/// the same resource in the walk already has a committed receipt: a version that became visible late, or a deletion
+/// the same resource in the walk has a committed receipt: a version that became visible late, or a deletion
 /// skipped for want of an association before a newer version created one, read again in the overlap, never overwrites
-/// or deletes the newer composition. A version of a resource one of whose older versions failed in this run and is
+/// or deletes the newer composition. The newer versions' receipts are read again immediately before the version is
+/// handled and by the committer before every attempt it plans (the first and each replan after a write conflict), so a
+/// newer version <c>$commit</c> commits during the run supersedes it too; a <c>$commit</c> landing between that last read
+/// and the attempt's own reads is not seen (closing it needs a store precondition, C-DOMAIN@2). A version of a resource one of whose older versions failed in this run and is
 /// still pending is <see cref="FhirSyncItemOutcome.Deferred"/>: nothing is written or recorded, and it holds the
 /// checkpoint like that failure, so the next run reads both again and applies them in order. An older version that
 /// failed for good (poison) defers nothing.
@@ -252,10 +255,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         IReadOnlyList<FhirHistoryEntry> entries = completed.Entries;
-        bool[] superseded = await SupersededAsync(tenant, entries, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<SourceVersionKey>[] newer = NewerVersions(tenant, entries);
         for (int i = 0; i < entries.Count; i++)
         {
-            if (await HandleEntryAsync(run, entries[i], superseded[i], cancellationToken).ConfigureAwait(false) is { } stop)
+            if (await HandleEntryAsync(run, entries[i], newer[i], cancellationToken).ConfigureAwait(false) is { } stop)
             {
                 return run.Failed(stop);
             }
@@ -277,47 +280,51 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         return run.Completed(advanced, advanced ? null : CheckpointMoved);
     }
 
-    // For each entry of the walk (oldest first), whether a newer version of the same resource, a later entry, had a
-    // committed receipt before any entry was handled. Exact for one runner per tenant: this run records receipts only for
-    // entries it has handled, which are all older than the entries still to come, so the answer for an entry cannot change
-    // before it is handled. Reads the receipts of every version that has an older one in the walk, newest first, until
-    // one is committed.
-    private async Task<bool[]> SupersededAsync(FhirSyncTenant tenant, IReadOnlyList<FhirHistoryEntry> entries, CancellationToken cancellationToken)
+    // For each entry of the walk (oldest first), the versions of the same resource that come after it in the walk, newest
+    // first: the versions that supersede it once one of them is committed.
+    private static IReadOnlyList<SourceVersionKey>[] NewerVersions(FhirSyncTenant tenant, IReadOnlyList<FhirHistoryEntry> entries)
     {
-        var olderVersions = new Dictionary<SourceResourceKey, int>();
-        foreach (FhirHistoryEntry entry in entries)
-        {
-            SourceResourceKey resource = KeyOf(tenant, entry).Resource;
-            olderVersions[resource] = olderVersions.GetValueOrDefault(resource, -1) + 1;
-        }
-
-        var superseded = new bool[entries.Count];
-        var newerCommitted = new HashSet<SourceResourceKey>();
+        var newer = new IReadOnlyList<SourceVersionKey>[entries.Count];
+        var later = new Dictionary<SourceResourceKey, List<SourceVersionKey>>();
         for (int i = entries.Count - 1; i >= 0; i--)
         {
             SourceVersionKey key = KeyOf(tenant, entries[i]);
-            superseded[i] = newerCommitted.Contains(key.Resource);
-            if (superseded[i] || olderVersions[key.Resource]-- == 0)
+            if (!later.TryGetValue(key.Resource, out List<SourceVersionKey>? versions))
             {
-                continue;
+                versions = [];
+                later[key.Resource] = versions;
             }
 
-            SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+            newer[i] = [.. versions];
+            versions.Add(key);
+        }
+
+        return newer;
+    }
+
+    // Whether one of the newer versions has a committed receipt, read now: this run records receipts only for entries it
+    // has handled, all older, but another writer ($commit) can commit a newer version at any moment of the run, so the
+    // answer is read again immediately before an older version is applied and before each replan of its commit.
+    private async Task<bool> IsSupersededAsync(TenantId tenantId, IReadOnlyList<SourceVersionKey> newer, CancellationToken cancellationToken)
+    {
+        foreach (SourceVersionKey key in newer)
+        {
+            SourceReceipt? receipt = await _ingestion.GetReceiptAsync(tenantId, key, cancellationToken).ConfigureAwait(false);
             if (receipt?.State == ReceiptState.Committed)
             {
-                newerCommitted.Add(key.Resource);
+                return true;
             }
         }
 
-        return superseded;
+        return false;
     }
 
     private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
         new(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
 
-    // Handles one entry; returns why the run stops, or null to go on. A superseded entry has a newer version of its
-    // resource committed (see SupersededAsync).
-    private async Task<string?> HandleEntryAsync(Run run, FhirHistoryEntry entry, bool superseded, CancellationToken cancellationToken)
+    // Handles one entry; returns why the run stops, or null to go on. newer are the entry's newer versions in the walk
+    // (see IsSupersededAsync).
+    private async Task<string?> HandleEntryAsync(Run run, FhirHistoryEntry entry, IReadOnlyList<SourceVersionKey> newer, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
         if (entry.Operation == FhirHistoryOperation.Delete && tenant.DeleteMode == FhirSyncDeleteMode.Ignore)
@@ -336,9 +343,10 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         // Versions apply in the order they were made: an older version is never applied over a newer one (a late-visible
-        // version, or a deletion skipped before a newer version created the association, read again in the overlap), and
-        // a newer one waits while an older one is still to be retried.
-        if (superseded)
+        // version, or a deletion skipped before a newer version created the association, read again in the overlap, or a
+        // newer version $commit committed during the run), and a newer one waits while an older one is still to be
+        // retried. Checked here before any work, and by the committer again before every attempt it plans.
+        if (await IsSupersededAsync(tenant.TenantId, newer, cancellationToken).ConfigureAwait(false))
         {
             run.Count(FhirSyncItemOutcome.Skipped);
             return null;
@@ -351,9 +359,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return null;
         }
 
+        Func<CancellationToken, Task<bool>>? isSuperseded = newer.Count == 0
+            ? null
+            : token => IsSupersededAsync(tenant.TenantId, newer, token);
         Step step = entry.Operation == FhirHistoryOperation.Delete
-            ? await DeleteAsync(tenant, key, cancellationToken).ConfigureAwait(false)
-            : await UpsertAsync(run, entry, cancellationToken).ConfigureAwait(false);
+            ? await DeleteAsync(tenant, key, isSuperseded, cancellationToken).ConfigureAwait(false)
+            : await UpsertAsync(run, entry, isSuperseded, cancellationToken).ConfigureAwait(false);
         if (step.StopReason is { } stop)
         {
             return stop;
@@ -381,9 +392,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         return null;
     }
 
-    private async Task<Step> DeleteAsync(FhirSyncTenant tenant, SourceVersionKey key, CancellationToken cancellationToken)
+    private async Task<Step> DeleteAsync(
+        FhirSyncTenant tenant, SourceVersionKey key, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
     {
-        OpenEhrResult<FhirSourceDeletion> deleted = await _committer.DeleteAsync(tenant.TenantId, key, cancellationToken).ConfigureAwait(false);
+        OpenEhrResult<FhirSourceDeletion> deleted = await _committer
+            .DeleteAsync(tenant.TenantId, key, isSuperseded, cancellationToken)
+            .ConfigureAwait(false);
         if (!deleted.IsSuccess)
         {
             // The committer refuses a deletion as unprocessable for one reason alone: the composition's EHR is no longer
@@ -399,7 +413,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         };
     }
 
-    private async Task<Step> UpsertAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
+    private async Task<Step> UpsertAsync(
+        Run run, FhirHistoryEntry entry, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
         OpenEhrResult<FhirConversion> probe = await _committer
@@ -466,9 +481,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);
-        OpenEhrResult<CommitFhirView> committed = await _committer
-            .CommitConversionAsync(tenant.TenantId, conversion, identity, cancellationToken)
+        OpenEhrResult<CommitFhirView>? committed = await _committer
+            .CommitConversionAsync(tenant.TenantId, conversion, identity, isSuperseded, cancellationToken)
             .ConfigureAwait(false);
+        if (committed is null)
+        {
+            // A newer version of the resource was committed meanwhile (by $commit): superseded, nothing written.
+            return Step.Done(FhirSyncItemOutcome.Skipped);
+        }
+
         if (!committed.IsSuccess)
         {
             return ProblemStep(committed.Problem);

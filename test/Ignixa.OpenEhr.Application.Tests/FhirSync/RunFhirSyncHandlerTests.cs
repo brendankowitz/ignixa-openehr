@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Diagnostics.Metrics;
+using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
@@ -227,6 +228,53 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("bp", "1")).ShouldBeNull();
         (await VersionsAsync("bp")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
             .ShouldBe("Observation/bp/_history/2");
+    }
+
+    [Fact]
+    public async Task GivenDollarCommitCommitsTheNewerVersionAfterTheWalkWhileTheOlderIsBeingApplied_WhenRun_ThenTheOlderIsSkippedAndTheNewerStaysTheLatest()
+    {
+        // The older version's Patient read is the barrier: the walk is done and the run has decided what to apply, then
+        // $commit (a separate writer) commits the newer version before the older one is committed.
+        string newer = Observation("bp", "2", minutes: 1);
+        int patientReads = 0;
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), async () =>
+        {
+            if (patientReads++ == 0)
+            {
+                (await _harness.CommitAsync(newer)).Outcome.ShouldBe(CommitFhirOutcome.Created);
+            }
+
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1")));
+        });
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(newer)]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        patientReads.ShouldBe(1);
+        await ShouldHaveSkippedTheOlderVersionAsync(view);
+    }
+
+    [Fact]
+    public async Task GivenDollarCommitCommitsTheNewerVersionBetweenTheOldersReadAndItsCommit_WhenTheOlderIsReplanned_ThenItIsSkippedAndTheNewerStaysTheLatest()
+    {
+        // Before the older version's first commit, $commit commits the newer one: the store refuses the older's commit
+        // (its preconditions no longer hold), and the replanned attempt must find the newer version committed.
+        string newer = Observation("bp", "2", minutes: 1);
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(newer)]);
+        int commits = 0;
+        var interleaving = new InterleavingUnitOfWork(_harness.Store, async () =>
+        {
+            if (commits++ == 0)
+            {
+                await _harness.CommitAsync(newer);
+            }
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: interleaving).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        await ShouldHaveSkippedTheOlderVersionAsync(view);
+        commits.ShouldBe(1);
     }
 
     [Fact]
@@ -717,6 +765,17 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             await all.Task.WaitAsync(TimeSpan.FromSeconds(10));
             return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(json));
         };
+    }
+
+    // The older version bp/1 was skipped as superseded by bp/2, which $commit committed during the run: nothing of bp/1
+    // is recorded, bp/2 is replayed, and bp/2 is the composition's only and latest version.
+    private async Task ShouldHaveSkippedTheOlderVersionAsync(FhirSyncRunView view)
+    {
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+        (await VersionsAsync("bp")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
+            .ShouldBe("Observation/bp/_history/2");
     }
 
     // A deletion refused because its composition's EHR is no longer its Patient's: nothing deleted, the entry failed and

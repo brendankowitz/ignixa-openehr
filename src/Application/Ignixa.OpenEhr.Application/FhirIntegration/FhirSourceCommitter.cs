@@ -154,7 +154,9 @@ internal sealed class FhirSourceCommitter(
             return converted.Problem;
         }
 
-        return await CommitConversionAsync(tenantId, converted.Value, identity: null, cancellationToken).ConfigureAwait(false);
+        // Without a superseded check the answer is never "superseded" (null).
+        return await CommitConversionAsync(tenantId, converted.Value, identity: null, isSuperseded: null, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A commit without a superseded check was answered as superseded.");
     }
 
     /// <summary>
@@ -173,9 +175,19 @@ internal sealed class FhirSourceCommitter(
     /// and its hydrated Patient, whose root (the Bundle) has no identity, and states the entry's identity, which it checked
     /// against the engine's root of the bare resource. Admission is still the converted source's.
     /// </summary>
+    /// <param name="isSuperseded">
+    /// Asked before every attempt plans (the first, and each replan after a concurrent writer invalidated an attempt):
+    /// when it answers true, a newer version of the source resource is committed, so nothing is written and the answer is
+    /// null. The FHIR sync job passes one so an older version is never applied over a newer one another writer
+    /// (<c>$commit</c>) committed during its run; null asks nothing (and the answer is never null).
+    /// </param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public async Task<OpenEhrResult<CommitFhirView>> CommitConversionAsync(
-        TenantId tenantId, FhirConversion conversion, FhirSourceRoot? identity, CancellationToken cancellationToken)
+    public async Task<OpenEhrResult<CommitFhirView>?> CommitConversionAsync(
+        TenantId tenantId,
+        FhirConversion conversion,
+        FhirSourceRoot? identity,
+        Func<CancellationToken, Task<bool>>? isSuperseded,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(conversion);
         if (!StorageEnforcesPreconditions)
@@ -213,6 +225,11 @@ internal sealed class FhirSourceCommitter(
             conversion);
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
+            if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
             if (await TryCommitAsync(source, cancellationToken).ConfigureAwait(false) is { } answer)
             {
                 return answer;
@@ -237,11 +254,13 @@ internal sealed class FhirSourceCommitter(
     /// the source base URL, id); otherwise, on any attempt, the answer is <see cref="OpenEhrProblem.Unprocessable"/> with
     /// one fixed message and nothing is written, so a deletion never follows an EHR relinked to another Patient.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
-    /// then <see cref="OpenEhrProblem.AlreadyExists"/>.
+    /// then <see cref="OpenEhrProblem.AlreadyExists"/>. <paramref name="isSuperseded"/> is asked before every attempt
+    /// plans, as for <see cref="CommitConversionAsync"/>: when it answers true the answer is
+    /// <see cref="FhirSourceDeletion.Superseded"/>, with nothing written.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
-        TenantId tenantId, SourceVersionKey receipt, CancellationToken cancellationToken)
+        TenantId tenantId, SourceVersionKey receipt, Func<CancellationToken, Task<bool>>? isSuperseded, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (!StorageEnforcesPreconditions)
@@ -252,6 +271,11 @@ internal sealed class FhirSourceCommitter(
         string systemId = _systemIds.GetSystemId(tenantId);
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
+            if (isSuperseded is not null && await isSuperseded(cancellationToken).ConfigureAwait(false))
+            {
+                return FhirSourceDeletion.Superseded;
+            }
+
             if (await TryDeleteAsync(tenantId, systemId, receipt, cancellationToken).ConfigureAwait(false) is { } answer)
             {
                 return answer;

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
@@ -84,24 +85,19 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's.</summary>
-    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null)
+    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null) =>
+        new(SyncSettings(), Source, Committer(unitOfWork, ingestion), Integration.Registry, ingestion ?? Store, Time, Metrics);
+
+    /// <summary>
+    /// Commits <paramref name="resource"/> as <c>$commit</c> does (a separate writer from the sync job, straight to the
+    /// in-memory store), asserting it succeeded.
+    /// </summary>
+    public async Task<CommitFhirView> CommitAsync(string resource)
     {
-        var options = new OpenEhrApplicationOptions();
-        var committer = new FhirSourceCommitter(
-            Integration.Settings,
-            Integration.Transformer,
-            Time,
-            Store,
-            ingestion ?? Store,
-            Store,
-            Store,
-            Store,
-            unitOfWork ?? Store,
-            new ConfiguredSystemIdProvider(options),
-            options,
-            new TemplateCatalog(Store, options),
-            new TenantCodeMembershipRegistry());
-        return new RunFhirSyncHandler(SyncSettings(), Source, committer, Integration.Registry, ingestion ?? Store, Time, Metrics);
+        OpenEhrResult<CommitFhirView> committed = await Committer()
+            .CommitAsync(Tenant, FhirIntegrationHarness.Utf8(resource), FhirVersion.R4, FhirIntegrationHarness.BloodPressureTemplateId, CancellationToken.None);
+        committed.IsSuccess.ShouldBeTrue(committed.IsSuccess ? null : committed.Problem.ToString());
+        return committed.Value;
     }
 
     public Task<OpenEhrResult<FhirSyncRunView>> RunAsync(TenantId? tenantId = null) =>
@@ -231,4 +227,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
     private static string Instant(DateTimeOffset instant) => instant.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     private FhirSyncSettings SyncSettings() => FhirSyncTestSettings.Settings(Integration.Settings, Options);
+
+    private FhirSourceCommitter Committer(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null)
+    {
+        var options = new OpenEhrApplicationOptions();
+        return new FhirSourceCommitter(
+            Integration.Settings,
+            Integration.Transformer,
+            Time,
+            Store,
+            ingestion ?? Store,
+            Store,
+            Store,
+            Store,
+            unitOfWork ?? Store,
+            new ConfiguredSystemIdProvider(options),
+            options,
+            new TemplateCatalog(Store, options),
+            new TenantCodeMembershipRegistry());
+    }
 }
