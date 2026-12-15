@@ -178,9 +178,10 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   as on every endpoint (the [error-item limits](/ignixa-openehr/server/errors/#error-items)). A version's `signature`
   and non-empty `attestations` are refused (400). The
   [Api reference, Contributions](/ignixa-openehr/reference/api/#contributions) has the detail.
-- **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
-  `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
-  included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
+- **Validation on commit.** Every COMPOSITION that is committed is checked with `RmValidator.Validate` and against the
+  template its `archetype_details.template_id` names, which the tenant must have provisioned. Any finding,
+  `unsupported-constraint` included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is
+  committed. Findings are
   reported as fixed sentences with RM paths, never quoting submitted values; the work, findings and templates one
   request may use are bounded (see [Configuration](/ignixa-openehr/server/configuration/#application)).
 - **Committers are client-asserted.** A version's `committer` is what the client sends (or
@@ -188,34 +189,11 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
 
 ### Contribution commit errors
 
-The Api answers errors found while reading the body itself: one error naming its field by its path, 400
-`The request is not valid.` A body that reads is then judged in the phases below. The first phase that fails is the
-answer, and nothing is committed. An error about one version starts with its label, `versions[i]: `; errors about the
-contribution as a whole (its uid, its audit, a template limit) and every error found against the store carry no
-version label.
-
-1. **No versions.** An empty `versions` is 400 `The request is not valid.` with the one error
-   `A contribution needs at least one version.`
-2. **Planning**, without reading the store. Every error found is listed, in this order: a nil contribution uid, the
-   contribution audit's errors after `audit: `, each version's request errors, then each version's content errors. Any
-   request error makes the answer 400 `The request is not valid.` with all of them; content errors alone are 400
-   `The request content is not acceptable openEHR content.` Two versions of one versioned object are a request error
-   of the later one.
-3. **Templates**, only when planning found no error. Each composition is checked against its template, and the
-   findings are listed in version order after their labels (400, content message). The per-request limits on the
-   findings reported and on the templates checked end the check with one unlabelled finding.
-4. **The contribution uid.** A client uid already used in the tenant is 409
-   `The contribution uid is already used in the tenant.` It is checked before anything is read from the EHR, so it
-   wins over every later error, a missing EHR included; and if the commit then fails and the uid has been used since,
-   the answer is the same 409.
-5. **The store**: one unlabelled error, the first that fails. The EHR is missing (404); the EHR is not modifiable and a
-   version writes a composition (409; a contribution that only updates the EHR_STATUS is accepted); then, for each
-   update or delete in version order, a versioned object the EHR does not have (404), content of another kind than
-   its preceding version (400), a stale preceding version (409, no `ETag`), a delete of a deleted composition (400),
-   or a preceding version numbered the last a version can have (400). The commit repeats these checks atomically, so a
-   concurrent change in between is answered the same way.
-
-The [Api reference, Commit errors](/ignixa-openehr/reference/api/#commit-errors) has every message.
+An error found while reading the body is the Api's: one error naming its field, 400 `The request is not valid.` A body
+that reads is then judged in phases, in this order: no versions, planning, templates, the contribution uid, then the
+store. The first phase that fails is the answer, and nothing is committed. The
+[Api reference, Commit errors](/ignixa-openehr/reference/api/#commit-errors) has what each phase checks, its
+exceptions, which errors carry a `versions[i]: ` label, and every message.
 
 ## AQL queries
 
