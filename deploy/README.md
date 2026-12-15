@@ -1,0 +1,124 @@
+# Ignixa openEHR reference deployment (docker compose)
+
+A single-host stack for trying the server, running the E2E tests and developing against SQL Server:
+
+| Service | What it is |
+| --- | --- |
+| `sqlserver` | SQL Server 2022 (`mcr.microsoft.com/mssql/server:2022-latest`), data in the named volume `sqlserver-data`. |
+| `db-init` | One-shot: creates the database if it does not exist (the server never creates it) and waits until it accepts logins. |
+| `openehr` | `Ignixa.OpenEhr.Web`, built from [`Dockerfile`](Dockerfile), image `ignixa-openehr:local`. SQL Server storage, tenants 1 and 2, AQL enabled, schema applied on startup. |
+
+> **Development and local use only.** The stack runs with `OpenEhr__Authentication__Mode=LocalDemo`: **there is no
+> authentication**, and every request runs as a fixed `local-demo` principal. It also uses the SQL Server `sa` login
+> with a password from an env file. Both ports are bound to `127.0.0.1`, but do not expose this stack to a network
+> and do not use it for real data. See [Authentication](#authentication-and-going-to-production).
+
+## Prerequisites
+
+- Docker with the Compose plugin (Compose v2, BuildKit; tested on Docker Desktop 29).
+- About 3 GB of free memory for SQL Server, and access to a NuGet feed while building (see
+  [Troubleshooting](#troubleshooting)).
+
+## Start
+
+Run from the repository root:
+
+```powershell
+cp deploy/.env.example deploy/.env        # then edit deploy/.env if you need to (Copy-Item on PowerShell)
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+```
+
+`deploy/.env` is git-ignored (the root `*.env` rule); never commit it. `up` returns once `openehr` has started. Wait
+until everything is healthy:
+
+```powershell
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait   # waits for health (db-init exits 0)
+docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver and openehr: healthy; db-init: Exited (0)
+curl http://localhost:18080/health/live                                              # Healthy
+```
+
+On first start the server applies its schema (`ApplySchemaOnStartup=true`); the log says
+`The SQL Server schema is at version 3.` (the number grows as migrations are added). A restart finds nothing pending and
+changes nothing.
+
+## Use the API
+
+Base URL: `http://localhost:18080/tenant/1/openehr/v1/` (tenant 2 works the same; tenant 0 is reserved and answers 404).
+
+```powershell
+curl -X OPTIONS http://localhost:18080/tenant/1/openehr/v1/                          # system info; lists /definition, /ehr, /query
+curl -X POST http://localhost:18080/tenant/1/openehr/v1/ehr -H "Prefer: return=representation"   # create an EHR (201)
+```
+
+Tenants share the one database but never see each other's data: an EHR created under tenant 1 is 404 under tenant 2.
+
+The SQL Server instance is published on `127.0.0.1:14333` (user `sa`, the password from `deploy/.env`).
+
+## Configuration
+
+Everything is in [`.env.example`](.env.example):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MSSQL_SA_PASSWORD` | none, required | SQL Server `sa` password (dev only). No `;`, `=` or `$`. |
+| `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name (letters, digits, underscores). |
+| `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
+| `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
+| `NUGET_SOURCE` | `https://api.nuget.org/v3/index.json` | NuGet feed for the image build. |
+
+The server settings (tenancy, storage, AQL) are environment variables in [`compose.yaml`](compose.yaml); their meaning
+is in [`src/Application/Ignixa.OpenEhr.Api/README.md`](../src/Application/Ignixa.OpenEhr.Api/README.md). AQL is enabled so
+the stack exercises `/query`: read its "SQL workload isolation" section before enabling AQL for tenants that do not
+trust each other.
+
+## Authentication and going to production
+
+`LocalDemo` is the only no-token mode the server has, and it is accepted only when `ASPNETCORE_ENVIRONMENT` is
+`Development`; any other environment fails startup. To run with real authentication, replace these variables on the
+`openehr` service:
+
+```yaml
+ASPNETCORE_ENVIRONMENT: Production
+OpenEhr__Authentication__Mode: JwtBearer
+OpenEhr__Authentication__Authority: https://login.example.com/realms/ehr   # your OIDC issuer
+OpenEhr__Authentication__Audience: ignixa-openehr                           # required with an Authority
+OpenEhr__Authentication__TenantClaim: tenant_id                             # claim listing the caller's tenants
+```
+
+and put TLS in front of the server (`RequireHttpsMetadata` must be `true` outside Development). Also replace the `sa`
+connection string with a least-privilege login (or Managed Identity) taken from a secret store, and see the Api README
+for the rest ("Authentication and tenant authorization", "Storage").
+
+## Stop
+
+```powershell
+docker compose -f deploy/compose.yaml --env-file deploy/.env down        # stop and remove containers; data is kept
+docker compose -f deploy/compose.yaml --env-file deploy/.env down -v     # also DELETE the database volume
+```
+
+Use `-p <name>` on every command to run the stack under another project name.
+
+## End-to-end tests
+
+`test/Ignixa.OpenEhr.E2ETests` runs against a running stack. It reads the server address from
+`IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`, so a stack started as above needs nothing set). It
+creates data in tenants 1 and 2, so use a stack you do not mind writing to.
+
+## Troubleshooting
+
+- **Build fails restoring packages** (`NU1301`, TLS or connection errors): the build container cannot reach
+  `api.nuget.org`, often behind a TLS-intercepting proxy. Set `NUGET_SOURCE` in `deploy/.env` to a feed that is
+  reachable from containers and carries every package in `Directory.Packages.props` (a corporate NuGet proxy or
+  mirror), then `up -d --build` again.
+- **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
+- **`MSSQL_SA_PASSWORD` is required**: copy `deploy/.env.example` to `deploy/.env`.
+- **`sqlserver` never gets healthy**: SQL Server rejects passwords that fail its complexity policy, and needs about 2 GB
+  of memory. Check `docker compose ... logs sqlserver`.
+- **`openehr` exits at startup**: `docker compose ... logs openehr`. Database failures are logged as error numbers
+  only (for example 18456 login failed, 4060 cannot open database), never with the connection string.
+- **Rebuild after changing the server**: `up -d --build`. The build runs the repository's own policy (warnings are
+  errors, analyzers on).
+- **Image and build context**: the context is the repository root, filtered by
+  [`Dockerfile.dockerignore`](Dockerfile.dockerignore) to `src/` and the build policy files (about 4.4 MB).
+  The container runs as the image's non-root `app` user; its health probe is bash `/dev/tcp` (the base image has no
+  `curl`).

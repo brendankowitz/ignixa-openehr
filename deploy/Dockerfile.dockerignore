@@ -1,0 +1,24 @@
+# Ignore rules for `docker build -f deploy/Dockerfile .` (BuildKit reads <Dockerfile>.dockerignore next to the
+# Dockerfile; there is deliberately no root .dockerignore).
+#
+# Allow-list: everything is excluded, then only what building the Web project needs is let back in. A new top-level
+# directory (a scratch folder, a local .env, a Python venv, test/conformance/.venv) therefore never reaches the build
+# context.
+*
+
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!stylecop.json
+!.editorconfig
+!src/**
+
+# Build output and local files inside src/ (a Windows build leaves these behind). Later rules win.
+**/bin
+**/obj
+**/.vs
+**/*.user
+**/*.env
+**/*.pfx
+**/*.snk
+**/*.log
