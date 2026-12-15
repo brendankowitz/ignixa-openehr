@@ -34,9 +34,11 @@ reload answers the same 501 for a tenant the FHIR integration does not configure
   [Tenancy](/ignixa-openehr/server/tenancy/).
 - **FHIR R4 only.** A `Content-Type` with no `fhirVersion` parameter, or `4.0`, `4.0.0` or `4.0.1`, is R4. Any other
   version is 415, checked before the body is read.
-- **Media types.** Request bodies are `application/fhir+json` or `application/json`; another type is 415. Answers are
-  `application/fhir+json` when `Accept` allows it (no `Accept` does), else `application/json` when `Accept` allows
-  that; an `Accept` that allows neither is 406. Errors are the [openEHR error body](/ignixa-openehr/server/errors/), and
+- **Media types.** For the three conversions, request bodies are `application/fhir+json` or `application/json`; another
+  type is 415. Their answers are `application/fhir+json` when `Accept` allows it (no `Accept` does), else
+  `application/json` when `Accept` allows that; an `Accept` that allows neither is 406. Reload is different: it takes no
+  body and produces only `application/json`, so an `Accept` that does not allow `application/json` (such as
+  `application/fhir+json` alone) is 406. Errors are the [openEHR error body](/ignixa-openehr/server/errors/), and
   every answer carries `Cache-Control: no-store`.
 - **Body cap.** Bodies are read within `OpenEhr:Api:MaxFhirConnectBodyBytes` (8 MiB by default) at the transport, and
   `$tofhir`'s also within `OpenEhr:Api:MaxJsonBodyBytes`; over it is 413 `Payload Too Large`. The `$toopenehr` and
