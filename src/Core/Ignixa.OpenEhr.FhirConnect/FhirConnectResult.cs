@@ -55,4 +55,17 @@ public sealed class FhirConnectResult<T>
 
     /// <summary>Gets the issues, in the order they were found.</summary>
     public IReadOnlyList<FhirConnectIssue> Issues { get; }
+
+    /// <summary>Whether <c>ToOpenEhr</c> admitted a source whose identity may be reported. False for refused,
+    /// unexamined or protected input, and for conversions in the other direction. Independent of <see cref="Value"/>.
+    /// A true value does not imply complete admission. Individual entries may have been dropped;
+    /// see <see cref="Issues"/>.</summary>
+    public bool SourceAdmitted => SourceRoot is not null;
+
+    /// <summary>The supplied root of an admitted <c>ToOpenEhr</c> source, or null if not admitted for reporting.</summary>
+    public FhirSourceRoot? SourceRoot { get; internal init; }
+
+    /// <summary>The single Patient name proved by an admitted source. Null when there is no such name,
+    /// the evidence is unavailable or inconclusive, or the only id is private to a containing resource.</summary>
+    public FhirSubjectIdentity? Subject { get; internal init; }
 }

@@ -106,6 +106,19 @@ internal sealed partial class FhirSource
     /// </summary>
     public bool IsRefused { get; private init; }
 
+    // Admission refuses the entire resource for any loss inside its id or meta. The supplied
+    // root therefore has only whole identity fields; the engine's virtual Bundle is never reported.
+    internal FhirSourceRoot? AdmittedRoot()
+    {
+        if (IsRefused || (Protection is { } policy && _resources.Exists(resource => policy.Protecting(resource) is not null)))
+        {
+            return null;
+        }
+
+        var root = IsVirtualBundle ? Entries[0] : Root.Owner;
+        return new(root.ResourceType, root.Id, root.VersionId);
+    }
+
     internal SourceDiagnostics Diagnostics { get; }
 
     /// <summary>
