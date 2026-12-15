@@ -25,9 +25,12 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// and no issue is fatal or an error (a COMPOSITION is then always produced: the engine yields none only with a fatal
 /// issue). Otherwise the answer is
 /// <see cref="OpenEhrProblem.Unprocessable"/> listing every reason, each a fixed sentence: the admission sentence, and one
-/// sentence per fatal or error issue naming its severity and engine code alone (the codes are the engine's fixed
-/// vocabulary; an issue's FHIR path can be the mapping's own text and its message can quote the mapping file, so neither
-/// is repeated). The default engine adapter reports no summary yet, so <c>$commit</c> refuses everything until it does.
+/// sentence per fatal or error issue naming its severity, its F130 category (as the Parameters writer's category code:
+/// <c>configuration</c>, <c>source-data</c>, <c>limit</c> or <c>unclassified</c>) and its engine code, so the redacted
+/// refusal keeps the structure a client needs to tell a mapping problem from a source problem or a limit (the codes are
+/// the engine's fixed vocabulary; an issue's FHIR path and pointer can be the mapping's own text and its message can
+/// quote the mapping file, so none of them is repeated). The default engine adapter reports no summary yet, so
+/// <c>$commit</c> refuses everything until it does.
 /// </para>
 /// <para>
 /// Subject (ruling 5): the summary must name a Patient, and a Patient named by an absolute reference must be on the
@@ -160,11 +163,11 @@ public sealed class CommitFhirHandler(
             errors.Add(NotAdmitted);
         }
 
-        // No composition always comes with a fatal issue (FhirConnectResult's invariant), which is listed. The engine's
-        // code only: see the remarks for why the path and message are not repeated.
+        // No composition always comes with a fatal issue (FhirConnectResult's invariant), which is listed. Severity,
+        // category and engine code only: see the remarks for why the path, pointer and message are not repeated.
         errors.AddRange(conversion.Result.Issues.Where(IsRefusal).Select(issue => issue.Severity == FhirConnectIssueSeverity.Fatal
-            ? $"The conversion reported a fatal issue ({issue.Code})."
-            : $"The conversion reported an error issue ({issue.Code})."));
+            ? $"The conversion reported a fatal {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."
+            : $"The conversion reported an error {FhirConnectParametersJson.CategoryCode(issue.Category)} issue ({issue.Code})."));
         return errors;
     }
 
@@ -263,12 +266,13 @@ public sealed class CommitFhirHandler(
         {
             case CommitResult.Committed:
                 VersionWrite committed = attempted.Value.Writes.Single(w => w.Kind == VersionedObjectKind.Composition);
-                return View(
+                return await ViewAsync(
                     source,
                     ehrId,
                     committed.Uid,
                     association is null ? CommitFhirOutcome.Created : CommitFhirOutcome.Updated,
-                    receiptRecorded: write is not null);
+                    receiptRecorded: write is not null,
+                    cancellationToken).ConfigureAwait(false);
             case CommitResult.ReceiptAlreadyCommitted:
                 return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt.");
@@ -318,18 +322,35 @@ public sealed class CommitFhirHandler(
         }
 
         ObjectVersionId version = contribution.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).Uid;
-        return View(source, contribution.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true);
+        return await ViewAsync(source, contribution.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true, cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    private static CommitFhirView View(CommitSource source, Guid ehrId, ObjectVersionId version, CommitFhirOutcome outcome, bool receiptRecorded) =>
-        new(
+    // The composition is the persisted version read back, so the response carries what is stored (for a replay, the
+    // earlier commit's content, not this request's conversion). The version is one a commit made, a create or an update,
+    // so it always has content.
+    private async Task<CommitFhirView> ViewAsync(
+        CommitSource source, Guid ehrId, ObjectVersionId version, CommitFhirOutcome outcome, bool receiptRecorded, CancellationToken cancellationToken)
+    {
+        VersionRecord persisted = await _versionedObjects
+            .GetVersionAsync(source.TenantId, ehrId, version, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("A committed composition version is not in its EHR.");
+        if (persisted.Data is not Composition composition)
+        {
+            throw new InvalidOperationException("A committed composition version has no composition content.");
+        }
+
+        return new CommitFhirView(
             ehrId,
             version,
+            composition,
             outcome,
             receiptRecorded,
             source.Conversion.Result.Fidelity,
             source.Conversion.Result.Issues,
             receiptRecorded ? [] : [NotIdempotent]);
+    }
 
     /// <summary>What every attempt of one command commits.</summary>
     private sealed record CommitSource(

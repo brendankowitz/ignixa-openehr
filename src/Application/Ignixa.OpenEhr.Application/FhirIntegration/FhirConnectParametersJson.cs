@@ -91,9 +91,11 @@ public static class FhirConnectParametersJson
     /// Writes <paramref name="view"/> as the one <c>Parameters</c> JSON object of <c>$commit</c>: <c>ehr_id</c>
     /// (<c>valueString</c>, the EHR id), <c>composition_uid</c> (<c>valueString</c>, the composition's version uid),
     /// <c>status</c> (<c>valueCode</c> <c>created</c>, <c>updated</c> or <c>replayed</c>), <c>receiptRecorded</c>
-    /// (<c>valueBoolean</c>), <c>fidelity</c> as for <c>$toopenehr</c>, and <c>outcome</c> (an <c>OperationOutcome</c>)
-    /// when there are issues or warnings: each engine issue as for <c>$toopenehr</c>, then each warning as an issue of
-    /// severity <c>warning</c>, code <c>informational</c> and the warning as <c>details.text</c>.
+    /// (<c>valueBoolean</c>), then the <c>$toopenehr</c> parameters: <c>composition</c> (<c>valueString</c>, the persisted
+    /// version as canonical openEHR JSON), <c>fidelity</c>, <c>outcome</c> (an <c>OperationOutcome</c>) when there are
+    /// issues or warnings: each engine issue as for <c>$toopenehr</c>, then each warning as an issue of severity
+    /// <c>warning</c>, code <c>informational</c> and the warning as <c>details.text</c>; and <c>sourceAdmitted</c>
+    /// (<c>valueBoolean</c>), always true, since only an admitted source is committed.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The view holds an outcome, fidelity, severity or category that is not defined. The writer then holds a partial
@@ -113,6 +115,7 @@ public static class FhirConnectParametersJson
         writer.WriteString("name", "receiptRecorded");
         writer.WriteBoolean("valueBoolean", view.ReceiptRecorded);
         writer.WriteEndObject();
+        WriteParameter(writer, "composition", "valueString", OpenEhrJson.Serialize(view.Composition));
         WriteParameter(writer, "fidelity", "valueCode", FidelityCode(view.Fidelity));
         if (view.Issues.Count + view.Warnings.Count > 0)
         {
@@ -143,6 +146,10 @@ public static class FhirConnectParametersJson
             writer.WriteEndObject();
         }
 
+        writer.WriteStartObject();
+        writer.WriteString("name", "sourceAdmitted");
+        writer.WriteBoolean("valueBoolean", true);
+        writer.WriteEndObject();
         writer.WriteEndArray();
         writer.WriteEndObject();
     }
@@ -234,7 +241,7 @@ public static class FhirConnectParametersJson
         _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "Unknown issue severity."),
     };
 
-    private static string CategoryCode(FhirConnectIssueCategory category) => category switch
+    internal static string CategoryCode(FhirConnectIssueCategory category) => category switch
     {
         FhirConnectIssueCategory.Configuration => "configuration",
         FhirConnectIssueCategory.SourceData => "source-data",

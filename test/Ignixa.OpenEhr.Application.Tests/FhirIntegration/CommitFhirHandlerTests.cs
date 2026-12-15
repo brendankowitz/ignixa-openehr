@@ -97,8 +97,8 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
 
     [Theory]
     [InlineData("not-admitted", "The FHIR source was not admitted.")]
-    [InlineData("error-issue", "The conversion reported an error issue (input-limit).")]
-    [InlineData("fatal-issue", "The conversion reported a fatal issue (template-constraint).")]
+    [InlineData("error-issue", "The conversion reported an error source-data issue (input-limit).")]
+    [InlineData("fatal-issue", "The conversion reported a fatal source-data issue (template-constraint).")]
     public async Task GivenASourceThatIsNotAdmittable_WhenCommitting_ThenUnprocessableWithTheFixedReasonAndNothingIsStored(string refusal, string error)
     {
         switch (refusal)
@@ -122,7 +122,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenEveryAdmissionFailure_WhenCommitting_ThenEachIsListedByCodeAloneWithoutTheIssuesPathOrMessage()
+    public async Task GivenEveryAdmissionFailure_WhenCommitting_ThenEachIsListedBySeverityCategoryAndCodeWithoutTheIssuesPathPointerOrMessage()
     {
         Returns(
             Summary() with { SourceAdmitted = false },
@@ -130,16 +130,20 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
             issues:
             [
                 Issue(FhirConnectIssueSeverity.Warning, FhirConnectIssueCodes.UnmappedSource),
-                Issue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateConstraint),
-                Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit),
+                Issue(FhirConnectIssueSeverity.Fatal, FhirConnectIssueCodes.TemplateConstraint, FhirConnectIssueCategory.Configuration),
+                Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.InputLimit, FhirConnectIssueCategory.Limit),
+                Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.UnmappedSource, FhirConnectIssueCategory.SourceData),
+                Issue(FhirConnectIssueSeverity.Error, FhirConnectIssueCodes.AmbiguousTemplate, FhirConnectIssueCategory.Unclassified),
             ]);
 
         OpenEhrResult<CommitFhirView> result = await HandleAsync();
 
         Errors(result).ShouldBe([
             "The FHIR source was not admitted.",
-            "The conversion reported a fatal issue (template-constraint).",
-            "The conversion reported an error issue (input-limit).",
+            "The conversion reported a fatal configuration issue (template-constraint).",
+            "The conversion reported an error limit issue (input-limit).",
+            "The conversion reported an error source-data issue (unmapped-source).",
+            "The conversion reported an error unclassified issue (ambiguous-template).",
         ]);
         string.Concat(Errors(result)).ShouldNotContain(Marker);
     }
@@ -199,6 +203,8 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         (subject.Namespace, subject.Type, subject.Id.ShouldBeOfType<GenericId>().Scheme, subject.Id!.Value).ShouldBe((SourceBaseUrl, "PERSON", "fhir", Patient));
 
         Composition stored = await StoredAsync(view);
+        OpenEhrJson.Serialize(view.Composition).ShouldBe(OpenEhrJson.Serialize(stored));
+        view.Composition.Uid.ShouldNotBeNull().Value.ShouldBe(view.VersionUid.Value);
         stored.Content.ShouldNotBeNull().ShouldAllBe(item => ((Entry)item).Subject is PartySelf);
         stored.Content!.Cast<Entry>().Select(e => ((PartySelf)e.Subject!).ExternalRef!.Id!.Value).ShouldAllBe(id => id == Patient);
         FeederAudit feeder = stored.FeederAudit.ShouldNotBeNull();
@@ -224,6 +230,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
             v => v.Outcome.ShouldBe(CommitFhirOutcome.Replayed),
             v => v.EhrId.ShouldBe(first.EhrId),
             v => v.VersionUid.Value.ShouldBe(first.VersionUid.Value),
+            v => OpenEhrJson.Serialize(v.Composition).ShouldBe(OpenEhrJson.Serialize(first.Composition)),
             v => v.ReceiptRecorded.ShouldBeTrue(),
             v => v.Warnings.ShouldBeEmpty());
         _unitOfWork.Commits.Count.ShouldBe(1);
@@ -276,7 +283,8 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
             v => v.Outcome.ShouldBe(CommitFhirOutcome.Updated),
             v => v.EhrId.ShouldBe(first.EhrId),
             v => v.VersionUid.ObjectIdPart.ShouldBe(first.VersionUid.ObjectIdPart),
-            v => v.VersionUid.TrunkVersion.ShouldBe(2));
+            v => v.VersionUid.TrunkVersion.ShouldBe(2),
+            v => v.Composition.Uid.ShouldNotBeNull().Value.ShouldBe(v.VersionUid.Value));
         VersionRecord latest = (await _harness.Store.GetLatestVersionAsync(Tenant, first.EhrId, ObjectUid(first), CancellationToken.None)).ShouldNotBeNull();
         latest.Uid.Value.ShouldBe(second.VersionUid.Value);
         latest.PrecedingVersionUid.ShouldNotBeNull().Value.ShouldBe(first.VersionUid.Value);
@@ -578,10 +586,11 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     private static IReadOnlyList<string> Errors(OpenEhrResult<CommitFhirView> result) =>
         result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors;
 
-    private static FhirConnectIssue Issue(FhirConnectIssueSeverity severity, string code) =>
-        new(severity, code, "a fixed message " + Marker, Marker, 3, 4, string.Empty, FhirPath: "Observation.where(id='" + Marker + "')")
+    private static FhirConnectIssue Issue(
+        FhirConnectIssueSeverity severity, string code, FhirConnectIssueCategory category = FhirConnectIssueCategory.SourceData) =>
+        new(severity, code, "a fixed message " + Marker, Marker, 3, 4, "/mappings/" + Marker, FhirPath: "Observation.where(id='" + Marker + "')")
         {
-            Category = FhirConnectIssueCategory.SourceData,
+            Category = category,
         };
 
     // The fidelity the engine's invariant requires unless a test chooses one: unmapped without a composition, lossy with

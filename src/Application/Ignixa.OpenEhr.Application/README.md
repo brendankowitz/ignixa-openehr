@@ -241,7 +241,7 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
 | No source summary | `Unprocessable` | 422 | `The FHIR source could not be confirmed as admitted.` |
 | Source not admitted | `Unprocessable` | 422 | `The FHIR source was not admitted.` |
-| A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal issue ({code}).` / `The conversion reported an error issue ({code}).` |
+| A fatal or error issue (each listed) | `Unprocessable` | 422 | `The conversion reported a fatal {category} issue ({code}).` / `The conversion reported an error {category} issue ({code}).`, `{category}` one of `configuration`, `source-data`, `limit`, `unclassified` |
 | No Patient subject | `Unprocessable` | 422 | `The FHIR source names no Patient subject.` |
 | Patient on another FHIR server | `Unprocessable` | 422 | `The FHIR source's Patient belongs to another FHIR server.` |
 | Resource associated with another EHR | `Unprocessable` | 422 | `The FHIR resource is already associated with another EHR.` |
@@ -251,18 +251,22 @@ tenant provider) and committer (`CommitFhirHandler`). In order:
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
 
-An admission refusal names each issue by its severity and engine code alone: an issue's FHIR path can be the mapping's
-own `with.fhir` text and its message can quote the mapping file, so neither is repeated in the problem (the engine
-issues are not otherwise returned on a refusal). The 409 for exhausted retries is `AlreadyExists` because it maps to 409
-on every endpoint and needs no `ETag`; `VersionConflict` would have needed a latest version uid and maps to 412 on routes
-with `If-Match`. A `Location` header for 201 is the Api's choice (the composition's openEHR URL can be built from
-`EhrId` and `VersionUid`).
+An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
+extension) and its engine code, which together are the structured, redacted form of the issue: an issue's FHIR path
+and pointer can be the mapping's own text and its message can quote the mapping file, so none of them is repeated in
+the problem (the engine issues are not otherwise returned on a refusal). The 409 for exhausted retries is
+`AlreadyExists` because it maps to 409 on every endpoint and needs no `ETag`; `VersionConflict` would have needed a
+latest version uid and maps to 412 on routes with `If-Match`. A `Location` header for 201 is the Api's choice (the
+composition's openEHR URL can be built from `EhrId` and `VersionUid`).
 
 The Parameters carry `ehr_id` (`valueString`), `composition_uid` (`valueString`, the version uid; for a replay the one
 the earlier commit made), `status` (`valueCode` `created`, `updated` or `replayed`), `receiptRecorded`
-(`valueBoolean`), `fidelity` (`valueCode`) and, when there are issues or warnings, `outcome`: an OperationOutcome with
-each engine issue, then each warning as an issue of severity `warning`, code `informational` and the warning as
-`details.text`. A replay reports the fidelity and issues of this request's conversion.
+(`valueBoolean`), then the `$toopenehr` parameters: `composition` (`valueString`, the persisted version as canonical
+openEHR JSON, read back from the store, its `uid` the version uid; for a replay the earlier commit's content, returned
+only after the Patient check above), `fidelity` (`valueCode`), when there are issues or warnings `outcome`: an
+OperationOutcome with each engine issue, then each warning as an issue of severity `warning`, code `informational` and
+the warning as `details.text`; and `sourceAdmitted` (`valueBoolean`), always `true`, since only an admitted source is
+committed. A replay reports the fidelity and issues of this request's conversion.
 
 ### `$tofhir` (`ToFhirQuery`)
 
