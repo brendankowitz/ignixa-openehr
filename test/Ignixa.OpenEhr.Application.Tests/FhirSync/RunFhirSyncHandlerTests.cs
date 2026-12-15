@@ -50,15 +50,23 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [Fact]
     public async Task GivenAWindowAlreadyCommitted_WhenItsEntriesAreReadAgainByTheOverlappingRun_ThenAllAreReplayedWithoutANewVersionOrPatientRead()
     {
+        FhirSyncWindow firstWindow = await _harness.NextWindowAsync();
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
         _harness.ServePatient("p1");
         (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        FhirSyncWindow overlapping = await _harness.NextWindowAsync();
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
-        _harness.Source.Requested.Clear();
+        _harness.Source.ClearRequested();
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
+        // The entry is inside both windows (in the overlap), and the walker keeps only entries inside the window it reads,
+        // so the replay is the re-read of an in-window entry.
+        overlapping.Start.ShouldBeLessThan(firstWindow.End);
+        Updated.ShouldBeInRange(overlapping.Start, firstWindow.End.AddTicks(-1));
+        Updated.ShouldBeGreaterThanOrEqualTo(firstWindow.Start);
+        view.Window.ShouldBe(overlapping);
         view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
@@ -359,7 +367,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         // A later run that reads it again in the overlap skips it, without reading the Patient or counting a new poison.
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1", patient: "ghost"))]);
-        _harness.Source.Requested.Clear();
+        _harness.Source.ClearRequested();
         FhirSyncRunView poison = (await _harness.RunAsync()).Value;
         poison.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
         poison.CheckpointAdvanced.ShouldBeTrue();
@@ -505,6 +513,32 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             v => v.CheckpointAdvanced.ShouldBeFalse(),
             v => v.Reason.ShouldBe(RunFhirSyncHandler.CheckpointMoved));
         (await CheckpointAsync()).ShouldBe(theirs);
+    }
+
+    [Fact]
+    public async Task GivenTwoRunsOfTheSameWindowAtOnce_WhenBothCommitTheSameVersion_ThenItIsCommittedOnceAndOnlyOneAdvancesTheCheckpoint()
+    {
+        FhirSyncWindow window = await _harness.NextWindowAsync();
+        string first = (await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]))[0];
+        string page = HistoryPage(null, Upsert(Observation("bp", "1")));
+
+        // Both runs read the checkpoint and the page before either goes on, and both read the receipt (none yet) before
+        // either commits: they race on the commit and then on the checkpoint.
+        _harness.Source.ServeAwaiting(new Uri(first), Barrier(2, page));
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), Barrier(2, Patient("p1")));
+
+        FhirSyncRunView[] views = await Task.WhenAll(
+            Task.Run(async () => (await _harness.RunAsync()).Value),
+            Task.Run(async () => (await _harness.RunAsync()).Value));
+
+        views.ShouldAllBe(v => v.Outcome == FhirSyncRunOutcome.Completed && v.Window == window);
+        views.Select(v => v.Counts).OrderBy(c => c.Committed).ShouldBe(
+            [FhirSyncCounts.None with { Replayed = 1 }, FhirSyncCounts.None with { Committed = 1 }]);
+        views.Select(v => (v.CheckpointAdvanced, v.Reason)).OrderBy(v => v.CheckpointAdvanced).ShouldBe(
+            [(false, RunFhirSyncHandler.CheckpointMoved), (true, null)]);
+        (await VersionsAsync("bp")).ShouldHaveSingleItem();
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        (await CheckpointAsync()).ShouldBe(window.End);
     }
 
     [Fact]
@@ -666,6 +700,24 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    // An answer that waits until `parties` requests are waiting for it, then gives each the JSON (or fails the test after
+    // ten seconds, when a party never arrives).
+    private static Func<Task<FhirSourceRead>> Barrier(int parties, string json)
+    {
+        int arrived = 0;
+        var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return async () =>
+        {
+            if (Interlocked.Increment(ref arrived) == parties)
+            {
+                all.SetResult();
+            }
+
+            await all.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(json));
+        };
+    }
 
     // A deletion refused because its composition's EHR is no longer its Patient's: nothing deleted, the entry failed and
     // pending (so the checkpoint stays), with the fixed text.

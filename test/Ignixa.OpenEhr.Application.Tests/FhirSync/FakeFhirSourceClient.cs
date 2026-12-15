@@ -9,18 +9,41 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
 
 /// <summary>
 /// An <see cref="IFhirSourceClient"/> serving answers by absolute URI and recording every request. A URI it was not
-/// given fails the test. An answer is computed when the URI is requested, so a test can act at that moment (throw, or
-/// change the store as a concurrent writer would).
+/// given fails the test. An answer is computed when the URI is requested, so a test can act at that moment (throw,
+/// change the store as a concurrent writer would, or wait for another run at a barrier). Answers are set up before the
+/// runs; requests may come from concurrent runs.
 /// </summary>
 internal sealed class FakeFhirSourceClient : IFhirSourceClient
 {
-    private readonly Dictionary<string, Func<FhirSourceRead>> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<Task<FhirSourceRead>>> _answers = new(StringComparer.Ordinal);
+    private readonly List<string> _requested = [];
 
-    public List<string> Requested { get; } = [];
+    /// <summary>Gets a snapshot of the requested URIs, in request order.</summary>
+    public IReadOnlyList<string> Requested
+    {
+        get
+        {
+            lock (_requested)
+            {
+                return [.. _requested];
+            }
+        }
+    }
+
+    public void ClearRequested()
+    {
+        lock (_requested)
+        {
+            _requested.Clear();
+        }
+    }
 
     public FakeFhirSourceClient Serve(Uri uri, FhirSourceRead read) => Serve(uri, () => read);
 
-    public FakeFhirSourceClient Serve(Uri uri, Func<FhirSourceRead> answer)
+    public FakeFhirSourceClient Serve(Uri uri, Func<FhirSourceRead> answer) => ServeAwaiting(uri, () => Task.FromResult(answer()));
+
+    /// <summary>Serves an answer the request awaits, so a run can be held (at a barrier) while it is requested.</summary>
+    public FakeFhirSourceClient ServeAwaiting(Uri uri, Func<Task<FhirSourceRead>> answer)
     {
         _answers[uri.AbsoluteUri] = answer;
         return this;
@@ -32,9 +55,13 @@ internal sealed class FakeFhirSourceClient : IFhirSourceClient
     public Task<FhirSourceRead> GetAsync(TenantId tenantId, Uri requestUri, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        Requested.Add(requestUri.AbsoluteUri);
-        return _answers.TryGetValue(requestUri.AbsoluteUri, out Func<FhirSourceRead>? answer)
-            ? Task.FromResult(answer())
+        lock (_requested)
+        {
+            _requested.Add(requestUri.AbsoluteUri);
+        }
+
+        return _answers.TryGetValue(requestUri.AbsoluteUri, out Func<Task<FhirSourceRead>>? answer)
+            ? answer()
             : throw new InvalidOperationException($"The fake source was not given an answer for {requestUri.AbsoluteUri}.");
     }
 }
