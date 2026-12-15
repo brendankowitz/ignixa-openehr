@@ -19,11 +19,15 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// (exactly one source, <c>patient</c> not supported yet) is the Application's to decide.
 /// </summary>
 /// <remarks>
-/// A body that is not JSON (duplicate member names included), has a string or member name that is not valid Unicode, is
-/// not a JSON object with <c>resourceType</c> <c>Parameters</c>, or whose <c>parameter</c> is not an array of objects
-/// each with a string <c>name</c>, an unknown or repeated parameter, or a known one without its <c>valueString</c> is
-/// <see cref="OpenEhrProblem.Invalid"/> with a fixed sentence: a known parameter is named, an unknown one is not, and no
-/// value is ever quoted. Other members of the resource and of a parameter are not read.
+/// A body that is not JSON (duplicate member names included), is not a JSON object with <c>resourceType</c>
+/// <c>Parameters</c>, or whose <c>parameter</c> is not an array of objects each with a string <c>name</c>, an unknown or
+/// repeated parameter, or a known one without its <c>valueString</c> is <see cref="OpenEhrProblem.Invalid"/> with a fixed
+/// sentence: a known parameter is named, an unknown one is not, and no value is ever quoted. So is text the read decodes
+/// that is not valid Unicode (<see cref="NotUnicode"/>). System.Text.Json decodes lazily, so only the text the read
+/// touches is checked: every escaped member name, anywhere (the duplicate-name check of <c>Parse</c>), the member names
+/// it looks up, and the <c>resourceType</c>, <c>name</c> and <c>valueString</c> values. Other members of the resource and
+/// of a parameter are not read, so text there that is not valid Unicode (<c>"meta":"\uD800"</c>, an unescaped member
+/// name with a byte that is not UTF-8, a <c>valueReference</c> string) is accepted unread: it is never echoed or passed on.
 /// </remarks>
 internal sealed record ToFhirParameters(string? Composition, Guid? EhrId, string? Uid, bool PatientSupplied)
 {

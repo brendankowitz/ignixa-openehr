@@ -653,8 +653,12 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   not a UUID.`), `uid` is checked as the composition read's `{uid_based_id}` (`The uid parameter is neither a version uid
   (uuid::system_id::version) nor a versioned object uid (a UUID).`) and passed as text, and `patient` in any form sets
   `PatientSupplied`. An absent parameter is null. 400 with a fixed sentence: not JSON, duplicate member names included
-  (`The request body is not valid JSON.`); a string or member name that is not valid Unicode, such as a lone surrogate
-  escape or a byte that is not UTF-8, wherever it is (`The request body has text that is not valid Unicode.`); not that
+  (`The request body is not valid JSON.`); text the read decodes that is not valid Unicode, such as a lone surrogate
+  escape or a byte that is not UTF-8 (`The request body has text that is not valid Unicode.`). System.Text.Json decodes
+  lazily, so only the text the read touches is checked: every escaped member name, anywhere (Parse's duplicate-name
+  check), the member names it looks up, and the `resourceType`, `name` and `valueString` values. Text it never reads,
+  such as `"meta":"\uD800"`, an unescaped member name with a byte that is not UTF-8, or a `valueReference` string, is
+  accepted unread: it is neither echoed nor passed on, and never makes a 500. Then: not that
   shape (`The request body is not a FHIR Parameters resource.`); a name
   other than those four, compared exactly (`The Parameters resource has an unknown parameter.`, never naming it); a known
   one repeated (`The {name} parameter is repeated.`). Other members of the resource and of a parameter are not read. The
