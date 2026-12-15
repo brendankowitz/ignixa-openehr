@@ -18,6 +18,8 @@ public sealed class FhirSyncOptionsValidatorTests
     private const string BadInterval = "Tenants[0].Interval: the interval must be positive and at most 49 days.";
     private const string BadRequestTimeout = "Tenants[0].RequestTimeout: the request timeout must be positive and at most 49 days.";
     private const string BadRunTimeout = "Tenants[0].RunTimeout: the run timeout must be positive and at most 49 days.";
+    private const string BadOverlap = "Tenants[0].Overlap: the overlap must be from 0 to 1 day.";
+    private const string BadSkew = "Tenants[0].Skew: the skew must be from 0 to 1 day.";
     private const string BadPageSize = "Tenants[0].PageSize: the page size must be 1 to 1000.";
     private const string BadBearer =
         "Tenants[0].Auth.BearerToken: the Bearer mode needs a bearer token: an RFC 6750 b64token (letters, digits and -._~+/, then any '=' padding).";
@@ -33,8 +35,10 @@ public sealed class FhirSyncOptionsValidatorTests
         { "interval-zero", BadInterval },
         { "interval-negative", BadInterval },
         { "interval-too-long", BadInterval },
-        { "overlap-negative", "Tenants[0].Overlap: the overlap must not be negative." },
-        { "skew-negative", "Tenants[0].Skew: the skew must not be negative." },
+        { "overlap-negative", BadOverlap },
+        { "skew-negative", BadSkew },
+        { "overlap-too-long", BadOverlap },
+        { "skew-too-long", BadSkew },
         { "initial-start-missing", "Tenants[0].InitialStart: the initial start is required: where the first window starts when the tenant has no checkpoint." },
         { "page-size-zero", BadPageSize },
         { "page-size-too-large", BadPageSize },
@@ -123,6 +127,16 @@ public sealed class FhirSyncOptionsValidatorTests
         FhirSyncOptionsValidator.Validate(Options(tenant), FhirSyncTestSettings.Integration()).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GivenAnOverlapAndASkewOfExactlyOneDay_WhenValidated_ThenThereIsNoFailure()
+    {
+        FhirSyncTenantOptions tenant = FhirSyncTestSettings.ValidTenant();
+        tenant.Overlap = TimeSpan.FromDays(1);
+        tenant.Skew = TimeSpan.FromDays(1);
+
+        FhirSyncOptionsValidator.Validate(Options(tenant), FhirSyncTestSettings.Integration()).ShouldBeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(MalformedTenants))]
     public void GivenAMalformedTenantEntry_WhenValidated_ThenItIsReportedByIndexAndFieldWithoutItsValue(string malformation, string expected)
@@ -207,7 +221,7 @@ public sealed class FhirSyncOptionsValidatorTests
         [
             "Tenants[0].TenantId: tenant numbers are positive; tenant 0 is reserved and never addressable.",
             "Tenants[0].Interval: the interval must be positive and at most 49 days.",
-            "Tenants[0].Overlap: the overlap must not be negative.",
+            BadOverlap,
             "Tenants[0].InitialStart: the initial start is required: where the first window starts when the tenant has no checkpoint.",
             "Tenants[0].PageSize: the page size must be 1 to 1000.",
             "Tenants[0].RunTimeout: the run timeout must be at least the request timeout.",
@@ -243,6 +257,8 @@ public sealed class FhirSyncOptionsValidatorTests
             case "interval-too-long": tenant.Interval = TimeSpan.FromDays(50); break;
             case "overlap-negative": tenant.Overlap = TimeSpan.FromTicks(-1); break;
             case "skew-negative": tenant.Skew = TimeSpan.FromTicks(-1); break;
+            case "overlap-too-long": tenant.Overlap = TimeSpan.FromDays(1) + TimeSpan.FromTicks(1); break;
+            case "skew-too-long": tenant.Skew = TimeSpan.FromDays(1) + TimeSpan.FromTicks(1); break;
             case "initial-start-missing": tenant.InitialStart = null; break;
             case "page-size-zero": tenant.PageSize = 0; break;
             case "page-size-too-large": tenant.PageSize = 1001; break;

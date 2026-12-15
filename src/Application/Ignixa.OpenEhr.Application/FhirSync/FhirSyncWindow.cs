@@ -26,14 +26,16 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
     /// <summary>
     /// Plans the window of <paramref name="tenant"/>: from <paramref name="checkpoint"/> minus the tenant's
     /// <see cref="FhirSyncTenant.Overlap"/>, or from its <see cref="FhirSyncTenant.InitialStart"/> when there is no
-    /// checkpoint, to the current time minus its <see cref="FhirSyncTenant.Skew"/>.
+    /// checkpoint, to the current time minus its <see cref="FhirSyncTenant.Skew"/>. A bound that would fall before
+    /// <see cref="DateTimeOffset.MinValue"/> is that instant: a start then reads more, never less, and an end makes the
+    /// window empty.
     /// </summary>
     public static FhirSyncWindow Plan(FhirSyncTenant tenant, DateTimeOffset? checkpoint, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(tenant);
         ArgumentNullException.ThrowIfNull(timeProvider);
-        DateTimeOffset start = checkpoint is { } reached ? reached - tenant.Overlap : tenant.InitialStart;
-        return new FhirSyncWindow(start, timeProvider.GetUtcNow() - tenant.Skew);
+        DateTimeOffset start = checkpoint is { } reached ? Before(reached, tenant.Overlap) : tenant.InitialStart;
+        return new FhirSyncWindow(start, Before(timeProvider.GetUtcNow(), tenant.Skew));
     }
 
     /// <summary>
@@ -50,6 +52,12 @@ public sealed record FhirSyncWindow(DateTimeOffset Start, DateTimeOffset End)
                 $"{tenant.HistoryUrl}?_since={Instant(Start)}&_until={Instant(End)}&_count={tenant.PageSize}"),
             UriKind.Absolute);
     }
+
+    // instant - span (span is a validated Overlap or Skew, not negative), clamped to the earliest instant. Subtracted in
+    // UTC: subtracting from a value with a negative offset can take its local clock time out of range when its UTC time
+    // is not.
+    private static DateTimeOffset Before(DateTimeOffset instant, TimeSpan span) =>
+        instant.UtcTicks - DateTimeOffset.MinValue.UtcTicks < span.Ticks ? DateTimeOffset.MinValue : instant.ToUniversalTime() - span;
 
     private static string Instant(DateTimeOffset instant) =>
         Uri.EscapeDataString(instant.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture));

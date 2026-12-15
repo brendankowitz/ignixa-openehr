@@ -76,6 +76,36 @@ public sealed class FhirSyncWindowTests
         window.Contains(start.AddTicks(-1)).ShouldBeFalse();
     }
 
+    [Fact]
+    public void GivenACheckpointLessThanTheOverlapAfterTheEarliestInstant_WhenPlanning_ThenTheWindowStartsAtTheEarliestInstant()
+    {
+        FhirSyncWindow window = FhirSyncWindow.Plan(Tenant(), DateTimeOffset.MinValue.AddMinutes(1), _time);
+
+        window.Start.ShouldBe(DateTimeOffset.MinValue);
+        window.End.ShouldBe(new DateTimeOffset(2026, 12, 15, 4, 4, 36, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void GivenACheckpointWhoseLocalTimeIsWithinTheOverlapOfTheEarliest_WhenPlanning_ThenTheStartIsTheOverlapBeforeItInUtc()
+    {
+        var checkpoint = new DateTimeOffset(DateTime.MinValue.AddMinutes(1), TimeSpan.FromHours(-14));
+
+        FhirSyncWindow window = FhirSyncWindow.Plan(Tenant(), checkpoint, _time);
+
+        window.Start.ShouldBe(new DateTimeOffset(DateTime.MinValue.AddHours(14).AddMinutes(-4), TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void GivenAClockLessThanTheSkewAfterTheEarliestInstant_WhenPlanning_ThenTheWindowEndsAtTheEarliestInstantAndIsEmpty()
+    {
+        var early = new ManualTimeProvider(DateTimeOffset.MinValue.AddSeconds(10));
+
+        FhirSyncWindow window = FhirSyncWindow.Plan(Tenant(), checkpoint: null, early);
+
+        window.End.ShouldBe(DateTimeOffset.MinValue);
+        window.IsEmpty.ShouldBeTrue();
+    }
+
     private static FhirSyncTenant Tenant() =>
         FhirSyncTestSettings.Settings(null, FhirSyncTestSettings.ValidTenant()).Tenants.ShouldHaveSingleItem();
 }

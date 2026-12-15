@@ -22,7 +22,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// the sync job polls) uses <c>https</c> unless its host is loopback (<c>localhost</c> or a loopback IP address);
 /// <c>Interval</c>, <c>RequestTimeout</c> and <c>RunTimeout</c> are positive and at most 49 days (the longest delay a
 /// .NET timer supports is about 49.7 days), and <c>RunTimeout</c> is at least <c>RequestTimeout</c>; <c>Overlap</c> and
-/// <c>Skew</c> are not negative; <c>InitialStart</c> is set; <c>PageSize</c> is 1 to 1000; <c>MaxPagesPerRun</c>,
+/// <c>Skew</c> are from 0 to 1 day; <c>InitialStart</c> is set; <c>PageSize</c> is 1 to 1000; <c>MaxPagesPerRun</c>,
 /// <c>MaxResponseBytes</c>, <c>MaxWindowBytes</c> and <c>MaxAttempts</c> are positive; <c>DeleteMode</c> and <c>Auth.Mode</c> are defined;
 /// <c>TemplateId</c> is not blank. Only the credentials of the configured mode are checked: Bearer needs an RFC 6750
 /// <c>b64token</c> (so it cannot inject a header); ClientCredentials needs an absolute <c>https</c> token endpoint
@@ -32,6 +32,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 public static partial class FhirSyncOptionsValidator
 {
     private static readonly TimeSpan MaxDelay = TimeSpan.FromDays(49);
+
+    // Overlap and Skew move a window's bounds back from the checkpoint and the clock. A day is far beyond any useful
+    // re-read (default 5 minutes) or settling time (default 30 seconds); more is a misconfiguration.
+    private static readonly TimeSpan MaxWindowShift = TimeSpan.FromDays(1);
 
     /// <summary>Returns every failure of <paramref name="options"/>; empty when they are valid.</summary>
     /// <param name="options">The sync options.</param>
@@ -91,14 +95,14 @@ public static partial class FhirSyncOptionsValidator
             failures.Add($"{name}.Interval: the interval must be positive and at most 49 days.");
         }
 
-        if (tenant.Overlap < TimeSpan.Zero)
+        if (!IsWindowShift(tenant.Overlap))
         {
-            failures.Add($"{name}.Overlap: the overlap must not be negative.");
+            failures.Add($"{name}.Overlap: the overlap must be from 0 to 1 day.");
         }
 
-        if (tenant.Skew < TimeSpan.Zero)
+        if (!IsWindowShift(tenant.Skew))
         {
-            failures.Add($"{name}.Skew: the skew must not be negative.");
+            failures.Add($"{name}.Skew: the skew must be from 0 to 1 day.");
         }
 
         if (tenant.InitialStart is null)
@@ -222,6 +226,8 @@ public static partial class FhirSyncOptionsValidator
         && IsHttpsOrLoopback(uri);
 
     private static bool IsDelay(TimeSpan delay) => delay > TimeSpan.Zero && delay <= MaxDelay;
+
+    private static bool IsWindowShift(TimeSpan shift) => shift >= TimeSpan.Zero && shift <= MaxWindowShift;
 
     // https anywhere; http only when the host is this machine (localhost or a loopback IP address), where TLS protects
     // nothing the operating system does not.

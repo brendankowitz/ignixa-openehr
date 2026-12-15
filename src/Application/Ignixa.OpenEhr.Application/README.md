@@ -421,8 +421,8 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].TenantId` | | positive, at most once, and a tenant of `OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must use `https` unless its host is loopback (`localhost` or a loopback IP address) |
 | `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant |
 | `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days |
-| `Tenants[i].Overlap` | `00:05:00` | not negative: a window starts this long before the checkpoint, and receipts make the re-read a no-op |
-| `Tenants[i].Skew` | `00:00:30` | not negative: a window ends this long before now |
+| `Tenants[i].Overlap` | `00:05:00` | 0 to 1 day: a window starts this long before the checkpoint, and receipts make the re-read a no-op; a start that would fall before the earliest representable instant is that instant |
+| `Tenants[i].Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now (the end itself is excluded: a version at it belongs to the next window) |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
 | `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count`; also a cap: a page with more entries stops the run without advancing the checkpoint, whatever `_count` a `next` link asks for |
 | `Tenants[i].MaxPagesPerRun` | `100` | positive; a window with more pages stops the run without advancing the checkpoint. Also bounds a run's Patient reads: `MaxPagesPerRun × PageSize` |
