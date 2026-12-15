@@ -64,7 +64,7 @@ internal sealed partial class FhirSource
                 }
 
                 // Every repetition of a repeating member (Account.subject, Contract.subject) is a subject of its own.
-                var member = resource.Json[name];
+                var member = resource.Json[element.JsonKey("Reference")];
                 IEnumerable<JsonNode?> references = element.IsCollection ? (member as JsonArray)?.AsEnumerable() ?? [] : new[] { member };
                 foreach (var reference in references.OfType<JsonObject>())
                 {

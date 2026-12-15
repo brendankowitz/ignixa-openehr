@@ -34,7 +34,7 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     // reuse the same REST id for different charts; distinct people NEVER share a business identifier in this world.
     private enum Person { Alice, Bob }
 
-    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null);
+    private sealed record Visit(string Id, Person Patient, Mode Form, int Publisher, bool GiveReferenceMrn = false, int Spelling = 0, Wire? Wire = null, string? OriginFullUrl = null, bool ChoiceSubject = false);
 
     private sealed record Example(Layout Layout, Address Address, bool HasMrns, params Visit[] Visits)
     {
@@ -164,6 +164,12 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                     }
                 }
             }
+        }
+
+        foreach (var patient in Enum.GetValues<Person>())
+        {
+            yield return new Example(Layout.Flat, Address.WithoutBase, true, new("o1", Person.Alice, Mode.Identifier, 0),
+                new("d1", patient, Mode.Identifier, 0, ChoiceSubject: true)) { MustRead = patient == Person.Alice };
         }
 
         foreach (var example in AccountExamples())
@@ -356,7 +362,9 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
                 _ => written ?? Rest,
             };
             var subject = Subject(visit, id, literalBase, version, mrn);
-            var observation = new JsonObject { ["resourceType"] = "Observation", ["id"] = visit.Id, ["status"] = "final", ["subject"] = subject };
+            var observation = visit.ChoiceSubject
+                ? new JsonObject { ["resourceType"] = "ActivityDefinition", ["id"] = visit.Id, ["status"] = "active", ["subjectReference"] = subject }
+                : new JsonObject { ["resourceType"] = "Observation", ["id"] = visit.Id, ["status"] = "final", ["subject"] = subject };
             if (visit.Form is Mode.Local or Mode.EscapedLocal)
             {
                 observation["contained"] = new JsonArray(patient);
@@ -477,7 +485,7 @@ public partial class SourceSubjectInvariantTests(ITestOutputHelper output)
     private static IEnumerable<string> VisitIds(FhirSource source, IReadOnlyList<SourceResource> entries) =>
         entries.SelectMany(entry => entry.ResourceType switch
         {
-            "Observation" => [entry.Id!],
+            "Observation" or "ActivityDefinition" => [entry.Id!],
             "Account" => source.Select("subject.id", entry.Element).Values().Select(id => id!),
             _ => VisitIds(source, entry.Entries),
         });
