@@ -166,6 +166,8 @@ by the operator, writable only by the operator, with no hard links to files othe
 follow-up F162. A folder that cannot be listed or a file that cannot be read is an
 `Invalid` with a fixed sentence (never an absolute path or an exception message), and the engine in place is kept.
 
+Bootstrap results name files only by their path relative to the tenant's folder (for example `templates/x.opt`), never the absolute bootstrap root, and never include a raw loader or parser diagnostic.
+
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |

@@ -32,7 +32,7 @@ public sealed class FhirIntegrationSettingsTests
             Territory = "DE",
             Setting = "228",
         };
-        AddAll(tenantOptions.CarriedSecurityLabels, 
+        AddAll(tenantOptions.CarriedSecurityLabels,
             [$"{Confidentiality}|R", $"{Confidentiality}|r", "urn:example:labels|a b", "urn:example:labels|x:y"]);
         var options = new FhirIntegrationOptions { BootstrapPath = "/bootstrap" };
         options.Tenants.Add(tenantOptions);
