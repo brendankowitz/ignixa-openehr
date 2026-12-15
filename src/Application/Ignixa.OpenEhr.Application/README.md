@@ -440,7 +440,7 @@ tenant. A disabled entry is validated like any other.
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
 | `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count`; also a cap: a page with more entries stops the run without advancing the checkpoint, whatever `_count` a `next` link asks for |
 | `Tenants[i].MaxPagesPerRun` | `100` | positive; the most pages one walk of a window reads: a window with more is shrunk and walked again (**Shrinking** below). Also bounds a run's Patient reads, which are at most one per walked entry: `MaxPagesPerRun × PageSize` |
-| `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound) |
+| `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound); a history page over it makes the run shrink the window and walk again (**Shrinking** below) |
 | `Tenants[i].MaxWindowBytes` | `67108864` | positive; the most bytes of history pages one walk of a window reads in all (64 MiB); a larger window is shrunk and walked again (**Shrinking** below). A run holds the window it completed, so this bounds its memory (without it the bound would be `MaxPagesPerRun × MaxResponseBytes`, 800 MiB with the defaults) |
 | `Tenants[i].RequestTimeout` | `00:00:30` | positive, at most 49 days |
 | `Tenants[i].RunTimeout` | `00:10:00` | positive, at most 49 days, at least `RequestTimeout` |
@@ -486,17 +486,21 @@ caller's token is thrown). The caller builds the URI and parses the body.
   page is `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the
   round-trip format and percent-encoded.
 - **Shrinking.** A walk that stops only because the window has more pages than `MaxPagesPerRun` or more bytes than
-  `MaxWindowBytes` does not end the run: the run halves the window's span after the checkpoint (after its start when
+  `MaxWindowBytes`, or because one of its pages is larger than `MaxResponseBytes` (the client's `The FHIR source's
+  response is larger than the sync job reads (MaxResponseBytes).`; a window holding fewer versions answers smaller
+  pages), does not end the run: the run halves the window's span after the checkpoint (after its start when
   there is no checkpoint), never below 5 seconds (`FhirSyncWindow.MinimumSpan`), keeps its start, and walks the shrunk
   window again, until one fits; it then handles that window's entries and moves the checkpoint to that window's end
   (only the half-open window `[start, end)` it read completely is ever passed). So a backlog larger than one run (a
   first run over a long history, or an outage) is caught up over successive runs, each advancing the checkpoint, instead
   of stalling. The start never moves, so the next run reads the overlap before the new checkpoint again, as always:
-  what must fit one walk is the overlap plus at least 5 seconds after the checkpoint. When even that does not fit (more
-  versions than `MaxPagesPerRun × PageSize` or `MaxWindowBytes` within the overlap and 5 seconds) the run **fails**
-  with `The history after the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise
-  MaxPagesPerRun, PageSize or MaxWindowBytes.` and the checkpoint stays; the operator raises one of those bounds (or
-  lowers `Overlap`). Every walk counts: a run makes at most `1 + ceil(log2((end - checkpoint) / 5 s))` walks (at most
+  what must fit one walk is the overlap plus at least 5 seconds after the checkpoint. When even that does not fit the
+  run **fails** and the checkpoint stays, with a text naming the operator's action by what stopped the last walk: more
+  versions than `MaxPagesPerRun × PageSize` or `MaxWindowBytes` within the overlap and 5 seconds is `The history after
+  the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize
+  or MaxWindowBytes.`, and a page of that window still larger than `MaxResponseBytes` is `A history page is larger than
+  MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise MaxResponseBytes.`; the operator
+  changes those bounds (or lowers `Overlap`). Every walk counts: a run makes at most `1 + ceil(log2((end - checkpoint) / 5 s))` walks (at most
   37 over the whole range of `DateTimeOffset`; 19 for a 14-day backlog), each of at most `MaxPagesPerRun` pages and
   `MaxWindowBytes` (plus the page that exceeds it), all within `RunTimeout`; `PagesRead` counts the pages of every
   walk, and `Window` is the window the run read.
@@ -524,7 +528,8 @@ caller's token is thrown). The caller builds the URI and parses the body.
   `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
   than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`; these two make the run
   shrink the window and walk again, **Shrinking** above, rather than fail), 404 or 410 (`The FHIR
-  source has no system history at its base URL.`), or any client failure (its reason).
+  source has no system history at its base URL.`), or any client failure (its reason; a page over `MaxResponseBytes`
+  makes the run shrink the window too).
 - **Entries.** `POST`, `PUT` and `PATCH` are upserts identified by the resource's `resourceType`, `id`,
   `meta.versionId` (else the `response.etag` version) and `meta.lastUpdated` (else `response.lastModified`); `DELETE`
   is identified by `request.url` (`Type/id`), `response.etag` and `response.lastModified`. An entry with another
@@ -588,9 +593,11 @@ the checkpoint advanced).
   `Another run moved the checkpoint after this run read it.` or `The checkpoint is already at or after the window's
   end.`
 - `Failed`: the run stopped part way; the checkpoint did not move, and the next run reads the window again (entries
-  already committed are replayed without a read). `Reason` is the walker's (see above; for too many pages or bytes only
-  once the window cannot shrink further: `The history after the checkpoint does not fit one run's bounds even in the
-  shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`), a Patient read's transport
+  already committed are replayed without a read). `Reason` is the walker's (see above; for too many pages or bytes, or
+  a page over `MaxResponseBytes`, only once the window cannot shrink further: `The history after the checkpoint does
+  not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
+  or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
+  MaxResponseBytes.`), a Patient read's transport
   failure (the client's sentence), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
   configuration changed during the run.`
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).

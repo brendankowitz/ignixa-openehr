@@ -214,7 +214,9 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// request answers the entries whose instant (<c>meta.lastUpdated</c>, or a deletion's <c>response.lastModified</c>)
     /// is from its <c>_since</c> to its <c>_until</c>, both inclusive as FHIR's, newest first, <c>_count</c> to a page;
     /// each page links to the next with the same <c>_since</c>, <c>_until</c> and <c>_count</c> and the page number
-    /// (<c>_page</c>).
+    /// (<c>_page</c>). A page larger than the tenant's <see cref="FhirSyncTenantOptions.MaxResponseBytes"/> (as
+    /// <see cref="Options"/> holds it when the page is requested) is answered as <see cref="HttpFhirSourceClient"/> answers
+    /// it, with <see cref="HttpFhirSourceClient.TooLarge"/>.
     /// </summary>
     public void ServeHistorySource(params string[] entries)
     {
@@ -235,7 +237,10 @@ internal sealed class FhirSyncRunHarness : IDisposable
                     $"{Base}/_history?_since={Uri.EscapeDataString(query["_since"])}&_until={Uri.EscapeDataString(query["_until"])}&_count={count}&_page={page + 1}")
                 : null;
             string json = HistoryPage(next, [.. window.Skip((page - 1) * count).Take(count)]);
-            return new FhirSourceRead.Succeeded(FhirIntegrationHarness.Utf8(json));
+            byte[] body = FhirIntegrationHarness.Utf8(json);
+            return body.Length > Options.MaxResponseBytes
+                ? new FhirSourceRead.Failed(HttpFhirSourceClient.TooLarge)
+                : new FhirSourceRead.Succeeded(body);
         });
     }
 

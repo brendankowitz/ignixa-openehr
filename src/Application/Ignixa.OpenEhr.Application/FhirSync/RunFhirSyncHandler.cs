@@ -34,14 +34,18 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="IIngestionStore.GetCheckpointAsync"/>, the endpoint every receipt of the source names) or the tenant's
 /// initial start (<see cref="FhirSyncWindow.Plan"/>); an empty window reads nothing. <see cref="FhirHistoryWalker"/>
 /// reads every page of it, and its entries are handled oldest first. A window with more pages than
-/// <see cref="FhirSyncTenant.MaxPagesPerRun"/> or more bytes than <see cref="FhirSyncTenant.MaxWindowBytes"/> is not
+/// <see cref="FhirSyncTenant.MaxPagesPerRun"/> or more bytes than <see cref="FhirSyncTenant.MaxWindowBytes"/>, or with a
+/// page larger than <see cref="FhirSyncTenant.MaxResponseBytes"/> (the client's <see cref="HttpFhirSourceClient.TooLarge"/>:
+/// a window with fewer versions answers smaller pages), is not
 /// given up: its span after the checkpoint (after its start when there is none) is halved, down to
 /// <see cref="FhirSyncWindow.MinimumSpan"/>, and walked again until it fits (<see cref="FhirSyncWindow.TryShrink"/>), and
 /// the run goes on with that window, so a backlog larger than one run is caught up over successive runs, each moving the
 /// checkpoint to the end of the window it completed. The start is never moved, so the overlap is always read again: the
 /// overlap and the minimum span together must fit the bounds, else the run fails with <see cref="WindowTooDense"/> and the
 /// operator raises <see cref="FhirSyncTenant.MaxPagesPerRun"/>, <see cref="FhirSyncTenant.PageSize"/> or
-/// <see cref="FhirSyncTenant.MaxWindowBytes"/>. Every walk counts: a run makes at most
+/// <see cref="FhirSyncTenant.MaxWindowBytes"/>, or, when the last walk stopped at a page too large, with
+/// <see cref="PageTooLarge"/> and the operator lowers <see cref="FhirSyncTenant.PageSize"/> or raises
+/// <see cref="FhirSyncTenant.MaxResponseBytes"/>. Every walk counts: a run makes at most
 /// <c>1 + ceil(log2((End - floor) / MinimumSpan))</c> walks (37 over the whole range of <see cref="DateTimeOffset"/>), each
 /// of at most <see cref="FhirSyncTenant.MaxPagesPerRun"/> pages, all within <see cref="FhirSyncTenant.RunTimeout"/>.
 /// An entry whose receipt is committed is
@@ -110,7 +114,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="ReceiptState.Pending"/> the checkpoint does not advance, so the next run reads the entry again; once the
 /// receipt is <see cref="ReceiptState.Failed"/> (poison) it no longer holds the checkpoint back. The run itself stops
 /// as <see cref="FhirSyncRunOutcome.Failed"/>, with the checkpoint unchanged and nothing recorded for the entry at hand,
-/// when the walk stops (for a reason other than a window too large, or for <see cref="WindowTooDense"/>), a Patient read
+/// when the walk stops (for a reason other than a window or page too large, or for <see cref="WindowTooDense"/> or
+/// <see cref="PageTooLarge"/>), a Patient read
 /// fails for a reason other than 404 or 410 (the client's fixed reason), the run
 /// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
@@ -143,6 +148,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string ConfigurationChanged = "The tenant's FHIR Connect configuration changed during the run.";
     public const string WindowTooDense =
         "The history after the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.";
+    public const string PageTooLarge =
+        "A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise MaxResponseBytes.";
 
     public const string NotAdmittedError = "The FHIR resource version was not admitted or could not be converted.";
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
@@ -339,11 +346,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private static string? StandingRefusal(SourceReceipt? receipt) =>
         receipt is { State: ReceiptState.Pending, LastError: PatientRelinkedError or DeletionOvertakenError } ? receipt.LastError : null;
 
-    // Walks run.Window; while the walk stops only because the window has more pages or bytes than one run reads, halves
-    // the window's span after floor (the checkpoint, else the window's start) and walks again (FhirSyncWindow.TryShrink),
-    // so a backlog larger than one run is caught up over successive runs, each moving the checkpoint to the end of the
-    // window it completed. Every walk's pages count toward run.PagesRead. A window at the minimum span that still does not
-    // fit stops the run with WindowTooDense.
+    // Walks run.Window; while the walk stops only because the window has more pages or bytes than one run reads, or a page
+    // larger than one response holds, halves the window's span after floor (the checkpoint, else the window's start) and
+    // walks again (FhirSyncWindow.TryShrink), so a backlog larger than one run is caught up over successive runs, each
+    // moving the checkpoint to the end of the window it completed. Every walk's pages count toward run.PagesRead. A window
+    // at the minimum span that still does not fit stops the run with PageTooLarge when its last walk stopped at a page too
+    // large, else with WindowTooDense.
     private async Task<FhirHistoryWalk> WalkWithinBoundsAsync(Run run, DateTimeOffset floor, CancellationToken cancellationToken)
     {
         while (true)
@@ -355,14 +363,19 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                 FhirHistoryWalk.Stopped stopped => stopped.PagesRead,
                 _ => throw new InvalidOperationException($"The history walker returned an unknown outcome: {walk.GetType().Name}."),
             };
-            if (walk is not FhirHistoryWalk.Stopped { Reason: FhirHistoryWalker.TooManyPages or FhirHistoryWalker.TooManyBytes } overflowed)
+            if (walk is not FhirHistoryWalk.Stopped
+                {
+                    Reason: FhirHistoryWalker.TooManyPages or FhirHistoryWalker.TooManyBytes or HttpFhirSourceClient.TooLarge,
+                } overflowed)
             {
                 return walk;
             }
 
             if (!run.Window.TryShrink(floor, out FhirSyncWindow? shrunk))
             {
-                return overflowed with { Reason = WindowTooDense };
+                // The operator's action differs: a page too large for one response needs fewer entries per page or a
+                // larger response bound; too many pages or bytes need larger walk bounds.
+                return overflowed with { Reason = overflowed.Reason == HttpFhirSourceClient.TooLarge ? PageTooLarge : WindowTooDense };
             }
 
             run.Window = shrunk;

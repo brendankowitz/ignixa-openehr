@@ -90,7 +90,10 @@ public sealed class FhirSyncTenantOptions
     /// </summary>
     public int MaxPagesPerRun { get; set; } = DefaultMaxPagesPerRun;
 
-    /// <summary>Gets or sets the largest response body the sync job reads from the source, in bytes; positive.</summary>
+    /// <summary>
+    /// Gets or sets the largest response body the sync job reads from the source, in bytes; positive. A window with a
+    /// history page larger than this is shrunk and walked again like one with too many pages.
+    /// </summary>
     public int MaxResponseBytes { get; set; } = DefaultMaxResponseBytes;
 
     /// <summary>

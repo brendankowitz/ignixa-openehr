@@ -1550,6 +1550,70 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAPageLargerThanMaxResponseBytesInTheWholeWindowButNotInAShrunkOne_WhenRunRepeatedly_ThenEveryRunAdvancesTheCheckpointUntilEveryEntryIsCommitted()
+    {
+        // Two entries fit one page (PageSize 2) but not one response (MaxResponseBytes holds a page of one), so the
+        // window holding both can never be read; one holding a single entry can. The run shrinks the window as for too
+        // many pages or bytes, so the backlog is caught up over successive runs instead of failing every run.
+        string first = Upsert(Observation("bp-a", "1", minutes: -60));
+        string second = Upsert(Observation("bp-b", "1"));
+        _harness.Options.PageSize = 2;
+        _harness.Options.MaxResponseBytes = FhirIntegration.FhirIntegrationHarness.Utf8(HistoryPage(null, first)).Length;
+        FhirIntegration.FhirIntegrationHarness.Utf8(HistoryPage(null, second, first)).Length.ShouldBeGreaterThan(_harness.Options.MaxResponseBytes);
+        _harness.ServePatient("p1");
+        _harness.ServeHistorySource(first, second);
+        DateTimeOffset? checkpoint = null;
+        int runs = 0;
+
+        while ((await ReceiptAsync("bp-a", "1"))?.State != ReceiptState.Committed || (await ReceiptAsync("bp-b", "1"))?.State != ReceiptState.Committed)
+        {
+            (++runs).ShouldBeLessThanOrEqualTo(20);
+            FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+            view.ShouldSatisfyAllConditions(
+                v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
+                v => v.CheckpointAdvanced.ShouldBeTrue(),
+                v => v.Reason.ShouldBeNull());
+            DateTimeOffset reached = (await CheckpointAsync()).ShouldNotBeNull();
+            reached.ShouldBe(view.Window.End);
+            reached.ShouldBeGreaterThan(checkpoint ?? DateTimeOffset.MinValue);
+            checkpoint = reached;
+            _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        (await VersionsAsync("bp-a")).ShouldHaveSingleItem();
+        (await VersionsAsync("bp-b")).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task GivenAPageLargerThanMaxResponseBytesEvenInTheMinimumSpan_WhenRun_ThenTheRunFailsWithThePageTextTheCheckpointUnchangedAndNothingCommitted()
+    {
+        // Both entries are at one instant, so every shrunk window still answers them in one page, which is larger than one
+        // response: after the 5 s minimum span the run fails with the text naming the operator's action for a page.
+        string first = Upsert(Observation("bp-a", "1"));
+        _harness.Options.PageSize = 2;
+        _harness.Options.MaxResponseBytes = FhirIntegration.FhirIntegrationHarness.Utf8(HistoryPage(null, first)).Length;
+        _harness.Options.InitialStart = Updated;
+        _harness.ServePatient("p1");
+        _harness.ServeHistorySource(first, Upsert(Observation("bp-b", "1")));
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldBe(new FhirSyncRunView(
+            Tenant,
+            FhirSyncRunOutcome.Failed,
+            new FhirSyncWindow(Updated, Updated.AddSeconds(5)),
+            6,
+            FhirSyncCounts.None,
+            false,
+            "A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise MaxResponseBytes."));
+        (await CheckpointAsync()).ShouldBeNull();
+        (await ReceiptAsync("bp-a", "1")).ShouldBeNull();
+        (await ReceiptAsync("bp-b", "1")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenANextLinkToAnotherOrigin_WhenRun_ThenTheRunFailsWithTheWalkersReasonAndNothingIsCommitted()
     {
         FhirSyncWindow window = await _harness.NextWindowAsync();
