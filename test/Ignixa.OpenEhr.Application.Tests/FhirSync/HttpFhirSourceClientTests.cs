@@ -424,6 +424,17 @@ public sealed class HttpFhirSourceClientTests
         (connect.Method, connect.Target, connect.Authorization).ShouldBe(("CONNECT", "fhir.example.org:443", (string?)null));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GivenEitherHandler_WhenCreated_ThenAnAbandonedResponseIsClosedRatherThanDrained(bool useProxy)
+    {
+        using SocketsHttpHandler handler = HttpFhirSourceClient.CreateHandler(useProxy, proxy: null);
+
+        handler.MaxResponseDrainSize.ShouldBe(0);
+        handler.UseProxy.ShouldBe(useProxy);
+    }
+
     private static Action<FhirSyncTenantOptions> ClientCredentials(LoopbackHttpServer server) => t =>
     {
         t.Auth.Mode = FhirSyncAuthMode.ClientCredentials;

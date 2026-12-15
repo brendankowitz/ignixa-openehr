@@ -33,7 +33,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// Bounds. Each request, and each token request, has the tenant's <c>RequestTimeout</c> (a timeout is a typed failure; a
 /// cancellation of the caller's token is thrown). A success body is read as a stream and the read is abandoned, closing
 /// the connection, once it would exceed <c>MaxResponseBytes</c>, or before reading when the declared length does. The
-/// body of any other answer is not read. The run's own timeout is the caller's, through the token it passes.
+/// body of any other answer is not read. An abandoned response is not drained (<c>MaxResponseDrainSize</c> is 0): its
+/// connection is closed. The run's own timeout is the caller's, through the token it passes.
 /// </para>
 /// <para>
 /// Credentials. <see cref="FhirSyncAuthMode.Bearer"/> sends the configured token. <see cref="FhirSyncAuthMode.ClientCredentials"/>
@@ -141,13 +142,18 @@ public sealed class HttpFhirSourceClient : IFhirSourceClient, IDisposable
     }
 
     // useProxy false: no proxy at all, whatever the system's settings; true: proxy, or the system's when it is null.
-    private static SocketsHttpHandler CreateHandler(bool useProxy, IWebProxy? proxy) => new()
+    // Internal for the tests of its configuration.
+    internal static SocketsHttpHandler CreateHandler(bool useProxy, IWebProxy? proxy) => new()
     {
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.None,
         UseCookies = false,
         PreAuthenticate = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+
+        // A response the client abandons (over MaxResponseBytes, an error status, a token answer it refuses) closes its
+        // connection instead of reading up to 1 MiB more of it to reuse the connection.
+        MaxResponseDrainSize = 0,
         UseProxy = useProxy,
         Proxy = proxy,
     };

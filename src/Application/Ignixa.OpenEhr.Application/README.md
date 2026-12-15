@@ -618,7 +618,7 @@ to its contract suite) lands.
   credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
   it.
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun`, `MaxResponseBytes` per response (streamed, abandoned over the
-  bound), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
+  bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per run, `MaxPagesPerRun × PageSize` Patient reads per run, `RequestTimeout` per request
   and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
 - Credentials (a static bearer token, or client credentials POSTed to an `https` token endpoint, `http` only for
   loopback, and cached until shortly before expiry) are never logged or echoed; token endpoint answers are bounded
