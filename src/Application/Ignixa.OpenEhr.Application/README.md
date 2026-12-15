@@ -291,13 +291,13 @@ In order:
    a replay, step 4) must have a FHIR Patient link as its subject (`external_ref.type` `PERSON` and a `GENERIC_ID` in the
    scheme `fhir`, ordinal; `FhirSubjectReference.IsPatientLink`), else 422 with nothing written: an EHR created with the
    same namespace and id value in another scheme (`mrn`, say) or party type is someone else's. `$toopenehr` resolves no
-   EHR, so this does not apply to it. The store's subject precondition (`ContributionWrite.ExpectedSubject`) compares
-   the key alone, namespace and id, not the scheme or party type (F163): an EHR_STATUS update that keeps the namespace
-   and id but changes the link's scheme or party type between this check and the commit (a `fhir` Patient link
-   replaced by an `mrn` identifier with the same namespace and id, say) passes the precondition, and the commit lands
-   in an EHR whose subject is no longer a FHIR Patient link. The FHIR sync job's commits and deletions have the same
-   window (**Known limits** under the sync job). C-DOMAIN@1 has no precondition for it; one on the whole subject is a
-   C-DOMAIN@2 candidate.
+   EHR, so this does not apply to it. The commit states that whole link (namespace, id value, scheme `fhir` and party
+   type `PERSON`; `FhirSubjectReference.PatientLink`) as its subject precondition (`ContributionWrite.ExpectedSubject`
+   and `ContributionWrite.ExpectedSubjectLink`, C-DOMAIN@2), which the store checks atomically with the write (F163): an
+   EHR_STATUS update that keeps the namespace and id but changes the link's scheme or party type between this check and
+   the commit (a `fhir` Patient link replaced by an `mrn` identifier with the same namespace and id, say) makes the store
+   refuse the commit, and the retry (step 6) finds the EHR by the key but no FHIR Patient link: 422 `The EHR subject is
+   not a FHIR Patient link.`, nothing written. The FHIR sync job's commits and deletions state the same link.
 4. Receipt (rulings 4 and 10), when the source root (`FhirConnectResult.SourceRoot`) has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
    composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
@@ -322,21 +322,26 @@ In order:
 6. Concurrency: when a concurrent writer invalidates what an attempt read (the subject got an EHR, the subject's EHR was
    relinked to another subject by an EHR_STATUS update, the association changed, the associated composition got a
    version), the commit is planned again from the receipt read, at most 3 attempts in all, then 409. A receipt
-   committed concurrently is answered as a replay. Every commit, with or without a receipt, states the subject it found
-   the EHR by as its precondition (`ContributionWrite.ExpectedSubject`), so a relinked EHR never receives the
-   composition. This relies on the store enforcing `IngestionWrite.ExpectedAssociation` and
-   `ContributionWrite.ExpectedSubject`: the in-memory and SQL Server stores both do, and both subscribe to the
-   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites. A store declares
-   it by its unit of work implementing the Domain's `IEnforcesCommitPreconditions` (both suites check the declaration).
-   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare it, every `$commit` is 501
-   `This server's storage cannot commit FHIR sources safely.`, checked first (before the
+   committed concurrently is answered as a replay. Every commit, with or without a receipt, states the whole FHIR
+   Patient link it found the EHR by as its precondition (`ContributionWrite.ExpectedSubject`, the key, and
+   `ContributionWrite.ExpectedSubjectLink`, the key with the scheme and party type), so neither a relinked EHR nor one
+   whose subject kept the key but changed its scheme or party type receives the composition. This relies on the store
+   enforcing `IngestionWrite.ExpectedAssociation` and both subject preconditions. A store declares the first two by its
+   unit of work implementing the Domain's `IEnforcesCommitPreconditions` (it subscribes to the
+   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites) and the whole link by
+   implementing `IEnforcesSubjectLinkIdentity`, which extends it (it subscribes to
+   `SubjectLinkIdentityPreconditionContractTests` too); every suite checks its declaration. `$commit` requires
+   `IEnforcesSubjectLinkIdentity`, which the in-memory store declares. The SQL Server store declares only
+   `IEnforcesCommitPreconditions` until p24b implements the whole link, so with it every `$commit` is 501.
+   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
+   `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
 | Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | Parameters |
-| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesCommitPreconditions`; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
+| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesSubjectLinkIdentity`, which the SQL Server store is not until p24b; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
@@ -589,7 +594,7 @@ committed and the checkpoint does not move:
 
 | Problem | HTTP | When | Message |
 | --- | --- | --- | --- |
-| `NotSupported` | 501 | the unit of work does not declare `IEnforcesCommitPreconditions`, or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
+| `NotSupported` | 501 | the unit of work does not declare `IEnforcesSubjectLinkIdentity` (the SQL Server store until p24b), or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
 | `NotSupported` | 501 | the tenant has no sync entry, or its entry is disabled | `The FHIR sync job is not configured or not enabled for this tenant.` |
 | `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
 | `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
@@ -722,8 +727,9 @@ Entries are handled oldest first.
   does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
-  version, committed with the deletion's receipt, the association unchanged as its precondition, the Patient the
-  composition was committed for as its subject precondition, and the deletion's source version as the deleted
+  version, committed with the deletion's receipt, the association unchanged as its precondition, the FHIR Patient link
+  of the Patient the composition was committed for (key, scheme and party type) as its subject precondition, and the
+  deletion's source version as the deleted
   version's commit audit description (**Order** above) (**deleted**); a resource with no association, or whose
   composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution), and one
   whose composition's stored source version is not older than the deletion is **skipped** as superseded (**Order**
@@ -816,7 +822,9 @@ order (resource type, logical id, version id, each ordinal), one keyset page at 
 
 ### Storage
 
-The job needs three things of the store: the commit preconditions (`IEnforcesCommitPreconditions`, as `$commit`), and
+The job needs three things of the store: the commit preconditions with the whole subject link
+(`IEnforcesSubjectLinkIdentity`, as `$commit`; the SQL Server store declares only `IEnforcesCommitPreconditions` until
+p24b, so the job refuses to run on it), and
 two optional ports in the `Ignixa.OpenEhr.Domain` namespace, which the Application finds on the `IIngestionStore`
 instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterfaces`):
 
@@ -830,8 +838,9 @@ instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterf
 They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
 implements both. A run needs both ports (and the preconditions) or is refused (501): the checkpoint port to advance,
 and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements neither
-yet** (it does declare the preconditions), so with SQL Server every run is refused (501) and the failed-receipts listing
-answers 501 until p24b (both ports, each subscribing to its contract suite) lands.
+yet** (it declares the key-only preconditions, `IEnforcesCommitPreconditions`, but not `IEnforcesSubjectLinkIdentity`),
+so with SQL Server every run and every `$commit` is refused (501) and the failed-receipts listing answers 501 until p24b
+(both ports and the whole subject link, each subscribing to its contract suite) lands.
 
 ### Outbound security (summary)
 
@@ -929,14 +938,15 @@ answers 501 until p24b (both ports, each subscribing to its contract suite) land
   too); and one that keeps the audit as it was is
   overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
   operator's rule to keep (and a native deletion is the limit above).
-- **A subject's scheme or party type changed concurrently (F163).** An upsert and a deletion check, when they plan,
-  that the EHR's subject is the Patient's FHIR Patient link (scheme `fhir`, party type `PERSON`, namespace the
-  `SourceBaseUrl`, the Patient's id), but the subject precondition the store checks atomically with the write
-  (`ContributionWrite.ExpectedSubject`) compares namespace and id only. An EHR_STATUS update that keeps the namespace
-  and id but changes the link's scheme or party type between that check and the write (a `fhir` Patient link replaced
-  by an `mrn` identifier with the same namespace and id, say) passes the precondition: the version is committed to, or
-  the composition deleted from, an EHR whose subject is no longer a FHIR Patient link. `$commit` has the same window
-  (step 3 of `$commit`). C-DOMAIN@1 has no precondition for the whole subject; adding one is a C-DOMAIN@2 candidate.
+- **The SQL Server store cannot run the job until p24b (F163).** An upsert and a deletion state the Patient's whole
+  FHIR Patient link (scheme `fhir`, party type `PERSON`, namespace the `SourceBaseUrl`, the Patient's id) as the subject
+  precondition the store checks atomically with the write (`ContributionWrite.ExpectedSubjectLink`, C-DOMAIN@2), so an
+  EHR_STATUS update that keeps the namespace and id but changes the link's scheme or party type between the job's check
+  and the write (a `fhir` Patient link replaced by an `mrn` identifier, say) refuses the write; the retry fails the
+  upsert as refused and the deletion with the relink refusal, and the composition stays. A store that compares the key
+  alone would let that change through, so the job (and `$commit`) requires `IEnforcesSubjectLinkIdentity`; the SQL
+  Server store declares only `IEnforcesCommitPreconditions` until p24b implements the whole link, and the job answers
+  501 `This server's storage cannot run the FHIR sync job safely.` on it.
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
   not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
