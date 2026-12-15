@@ -45,14 +45,15 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// Receipt and association (rulings 4 and 10): when the source root has a logical id and a version id, the receipt of
 /// that source version is read first, and a committed one is replayed (<see cref="CommitFhirOutcome.Replayed"/>: the
 /// composition version its contribution committed, nothing written) when that contribution is in the EHR linked to this
-/// request's Patient; otherwise (the version was committed for another Patient, or its EHR was relinked since) the answer
+/// request's Patient and its composition's <c>FEEDER_AUDIT</c> names this request's Patient as the one it was committed
+/// for; otherwise (the version was committed for another Patient, or its EHR was relinked since) the answer
 /// is Unprocessable and nothing of the commit is returned. Otherwise the resource's association decides:
 /// none creates a new versioned COMPOSITION; one in the subject's EHR updates its composition (the next version of its
 /// latest, change type modification); one in another EHR is Unprocessable. The commit records the receipt and the
 /// association with the association read as its precondition. A root without a logical id or version id commits a new
 /// COMPOSITION without any ingestion write and with a fixed warning, so such a commit is not idempotent. When the root has
-/// a logical id, the COMPOSITION carries the resource's identity as its <c>FEEDER_AUDIT</c>
-/// (<see cref="FhirSourceFeederAudit"/>).
+/// a logical id, the COMPOSITION carries the resource's identity and the Patient it is committed for as its
+/// <c>FEEDER_AUDIT</c> (<see cref="FhirSourceFeederAudit"/>), written in the same commit as the receipt.
 /// </para>
 /// <para>
 /// Concurrency: a commit a concurrent writer invalidated after this one read the store (the subject got an EHR, the
@@ -178,7 +179,7 @@ public sealed class CommitFhirHandler(
         composition.Uid = null;
         if (root is { LogicalId.Length: > 0 })
         {
-            composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId);
+            composition.FeederAudit = FhirSourceFeederAudit.Create(sourceBaseUrl, root.ResourceType, root.LogicalId, root.VersionId, patient);
         }
     }
 
@@ -265,13 +266,13 @@ public sealed class CommitFhirHandler(
         {
             case CommitResult.Committed:
                 VersionWrite committed = attempted.Value.Writes.Single(w => w.Kind == VersionedObjectKind.Composition);
-                return await ViewAsync(
+                return View(
                     source,
                     ehrId,
                     committed.Uid,
+                    await ReadCompositionAsync(source.TenantId, ehrId, committed.Uid, cancellationToken).ConfigureAwait(false),
                     association is null ? CommitFhirOutcome.Created : CommitFhirOutcome.Updated,
-                    receiptRecorded: write is not null,
-                    cancellationToken).ConfigureAwait(false);
+                    receiptRecorded: write is not null);
             case CommitResult.ReceiptAlreadyCommitted:
                 return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt.");
@@ -299,10 +300,12 @@ public sealed class CommitFhirHandler(
     }
 
     // A committed receipt and its association are written in one commit, and its contribution holds exactly one
-    // COMPOSITION version, the one that commit made. The receipt's contribution, not the resource's present association
-    // (which a later writer can move), is the durable target. Contribution uids are unique in the tenant, so the
-    // contribution is in the EHR now linked to this request's Patient exactly when the source version was committed for
-    // that Patient (and the EHR is still theirs); otherwise nothing of it is returned.
+    // COMPOSITION version, the one that commit made, whose feeder audit names the Patient it was committed for
+    // (FhirSourceFeederAudit). The receipt's contribution, not the resource's present association (which a later writer
+    // can move), is the durable target. A replay needs both: the contribution is in the EHR now linked to this request's
+    // Patient (contribution uids are unique in the tenant), and its composition was committed for that Patient. The
+    // first alone is not enough, since an EHR relinked to another subject keeps its contributions; the second alone is
+    // not, since the EHR may no longer be that Patient's. Otherwise nothing of it is returned.
     private async Task<OpenEhrResult<CommitFhirView>?> ReplayAsync(CommitSource source, SourceVersionKey receipt, CancellationToken cancellationToken)
     {
         SourceReceipt? stored = await _ingestion.GetReceiptAsync(source.TenantId, receipt, cancellationToken).ConfigureAwait(false);
@@ -321,26 +324,31 @@ public sealed class CommitFhirHandler(
         }
 
         ObjectVersionId version = contribution.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).Uid;
-        return await ViewAsync(source, contribution.EhrId, version, CommitFhirOutcome.Replayed, receiptRecorded: true, cancellationToken)
-            .ConfigureAwait(false);
+        Composition composition = await ReadCompositionAsync(source.TenantId, contribution.EhrId, version, cancellationToken).ConfigureAwait(false);
+        if (!FhirSourceFeederAudit.IsForSubject(composition, source.Subject))
+        {
+            return new OpenEhrProblem.Unprocessable([OtherPatient]);
+        }
+
+        return View(source, contribution.EhrId, version, composition, CommitFhirOutcome.Replayed, receiptRecorded: true);
     }
 
     // The composition is the persisted version read back, so the response carries what is stored (for a replay, the
     // earlier commit's content, not this request's conversion). The version is one a commit made, a create or an update,
     // so it always has content.
-    private async Task<CommitFhirView> ViewAsync(
-        CommitSource source, Guid ehrId, ObjectVersionId version, CommitFhirOutcome outcome, bool receiptRecorded, CancellationToken cancellationToken)
+    private async Task<Composition> ReadCompositionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId version, CancellationToken cancellationToken)
     {
         VersionRecord persisted = await _versionedObjects
-            .GetVersionAsync(source.TenantId, ehrId, version, cancellationToken)
+            .GetVersionAsync(tenantId, ehrId, version, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("A committed composition version is not in its EHR.");
-        if (persisted.Data is not Composition composition)
-        {
-            throw new InvalidOperationException("A committed composition version has no composition content.");
-        }
+        return persisted.Data as Composition
+            ?? throw new InvalidOperationException("A committed composition version has no composition content.");
+    }
 
-        return new CommitFhirView(
+    private static CommitFhirView View(
+        CommitSource source, Guid ehrId, ObjectVersionId version, Composition composition, CommitFhirOutcome outcome, bool receiptRecorded) =>
+        new(
             ehrId,
             version,
             composition,
@@ -349,7 +357,6 @@ public sealed class CommitFhirHandler(
             source.Conversion.Result.Fidelity,
             source.Conversion.Result.Issues,
             receiptRecorded ? [] : [NotIdempotent]);
-    }
 
     /// <summary>What every attempt of one command commits.</summary>
     private sealed record CommitSource(

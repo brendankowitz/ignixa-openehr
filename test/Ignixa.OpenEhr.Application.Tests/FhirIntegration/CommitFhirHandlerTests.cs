@@ -38,6 +38,7 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
     private const string LogicalId = "bp";
     private const string NotAdmitted = "The FHIR source was not admitted.";
     private const string NotIdempotent = "The source has no logical id and version id, so this commit is not idempotent and no receipt was recorded.";
+    private const string OtherPatient = "The FHIR resource version was committed for another Patient.";
 
     private static readonly SubjectKey Subject = new(SourceBaseUrl, Patient);
     private static readonly SourceResourceKey ResourceKey = new(SourceBaseUrl, "Observation", LogicalId);
@@ -188,7 +189,11 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         stored.Content.ShouldNotBeNull().ShouldAllBe(item => ((Entry)item).Subject is PartySelf);
         stored.Content!.Cast<Entry>().Select(e => ((PartySelf)e.Subject!).ExternalRef!.Id!.Value).ShouldAllBe(id => id == Patient);
         FeederAudit feeder = stored.FeederAudit.ShouldNotBeNull();
-        feeder.OriginatingSystemAudit.ShouldNotBeNull().SystemId.ShouldBe(SourceBaseUrl);
+        FeederAuditDetails originating = feeder.OriginatingSystemAudit.ShouldNotBeNull();
+        originating.SystemId.ShouldBe(SourceBaseUrl);
+        PartyRef feederSubject = originating.Subject.ShouldBeOfType<PartySelf>().ExternalRef.ShouldNotBeNull();
+        (feederSubject.Namespace, feederSubject.Type, feederSubject.Id.ShouldBeOfType<GenericId>().Scheme, feederSubject.Id!.Value)
+            .ShouldBe((SourceBaseUrl, "PERSON", "fhir", Patient));
         DvIdentifier identifier = feeder.OriginatingSystemItemIds.ShouldNotBeNull().ShouldHaveSingleItem();
         (identifier.Issuer, identifier.Id, identifier.Type).ShouldBe((SourceBaseUrl, "Observation/bp/_history/2", "fhir-resource"));
 
@@ -228,6 +233,46 @@ public sealed class CommitFhirHandlerTests : IAsyncLifetime, IDisposable
         Errors(result).ShouldBe(["The FHIR resource version was committed for another Patient."]);
         _unitOfWork.Commits.Count.ShouldBe(1);
         (await _harness.Store.FindEhrIdAsync(Tenant, new SubjectKey(SourceBaseUrl, "p2"), CancellationToken.None)).ShouldBe(otherEhr);
+    }
+
+    [Fact]
+    public async Task GivenACommittedSourceVersionWhoseEhrWasRelinkedToAnotherPatient_WhenEitherPatientCommitsItAgain_ThenUnprocessableAndNothingOfItIsReturnedOrWritten()
+    {
+        CommitFhirView first = (await HandleAsync(Body())).Value;
+        EhrView ehr = (await GetEhrBySubject().HandleAsync(new GetEhrBySubjectQuery(Tenant, Subject), CancellationToken.None)).Value;
+        await RelinkAsync(ehr, "p2");
+
+        // The receipt's contribution is in the EHR now linked to p2, but its composition was committed for p1.
+        OpenEhrResult<CommitFhirView> asNewSubject = await HandleAsync(Body(patient: "p2"));
+
+        // p1 has no EHR any more, so the contribution is in no EHR of theirs.
+        OpenEhrResult<CommitFhirView> asOriginalSubject = await HandleAsync(Body());
+
+        Errors(asNewSubject).ShouldBe([OtherPatient]);
+        Errors(asOriginalSubject).ShouldBe([OtherPatient]);
+        _unitOfWork.Commits.Count.ShouldBe(1);
+        (await _harness.Store.FindEhrIdAsync(Tenant, new SubjectKey(SourceBaseUrl, "p2"), CancellationToken.None)).ShouldBe(first.EhrId);
+        (await _harness.Store.FindEhrIdAsync(Tenant, Subject, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAReceiptCommittedInThePatientsEhrWithACompositionThatNamesNoFeederSubject_WhenCommittedAgain_ThenUnprocessableAndNothingOfItIsReturnedOrWritten()
+    {
+        // Another writer recorded the receipt with a composition that does not name the Patient it was committed for.
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await _harness.Store.CommitAsync(
+            Tenant, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), Subject, OpenEhrTestRm.At(0)), null, CancellationToken.None);
+        (await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.CreateComposition(ehrId, compositionUid, OpenEhrTestRm.At(1)),
+            new IngestionWrite(Receipt("2"), new SourceAssociation(ResourceKey, ehrId, compositionUid), checkpoint: null),
+            CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        Errors(result).ShouldBe([OtherPatient]);
+        _unitOfWork.Commits.ShouldBeEmpty();
     }
 
     [Fact]
