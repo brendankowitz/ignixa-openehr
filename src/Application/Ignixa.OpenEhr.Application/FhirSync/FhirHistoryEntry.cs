@@ -17,8 +17,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <param name="Resource">The resource as it appeared in the page, raw UTF-8 JSON; empty for a delete.</param>
 /// <param name="HasForeignFullUrl">
 /// Whether the entry has a <c>fullUrl</c> that is not exactly the source's URL of this resource,
-/// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c>: the entry claims a
-/// resource of another server (or another resource), so the run fails it rather than committing it.
+/// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c>, absolute or relative to
+/// the source's base URL: the entry claims a resource of another server (or another resource), so the run fails it rather
+/// than committing it.
 /// </param>
 internal sealed record FhirHistoryEntry(
     FhirHistoryOperation Operation,

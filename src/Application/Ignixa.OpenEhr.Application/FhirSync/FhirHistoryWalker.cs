@@ -46,7 +46,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// (<see cref="FhirSyncWindow.Contains"/>: the source's <c>_until</c> is inclusive, the window's end is not) is dropped
 /// without being counted: the window it belongs to reads it. An entry's <c>fullUrl</c>, when present, must be exactly
 /// <c>{SourceBaseUrl}/{type}/{id}</c> or <c>{SourceBaseUrl}/{type}/{id}/_history/{versionId}</c> of the identity read
-/// above (ordinal; a <c>fullUrl</c> that is not a string or cannot be decoded is not); otherwise the entry is still
+/// above, or the same relative to the source's base URL, <c>{type}/{id}</c> or <c>{type}/{id}/_history/{versionId}</c>
+/// (the history endpoint's base is the source's base URL; Ignixa FHIR writes <c>{type}/{id}</c>), compared ordinally (a
+/// <c>fullUrl</c> that is not a string or cannot be decoded is none of them); otherwise the entry is still
 /// returned, marked <see cref="FhirHistoryEntry.HasForeignFullUrl"/>, for the run to fail as an item (the walk goes on:
 /// one foreign entry does not make the rest of the page unreadable). The resource is the exact UTF-8 bytes of
 /// its JSON value in the page (the same text <see cref="JsonElement.GetRawText"/> gives, without transcoding); the host
@@ -291,7 +293,9 @@ internal sealed partial class FhirHistoryWalker
     }
 
     // Whether the entry has a fullUrl that is not exactly the source's URL of the resource or of this version of it (a
-    // fullUrl that is not a string, or cannot be decoded, is not). Absent, it says nothing, so the entry is not foreign.
+    // fullUrl that is not a string, or cannot be decoded, is not). Relative, it resolves against the history endpoint's
+    // base, which is the source's base URL, so "{type}/{id}" and "{type}/{id}/_history/{version}" are the source's own
+    // (Ignixa FHIR writes the first). Absent, it says nothing, so the entry is not foreign.
     private static bool HasForeignFullUrl(JsonElement entry, string sourceBaseUrl, string type, string id, string version)
     {
         JsonElement fullUrl = Property(entry, "fullUrl");
@@ -300,10 +304,13 @@ internal sealed partial class FhirHistoryWalker
             return false;
         }
 
-        string resource = $"{sourceBaseUrl}/{type}/{id}";
+        string resource = $"{type}/{id}";
+        string versioned = $"{resource}/{HistoryPath}/{version}";
         return (fullUrl.ValueKind == JsonValueKind.String ? Decode(fullUrl) : null) is not { } url
             || !(string.Equals(url, resource, StringComparison.Ordinal)
-                || string.Equals(url, $"{resource}/{HistoryPath}/{version}", StringComparison.Ordinal));
+                || string.Equals(url, versioned, StringComparison.Ordinal)
+                || string.Equals(url, $"{sourceBaseUrl}/{resource}", StringComparison.Ordinal)
+                || string.Equals(url, $"{sourceBaseUrl}/{versioned}", StringComparison.Ordinal));
     }
 
     private static string? ReadUpsert(JsonElement entry, JsonElement response, string sourceBaseUrl, out FhirHistoryEntry? read)

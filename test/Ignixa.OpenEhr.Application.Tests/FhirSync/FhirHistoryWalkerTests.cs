@@ -331,7 +331,15 @@ public sealed class FhirHistoryWalkerTests
     [InlineData("\"https://fhir.example.org/r4/Observation/b\"")]
     [InlineData("\"https://fhir.example.org/r4/Observation/a/_history/2\"")]
     [InlineData("\"https://fhir.example.org/r4/Observation/a/\"")]
-    [InlineData("\"Observation/a\"")]
+    [InlineData("\"Observation/b\"")]
+    [InlineData("\"Patient/a\"")]
+    [InlineData("\"Observation/a/_history/2\"")]
+    [InlineData("\"Observation/a/\"")]
+    [InlineData("\"/Observation/a\"")]
+    [InlineData("\"observation/a\"")]
+    [InlineData("\"r4/Observation/a\"")]
+    [InlineData("\"Observation/a/_history\"")]
+    [InlineData("\"urn:uuid:00000000-0000-0000-0000-0000000000e0\"")]
     [InlineData("\"\"")]
     [InlineData("\"\\ud800\"")]
     [InlineData("42")]
@@ -351,6 +359,8 @@ public sealed class FhirHistoryWalkerTests
     [Theory]
     [InlineData("https://fhir.example.org/r4/Observation/a")]
     [InlineData("https://fhir.example.org/r4/Observation/a/_history/1")]
+    [InlineData("Observation/a")]
+    [InlineData("Observation/a/_history/1")]
     [InlineData(null)]
     public async Task GivenAnEntryWhoseFullUrlIsTheSourcesUrlOfItsResourceOrVersionOrAbsent_WhenWalked_ThenItIsNotMarkedForeign(string? fullUrl)
     {
@@ -368,6 +378,35 @@ public sealed class FhirHistoryWalkerTests
         FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
 
         walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries.Select(e => e.HasForeignFullUrl).ShouldBe([false, false]);
+    }
+
+    [Fact]
+    public async Task GivenIgnixaFhirsHistoryEntriesWithTheirRelativeFullUrl_WhenWalked_ThenTheyAreReadAndNotMarkedForeign()
+    {
+        // The shape Ignixa FHIR writes (StreamingBundleSerializer): a version-agnostic relative fullUrl, the request, and
+        // a response with status, lastModified in the round-trip format and a weak etag.
+        JsonNode upsert = JsonNode.Parse(
+            """
+            {"fullUrl":"Observation/a",
+             "resource":{"resourceType":"Observation","id":"a","meta":{"versionId":"1","lastUpdated":"2026-03-01T10:00:00.000+00:00"},"status":"final"},
+             "request":{"method":"PUT","url":"Observation/a"},
+             "response":{"status":"200","lastModified":"2026-03-01T10:00:00.0000000+00:00","etag":"W/\"1\""}}
+            """)!;
+        JsonNode delete = JsonNode.Parse(
+            """
+            {"fullUrl":"Observation/a",
+             "request":{"method":"DELETE","url":"Observation/a"},
+             "response":{"status":"204","lastModified":"2026-03-01T11:00:00.0000000+00:00","etag":"W/\"2\""}}
+            """)!;
+        _source.Serve(Window.FirstPageUri(Tenant()).AbsoluteUri, Page(null, delete, upsert));
+
+        FhirHistoryWalk walk = await Walker().WalkAsync(Tenant(), Window, CancellationToken.None);
+
+        walk.ShouldBeOfType<FhirHistoryWalk.Completed>().Entries
+            .Select(e => (e.Operation, e.ResourceType, e.LogicalId, e.VersionId, e.HasForeignFullUrl))
+            .ShouldBe([
+                (FhirHistoryOperation.Upsert, "Observation", "a", "1", false),
+                (FhirHistoryOperation.Delete, "Observation", "a", "2", false)]);
     }
 
     [Fact]

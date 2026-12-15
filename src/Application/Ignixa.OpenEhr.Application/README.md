@@ -516,8 +516,11 @@ caller's token is thrown). The caller builds the URI and parses the body.
   method, an upsert without a resource, or without a valid type name, FHIR id, version id or instant with an offset is
   skipped and counted with a fixed reason (`A history entry has no valid version id, so it cannot be deduplicated.` and
   its siblings): without a version a receipt cannot deduplicate it. An entry's `fullUrl`, when present, must be exactly
-  `{SourceBaseUrl}/{type}/{id}` or `{SourceBaseUrl}/{type}/{id}/_history/{versionId}` of that identity (compared
-  ordinally; one that is not a string is not); otherwise the entry is kept but marked, and the run **fails** it as an
+  `{SourceBaseUrl}/{type}/{id}` or `{SourceBaseUrl}/{type}/{id}/_history/{versionId}` of that identity, or the same
+  relative to the source's base URL, `{type}/{id}` or `{type}/{id}/_history/{versionId}` (a relative `fullUrl` resolves
+  against the history endpoint's base, which is `SourceBaseUrl`; Ignixa FHIR writes `{type}/{id}`), compared ordinally
+  (one that is not a string is none of them); otherwise (another server's URL, another resource or version, a
+  `urn:uuid:` such as the error entry's, `/{type}/{id}`) the entry is kept but marked, and the run **fails** it as an
   item (**Entries** below), not the walk: the rest of the window is the source's own and is still applied. An absent
   `fullUrl` is accepted. The resource is passed on as the exact UTF-8 bytes
   of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw

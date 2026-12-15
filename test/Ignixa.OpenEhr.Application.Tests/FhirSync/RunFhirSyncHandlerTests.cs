@@ -157,7 +157,11 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [InlineData("https://fhir.example.org/r4/Patient/bp")]
     [InlineData("https://FHIR.example.org/r4/Observation/bp")]
     [InlineData("https://fhir.example.org/r4/./Observation/bp")]
-    [InlineData("Observation/bp")]
+    [InlineData("Observation/other")]
+    [InlineData("Patient/bp")]
+    [InlineData("Observation/bp/_history/2")]
+    [InlineData("/Observation/bp")]
+    [InlineData("urn:uuid:00000000-0000-0000-0000-0000000000e0")]
     [InlineData("urn:uuid:5c5f3c3e-6bde-4b4a-9f39-8a2d7a8f7b10")]
     [InlineData("")]
     public async Task GivenAnEntryWhoseFullUrlIsNotExactlyTheSourcesUrlOfItsResource_WhenRun_ThenTheItemFailsAndNothingIsCommitted(string fullUrl)
@@ -175,6 +179,8 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [Theory]
     [InlineData("https://fhir.example.org/r4/Observation/bp")]
     [InlineData("https://fhir.example.org/r4/Observation/bp/_history/1")]
+    [InlineData("Observation/bp")]
+    [InlineData("Observation/bp/_history/1")]
     public async Task GivenAnEntryWhoseFullUrlIsExactlyTheSourcesUrlOfItsResourceOrVersion_WhenRun_ThenItIsCommitted(string fullUrl)
     {
         await _harness.ServeHistoryAsync([WithFullUrl(Upsert(Observation("bp", "1")), fullUrl)]);
@@ -185,6 +191,28 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenDeleteModeAndIgnixaFhirsHistoryEntriesWithTheirRelativeFullUrl_WhenRun_ThenTheVersionIsCommittedAndTheDeletionApplied()
+    {
+        // The entry shape Ignixa FHIR writes: fullUrl "{Type}/{id}" (relative, version-agnostic), the request, and a
+        // response with status, lastModified (round-trip format) and a weak etag.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([IgnixaEntry(Upsert(Observation("bp", "1")), "PUT", "200", "1", Updated)]);
+
+        FhirSyncRunView created = (await _harness.RunAsync()).Value;
+
+        created.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        created.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([IgnixaEntry(Delete("Observation", "bp", "2"), "DELETE", "204", "2", Updated.AddMinutes(1))]);
+
+        FhirSyncRunView deleted = (await _harness.RunAsync()).Value;
+
+        deleted.Counts.ShouldBe(FhirSyncCounts.None with { Deleted = 1 });
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
     }
 
     [Fact]
@@ -1471,6 +1499,22 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     {
         JsonObject json = JsonNode.Parse(entry)!.AsObject();
         json["fullUrl"] = fullUrl;
+        return json.ToJsonString();
+    }
+
+    // The entry as Ignixa FHIR writes it to a history Bundle: fullUrl and request.url "Observation/bp" (relative), and a
+    // response with the status, lastModified in the round-trip format and the weak etag of the version.
+    private static string IgnixaEntry(string entry, string method, string status, string version, DateTimeOffset lastModified)
+    {
+        JsonObject json = JsonNode.Parse(entry)!.AsObject();
+        json["fullUrl"] = "Observation/bp";
+        json["request"] = new JsonObject { ["method"] = method, ["url"] = "Observation/bp" };
+        json["response"] = new JsonObject
+        {
+            ["status"] = status,
+            ["lastModified"] = lastModified.ToString("o", CultureInfo.InvariantCulture),
+            ["etag"] = $"W/\"{version}\"",
+        };
         return json.ToJsonString();
     }
 
