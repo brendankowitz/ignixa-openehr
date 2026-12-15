@@ -17,7 +17,7 @@ public sealed class TenantZeroE2ETests
     [E2EFact]
     public void GivenTenantZero_WhenBuildAddress_ThenClientRefusesIt()
     {
-        Should.Throw<ArgumentOutOfRangeException>(() => OpenEhrServiceAddress.ForTenant(new Uri("http://localhost:18080"), 0));
+        Should.Throw<ArgumentOutOfRangeException>(() => OpenEhrServiceAddress.ForTenant(E2EEnvironment.RequireHealthyBaseUri(), 0));
     }
 
     [E2EFact]

@@ -2,12 +2,15 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Net;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
 /// Where the compose stack is and whether it answers. The configured address is resolved and probed once per process,
-/// during test discovery, so every E2E test is skipped (never failed) when no stack is running.
+/// during test discovery. A stack that cannot be reached (connection failure, DNS failure, timeout) skips the E2E
+/// tests; a stack that answers <c>/health/live</c> with a non-success status does not, so the tests run and fail
+/// visibly instead of hiding a broken deployment.
 /// </summary>
 internal static class E2EEnvironment
 {
@@ -17,18 +20,31 @@ internal static class E2EEnvironment
     private const string StartCommand = "docker compose -f deploy/compose.yaml --env-file deploy/.env up -d";
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
-    private static readonly Lazy<Target> Resolved = new(Resolve);
+    private static readonly Lazy<StackTarget> Resolved = new(() => Resolve(Environment.GetEnvironmentVariable(BaseUrlVariable)));
 
-    /// <summary>Why the tests cannot run, or null when the stack answered its liveness probe.</summary>
+    /// <summary>Why the tests are skipped, or null when they should run.</summary>
     public static string? SkipReason => Resolved.Value.SkipReason;
 
-    /// <summary>The server root (scheme, host, port and any path prefix), without a trailing slash.</summary>
-    /// <exception cref="InvalidOperationException">The address is unusable; tests are skipped in that case and never get here.</exception>
-    public static Uri BaseUri => Resolved.Value.BaseUri ?? throw new InvalidOperationException("The E2E base address is not usable.");
+    /// <summary>
+    /// The server root (scheme, host, port and any path prefix) of a stack that answered its liveness probe successfully.
+    /// Every test reaches the stack through this, so it is where an unhealthy stack fails each test with the URL and status.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The stack answered <c>/health/live</c> with a non-success status.</exception>
+    public static Uri RequireHealthyBaseUri() => RequireHealthy(Resolved.Value);
 
-    private static Target Resolve()
+    internal static Uri RequireHealthy(StackTarget target)
     {
-        string? configured = Environment.GetEnvironmentVariable(BaseUrlVariable);
+        if (target.UnhealthyReason is { } unhealthy)
+        {
+            throw new InvalidOperationException(unhealthy);
+        }
+
+        return target.BaseUri ?? throw new InvalidOperationException(target.SkipReason ?? "The E2E base address is not usable.");
+    }
+
+    /// <summary>Resolves <paramref name="configured"/> (null or blank: the default address) and probes it.</summary>
+    internal static StackTarget Resolve(string? configured)
+    {
         string text = string.IsNullOrWhiteSpace(configured) ? DefaultBaseUrl : configured.Trim();
 
         // User info, a query or a fragment would be refused by OpenEhrServiceAddress later, so refuse them here as a skip.
@@ -38,36 +54,49 @@ internal static class E2EEnvironment
             || baseUri.Query.Length > 0
             || baseUri.Fragment.Length > 0)
         {
-            return new Target(null, $"{BaseUrlVariable} is not an absolute http or https URL without user info, query or fragment; unset it to use {DefaultBaseUrl}.");
+            return new StackTarget(null, $"{BaseUrlVariable} is not an absolute http or https URL without user info, query or fragment; unset it to use {DefaultBaseUrl}.", null);
         }
 
         var root = new Uri(baseUri.GetLeftPart(UriPartial.Path).TrimEnd('/'), UriKind.Absolute);
-        return new Target(root, Probe(root));
+        return Probe(root);
     }
 
     // Discovery is synchronous (the attribute constructor), so this blocks on one short request, once per process.
-    private static string? Probe(Uri root)
+    private static StackTarget Probe(Uri root)
     {
-        string unreachable = $"The openEHR stack at {root} is not reachable: GET /health/live failed or did not answer within {ProbeTimeout.TotalSeconds} s. "
-            + $"Start it with `{StartCommand}` or set {BaseUrlVariable} to a running stack.";
-
+        HttpStatusCode status;
         try
         {
             using var http = new HttpClient { Timeout = ProbeTimeout };
             using HttpResponseMessage response = http.GetAsync(new Uri(root.AbsoluteUri.TrimEnd('/') + "/health/live")).GetAwaiter().GetResult();
-            return response.IsSuccessStatusCode
-                ? null
-                : $"The openEHR stack at {root} answered GET /health/live with status {(int)response.StatusCode}, so it is not healthy. Start it with `{StartCommand}` or set {BaseUrlVariable} to a healthy stack.";
+            status = response.StatusCode;
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is { } answered)
+        {
+            status = answered;
         }
         catch (HttpRequestException)
         {
-            return unreachable;
+            return Unreachable(root);
         }
         catch (OperationCanceledException)
         {
-            return unreachable;
+            return Unreachable(root);
         }
+
+        return (int)status is >= 200 and < 300
+            ? new StackTarget(root, null, null)
+            : new StackTarget(
+                root,
+                null,
+                $"The openEHR stack at {root} answered GET /health/live with status {(int)status} ({status}): it is up but not healthy, so the E2E tests cannot run. "
+                + $"Check the server's logs, or set {BaseUrlVariable} to a healthy stack.");
     }
 
-    private sealed record Target(Uri? BaseUri, string? SkipReason);
+    private static StackTarget Unreachable(Uri root)
+        => new(
+            root,
+            $"The openEHR stack at {root} is not reachable: GET /health/live failed to connect or did not answer within {ProbeTimeout.TotalSeconds} s. "
+            + $"Start it with `{StartCommand}` or set {BaseUrlVariable} to a running stack.",
+            null);
 }

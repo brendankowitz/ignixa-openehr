@@ -20,14 +20,14 @@ internal static class E2EStack
     // "tenant 1's template is not visible to tenant 2" true whatever the order of the tests or what else uploads.
     private static readonly Lazy<Task> TemplateReady = new(() => Client(TenantOne).UploadTemplateAsync(E2EData.TemplateXml()));
 
-    public static OpenEhrClient Client(int tenantId) => new(Http, OpenEhrServiceAddress.ForTenant(E2EEnvironment.BaseUri, tenantId));
+    public static OpenEhrClient Client(int tenantId) => new(Http, OpenEhrServiceAddress.ForTenant(E2EEnvironment.RequireHealthyBaseUri(), tenantId));
 
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to tenant 1 on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;
 
     /// <summary>A raw GET of <paramref name="pathAfterRoot"/> (no leading slash), for routes the client refuses to build.</summary>
     public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot)
-        => Http.GetAsync(new Uri(E2EEnvironment.BaseUri.AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot));
+        => Http.GetAsync(new Uri(E2EEnvironment.RequireHealthyBaseUri().AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot));
 
     /// <summary>Creates an EHR with a server-assigned id and returns the id.</summary>
     public static async Task<string> CreateEhrAsync(int tenantId = TenantOne)
