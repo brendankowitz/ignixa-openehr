@@ -662,6 +662,9 @@ Entries are handled oldest first.
   when the EHR's link is restored or the audit and the link have come to agree on another Patient, until the deletion is
   superseded (**Order** above: a newer version in the window with a committed receipt, or a stored source version not
   older than the deletion, even one outside the window) or its receipt becomes `Failed` (poison) after `MaxAttempts`.
+  The text is never replaced: a later attempt that fails for any other reason (a stored version it cannot be ordered
+  against or without a readable source version, contention, a `fullUrl` that is not the source's) records the
+  refusal's text again, not its own, so the next attempt still refuses instead of planning afresh.
   (A refused deletion that finds nothing left to delete, no association or a composition already deleted, is skipped
   as above, with nothing written.) Other `Pending` deletion failures are retried normally.
 - An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes

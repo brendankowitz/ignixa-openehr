@@ -493,6 +493,48 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenADeletionRefusedForARelink_WhenLaterAttemptsFailForAnotherReasonOrFindAnOlderStoredVersion_ThenEachRecordsTheRelinkRefusalUntilPoisonAndNothingIsDeleted()
+    {
+        // Kite R24 round 2: run 1 refuses the deletion (v4) for the relink. Before run 2, $commit stores an opaque version
+        // (x) for p2, which cannot be ordered against the deletion: run 2 fails it, and must record the relink refusal, not
+        // its own reason. Before run 3, $commit stores v3 for p2, older than the deletion: run 3 must still refuse it
+        // (it would otherwise plan afresh, find the audit and the link agreeing on p2, and delete p2's composition).
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        await _harness.RelinkAsync(from: "p1", to: "p2");
+        string deletion = Delete("Observation", "bp", "4");
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView first = (await _harness.RunAsync()).Value;
+
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+
+        (await _harness.CommitAsync(Observation("bp", "x", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView second = (await _harness.RunAsync()).Value;
+
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        second.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
+
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView third = (await _harness.RunAsync()).Value;
+
+        third.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1 });
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Failed, 3, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/x", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
     public async Task GivenADeletionRefusedForARelink_WhenDollarCommitThenCommitsANewerVersion_ThenTheNextRunSkipsTheDeletionAsSuperseded()
     {
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;

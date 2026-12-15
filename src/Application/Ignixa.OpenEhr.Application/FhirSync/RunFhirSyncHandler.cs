@@ -64,7 +64,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="DeletionOvertakenError"/> when a retry finds a newer composition version than the one the deletion was
 /// planned against). Either refusal stands: it is on the receipt, so every later attempt (in any later run) repeats it
 /// with the same text and without planning or writing, until the deletion is superseded (below) or its receipt fails for
-/// good, never re-planned against whatever Patient or version the store holds by then.
+/// good, never re-planned against whatever Patient or version the store holds by then; a later attempt that fails for
+/// another reason (a stored version it cannot be ordered against, contention, a fullUrl that is not the source's)
+/// records the refusal's text again rather than its own, so the refusal is never erased.
 /// </para>
 /// <para>
 /// Order. A resource's versions are applied in the order they were made, assuming one run per tenant at a time (the
@@ -322,6 +324,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private static SourceVersionKey KeyOf(FhirSyncTenant tenant, FhirHistoryEntry entry) =>
         new(new SourceResourceKey(tenant.Source.SourceBaseUrl, entry.ResourceType, entry.LogicalId), entry.VersionId);
 
+    // The refusal of a deletion (for a relink, or for being overtaken) an earlier attempt recorded on the receipt, which
+    // stands until the deletion is superseded or the receipt fails for good; null when there is none.
+    private static string? StandingRefusal(SourceReceipt? receipt) =>
+        receipt is { State: ReceiptState.Pending, LastError: PatientRelinkedError or DeletionOvertakenError } ? receipt.LastError : null;
+
     // Walks run.Window; while the walk stops only because the window has more pages or bytes than one run reads, halves
     // the window's span after floor (the checkpoint, else the window's start) and walks again (FhirSyncWindow.TryShrink),
     // so a backlog larger than one run is caught up over successive runs, each moving the checkpoint to the end of the
@@ -395,18 +402,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         // then poison after MaxAttempts) where an operator finds it, holding the checkpoint until then, rather than
         // being skipped past it unseen. The walker reads the fullUrl (it alone parses the page); the run decides the
         // item's outcome, as for every other item failure.
+        string? standing = StandingRefusal(receipt);
         Step step = entry.HasForeignFullUrl ? Step.Fail(ForeignFullUrlError) : entry.Operation switch
         {
             // A refusal for a relink or for being overtaken, recorded on the receipt by an earlier attempt, stands in every
             // later run (crash-safe, since it is on the receipt): the committer answers the deletion again without
             // planning it unless a newer version supersedes it.
-            FhirHistoryOperation.Delete => await DeleteAsync(
-                    tenant,
-                    key,
-                    entry.LastUpdated,
-                    receipt is { State: ReceiptState.Pending, LastError: PatientRelinkedError or DeletionOvertakenError } ? receipt.LastError : null,
-                    cancellationToken)
-                .ConfigureAwait(false),
+            FhirHistoryOperation.Delete => await DeleteAsync(tenant, key, entry.LastUpdated, standing, cancellationToken).ConfigureAwait(false),
             _ => await UpsertAsync(run, entry, cancellationToken).ConfigureAwait(false),
         };
         if (step.StopReason is { } stop)
@@ -416,8 +418,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
         if (step.Error is { } error)
         {
+            // A standing refusal is never replaced: whatever this attempt failed for (a stored version it cannot be ordered
+            // against, contention, anything but a supersession, which is not a failure), the receipt keeps the refusal's
+            // text, so the next attempt refuses again instead of planning afresh against whatever the store holds then.
             SourceReceipt failed = await _ingestion
-                .RecordFailureAsync(tenant.TenantId, key, error, tenant.MaxAttempts, cancellationToken)
+                .RecordFailureAsync(tenant.TenantId, key, standing ?? error, tenant.MaxAttempts, cancellationToken)
                 .ConfigureAwait(false);
 
             // The receipt was neither committed nor failed when read above: Failed now is this attempt's doing (poison, once
