@@ -83,6 +83,32 @@ public sealed class FhirConnectReloadTests : IDisposable
         await response.ShouldBeOpenEhrErrorAsync(403);
     }
 
+    // In single-tenant mode the tenant check passes without a tenant claim, so the admin role alone decides.
+    [Fact]
+    public async Task GivenSingleTenantJwtWithoutTheAdminRole_WhenReloaded_Then403()
+    {
+        await using OpenEhrFactory factory = _fhirConnect.Configure(OpenEhrFactory.SingleTenantJwt(), 1);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await ReloadAsync(
+            client, 1, ("Authorization", $"Bearer {TestTokens.Valid(TestTokens.Claim("roles", "reader"))}"));
+
+        (await response.ShouldBeOpenEhrErrorAsync(403)).ShouldBe("You are not authorized to access this resource.");
+    }
+
+    [Fact]
+    public async Task GivenSingleTenantJwtWithTheAdminRole_WhenReloaded_Then200()
+    {
+        await using OpenEhrFactory factory = _fhirConnect.Configure(OpenEhrFactory.SingleTenantJwt(), 1);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await ReloadAsync(
+            client, 1, ("Authorization", $"Bearer {TestTokens.Valid(TestTokens.Claim("roles", "openehr.admin"))}"));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        (await response.Content.ReadAsStringAsync()).ShouldBe(Counts);
+    }
+
     [Fact]
     public async Task GivenNoToken_WhenReloaded_Then401()
     {
