@@ -214,6 +214,37 @@ public sealed class FhirSyncHostedServiceTests
         entry.Texts.ShouldAllBe(text => !text.Contains("Zq7", StringComparison.OrdinalIgnoreCase));
     }
 
+    // A log sink that throws (once) while the run's summary (Information) or its failure (Error) is logged would otherwise
+    // end the tenant's loop, and with one tenant fault ExecuteAsync and stop the host. The iteration's fault is logged as
+    // its types and frames instead, and the loop goes on.
+    [Theory]
+    [InlineData(LogLevel.Information)]
+    [InlineData(LogLevel.Error)]
+    public async Task GivenALogSinkThatThrows_WhenARunIsLogged_ThenTheFaultIsLoggedAsItsTypesAndTheLoopGoesOn(LogLevel level)
+    {
+        using var sink = new OnceThrowingLoggerProvider(typeof(FhirSyncHostedService).FullName!, level);
+        await using var harness = new FhirSyncJobHarness(sink, FhirSyncJobHarness.Tenant(4));
+        if (level == LogLevel.Error)
+        {
+            harness.Run = (_, _) => throw new InvalidOperationException("Zq7 the store failed");
+        }
+
+        await harness.Service.StartAsync(CancellationToken.None);
+        harness.SignalStarted();
+        await harness.Time.WaitForScheduledTimersAsync(1);
+        harness.Time.Advance(Interval);
+        await harness.WaitForRunsAsync(2);
+
+        harness.Service.ExecuteTask!.IsCompleted.ShouldBeFalse();
+        RecordedLogEntry fault = harness.ServiceLogs().Where(entry => entry.EventId.Id == 7).ShouldHaveSingleItem();
+        fault.Level.ShouldBe(LogLevel.Error);
+        fault.Exception.ShouldBeNull();
+        fault.Message.ShouldStartWith(
+            "The FHIR sync job's turn for tenant 4 faulted unexpectedly; it tries again after its interval. Exception types: System.AggregateException, System.InvalidOperationException. Stack frames:");
+        harness.Logs.Entries.SelectMany(entry => entry.Texts)
+            .ShouldAllBe(text => !text.Contains("Zq7", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task GivenARunInProgress_WhenTheHostStops_ThenTheRunIsCanceledAndTheLoopEndsWithoutAnError()
     {

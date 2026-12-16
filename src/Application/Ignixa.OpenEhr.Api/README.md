@@ -790,6 +790,7 @@ object or message is logged; every placeholder is also a structured state value.
 | 4 | Error | the run threw with a `DbException` in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
 | 5 | Error | a sensitive HTTP EventSource is enabled (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.` |
 | 6 | Error | such an EventSource cannot be found to check (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource could not be found to check that it is disabled. It tries again after its interval.` |
+| 7 | Error | anything else the turn threw (a log sink that fails while the run is logged, say) | `The FHIR sync job's turn for tenant <id> faulted unexpectedly; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3; a failure to log this is dropped, and the loop goes on either way |
 
 A `Failed` run is a result, not a problem (the source misbehaved, or the run's bounds or time ran out), so it is event
 1 with its `Reason`; alert on that or on the metrics. A foreign entry (`Foreign entry error`) leaves no receipt, so event 1

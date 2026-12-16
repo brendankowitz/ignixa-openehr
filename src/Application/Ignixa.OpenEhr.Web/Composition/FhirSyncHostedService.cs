@@ -28,7 +28,9 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// sentences); a refusal (a problem: storage that cannot run the job, a tenant without an engine or with a template its
 /// engine does not map) at Warning with its fixed text; an exception (a store failure, a bug) at Error as the type of
 /// every exception in its chain and either its stack frames as method signatures or, for a database failure, its error
-/// numbers (<see cref="ExceptionDescription"/>), never its messages or the exception itself. Each is followed by the next
+/// numbers (<see cref="ExceptionDescription"/>), never its messages or the exception itself. Anything else a turn throws
+/// (a log sink that fails, say) is logged the same way as a fault of the turn, and a failure to log that is dropped. Each
+/// is followed by the next
 /// run after the interval: a failing tenant never stops the host or another tenant's loop. The host's stop cancels a run
 /// in progress (the Application propagates the cancellation) and ends every loop without logging.
 /// </para>
@@ -84,13 +86,41 @@ internal sealed partial class FhirSyncHostedService(
         await started.Task;
     }
 
-    // One tenant's runs, one after another; throws only the host's cancellation.
+    // One tenant's runs, one after another; throws only the host's cancellation. Anything else a turn throws (the guard,
+    // or a log sink failing while the run is logged) is logged as its types and frames and the next turn follows: one
+    // exception ending the loop would stop the tenant's sync silently, and with one tenant fault ExecuteAsync, which
+    // stops the host and logs the exception, message and all.
     private async Task RunTenantAsync(FhirSyncTenant tenant, CancellationToken stoppingToken)
     {
         while (true)
         {
-            await RunOnceAsync(tenant, stoppingToken);
+            try
+            {
+                await RunOnceAsync(tenant, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                LogTurnFault(tenant.TenantId.Value, exception);
+            }
+
             await Task.Delay(tenant.Interval, timeProvider, stoppingToken);
+        }
+    }
+
+    // The fault may be the log failing, so logging it can fail too; that failure is dropped (as StartupFailure drops one)
+    // so the loop goes on, and the next turn logs as usual.
+    private void LogTurnFault(int tenantId, Exception exception)
+    {
+        try
+        {
+            TurnFault(logger, tenantId, ExceptionDescription.TypeNames(exception), ExceptionDescription.StackFrames(exception));
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -228,4 +258,10 @@ internal sealed partial class FhirSyncHostedService(
         Level = LogLevel.Error,
         Message = "The FHIR sync job did not run for tenant {TenantId}: the {EventSource} EventSource could not be found to check that it is disabled. It tries again after its interval.")]
     private static partial void EventSourceNotFound(ILogger logger, int tenantId, string eventSource);
+
+    [LoggerMessage(
+        EventId = 7,
+        Level = LogLevel.Error,
+        Message = "The FHIR sync job's turn for tenant {TenantId} faulted unexpectedly; it tries again after its interval. Exception types: {ExceptionTypes}. Stack frames:{StackFrames}")]
+    private static partial void TurnFault(ILogger logger, int tenantId, string exceptionTypes, string stackFrames);
 }

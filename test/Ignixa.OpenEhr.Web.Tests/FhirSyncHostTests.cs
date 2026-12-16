@@ -35,6 +35,28 @@ public sealed class FhirSyncHostTests : IDisposable
             "The FHIR sync job did not run for tenant 4; it tries again after its interval. FHIR Connect is not configured for this tenant.");
     }
 
+    // A log sink that throws on the job's first entry (the refusal) neither ends the loop nor reaches the host: a faulted
+    // ExecuteAsync would stop it and log "BackgroundService failed" with the exception.
+    [Fact]
+    public async Task GivenALogSinkThatThrowsOnTheJobsFirstEntry_WhenTheHostRuns_ThenTheJobAndTheHostGoOn()
+    {
+        using var sink = new OnceThrowingLoggerProvider(typeof(FhirSyncHostedService).FullName!, LogLevel.Warning);
+        await using WebFactory factory = SyncTenant(enabled: true)
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:Interval", "00:00:01")
+            .WithServices(services => services.AddSingleton<ILoggerProvider>(sink));
+        using HttpClient client = factory.CreateClient();
+
+        int refusals = await factory.Logs.WaitForAsync(IsRefusal, 2, TimeSpan.FromSeconds(30));
+
+        refusals.ShouldBeGreaterThanOrEqualTo(2);
+        using HttpResponseMessage live = await client.GetAsync("/health/live");
+        live.IsSuccessStatusCode.ShouldBeTrue();
+        factory.Logs.Entries.ShouldContain(entry => entry.Category == typeof(FhirSyncHostedService).FullName && entry.EventId.Id == 7);
+        factory.Logs.Entries.ShouldNotContain(entry => entry.Message.Contains("BackgroundService failed", StringComparison.Ordinal));
+        factory.Logs.Entries.SelectMany(entry => entry.Texts)
+            .ShouldAllBe(text => !text.Contains(OnceThrowingLoggerProvider.Marker, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task GivenADisabledSyncTenant_WhenTheHostStarts_ThenTheJobLogsNothing()
     {

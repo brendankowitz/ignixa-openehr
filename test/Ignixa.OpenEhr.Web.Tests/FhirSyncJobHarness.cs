@@ -35,6 +35,12 @@ internal sealed class FhirSyncJobHarness : IAsyncDisposable
     private int _scopes;
 
     public FhirSyncJobHarness(params FhirSyncTenantOptions[] tenants)
+        : this(extraLog: null, tenants)
+    {
+    }
+
+    /// <summary>A harness whose service also logs to <paramref name="extraLog"/> (a provider that fails, say).</summary>
+    public FhirSyncJobHarness(ILoggerProvider? extraLog, params FhirSyncTenantOptions[] tenants)
     {
         var integration = new FhirIntegrationOptions();
         var sync = new FhirSyncOptions();
@@ -51,7 +57,14 @@ internal sealed class FhirSyncJobHarness : IAsyncDisposable
                 return new RunMediator(this);
             })
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        _loggerFactory = LoggerFactory.Create(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs));
+        _loggerFactory = LoggerFactory.Create(logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Trace).AddProvider(Logs);
+            if (extraLog is not null)
+            {
+                logging.AddProvider(extraLog);
+            }
+        });
         Service = new FhirSyncHostedService(
             new FhirSyncSettings(sync, new FhirIntegrationSettings(integration)),
             _services.GetRequiredService<IServiceScopeFactory>(),
