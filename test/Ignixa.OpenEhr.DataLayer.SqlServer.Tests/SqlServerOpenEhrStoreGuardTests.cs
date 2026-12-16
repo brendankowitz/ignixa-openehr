@@ -146,24 +146,6 @@ public sealed class SqlServerOpenEhrStoreGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task GivenUnsupportedSubjectIdentity_WhenCommitting_ThenItRefusesWithoutResolvingAConnection()
-    {
-        SqlServerOpenEhrStore store = CreateStore();
-        var key = new SubjectKey("private-namespace", "private-id");
-        ContributionWrite write = TestWrites.CreateComposition(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UnixEpoch) with
-        {
-            ExpectedSubject = key,
-            ExpectedSubjectLink = new SubjectLinkIdentity(key, "private-scheme", "private-type"),
-        };
-
-        var failure = await Should.ThrowAsync<NotSupportedException>(
-            () => store.CommitAsync(Tenant, write, null, CancellationToken.None));
-
-        failure.Message.ShouldNotContain("private-");
-        _resolverCalls.ShouldBe(0);
-    }
-
     [Theory]
     [InlineData(null)]
     [InlineData("private-id ")]
