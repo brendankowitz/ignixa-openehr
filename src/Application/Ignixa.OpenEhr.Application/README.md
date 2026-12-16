@@ -81,21 +81,35 @@ an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the resul
 | `$tofhir` | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200 | `FhirConnectBundleJson.Write(writer, ToFhirView)` |
 | reload | the admin endpoint (Bison's route) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) |
 
-Responses are `application/fhir+json` (FHIR R4). The writers write one JSON value to a `Utf8JsonWriter`; on a writer
+Success answers are `application/fhir+json; charset=utf-8` (FHIR R4) when the request's `Accept` allows
+`application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and
+the same bytes as `application/json; charset=utf-8` (R4 also defines it as a FHIR JSON format) when `Accept` allows
+`application/json` but not `application/fhir+json`; an `Accept` that allows neither (for example `application/xml`, or
+both types at q=0) is 406 `The requested media type is not supported; this resource produces application/fhir+json,
+application/json.` (`FhirConnectContent.ResponseContentType`, the Api's content negotiation filter). Request bodies
+must be `application/fhir+json` or `application/json`, otherwise 415. The writers write one JSON value to a
+`Utf8JsonWriter`; on a writer
 exception the partial document must be discarded (it cannot occur for a view the handler made). `tenantId` follows the
 openEHR routes' tenancy rules (tenant 0 is never addressable).
 
+- **Body cap (all three operations).** The Api reads each body within `OpenEhrApiOptions.MaxFhirConnectBodyBytes`
+  (`OpenEhr:Api:MaxFhirConnectBodyBytes`): default 8,388,608 bytes (8 MiB, the engine's raw bound), accepted range 1 to
+  104,857,600 bytes (100 MiB), anything else failing host start. It is enforced at the transport, so a body past it,
+  chunked ones included, is refused before anything reaches the Application with 413 `Payload Too Large`; the server's
+  own request body limit, when lower, applies instead, with the same answer.
 - **`$toopenehr` and `$commit` bodies** are passed to the command as the raw request bytes (`ReadOnlyMemory<byte>`):
-  the Api must not parse, validate or re-serialize them. The engine reads them within its own bounds (8 MiB raw, 4 MiB
-  compact, depth 64) and reports anything past them as a `limit` issue. What the caller gets then differs by operation:
+  the Api must not parse, validate or re-serialize them. Within that cap, the engine reads them within its own bounds
+  (8 MiB raw, 4 MiB compact, depth 64) and   reports anything past them as a `limit` issue (raising the cap above 8 MiB does not let the engine read more). What
+  the caller gets then differs by operation:
   `$toopenehr` answers 200 with that issue in `outcome` (a pure transform reports what it could not read), while
   `$commit` answers 422 because the source was not admitted (`The FHIR source was not admitted.` with the limit issue's
   refusal line), and stores nothing. The FHIR version is the Api's
-  to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: only R4 (`4.0`) is accepted, anything else is
-  refused by the Api (415 or 400, Bison's choice); the accepted version is passed as `FhirVersion.R4`, unchanged by the
+  to assert (ruling 3) from the `Content-Type` `fhirVersion` parameter: no parameter, or `4.0`, `4.0.0` or `4.0.1`
+  (quoted or not, every occurrence), is R4; anything else is 415 (`FhirConnectContent.UnsupportedFhirVersion`), checked
+  before the body is read; the accepted version is passed as `FhirVersion.R4`, unchanged by the
   Application. `templateId` is the required query parameter, passed as given (null or empty is `Invalid`).
-- **`$tofhir` body** is an IG `Parameters` resource, which the Api reads within its JSON body limit
-  (`OpenEhrApiOptions.MaxJsonBodyBytes`) and maps to `ToFhirQuery(tenantId, compositionJson, ehrId, uid,
+- **`$tofhir` body** is an IG `Parameters` resource, which the Api reads within the lower of the body cap
+  and its JSON body limit (`OpenEhrApiOptions.MaxJsonBodyBytes`, default 10 MiB, range 1 to 100 MiB; 413 past it) and maps to `ToFhirQuery(tenantId, compositionJson, ehrId, uid,
   patientSupplied)`: `composition` (`valueString`, the COMPOSITION as canonical openEHR JSON) to `CompositionJson`;
   `ehr_id` (`valueString`) to `EhrId`, read as the openEHR routes read `{ehr_id}` (`EhrRouteParameters.Uuid`, 400
   `ehr_id is not a UUID.`); `uid` (`valueString`), **an Ignixa extension of the IG** that names a stored composition by
@@ -252,6 +266,16 @@ relative (`Patient/p1`) or bare Patient reference therefore means the Patient wi
 own server, which must then be the tenant's (`SourceRestBase`). A caller that is not the tenant's source could name any
 of its Patients by a relative reference.
 
+Order: `$commit` is **unordered** in v0.1. It is an authoritative write by an authenticated client that speaks for the
+tenant's FHIR source (ruling 5, above), so it does not compare the version it commits with the composition's stored
+source version as the FHIR sync job does (**Entries**, **Order** under the sync job), and its `FEEDER_AUDIT` records no
+instant (step 5). It may therefore replace a newer version the sync job committed: `$commit` of `Observation/bp`
+version 2 after the job committed version 3 makes version 2 the latest composition. A later sync run that reads
+version 3 again finds its receipt committed and **replays** it, writing nothing, so the re-read does not repair the
+composition; it is replaced only by a newer source version (one the job applies, ordered against version 2's version id
+as a number since `$commit` recorded no instant, and failed as unorderable when either id is not an integer; or another
+`$commit`). Ordering `$commit` against the stored `FEEDER_AUDIT` too is follow-up F178.
+
 In order:
 
 1. The `$toopenehr` checks (tenant, `templateId`) and the conversion.
@@ -267,9 +291,13 @@ In order:
    a replay, step 4) must have a FHIR Patient link as its subject (`external_ref.type` `PERSON` and a `GENERIC_ID` in the
    scheme `fhir`, ordinal; `FhirSubjectReference.IsPatientLink`), else 422 with nothing written: an EHR created with the
    same namespace and id value in another scheme (`mrn`, say) or party type is someone else's. `$toopenehr` resolves no
-   EHR, so this does not apply to it. The store's subject precondition compares the key alone, so an EHR_STATUS update
-   that keeps the key but changes the scheme or type between this check and the commit is not caught (C-DOMAIN@1 has no
-   precondition for it).
+   EHR, so this does not apply to it. The commit states that whole link (namespace, id value, scheme `fhir` and party
+   type `PERSON`; `FhirSubjectReference.PatientLink`) as its subject precondition (`ContributionWrite.ExpectedSubject`
+   and `ContributionWrite.ExpectedSubjectLink`, C-DOMAIN@2), which the store checks atomically with the write (F163): an
+   EHR_STATUS update that keeps the namespace and id but changes the link's scheme or party type between this check and
+   the commit (a `fhir` Patient link replaced by an `mrn` identifier with the same namespace and id, say) makes the store
+   refuse the commit, and the retry (step 6) finds the EHR by the key but no FHIR Patient link: 422 `The EHR subject is
+   not a FHIR Patient link.`, nothing written. The FHIR sync job's commits and deletions state the same link.
 4. Receipt (rulings 4 and 10), when the source root (`FhirConnectResult.SourceRoot`) has a logical id and a version id: the receipt key is
    (`SourceBaseUrl`, root resource type, logical id, version id). A committed receipt is replayed: 200 with the
    composition version that commit made, nothing written. The replay is found from the receipt's contribution (not the
@@ -294,21 +322,26 @@ In order:
 6. Concurrency: when a concurrent writer invalidates what an attempt read (the subject got an EHR, the subject's EHR was
    relinked to another subject by an EHR_STATUS update, the association changed, the associated composition got a
    version), the commit is planned again from the receipt read, at most 3 attempts in all, then 409. A receipt
-   committed concurrently is answered as a replay. Every commit, with or without a receipt, states the subject it found
-   the EHR by as its precondition (`ContributionWrite.ExpectedSubject`), so a relinked EHR never receives the
-   composition. This relies on the store enforcing `IngestionWrite.ExpectedAssociation` and
-   `ContributionWrite.ExpectedSubject`: the in-memory store does; the SQL Server store does once it subscribes to the
-   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites (p22b). A store declares
-   it by its unit of work implementing the Domain's `IEnforcesCommitPreconditions` (both suites check the declaration).
-   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare it (the SQL Server store until
-   p22b), every `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
+   committed concurrently is answered as a replay. Every commit, with or without a receipt, states the whole FHIR
+   Patient link it found the EHR by as its precondition (`ContributionWrite.ExpectedSubject`, the key, and
+   `ContributionWrite.ExpectedSubjectLink`, the key with the scheme and party type), so neither a relinked EHR nor one
+   whose subject kept the key but changed its scheme or party type receives the composition. This relies on the store
+   enforcing `IngestionWrite.ExpectedAssociation` and both subject preconditions. A store declares the first two by its
+   unit of work implementing the Domain's `IEnforcesCommitPreconditions` (it subscribes to the
+   `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites) and the whole link by
+   implementing `IEnforcesSubjectLinkIdentity`, which extends it (it subscribes to
+   `SubjectLinkIdentityPreconditionContractTests` too); every suite checks its declaration. `$commit` requires
+   `IEnforcesSubjectLinkIdentity`, which the in-memory store declares. The SQL Server store declares only
+   `IEnforcesCommitPreconditions` until p24b implements the whole link, so with it every `$commit` is 501.
+   `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
+   `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
 | Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | Parameters |
-| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesCommitPreconditions`; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
+| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesSubjectLinkIdentity`, which the SQL Server store is not until p24b; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
@@ -400,3 +433,566 @@ as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fideli
 `unmapped`; an R4 Bundle cannot carry extensions) and the issues as above, so a Bundle without one is lossless. When
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
 `{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.
+
+## FHIR sync job (Api/Web contract for Bison, task 24)
+
+The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
+its system-level history and commits every resource version through the same committer as `$commit`
+(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`; the host schedules
+runs, exports the metrics and serves the failed-receipts listing.
+
+### Configuration (`OpenEhr:FhirSync`)
+
+The host binds the section to `FhirSyncOptions`; `OpenEhrApplicationModule` validates it against the FHIR integration
+settings and snapshots it into `FhirSyncSettings` when the container is built, so malformed configuration fails
+`Build()` with an `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
+`Tenants[i].Auth.Field`) and rule, never a configured value (tokens and secrets included). The defaults sync no
+tenant. A disabled entry is validated like any other.
+
+| Field | Default | Rule |
+| --- | --- | --- |
+| `Tenants[i].TenantId` | | positive, at most once, and a tenant of `OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must use `https` unless its host is loopback (`localhost` or a loopback IP address) |
+| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant |
+| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days |
+| `Tenants[i].Overlap` | `00:05:00` | 0 to 1 day: a window starts this long before the checkpoint, and receipts make the re-read a no-op; a start that would fall before the earliest representable instant is that instant |
+| `Tenants[i].Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now (the end itself is excluded: a version at it belongs to the next window) |
+| `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
+| `Tenants[i].PageSize` | `100` | 1 to 1000, the history `_count`; also a cap: a page with more entries stops the run without advancing the checkpoint, whatever `_count` a `next` link asks for |
+| `Tenants[i].MaxPagesPerRun` | `100` | positive; the most pages one walk of a window reads: a window with more is shrunk and walked again (**Shrinking** below). Also bounds a run's Patient reads, which are at most one per walked entry: `MaxPagesPerRun × PageSize` |
+| `Tenants[i].MaxResponseBytes` | `8388608` | positive; the largest response body read (8 MiB, the engine's raw input bound); a history page over it makes the run shrink the window and walk again (**Shrinking** below) |
+| `Tenants[i].MaxWindowBytes` | `67108864` | positive; the most bytes of history pages one walk of a window reads in all (64 MiB); a larger window is shrunk and walked again (**Shrinking** below). A run holds the window it completed, so this bounds its memory (without it the bound would be `MaxPagesPerRun × MaxResponseBytes`, 800 MiB with the defaults) |
+| `Tenants[i].RequestTimeout` | `00:00:30` | positive, at most 49 days |
+| `Tenants[i].RunTimeout` | `00:10:00` | positive, at most 49 days, at least `RequestTimeout` |
+| `Tenants[i].MaxAttempts` | `5` | positive; failed attempts after which a source version is failed (poison) |
+| `Tenants[i].DeleteMode` | `Ignore` | `Ignore` or `Delete` |
+| `Tenants[i].TemplateId` | | **required**, not blank: the one template the tenant's sources convert to (v0.1); whether the engine maps to it is checked by each run, since the engine is bootstrapped after startup |
+| `Tenants[i].Auth.Mode` | `None` | `None`, `Bearer` or `ClientCredentials`; only the fields of the configured mode are checked |
+| `Tenants[i].Auth.BearerToken` | | Bearer: an RFC 6750 `b64token` (letters, digits and `-._~+/`, then any `=` padding) |
+| `Tenants[i].Auth.TokenEndpoint` | | ClientCredentials: absolute `https` (`http` only for a loopback host), no user information or fragment |
+| `Tenants[i].Auth.ClientId`, `ClientSecret` | | ClientCredentials: not blank |
+| `Tenants[i].Auth.Scope` | | ClientCredentials: optional, not blank when set |
+
+### Reading the source (`IFhirSourceClient`, `HttpFhirSourceClient`)
+
+The outbound trust boundary: one `GetAsync(tenantId, uri)` that returns the raw body (`FhirSourceRead.Succeeded`, not
+parsed), `NotFound` (404), `Gone` (410) or `Failed` with a fixed sentence, never an exception (a cancellation of the
+caller's token is thrown). The caller builds the URI and parses the body.
+
+- A URI is sent only when it is under the tenant's `SourceBaseUrl` (`FhirSyncTenant.IsUnderSourceBase`): absolute, no
+  user information, no `%` in its path, and in `System.Uri`'s canonical form the base itself or below it at a `/`
+  boundary (same scheme, host and port). Otherwise `The request is not under the FHIR source's configured base URL, so
+  the sync job does not send it.`
+- Redirects are never followed: any 3xx is `The FHIR source answered with a redirect, which the sync job does not
+  follow.`
+- A success body over `MaxResponseBytes` (declared or streamed) is abandoned, and the read is the typed
+  `FhirSourceRead.TooLarge` rather than a failure with a sentence: the caller decides what it means (the walk stops at
+  it and the run shrinks the window, **Shrinking** below; a Patient read fails the entry, **Entries** below). A request
+  over `RequestTimeout`: `The FHIR source did not answer within
+  the request timeout.` A network failure: `The FHIR source could not be reached, or broke off its response.` Any
+  other status: `The FHIR source answered with HTTP status {status}.` (the number only; the body is not read).
+- `Accept: application/fhir+json`. Bearer sends the configured token; ClientCredentials POSTs the form to the token
+  endpoint, caches the token per tenant until a minute before `expires_in`, and on a 401 renews it and retries once;
+  a second 401 is `The FHIR source refused the sync job's credentials.` Token failures are `The token endpoint did not
+  issue a usable access token.`, `... did not answer within the request timeout.` or `... could not be reached, or
+  broke off its response.` No token, secret, header, URL or response text appears in a result, and the client does not
+  log.
+
+### Window and history walk (`FhirSyncWindow`, `FhirHistoryWalker`)
+
+- **Window.** Half-open: `[checkpoint - Overlap, now - Skew)`, or from `InitialStart` when the tenant has no
+  checkpoint; empty (nothing is read) when its end is not after its start. FHIR's `_since` and `_until` are both
+  inclusive, so the walker filters entries locally to `Start <= timestamp < End` (the entry's `meta.lastUpdated`, or a
+  deletion's `response.lastModified`) and drops the rest without counting them: a version at `End` belongs to the next
+  window, which starts at most there. A version in the overlap is read again and receipts make that a no-op. The first
+  page is `{SourceBaseUrl}/_history?_since={start}&_until={end}&_count={PageSize}`, each instant in UTC in the
+  round-trip format and percent-encoded.
+- **Shrinking.** A walk that stops only because the window has more pages than `MaxPagesPerRun` or more bytes than
+  `MaxWindowBytes`, or because one of its pages is larger than `MaxResponseBytes` (the client's typed `TooLarge`, at
+  which the walker stops with `A history page is larger than one response holds (MaxResponseBytes).`; a window holding
+  fewer versions answers smaller
+  pages), does not end the run: the run halves the window's span after the checkpoint (after its start when
+  there is no checkpoint), never below 5 seconds (`FhirSyncWindow.MinimumSpan`), keeps its start, and walks the shrunk
+  window again, until one fits; it then handles that window's entries and moves the checkpoint to that window's end
+  (only the half-open window `[start, end)` it read completely is ever passed). So a backlog larger than one run (a
+  first run over a long history, or an outage) is caught up over successive runs, each advancing the checkpoint, instead
+  of stalling. The start never moves, so the next run reads the overlap before the new checkpoint again, as always:
+  what must fit one walk is the overlap plus at least 5 seconds after the checkpoint. When even that does not fit the
+  run **fails** and the checkpoint stays, with a text naming the operator's action by what stopped the last walk: more
+  versions than `MaxPagesPerRun × PageSize` or `MaxWindowBytes` within the overlap and 5 seconds is `The history after
+  the checkpoint does not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize
+  or MaxWindowBytes.`, and a page of that window still larger than `MaxResponseBytes` is `A history page is larger than
+  MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise MaxResponseBytes.`; the operator
+  changes those bounds (or lowers `Overlap`). Every walk counts: a run makes at most `1 + ceil(log2((end - checkpoint) / 5 s))` walks (at most
+  37 over the whole range of `DateTimeOffset`; 19 for a 14-day backlog), each of at most `MaxPagesPerRun` pages and
+  `MaxWindowBytes` (plus the page that exceeds it), all within `RunTimeout`; `PagesRead` counts the pages of every
+  walk, and `Window` is the window the run read.
+- **Pages.** Each page (already bounded by the client) is parsed at depth 64 only to check it is a `Bundle` of type
+  `history`, list its entries and find its `next` link. A `next` link is followed only when it continues the tenant's
+  system history (`FhirSyncTenant.IsHistoryContinuation`): an absolute URL on the source's origin (scheme, host and
+  port compared canonically; no user information) whose path, as written, is exactly `{SourceBaseUrl}/_history`, so
+  only its query differs from the first page's (`;` parameters, percent-encoding, dot segments, backslashes and empty
+  segments are refused). A followed `next` link must also keep the window: every `_since` and `_until` it carries (the
+  names percent-decoded and compared ignoring case, as the source reads them: `_SINCE` and `_Until` are bounds too)
+  must be the window's own start and end (the same instants, in any format or offset); a link that changes either, or
+  carries one that is not an instant, stops the walk (`The FHIR source's next link changes the window's _since or
+  _until.`). A link that carries neither (an opaque continuation token) is followed. Either way the window is enforced
+  locally on every entry (**Window** above), so a `next` link can never make a run apply a version outside its window;
+  what local checks cannot see is a source leaving versions out, which is why a link that visibly narrows (or moves)
+  the window is refused rather than trusted. The walk stops, returning no entries so the run must not advance the checkpoint, on: a page
+  that is not JSON within bounds (`The FHIR source's history page is not JSON within the sync job's bounds.`), not a
+  history Bundle (`The FHIR source's history page is not a history Bundle.`), a page with more entries than `PageSize`
+  whatever `_count` its link asked for (`A history page has more entries than the sync job asks for (PageSize).`), an
+  entry whose `response` reports a failure, a `status` that is not 2xx or an `outcome` with an error or fatal issue
+  (`A history entry reports that the FHIR source failed, so the window cannot be read completely.`), a link whose
+  `relation` or `url` is a string that cannot be decoded (an escaped unpaired surrogate; it may be the `next` link, so
+  it is never read as absent: `A history page has a link whose relation or url is not a valid string.`), a refused `next`
+  link (`The FHIR source's next link is not an absolute URL under its configured base URL.`), more pages than
+  `MaxPagesPerRun` (`The history window has more pages than one run reads (MaxPagesPerRun).`), pages adding up to more
+  than `MaxWindowBytes` (`The history window is larger than one run holds (MaxWindowBytes).`; these two make the run
+  shrink the window and walk again, **Shrinking** above, rather than fail), 404 or 410 (`The FHIR
+  source has no system history at its base URL.`), a page over `MaxResponseBytes` (`A history page is larger than one
+  response holds (MaxResponseBytes).`, which makes the run shrink the window too), or any other client failure (its
+  reason).
+- **Entries.** `POST`, `PUT` and `PATCH` are upserts identified by the resource's `resourceType`, `id`,
+  `meta.versionId` (else the `response.etag` version) and `meta.lastUpdated` (else `response.lastModified`); `DELETE`
+  is identified by `request.url` (`Type/id`), `response.etag` and `response.lastModified`. An entry with another
+  method, an upsert without a resource, or without a valid type name, FHIR id, version id or instant with an offset is
+  skipped and counted with a fixed reason (`A history entry has no valid version id, so it cannot be deduplicated.` and
+  its siblings): without a version a receipt cannot deduplicate it. An entry's `fullUrl`, when present, must be exactly
+  `{SourceBaseUrl}/{type}/{id}` or `{SourceBaseUrl}/{type}/{id}/_history/{versionId}` of that identity, or the same
+  relative to the source's base URL, `{type}/{id}` or `{type}/{id}/_history/{versionId}` (a relative `fullUrl` resolves
+  against the history endpoint's base, which is `SourceBaseUrl`; Ignixa FHIR writes `{type}/{id}`), compared ordinally
+  (one that is not a string is none of them); otherwise (another server's URL, another resource or version, a
+  `urn:uuid:` such as the error entry's, `/{type}/{id}`) the entry is kept but marked, and the run **fails** it as an
+  item (**Entries** below), not the walk: the rest of the window is the source's own and is still applied. An absent
+  `fullUrl` is accepted. The resource is passed on as the exact UTF-8 bytes
+  of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
+  ingress.
+- **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
+  `MaxWindowBytes`) and sorted oldest first: by instant,   then version id (ids whose digit value fits `Int64`
+    numerically and before every other id; all other ids ordinally), stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
+  composition.
+
+### Running the job (`RunFhirSyncCommand`)
+
+`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. Bison's
+`BackgroundService` sends it for every tenant of `FhirSyncSettings.Tenants` whose `Enabled` is true, every `Interval`,
+and **must run at most one sync run per tenant at a time, across every instance of the server** (with several
+instances, a lease or a single scheduling instance per tenant): the Application does not serialise runs. The ordering
+guarantees below (a resource's versions are applied in the order they were made: deferral and superseded skips) rely
+on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
+one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
+another run had already failed for good. `$commit` is a separate writer the job does not serialise with: a newer
+version `$commit` commits, before or during a run, whether or not the walk holds it, is never overwritten or deleted by
+an older one, because every sync update and deletion is ordered against the composition's stored source version and
+names the composition version it read as its preceding version, which the store checks atomically with the write
+(**Order** below). A run enforces its own `RunTimeout`; the host's token cancels it too
+(shutdown), and that cancellation propagates.
+
+**Refusals** are problems, checked before anything is read from the store or the source, in this order; nothing is
+committed and the checkpoint does not move:
+
+| Problem | HTTP | When | Message |
+| --- | --- | --- | --- |
+| `NotSupported` | 501 | the unit of work does not declare `IEnforcesSubjectLinkIdentity` (the SQL Server store until p24b), or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
+| `NotSupported` | 501 | the tenant has no sync entry, or its entry is disabled | `The FHIR sync job is not configured or not enabled for this tenant.` |
+| `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
+| `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
+
+A refused run records no metrics. The host logs the message and tries again on the next interval (a bootstrap or a
+reload may fix the last two).
+
+**The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
+`Lossy`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
+or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
+foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
+the checkpoint advanced, and in a `Failed` run whose walk completed).
+
+Sync reports the fidelity and the issue categories (not the issue text) of what it commits, per run, as `$commit`
+reports them per request: `Counts.Lossy` is how many of the `Committed` and `Updated` entries were committed from a
+conversion that was not lossless (the engine reported an issue for it, so its aggregate fidelity was `lossy`, or
+`unmapped` for part of the source: a committed composition always has content), and `IssueCategories`
+(`FhirSyncIssueCategories`, a read-only dictionary compared by value) counts those conversions' engine issues keyed by
+the F130 category codes alone (`configuration`, `source-data`, `limit`, `unclassified`, the codes of the issue category
+extension under **Issues in responses**), a category without an issue having no key; it is empty when every committed
+conversion was lossless. Replayed, deleted, skipped and failed entries add to neither (a replay writes nothing; a
+refused conversion's reason is on its receipt). No issue code, message, path or mapping name is reported.
+
+- `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
+  the run read, shrunk or not) unless `Reason` is
+  `The window holds no instant yet, so nothing was read.`, `An entry of the window failed and will be retried, so the
+  checkpoint stays for the next run.` (an entry is **failed** with its receipt `Pending`, or **deferred**),
+  `Another run moved the checkpoint after this run read it.` or `The checkpoint is already at or after the window's
+  end.`
+- `Failed`: the run stopped part way; the checkpoint did not move, and the next run reads the window again (entries
+  already committed are replayed without a read). `Reason` is the walker's (see above; for too many pages or bytes, or
+  a page over `MaxResponseBytes`, only once the window cannot shrink further: `The history after the checkpoint does
+  not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
+  or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
+  MaxResponseBytes.`), a Patient read's transport
+  failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, and a concurrent
+  supersession does not suppress the transport failure), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
+  configuration changed during the run.`
+  A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
+- Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
+  moved (it moves last), and receipts make the next run's re-read a no-op.
+
+### Entries
+
+Entries are handled oldest first.
+
+- **Order.** A resource's versions (same type and id) are applied in the order they were made (this relies on one run
+  per tenant at a time, above):
+  - Before an update or a deletion of the associated composition is planned (and again on each replan after a write
+    conflict), the composition's stored source version is read from its latest version's `FEEDER_AUDIT` (the
+    originating item id `{type}/{id}/_history/{versionId}` and `originating_system_audit.time`) and compared with the
+    entry's. When the latest version is a deletion the job applied, the stored source version is the deletion's own:
+    the job writes it, atomically with the deletion's receipt, as that version's commit audit description
+    (`AUDIT_DETAILS.description`), exactly `FHIR source deletion {type}/{id}/_history/{versionId} lastUpdated
+    {instant}`, the instant the deletion's `response.lastModified` in the round-trip format
+    `yyyy-MM-ddTHH:mm:ss.fffffffzzz` (for example `FHIR source deletion Observation/bp/_history/3 lastUpdated
+    2026-12-15T04:04:00.0000000+00:00`). The description is read only as the job writes it (ordinally the text it would
+    write for the version and instant read, so `+0000` or `-00:00` for `+00:00` is not the form), and only as proof
+    together with the receipt it was written with: the receipt of the version it names must be `Committed` by the
+    contribution that made the deleted version. A composition API caller can write the same description naming any
+    version and time, so a description without that receipt is not the job's deletion. When the latest version is any
+    other deletion (one made through the composition API, whatever its description), it is read from the version it
+    deleted (**Known limits** below). Two versions that both have an instant
+    are ordered by instant, then by version id (the walker's order); otherwise by version id when both are integers
+    (a `$commit` records no instant). A stored version that is **not older** makes the entry **skipped** as superseded,
+    with nothing written or recorded: a newer version `$commit` or an earlier run committed never gets overwritten or
+    deleted, and a version older than a deletion the job applied never re-creates the deleted composition, whether or
+    not the window holds that newer version or deletion. When the two cannot be ordered the entry **fails** with `The stored
+    composition's FHIR source version cannot be ordered against this one.`, and when the stored composition names no
+    readable source version of the resource (another writer replaced it, or the version in its originating item id is
+    not a FHIR id, `[A-Za-z0-9\-.]{1,64}` as the walker reads version ids, whatever its time) with `The stored
+    composition names no FHIR source version of this resource to order this one against.`; nothing is overwritten. The
+    write names the
+    composition version it read as its preceding version, so a `$commit` landing after that read makes the store
+    refuse the write, and the replan reads and compares again.
+  - A version without a committed receipt is also **skipped** as superseded, before any work, when a newer version of
+    the same resource in the window has a committed receipt. The receipts of a resource's versions in the window are
+    read once per run, newest first and stopping at the first committed one, when its first entry is handled, so this
+    costs at most one read per entry of the window; it is not refreshed during the run, which the ordering above makes
+    safe (it only ever skips). It orders an entry against a newer deletion that is in the window before any work; the
+    stored deletion's source version (above) does so whether or not the window holds the deletion: a version that
+    becomes visible late, or a deletion skipped for want of an association before a newer version created one, read
+    again in the overlap together with the newer version or deletion, never overwrites or deletes it. (An earlier run's
+    deletion is not always in a later window that holds an older version: a run can apply the deletion and stop before
+    moving the checkpoint, and its retry, finding a late version that makes the window too large, shrinks the window to
+    a span that ends before the deletion; the stored deletion's source version is what keeps that older version from
+    re-creating the composition.)
+  - When a version fails and its receipt stays `Pending`, every newer version of the same resource in the window is
+    **deferred**: not converted, committed or recorded, and it holds the checkpoint like the failure, so the next run
+    reads them again and applies them in order once the older one succeeds. A version whose older version failed for
+    good (poison) is not deferred.
+- A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
+  run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
+  anything.
+- An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
+  resource, or another resource or version of this source) **fails** before anything else is decided for it and before
+  anything is converted, read or written, and **touches no receipt**: its key names a version of this source it may not
+  be, so recording on that receipt could spend the real version's attempts (with `MaxAttempts` 1, failing it for good
+  before the real version is read, which would then be **skipped**) or replace its `LastError` (a standing deletion
+  refusal, say). So it is never **replayed** or **skipped** (not for a committed or failed receipt of that key, not in
+  `Ignore` mode, not as superseded), never **deferred**, defers no newer version of the resource, and is no evidence
+  that supersedes another version (**Order** above). It counts **failed**, records nothing and does not hold the
+  checkpoint (it has no receipt to retry, and the source answers the same every time); the run view reports it as
+  `ForeignEntryError` (`The history entry's fullUrl is not the FHIR source's URL of its resource.`), whether or not the
+  checkpoint advanced, and `Reason` is unaffected. Every such entry of a completed walk is counted before any other
+  entry is handled, so a run that stops at an earlier entry (a Patient read's transport failure, say) still counts and
+  reports it. It is diagnosed again by every run that reads it (**Known limits**
+  below).
+- A create or update is first ordered against the stored composition (**Order** above: association, latest version,
+  its `FEEDER_AUDIT` or the job's deletion audit): when a stored version supersedes it, it is **skipped** before
+  anything else is done for it, so before it is converted, before its Patient is read and before any refusal that
+  depends on its subject (a Patient the source no longer has, an EHR no longer linked to its Patient), with nothing
+  read from the source or recorded. A version a newer `$commit` superseded (after a relink and a `$commit` for the new
+  Patient, say) never fails and holds the checkpoint for a Patient or EHR it will never be applied to. The commit
+  orders it again, atomically with its write (**Order** above). A newer version stored after that first order (a relink
+  and a `$commit` landing while its Patient is read, say) is checked again before an item failure is recorded: a failure
+  decided before the commit's ordered write (a Patient read answering 404 or 410 or over `MaxResponseBytes`, a subject
+  the job does not read, a refusal for its subject) is **skipped** instead (**replayed** when the stored version is this
+  very one, which `$commit` committed meanwhile), with nothing recorded, if a stored version supersedes it by then. A
+  Patient read's transport failure always stops the run with the client's reason, without a supersession re-check.
+- Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
+  it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
+  could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
+  **skipped** with nothing read or recorded.
+- When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
+  read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
+  `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
+  `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
+  JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
+  entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
+  The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
+  `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
+  **Order**; `$commit` records none, so its compositions are unchanged.
+  Otherwise the resource alone is converted. A hydrated conversion that is admitted but maps nothing (no content, for
+  example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
+  so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
+  Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
+  is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
+  does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
+  is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
+- A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
+  version, committed with the deletion's receipt, the association unchanged as its precondition, the FHIR Patient link
+  of the Patient the composition was committed for (key, scheme and party type) as its subject precondition, and the
+  deletion's source version as the deleted
+  version's commit audit description (**Order** above) (**deleted**); a resource with no association, or whose
+  composition is already deleted, is **skipped** with nothing recorded (no receipt without a contribution), and one
+  whose composition's stored source version is not older than the deletion is **skipped** as superseded (**Order**
+  above; checked before the Patient checks below). That
+  Patient is the one the composition's latest version's `FEEDER_AUDIT` names, never the EHR's present link, and the
+  associated EHR must still be linked to exactly that Patient (a FHIR Patient link: scheme `fhir`, party type `PERSON`,
+  namespace the `SourceBaseUrl`, the Patient's id). An EHR relinked to anyone else (seen first, or only on a retry after
+  the store refused the commit) is never adopted, and a retry is pinned to the Patient the first attempt planned for, so
+  it is refused too when a relink and a `$commit` for the new Patient have since made the audit and the link agree on
+  someone else: the entry fails with `The deleted FHIR resource's EHR is no longer
+  linked to the Patient its composition was committed for.` and the composition stays. So it does when the store
+  refused the write of any attempt because the EHR was not linked to that Patient when it wrote (the subject
+  precondition) and the attempts run out: a link that moves away before every write and back before every replan is a
+  relink, never contention after which a later run would plan afresh. Once the store has refused an attempt that way,
+  any later attempt that ends neither in success nor as overtaken (below) fails the same way, whatever its own problem
+  (the EHR made not modifiable after the link was restored, say). More generally, once an attempt has pinned the
+  Patient, the deletion never fails with any other problem (the committer's, such as `The Patient's EHR is not
+  modifiable.`; a store result; an ordering refusal on a retry; contention when the attempts run out) unless the EHR's
+  link, read again after that problem, is still exactly the pinned Patient's FHIR Patient link; otherwise it fails with
+  the relink text above. So one EHR_STATUS update that relinks the EHR and makes it not modifiable, landing after the
+  deletion checked the link and before planning read the EHR_STATUS again (planning refuses the locked EHR before the
+  store's atomic subject check can refuse the relink), records the relink refusal, which stands, not a problem after
+  which a later run, once the EHR is unlocked and `$commit` has stored an older version for the new Patient, would
+  plan afresh and delete that Patient's composition. The retry is pinned to the
+  composition version the first attempt planned against as well: when the Patient still matches but the composition
+  has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
+  resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
+  deleted FHIR resource's composition got a newer version after the deletion was planned.` and the composition stays.
+  A retry checks both pins after the superseded check and before the ordering refusals: a version that breaks the pin
+  is refused for the relink or as overtaken even when its own source version cannot be read or ordered (a composition
+  API update without a `FEEDER_AUDIT`, say), so the receipt gets the refusal that stands rather than one a later run
+  would not keep.
+  Both refusals stand: a `Pending` deletion whose `LastError` is either exact text is refused again with that text,
+  without planning or writing, in every later attempt (it is on the receipt, so this survives a crash or restart), even
+  when the EHR's link is restored or the audit and the link have come to agree on another Patient, until the deletion is
+  superseded (**Order** above: a newer version in the window with a committed receipt, or a stored source version not
+  older than the deletion, even one outside the window) or its receipt becomes `Failed` (poison) after `MaxAttempts`.
+  The text is never replaced: a later attempt that fails for any other reason (a stored version it cannot be ordered
+  against or without a readable source version, contention) records the refusal's text again, not its own, so the
+  next attempt still refuses instead of planning afresh.
+  (A refused deletion that finds nothing left to delete, no association or a composition already deleted, is skipped
+  as above, with nothing written.) Other `Pending` deletion failures are retried normally.
+- An entry that fails is recorded on its receipt (`RecordFailureAsync` with the tenant's `MaxAttempts`); the run goes
+  on. It counts **failed** while the receipt stays `Pending`, and **poison** on the attempt that makes it `Failed`
+  (after `MaxAttempts` attempts), so each source version is counted poison exactly once. When `$commit` committed the
+  same source version while the run worked on it, the store keeps the committed receipt and the entry counts
+  **replayed**. The receipt's `LastError` is
+  one of: `The FHIR resource version was not admitted or could
+  not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
+  Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
+  FHIR source's response is larger than the sync job reads (MaxResponseBytes).` (the Patient read), `The
+  FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
+  `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
+  not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
+  subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
+  ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
+  against.` or (a deletion) `The deleted FHIR resource's
+  EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
+  composition got a newer version after the deletion was planned.` (never a problem's or the engine's text).
+  While the receipt is `Pending` the checkpoint stays, so the next run tries the entry again; once it is `Failed` it no
+  longer holds the checkpoint, and later runs that read it again count it **skipped**.
+- Entries the walker could not use (no version, no instant, another method) are counted **skipped**.
+
+### Metrics (`FhirSyncMetrics`)
+
+One `System.Diagnostics.Metrics.Meter` named `Ignixa.OpenEhr.FhirSync` (`FhirSyncMetrics.MeterName`), registered as a
+single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemetry, `AddMeter("Ignixa.OpenEhr.FhirSync")`).
+
+| Instrument | Kind | Unit | Tags |
+| --- | --- | --- | --- |
+| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`) |
+| `fhir_sync.fidelity` | counter (`long`) | `{entry}` | `tenant`, `fidelity` (`lossless`, or `lossy` for a conversion that reported an issue, `Counts.Lossy`) |
+| `fhir_sync.issues` | counter (`long`) | `{issue}` | `tenant`, `category` (`configuration`, `source-data`, `limit`, `unclassified`) |
+| `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
+
+Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
+stays `Pending` (it will be retried), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
+reads it); `poison` counts the attempt that makes a receipt `Failed`, once per source version, so alerting on `poison`
+alerts once per version that failed for good (a version read again after that is `skipped`). Failed attempts recorded
+on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
+counts versions left for a later run behind an older version of the same resource that is still to be retried.
+
+`fhir_sync.fidelity` counts each `committed` and `updated` entry once more, by the fidelity of the conversion it was
+committed from (so its sum equals those two outcomes of `fhir_sync.items`, and `lossy` is the run view's
+`Counts.Lossy`); `fhir_sync.issues` adds, per such entry, the number of its engine issues of each category it has (the
+run view's `IssueCategories`). They are separate instruments, so `fhir_sync.items` keeps its two tags. Every tag has a
+fixed, closed set of values besides the tenant: the two fidelities and the four F130 category codes.
+
+No other tag and no source value is recorded (no issue code, message or path). A run that was refused records nothing; every other run (completed,
+failed, or ended by an exception) records its duration.
+
+### Failed receipts (`ListFailedFhirReceiptsQuery`)
+
+For Bison's admin endpoint (its route and JSON are the Api's to choose). `ListFailedFhirReceiptsQuery(TenantId,
+Limit, After)` → `OpenEhrResult<FailedFhirReceiptsView>` lists the tenant's `Failed` receipts of its FHIR source in key
+order (resource type, logical id, version id, each ordinal), one keyset page at a time.
+
+- `Limit`: 1 to 1000, else `Invalid` (400) `The limit must be from 1 to 1000.`
+- `After`: null for the first page, else the previous page's `Next` (a `SourceVersionKey`; its endpoint is always the
+  tenant's `SourceBaseUrl`, so the Api can carry it as resource type, id and version).
+- `FailedFhirReceiptsView`: `Receipts`, each `Key`, `Attempts` and `LastError` (one of the fixed sentences above), and
+  `Next`, set when the page is full (there may be more) and null on the last page.
+- `NotSupported` (501) `This server's storage cannot list FHIR ingestion receipts.` when the ingestion store does not
+  implement `IIngestionReceiptQuery`; `NotSupported` (501) `FHIR Connect is not configured for this tenant.` for a
+  tenant the FHIR integration does not serve.
+
+### Storage
+
+The job needs three things of the store: the commit preconditions with the whole subject link
+(`IEnforcesSubjectLinkIdentity`, as `$commit`; the SQL Server store declares only `IEnforcesCommitPreconditions` until
+p24b, so the job refuses to run on it), and
+two optional ports in the `Ignixa.OpenEhr.Domain` namespace, which the Application finds on the `IIngestionStore`
+instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterfaces`):
+
+- `IIngestionCheckpointStore.TryAdvanceCheckpointAsync(tenantId, sourceEndpoint, expected, nextCheckpoint)`:
+  compare-and-set under the tenant's lock or in one transaction; true when the stored checkpoint is `expected` (null:
+  unset) and `nextCheckpoint` is later, else false with nothing changed. Contract: `IngestionCheckpointStoreContractTests`.
+- `IIngestionReceiptQuery.ListReceiptsAsync(tenantId, state, sourceEndpoint?, limit, after?)`: receipts of one state,
+  ordinal key order (a SQL store needs a binary collation), exclusive keyset `after`, `limit` 1 to 1000 else
+  `ArgumentOutOfRangeException`. Contract: `IngestionReceiptQueryContractTests`.
+
+They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
+implements both. A run needs both ports (and the preconditions) or is refused (501): the checkpoint port to advance,
+and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements neither
+yet** (it declares the key-only preconditions, `IEnforcesCommitPreconditions`, but not `IEnforcesSubjectLinkIdentity`),
+so with SQL Server every run and every `$commit` is refused (501) and the failed-receipts listing answers 501 until p24b
+(both ports and the whole subject link, each subscribing to its contract suite) lands.
+
+### Outbound security (summary)
+
+- Requests go only to URLs under the tenant's `SourceBaseUrl` (https unless the host is loopback): the history pages,
+  each `next` link (absolute, same origin compared canonically, no user information, and with exactly the path
+  `{SourceBaseUrl}/_history` as written, so only its query differs from the first page's: `;` parameters,
+  percent-encoding, dot segments, backslashes and empty segments are refused before anything is sent) and
+  `Patient/{id}` reads with a validated FHIR id. Redirects are never followed.
+- Proxies: a plaintext request (an `http` source or token endpoint, loopback only) never goes through a proxy, so its
+  credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
+  it.
+- Tracing: the client's handlers have no `ActivityHeadersPropagator`, so they send no trace headers to the source, start
+  no `System.Net.Http` activity (whose `url.full` would carry a Patient id) and raise no `HttpHandlerDiagnosticListener`
+  event (whose payload is the request, `Authorization` header included). .NET still writes every request to two
+  process-wide EventSources no client can opt out of: `System.Net.Http` (`RequestStart`: the path, so a Patient id;
+  the query is redacted) and, at Verbose, `Private.InternalDiagnostics.System.Net.Http` (the full URL and headers,
+  the bearer token included) with `Private.InternalDiagnostics.System.Net.Sockets` (the raw bytes sent). **The host
+  must not enable those EventSources** (an in-process `EventListener`, or EventPipe/`dotnet-trace` providers) where
+  the sync job runs, or must filter them.
+- Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun` per walk, at most
+  `1 + ceil(log2(span / 5 s))` walks per run (**Shrinking**), `MaxResponseBytes` per response (streamed, abandoned over the
+  bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per walk, at most `MaxPagesPerRun × PageSize` Patient reads per run (one per walked entry at most), `RequestTimeout` per request
+  and `RunTimeout` per run; pages and Patient reads are parsed at depth 64, and the engine bounds what it converts.
+- Credentials (a static bearer token, or client credentials POSTed to an `https` token endpoint, `http` only for
+  loopback, and cached until shortly before expiry) are never logged or echoed; token endpoint answers are bounded
+  and never quoted. Every reason in a result, a receipt or a metric is fixed text.
+- **Memory:** a run holds its whole window (to sort it oldest first), at most `MaxWindowBytes` of pages, plus one
+  Patient read and the Bundle built from it at a time, and an index of its entries' version keys linear in their
+  number (each resource's keys held once, each entry an offset into them). The store reads it makes are linear in the
+  window's entries too: per entry its own receipt and the committer's constant reads, plus each window version's
+  receipt at most once for the superseded pre-check.
+
+### Known limits and operator duties
+
+- **Ties between opaque version ids.** Two versions of one resource with the same instant (`meta.lastUpdated`, or a
+  deletion's `response.lastModified`) are ordered by version id: numerically when both are integers, else an integer
+  before any other id, else ordinally (UTF-16 code units). For a source whose version ids are opaque (not integers),
+  that ordinal order is not necessarily the order the source made the two versions in, so of two versions sharing an
+  instant the one applied last (the latest composition) may be the source's older one. Versions with distinct instants
+  are always applied in instant order. (The same order decides whether a stored source version supersedes an entry.)
+- **Version ids that are equal as numbers (F180).** `1` and `01` are distinct source versions (receipt keys compare
+  version ids ordinally) but the same number, so the job's order cannot tell them apart: at the same instant they tie
+  (the walk keeps them in page order, and the source lists its newest first), and two versions that tie are not older
+  than each other, so whichever is applied first (or is already stored) supersedes the other, which is **skipped** with
+  nothing recorded. Without an instant on one side (a version `$commit` stored) they tie the same way. With distinct
+  instants they are ordered by instant.
+- **Version ids beyond a 64-bit integer (F180).** A version id that is all digits is read as a number unless its value
+  does not fit a signed 64-bit integer (more than `9223372036854775807`); leading zeros do not count against that,
+  so `00000000000000000001` is the number 1 and ties with `1` (above). Only a digit string whose value is larger is
+  ordered like an opaque id:
+  after every integer id and ordinally among themselves (so `10000000000000000000` sorts before
+  `9999999999999999999`), which matters only between versions sharing an instant (above). Against a stored version
+  without an instant (a `$commit`), such an id cannot be ordered at all: the entry fails with `The stored composition's
+  FHIR source version cannot be ordered against this one.`
+- **A deletion while the composition is already deleted (F180).** A `DELETE` whose composition's latest version is
+  already a deletion is **skipped** with nothing recorded (no receipt without a contribution), before it is ordered, so
+  the stored deletion source version stays the earlier deletion's (or none, for a deletion made through the composition
+  API). A version made between the two deletions that becomes visible late is ordered against that earlier deletion,
+  is newer, and re-creates the composition although the source deleted the resource after it. When the later `DELETE`
+  is in the same window it is handled after that version (oldest first) and deletes the composition again; when it has
+  already left every window a run reads (behind the checkpoint and the overlap), the re-created composition stays until
+  a newer version of the resource arrives.
+- **A date-only `_since` or `_until` in a `next` link (F180).** The walker reads each bound a `next` link carries with
+  .NET's invariant-culture parse, taking a value without an offset as UTC: a date-only value (`2026-12-01`) is midnight
+  UTC of that day. So such a link is followed only when the window's bound is exactly that midnight (an `InitialStart`
+  at midnight UTC, say), and stops the walk (`The FHIR source's next link changes the window's _since or _until.`)
+  otherwise. When it is followed, the job relies on the source reading the date as that same instant; FHIR defines
+  `_since` as an instant and a date-only value as nothing, so a source that reads it in its own time zone, or as the
+  whole day, may answer a different range: versions outside the window are still dropped locally, but versions the
+  source leaves out are not seen.
+- **`next` links and the window.** A source may write any query into a `next` link. The walker enforces the window
+  locally on every entry (`Start <= instant < End`) whatever the link says, refuses a link whose `_since` or `_until`
+  differs from the window's (**Pages** above), and follows one that carries neither (an opaque continuation). What it
+  cannot detect is a source whose continuation silently leaves versions out; the job trusts the configured source not
+  to.
+- **Clocks.** A window ends at the job host's clock minus `Skew`, while versions carry the source's clock. The operator
+  must keep the job host's clock within `Skew + Overlap` of the source's (for example both synchronized by NTP): a host
+  clock ahead of the source's by more than `Skew` can move the checkpoint past instants the source has not reached
+  yet, and the next run's overlap reads back only `Overlap` before the checkpoint, so a host ahead by more than
+  `Skew + Overlap` can skip versions for good. A host clock behind the source's only delays versions to a later run.
+- **Deletions made through the composition API.** A composition version deleted through the composition routes (not
+  by the job) records no FHIR source version (its commit audit description, even one in the job's form, comes with no
+  receipt the job committed with it), so the job orders a
+  later entry against the version that deletion removed: an entry newer than that version is applied after the
+  deletion (the composition is re-created), whatever the deletion's own time. Only the job's own deletions order
+  entries against the deletion itself.
+- **Operator rule: compositions synced from a FHIR source are not edited through the openEHR API (F179).** The job
+  orders every write against the composition's latest `FEEDER_AUDIT` (**Order** above), so a native update (the
+  composition routes) changes what it orders against: one that drops the `FEEDER_AUDIT` or its originating item id
+  makes the next version of the resource fail (`The stored composition names no FHIR source version of this resource to
+  order this one against.`) until it is poison; one that keeps the identifier but sets a later
+  `originating_system_audit.time` makes every genuine source version made strictly before that time look not newer,
+  so the job **skips** them as superseded with nothing recorded and no failure to see (a genuine version at that very
+  instant is ordered by version id, **Order** above: applied when its id orders after the stored one's, else skipped
+  too); and one that keeps the audit as it was is
+  overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
+  operator's rule to keep (and a native deletion is the limit above).
+- **The SQL Server store cannot run the job until p24b (F163).** An upsert and a deletion state the Patient's whole
+  FHIR Patient link (scheme `fhir`, party type `PERSON`, namespace the `SourceBaseUrl`, the Patient's id) as the subject
+  precondition the store checks atomically with the write (`ContributionWrite.ExpectedSubjectLink`, C-DOMAIN@2), so an
+  EHR_STATUS update that keeps the namespace and id but changes the link's scheme or party type between the job's check
+  and the write (a `fhir` Patient link replaced by an `mrn` identifier, say) refuses the write; the retry fails the
+  upsert as refused and the deletion with the relink refusal, and the composition stays. A store that compares the key
+  alone would let that change through, so the job (and `$commit`) requires `IEnforcesSubjectLinkIdentity`; the SQL
+  Server store declares only `IEnforcesCommitPreconditions` until p24b implements the whole link, and the job answers
+  501 `This server's storage cannot run the FHIR sync job safely.` on it.
+- **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
+  not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
+  `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
+  the runs whose overlap still does), after which the job no longer sees it. A host that wants a durable trail logs
+  `ForeignEntryError` with the run.
+- **A deletion's relink refusal stands only once it is on the receipt (F189).** A `DELETE` whose attempt the store
+  refused for the subject (the EHR was not linked to the composition's Patient when it wrote, a relink) records its
+  standing refusal (`The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed
+  for.`) only when the attempt's failure is written to the receipt (`RecordFailureAsync`, **Entries** above). An
+  interruption between the store's refusal and that write (the run's `RunTimeout`, the host's cancellation, a crash)
+  leaves no standing refusal, so a later run, after a relink and a newer `$commit` have made the composition's audit
+  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. Closing it needs a
+  standing refusal the store records atomically with its refusal, or a receipt-carried pin of the Patient the first
+  attempt planned for (a C-DOMAIN@3 candidate).
+- **Operator action: a backlog whose overflow and shrunk walk exceed `RunTimeout` (F190).** Each run plans the full
+  window, from the checkpoint less `Overlap` (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
+  (**Shrinking** above), so every run first pays for discovering the overflow (up to `MaxPagesPerRun` pages or
+  `MaxWindowBytes`) and then for the shrunk walks, all within one `RunTimeout`. When that takes longer than
+  `RunTimeout`, every run fails with `The run took longer than its RunTimeout.` and the checkpoint never moves. The
+  operator raises `RunTimeout`. Lowering `MaxPagesPerRun` finds the overflow after fewer pages, but only helps while
+  the shortest window a run reads (the overlap plus the minimum span) still fits within it; otherwise every run fails
+  as too dense instead. A per-tenant
+  hint of the span a run last fitted, to start the next run's window from, is follow-up F190.

@@ -20,14 +20,16 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// argument, surface through the returned task.
 /// </summary>
 public sealed class InMemoryOpenEhrStore :
-    IEnforcesCommitPreconditions,
+    IEnforcesSubjectLinkIdentity,
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
-    IIngestionStore
+    IIngestionStore,
+    IIngestionCheckpointStore,
+    IIngestionReceiptQuery
 {
     private static readonly TenantState NoData = new();
 
@@ -189,6 +191,40 @@ public sealed class InMemoryOpenEhrStore :
             {
                 ArgumentNullException.ThrowIfNull(sourceEndpoint);
                 return state.GetCheckpoint(sourceEndpoint);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> TryAdvanceCheckpointAsync(
+        TenantId tenantId,
+        string sourceEndpoint,
+        DateTimeOffset? expected,
+        DateTimeOffset nextCheckpoint,
+        CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(sourceEndpoint);
+                return state.TryAdvanceCheckpoint(sourceEndpoint, expected, nextCheckpoint, cancellationToken);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<SourceReceipt>> ListReceiptsAsync(
+        TenantId tenantId,
+        ReceiptState state,
+        string? sourceEndpoint,
+        int limit,
+        SourceVersionKey? after,
+        CancellationToken cancellationToken) =>
+        ReadList(
+            tenantId,
+            tenant =>
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IIngestionReceiptQuery.MaxLimit);
+                return tenant.ListReceipts(state, sourceEndpoint, limit, after);
             },
             cancellationToken);
 
