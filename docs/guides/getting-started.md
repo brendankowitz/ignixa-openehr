@@ -14,7 +14,7 @@ in step 2.
 
 The stack runs the openEHR REST API 1.1 (templates, EHR, EHR_STATUS, compositions, contributions and AQL) on SQL Server,
 with two tenants (1 and 2) and AQL enabled. It also runs an Ignixa FHIR server and, for tenant 1, the built-in FHIR
-integration (step 12). Data is kept in a docker volume until you delete it.
+integration (step 11). Data is kept in a docker volume until you delete it.
 
 You need:
 
@@ -75,7 +75,7 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a
 | `config-check` | One-shot, no network: validates `OPENEHR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. | `Exited (0)` |
 | `sqlserver` | SQL Server 2022, data in the volume `sqlserver-data`. Published on `127.0.0.1:14333`. | `Up (healthy)` |
 | `db-init` | One-shot: creates both servers' databases if they are missing (the openEHR server never creates its own). | `Exited (0)` |
-| `net` | Holds the network namespace `fhir` and `openehr` share and publishes their host ports; runs nothing else (step 12). | `Up (healthy)` |
+| `net` | Holds the network namespace `fhir` and `openehr` share and publishes their host ports; runs nothing else (step 11). | `Up (healthy)` |
 | `fhir` | The Ignixa FHIR server, tenant 1, the source of the FHIR integration. Published on `127.0.0.1:18081`. | `Up (healthy)` |
 | `openehr` | The openEHR server (`Ignixa.OpenEhr.Web`), tenants 1 and 2, AQL on, schema applied on startup; tenant 1 has the FHIR integration. Published on `127.0.0.1:18080`. | `Up (healthy)` |
 
@@ -360,7 +360,7 @@ $env:IGNIXA_OPENEHR_E2E_BASEURL = "http://localhost:19090"
 export IGNIXA_OPENEHR_E2E_BASEURL=http://localhost:19090
 ```
 
-The FHIR scenarios need the FHIR server as well; their settings are in [step 12](#12-fhir-integration).
+The FHIR scenarios need the FHIR server as well; their settings are in [step 11](#11-fhir-integration).
 
 The CNF conformance runner runs the official openEHR conformance suite (Robot Framework) against a server it builds
 and starts itself on port 8090, not against this stack. It needs the .NET SDK and Python 3.12:
@@ -373,17 +373,7 @@ It writes `docs/conformance-report.md` and `.json`; the current results and the 
 [conformance report](../conformance-report.md), and the options are in
 [`test/conformance/README.md`](../../test/conformance/README.md).
 
-## 11. Stop and clean up
-
-```shell
-docker compose -f deploy/compose.yaml --env-file deploy/.env down        # stop and remove the containers; the data stays
-docker compose -f deploy/compose.yaml --env-file deploy/.env down -v     # also DELETE the database volume (all data)
-```
-
-`up` after a plain `down` finds the data again. Add `-p <name>` to every command to run the stack under another
-project name.
-
-## 12. FHIR integration
+## 11. FHIR integration
 
 The server converts between FHIR resources and openEHR compositions with FHIR Connect mappings, and a sync job copies
 FHIR resources into openEHR (one way, FHIR to openEHR; see [ADR 2612](../adr/adr-2612-ignixa-openehr-architecture.md)
@@ -582,7 +572,19 @@ is `false`, the answer carries a warning that the commit is not idempotent, and 
 composition in the same EHR. A resource with an `id` and a `meta.versionId` is recorded in a receipt and a second commit
 of the same version is a replay. `$commit` trusts its caller to speak for the FHIR source: it files the resource under
 the Patient it names without asking the FHIR server whether that Patient exists, so it is for the source (or a test
-that plays it), not for end users. `$toopenehr` and `$tofhir` are the conversions without a commit (Api README,
+that plays it), not for end users.
+
+> **Submit versions in order.** `$commit` is unordered in v0.1. Unlike the sync job, it does not compare the version it
+> commits with the composition's stored source version, and its `FEEDER_AUDIT` records no instant. So it may replace a
+> newer version the sync job committed: `$commit` of `Observation/bp` version 2 after the job committed version 3 makes
+> version 2 the latest composition. A later sync run that reads version 3 finds its receipt committed and replays it,
+> writing nothing, so the re-read does not repair the composition. It is replaced only by a newer source version (one
+> the job applies, ordered against version 2's version id as a number since `$commit` recorded no instant, and failed
+> as unorderable when either id is not an integer; or another `$commit`). Ordering `$commit` against the stored
+> `FEEDER_AUDIT` is follow-up F178. See
+> the "Order" paragraph of [`$commit`](../../src/Application/Ignixa.OpenEhr.Application/README.md#commit-commitfhircommand).
+
+`$toopenehr` and `$tofhir` are the conversions without a commit (Api README,
 [FHIR Connect](../../src/Application/Ignixa.OpenEhr.Api/README.md#fhir-connect); contract in the Application README,
 [`$commit`](../../src/Application/Ignixa.OpenEhr.Application/README.md#commit-commitfhircommand)).
 
@@ -691,6 +693,16 @@ They read two more settings, besides `IGNIXA_OPENEHR_E2E_BASEURL`:
 When the FHIR endpoint is unreachable the FHIR tests are skipped with a reason, not failed. As for the openEHR URL (step
 10), they connect directly to the configured URLs and ignore system and environment proxy settings. They write Patients
 and Observations to FHIR tenant 1 and compositions to openEHR tenant 1, so use a stack you do not mind writing to.
+
+## 12. Stop and clean up
+
+```shell
+docker compose -f deploy/compose.yaml --env-file deploy/.env down        # stop and remove the containers; the data stays
+docker compose -f deploy/compose.yaml --env-file deploy/.env down -v     # also DELETE the database volume (all data)
+```
+
+`up` after a plain `down` finds the data again. Add `-p <name>` to every command to run the stack under another
+project name.
 
 ## 13. Troubleshooting
 
