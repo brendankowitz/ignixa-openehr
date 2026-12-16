@@ -92,6 +92,29 @@ public sealed partial class DeployFhirServiceTests
         Value(net, "restart").ShouldBe("unless-stopped");
     }
 
+    // After net restarts, its new namespace is empty while fhir and openehr, stranded in the old one, still pass their
+    // own loopback probes. Only a probe run in net's namespace sees that, so net's healthcheck probes both servers there
+    // (and that sqlserver resolves), and `up --wait` cannot report an unreachable stack healthy.
+    [Fact]
+    public void GivenCompose_WhenReadNetHealthcheck_ThenItProbesBothServersAndSqlServerFromTheSharedNamespace()
+    {
+        IReadOnlyList<string> net = Service(NetService);
+        IReadOnlyList<string> fhir = Service(FhirService);
+        string fhirPort = fhir.Select(line => FhirListenUrl().Match(line)).Where(match => match.Success).ShouldHaveSingleItem().Groups["port"].Value;
+        string[] healthcheck = [.. Section(net, "healthcheck")];
+
+        Value(healthcheck, "test").ShouldBe(
+            "[\"CMD\", \"bash\", \"-c\", \"probe() { exec 3<>/dev/tcp/127.0.0.1/$$1 && printf 'GET %s HTTP/1.0\\\\r\\\\nHost: localhost\\\\r\\\\n\\\\r\\\\n' \\\"$$2\\\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]; }; "
+            + $"probe 8080 /health/live && probe {fhirPort} /tenant/1/metadata && getent hosts sqlserver >/dev/null\"]");
+        Seconds(Value(healthcheck, "start_period")).ShouldBeGreaterThanOrEqualTo(
+            Seconds(Value([.. Section(fhir, "healthcheck")], "start_period")) + Seconds(Value([.. Section(Service(OpenEhrService), "healthcheck")], "start_period")),
+            "net turns healthy only once both servers are up, which comes after both servers' start periods");
+        foreach (string service in new[] { FhirService, OpenEhrService })
+        {
+            DependsOn(Service(service))[NetService].ShouldBe("service_started", $"{service} waiting for net to be healthy would be circular");
+        }
+    }
+
     [Fact]
     public void GivenCompose_WhenReadStartupOrder_ThenFhirWaitsForDbInitAndOpenEhrWaitsForAHealthyFhirBothInTheNetNamespace()
     {
@@ -224,6 +247,13 @@ public sealed partial class DeployFhirServiceTests
     }
 
     private static int Indent(string line) => line.Length - line.TrimStart().Length;
+
+    // A compose duration of whole seconds, such as 60s.
+    private static int Seconds(string duration)
+    {
+        duration.ShouldMatch("^[0-9]+s$", "durations here are written in whole seconds");
+        return int.Parse(duration[..^1], System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     private static string Unquote(string value)
     {

@@ -147,6 +147,19 @@ services:
       # Loopback only.
       - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
       - "127.0.0.1:${FHIR_HTTP_PORT:-18081}:8081"
+    healthcheck:
+      # Healthy only while both servers answer in THIS namespace and `sqlserver` resolves from it. After net restarts,
+      # the servers are stranded in the old namespace, where their own probes still pass; this probe fails, so net
+      # turns unhealthy (start_period + retries x interval after the restart) until they are recreated. Same bash
+      # /dev/tcp probe as deploy/Dockerfile, and getent, both in the mssql image ($$ stops compose interpolating).
+      # The start period covers the whole stack's startup, which comes after net starts, so `up --wait` succeeds.
+      # Nothing waits for net to be healthy (that would be circular): the servers depend on it being started.
+      test: ["CMD", "bash", "-c", "probe() { exec 3<>/dev/tcp/127.0.0.1/$$1 && printf 'GET %s HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' \"$$2\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]; }; probe 8080 /health/live && probe 8081 /tenant/1/metadata && getent hosts sqlserver >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+      start_interval: 5s
     restart: unless-stopped
 
   # The Ignixa FHIR server: the FHIR system of record, and the source the openEHR server's sync job polls.

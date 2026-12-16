@@ -7,7 +7,7 @@ A single-host stack for trying the server, running the E2E tests and developing 
 | `config-check` | One-shot, runs first with no network: validates `OPENEHR_SQL_DATABASE`, `IGNIXA_FHIR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. |
 | `sqlserver` | SQL Server 2022 (`mcr.microsoft.com/mssql/server:2022-latest`), data in the named volume `sqlserver-data`. |
 | `db-init` | One-shot: creates both servers' databases if they do not exist (the openEHR server never creates its own) and waits until each accepts logins. |
-| `net` | Holds the network namespace `fhir` and `openehr` share (like a Kubernetes pod's pause container) and publishes both servers' host ports; it runs nothing else (see [FHIR server, integration and sync](#fhir-server-integration-and-sync)). |
+| `net` | Holds the network namespace `fhir` and `openehr` share (like a Kubernetes pod's pause container) and publishes both servers' host ports; it runs nothing else. Its health check probes both servers and `sqlserver` from that namespace (see [FHIR server, integration and sync](#fhir-server-integration-and-sync)). |
 | `fhir` | The Ignixa FHIR server (`ghcr.io/brendankowitz/ignixa-fhir`, pinned by digest), tenant 1 on SQL Server, listening on 8081 in the `net` namespace. |
 | `openehr` | `Ignixa.OpenEhr.Web`, built from [`Dockerfile`](Dockerfile), image `ignixa-openehr:local`. SQL Server storage, tenants 1 and 2, AQL enabled, schema applied on startup; tenant 1 has the FHIR integration and the FHIR sync job, polling `fhir`. |
 
@@ -50,7 +50,7 @@ until everything is healthy:
 
 ```powershell
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait   # waits for health (the one-shot services exit 0)
-docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver, fhir, openehr: healthy; net: running; config-check, db-init: Exited (0)
+docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # net, sqlserver, fhir, openehr: healthy; config-check, db-init: Exited (0)
 curl http://localhost:18080/health/live                                              # Healthy
 curl http://localhost:18081/tenant/1/metadata                                        # the FHIR server's CapabilityStatement
 ```
@@ -117,7 +117,11 @@ integration, so its FHIR Connect routes answer 501.
   FHIR server listens on 8081 there and openEHR keeps 8080; both host ports (`OPENEHR_HTTP_PORT`, `FHIR_HTTP_PORT`)
   are published by `net`, since a service in another's namespace cannot publish ports. `net` runs nothing but a
   `sleep`, so it is not restarted with either server: restarting or recreating `fhir` or `openehr` alone leaves the
-  other reachable, and `sqlserver` resolves from both (`net` is on the stack's network). **In production the FHIR
+  other reachable, and `sqlserver` resolves from both (`net` is on the stack's network). Restarting or recreating `net`
+  itself strands both servers in the old namespace, where their own health checks still pass; so `net`'s health check
+  probes, from the new namespace, openEHR's `/health/live` on 8080, the FHIR server's `/tenant/1/metadata` on 8081 and
+  that `sqlserver` resolves, and `net` turns unhealthy (see [Troubleshooting](#troubleshooting)). Its start period (180 s)
+  covers the stack's startup, so `up --wait` waits for it. **In production the FHIR
   source is `https` on its own host** (with `Bearer` or `ClientCredentials` auth), and the two servers need no shared
   namespace.
 - **Image.** Pinned by digest in [`compose.yaml`](compose.yaml) (tag `release`, OCI revision
@@ -208,10 +212,12 @@ mind writing to.
   reachable from containers and carries every package in `Directory.Packages.props` (a corporate NuGet proxy or
   mirror), then `up -d --build` again.
 - **Port already in use**: change `OPENEHR_HTTP_PORT`, `FHIR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
-- **`fhir` and `openehr` cannot reach anything after `net` was restarted or recreated**: both live in the `net`
-  container's network namespace, which goes away with that container. Recreate both
-  (`up -d --force-recreate fhir openehr`), or `down` and `up` the stack. Restarting `fhir` or `openehr` alone needs
-  nothing more.
+- **`net` is unhealthy, or `fhir` and `openehr` cannot reach anything, after `net` was restarted or recreated**: both
+  servers live in the `net` container's network namespace, which goes away with that container, so they are stranded
+  in the old one (their own health checks still pass there; `net`'s, run in the new one, does not). `net` turns
+  unhealthy once its start period (180 s) and retries have passed. Recreate both servers:
+  `docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --force-recreate fhir openehr` (or `down` and
+  `up` the stack); `net` is healthy again at its next probe. Restarting `fhir` or `openehr` alone needs nothing more.
 - **`openehr` exits at startup with `FHIR Connect bootstrap of tenant 1 failed`**: the bootstrap refused the mounted
   tree or could not load a mapping; the lines before it name the file relative to `/bootstrap/1`. An image built
   without the vendored FHIR Connect schemas fails the same way (`FhirConnectSchema.Load` in the stack frames): the
