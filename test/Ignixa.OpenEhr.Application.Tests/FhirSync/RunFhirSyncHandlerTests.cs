@@ -2331,6 +2331,67 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     [Theory]
     [InlineData("https://elsewhere.example.org/r4/Patient/p1")]
     [InlineData(null)]
+    public async Task GivenAnUnmappedResourceWithoutAReadablePatientWhoseScanIssuesOverflowTheIssueList_WhenRun_ThenTheEntryFailsAsLostWithoutAPatientRead(string? subject)
+    {
+        // F238: every note text is a number, so the engine's whole-resource scan reports each as a SourceData issue no mapping
+        // raised (F219: not a loss alone). Past the list's cap (SourceLimits.MaxIssues, 256) the list ends in a summary: a
+        // Limit issue with no MappingName, which IsLoss counts (it may hide a mapping's issue), so the entry fails. No
+        // readable Patient is named (another server's Patient, or no subject), so the bare probe decides.
+        await ServeOverflowingNotesAsync(subject);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        await AssertFailedAsLostDataAsync(view, checkpoint);
+        _harness.Source.Requested.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenAnUnmappedResourceWithAReadablePatientWhoseScanIssuesOverflowTheIssueList_WhenRun_ThenTheEntryFailsAsLostAfterThePatientRead()
+    {
+        // F238: as above, decided on the hydrated conversion, whose scan overflows the list the same way.
+        _harness.ServePatient("p1");
+        await ServeOverflowingNotesAsync("Patient/p1");
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        await AssertFailedAsLostDataAsync(view, checkpoint);
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+    }
+
+    private async Task ServeOverflowingNotesAsync(string? subject)
+    {
+        // More than SourceLimits.MaxIssues (256) numbers where a note text must be a string.
+        const int Notes = 300;
+        JsonObject observation = JsonNode.Parse(OtherObservation("hr", "1", subject))!.AsObject();
+        var notes = new JsonArray();
+        for (int i = 0; i < Notes; i++)
+        {
+            notes.Add(new JsonObject { ["text"] = i });
+        }
+
+        observation["note"] = notes;
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+    }
+
+    private async Task AssertFailedAsLostDataAsync(FhirSyncRunView view, DateTimeOffset? checkpoint)
+    {
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(
+            Key("hr", "1"),
+            ReceiptState.Pending,
+            1,
+            "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.",
+            null));
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example.org/r4/Patient/p1")]
+    [InlineData(null)]
     public async Task GivenAResourceWithoutAReadablePatientThatMapsNothingWhileItReportsAnInvalidValue_WhenRun_ThenTheEntryFailsWithoutAPatientRead(string? subject)
     {
         // F215b: no readable Patient of the source is named (another server's Patient, or no subject), so the probe decides:
