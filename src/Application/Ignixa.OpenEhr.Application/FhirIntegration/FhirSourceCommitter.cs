@@ -110,8 +110,8 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// (<see cref="ContributionWrite.ExpectedSubject"/> with <see cref="ContributionWrite.ExpectedSubjectLink"/>, and
 /// <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of work the commit goes through does not declare
 /// <see cref="IEnforcesSubjectLinkIdentity"/> (one that declares only <see cref="IEnforcesCommitPreconditions"/> compares
-/// the subject key alone; the in-memory and SQL Server stores declare <see cref="IEnforcesSubjectLinkIdentity"/>, the
-/// latter from schema v4), every request is answered
+/// the subject key alone; the in-memory and SQL Server stores declare <see cref="IEnforcesSubjectLinkIdentity"/>), every
+/// request is answered
 /// <see cref="OpenEhrProblem.NotSupported"/> (501) with a fixed message before anything else: before the tenant and
 /// <c>templateId</c> checks and the conversion, since no request could be committed safely, and with nothing read or
 /// written.

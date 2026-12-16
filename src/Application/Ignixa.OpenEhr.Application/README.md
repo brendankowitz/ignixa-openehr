@@ -332,7 +332,7 @@ In order:
    implementing `IEnforcesSubjectLinkIdentity`, which extends it (it subscribes to
    `SubjectLinkIdentityPreconditionContractTests` too); every suite checks its declaration. `$commit` requires
    `IEnforcesSubjectLinkIdentity`, which the in-memory store and the SQL Server store both declare (p24b), so `$commit`
-   works on SQL Server from schema v4 (migration `0004`).
+   works on SQL Server.
    `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
@@ -912,8 +912,10 @@ They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider
 implements both. A run needs both ports (and the preconditions) or is refused (501): the checkpoint port to advance,
 and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements both
 ports and declares `IEnforcesSubjectLinkIdentity` (p24b), so `$commit`, the sync run and the failed-receipts listing work
-on SQL Server from schema v4 (migration `0004`).** Apply `0004` before the receipt listing is used: it adds the index
-and the ordinal sort-key function the receipt query pages by (see the SQL Server README, "Ingestion receipt paging").
+on SQL Server.** These are capabilities of the provider, not of the installed schema: the receipt query additionally
+needs schema v4 (migration `0004`, which adds the index and the ordinal sort-key function it pages by; see the SQL Server
+README, "Ingestion receipt paging"). Apply `0004` before the receipt listing is used; on an older schema the listing
+fails in the database rather than answering 501.
 A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implement both ports, is refused as above
 (501).
 
@@ -1021,8 +1023,8 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   and the write (a `fhir` Patient link replaced by an `mrn` identifier, say) refuses the write; the retry fails the
   upsert as refused and the deletion with the relink refusal, and the composition stays. A store that compares the key
   alone would let that change through, so the job (and `$commit`) requires `IEnforcesSubjectLinkIdentity`, which the
-    in-memory and SQL Server stores declare (SQL Server from schema v4, migration `0004`); on a store that declares only
-    `IEnforcesCommitPreconditions` the job answers 501 `This server's storage cannot run the FHIR sync job safely.`
+  in-memory and SQL Server stores declare; on a store that declares only
+  `IEnforcesCommitPreconditions` the job answers 501 `This server's storage cannot run the FHIR sync job safely.`
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
   not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
