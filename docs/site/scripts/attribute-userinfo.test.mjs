@@ -111,6 +111,18 @@ describe('textUserinfo', () => {
     const percent = (bytes) => [...Buffer.from(bytes)].map((byte) => `%${byte.toString(16).padStart(2, '0')}`).join('');
     const utf16be = (text) => Buffer.from(text, 'utf16le').swap16();
 
+    // A data: marker before a URL's first comma may sit inside that URL's own header (a MIME parameter), so where its
+    // header starts is ambiguous: read from the last marker only, it would lose a charset declared before that marker.
+    it('refuses, unscanned, a data: URL whose header holds another data: marker', () => {
+      const AMBIGUOUS = 'has a data: URL whose header holds another data: marker, so it is refused unscanned';
+      const body = percent(Buffer.from(SECRET, 'utf16le'));
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le,${body}`), DATA, 'one marker');
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le;x="data:",${body}`), AMBIGUOUS);
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le;x="DATA:";base64,${b64Bytes(Buffer.from(SECRET, 'utf16le'))}`), AMBIGUOUS, 'base64');
+      assert.equal(textUserinfo(`data:,a data:,b data:;base64,${b64('clean')}`), undefined, 'markers side by side, each with its comma');
+      assert.equal(textUserinfo('data:'.repeat(1000)), undefined, 'no comma, so no payload');
+    });
+
     // UTF-16 interleaves NUL bytes, so the Latin-1 reading of the bytes spells no URL.
     it('decodes the payload in its declared charset too, and scans that text', () => {
       assert.equal(textUserinfo(`data:text/plain;base64,${b64Bytes(Buffer.from(SECRET, 'utf16le'))}`), undefined, 'undeclared: read as Latin-1 only');

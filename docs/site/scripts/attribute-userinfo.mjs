@@ -13,6 +13,7 @@ const DATA_USERINFO = 'has a data: URL with userinfo';
 const DATA_BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
 const HTML_BOUND = 'has HTML nested past the scan bounds (4 levels of srcdoc documents and data: URLs), so it is refused unscanned';
 const CHARSET_UNKNOWN = 'has a data: URL with a charset the scan cannot decode, so it is refused unscanned';
+const DATA_AMBIGUOUS = 'has a data: URL whose header holds another data: marker, so it is refused unscanned';
 /** data: payloads, in UTF-16 code units (Latin-1 bytes, once percent- or base64-decoded), summed over one attribute value. */
 const MAX_DECODED = 1024 * 1024;
 /**
@@ -131,7 +132,8 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * `data`, as the text is or is inside a data: payload), or in the payload of a data: URL in it, scanned at the next
  * level (scanPayload). With `decode` false, only the text itself is judged.
  * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
- * first comma that follows its scheme, before the next `data:`, and is read as one of:
+ * first comma that follows its scheme, before the next `data:`; a `data:` before that comma is refused (DATA_AMBIGUOUS),
+ * since it may sit in the URL's header and hide the charset declared before it. The payload is read as one of:
  * - if its header ends with `;base64` (BASE64_HEADER): the base64 run there, escapes and all, percent- and base64-decoded as one payload.
  * - else percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data:
  *   URL's body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next
@@ -166,7 +168,12 @@ function scanText(text, depth, data, budget, decode = true) {
       comma = found === -1 ? Number.POSITIVE_INFINITY : found;
     }
     if (comma >= end) {
-      continue; // no payload before the next data: URL
+      if (comma !== Number.POSITIVE_INFINITY) {
+        // The next marker comes before this one's first comma, so it may sit in this URL's header (a MIME parameter):
+        // which marker starts the header, and so which charset applies, is ambiguous. Fail closed.
+        return DATA_AMBIGUOUS;
+      }
+      continue; // no comma, so no payload
     }
     if (depth === MAX_DEPTH) {
       return DATA_BOUND;
