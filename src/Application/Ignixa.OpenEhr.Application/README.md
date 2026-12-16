@@ -756,9 +756,15 @@ Entries are handled oldest first.
   template maps nothing of it (a composition without content), it is **skipped** with nothing read or recorded if the
   conversion reports no loss of source data (F215: every issue is a `Configuration` one, which concerns the mappings
   or the template and never the source's content, or `unmapped-source`, the admitted content no mapping covers; a
-  resource type or code the mappings do not cover, such as the Patients themselves). Any other issue is a loss: a
-  `SourceData` issue (an invalid value such as a `code.text` that is a number or empty, an unresolved reference, a
-  withheld resource, a party reference to a resource of another type, ...) or a `Limit`. When it reports an
+  resource type or code the mappings do not cover, such as the Patients themselves; or, F219, a `SourceData` issue
+  without a `MappingName`, which the engine's whole-resource admission scan reports for an element without its R4 JSON
+  form or a member R4 does not define, such as an undeclared `fooBar`, `valueQuantity.value` `"abc"`, `issued`
+  `"yesterday"` or `note[0].text` `5` on an Observation no mapping covers: no mapping read it, and a mapping that does
+  read such an element reports it again under its own name). Any other issue is a loss: a `SourceData` issue a
+  mapping raised (an invalid value such as a mapped `code.text` that is a number or empty, a withheld resource, a
+  party reference to a resource of another type, ...), an unresolved reference, or a `Limit` (the scan's too: past
+  its cap of rejected positions none of the source is read, and the issue list's truncation summary can hide a
+  mapping's issue). When it reports an
   `unresolved-reference` issue, the subject could add content but the job does not read it, so whether it is unmapped
   cannot be decided and the entry **fails** (`The FHIR resource's content depends on a subject the sync job does not
   read from its source.`); when it reports any other loss the entry **fails** (`The FHIR resource version maps

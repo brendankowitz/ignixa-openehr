@@ -74,7 +74,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// Otherwise the probe is the conversion and decides: when it is admitted and maps nothing (a composition without
 /// content), it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded when it reports no loss of
 /// source data (every issue a <see cref="FhirConnectIssueCategory.Configuration"/> one or <c>unmapped-source</c>: F215;
-/// a resource of a type or code the mappings do not cover), fails with <see cref="UnreadSubjectError"/> when it reports
+/// a resource of a type or code the mappings do not cover; or a <see cref="FhirConnectIssueCategory.SourceData"/> one no
+/// mapping raised, without a <see cref="FhirConnectIssue.MappingName"/>: the engine's whole-resource scan, F219), fails
+/// with <see cref="UnreadSubjectError"/> when it reports
 /// an <c>unresolved-reference</c> issue (another server's Patient, or a subject of another type: hydration could give it
 /// content, but there is nothing the job reads, so it cannot be decided), and fails with
 /// <see cref="SourceDataLossError"/> when it reports any other loss (an invalid value, a limit, ...). When the
@@ -294,14 +296,19 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private static bool IsUnresolvedReference(FhirConnectIssue issue) =>
         string.Equals(issue.Code, FhirConnectIssueCodes.UnresolvedReference, StringComparison.Ordinal);
 
-    // Whether an issue says source content was lost, so a conversion that maps nothing while reporting it is not unmapped
-    // (F215). Not a loss: a Configuration issue (the mappings or template, never the source's content: F130) and
-    // unmapped-source (admitted content no mapping covers, which is what an unmapped resource reports). Every other
-    // issue is: a SourceData issue (an invalid value, an unresolved reference, a party reference of another type, a
-    // withheld resource, ...), a Limit, and an Unclassified one (FHIR → openEHR classifies every issue, so it fails closed).
+    // Whether an issue says source content a mapping reads was lost, so a conversion that maps nothing while reporting it is
+    // not unmapped (F215). Not a loss: a Configuration issue (the mappings or template, never the source's content: F130),
+    // unmapped-source (admitted content no mapping covers, which is what an unmapped resource reports), and a SourceData
+    // issue no mapping raised (F219: no MappingName; the engine's whole-resource scan of an element without its R4 JSON
+    // form or of a member R4 does not define, an entry that is not read, an invalid fullUrl; a mapping that reads such a
+    // position reports it again under its own name). Every other issue is: a SourceData issue a mapping raised (an
+    // invalid value, a party reference of another type, a withheld resource, ...), an unresolved reference whoever raised
+    // it, every Limit, the scan's included (its rejected-position cap reads none of the source, and the list's truncation
+    // summary may hide a mapping's issue), and an Unclassified one (FHIR → openEHR classifies every issue: fails closed).
     private static bool IsLoss(FhirConnectIssue issue) =>
         issue.Category != FhirConnectIssueCategory.Configuration
-        && !string.Equals(issue.Code, FhirConnectIssueCodes.UnmappedSource, StringComparison.Ordinal);
+        && !string.Equals(issue.Code, FhirConnectIssueCodes.UnmappedSource, StringComparison.Ordinal)
+        && (issue.Category != FhirConnectIssueCategory.SourceData || issue.MappingName is not null || IsUnresolvedReference(issue));
 
     // An admitted conversion without a refusal whose composition has no content: the template maps nothing of the source.
     private static bool IsEmpty(FhirConnectResult<Composition> result) =>

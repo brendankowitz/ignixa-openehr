@@ -1740,6 +1740,42 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("hr", "1")).ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("an undeclared member", """{"fooBar":1}""", true)]
+    [InlineData("a quantity value that is not a number", """{"valueQuantity":{"value":"abc"}}""", true)]
+    [InlineData("an issued that is not an instant", """{"issued":"yesterday"}""", true)]
+    [InlineData("a note text that is not a string", """{"note":[{"text":5}]}""", true)]
+    [InlineData("an undeclared member", """{"fooBar":1}""", false)]
+    [InlineData("a quantity value that is not a number", """{"valueQuantity":{"value":"abc"}}""", false)]
+    [InlineData("an issued that is not an instant", """{"issued":"yesterday"}""", false)]
+    [InlineData("a note text that is not a string", """{"note":[{"text":5}]}""", false)]
+    public async Task GivenAResourceTheTemplateMapsNothingOfWithContentTheEngineDoesNotCarryAndNoMappingReads_WhenRun_ThenItIsSkippedWithNothingStored(
+        string content, string members, bool readablePatient)
+    {
+        // F219: the engine's whole-resource scan reports the element (SourceData, no MappingName), yet no mapping reads it,
+        // so no mapping lost it: the resource is unmapped, hydrated (a readable Patient) or decided on its probe (none).
+        if (readablePatient)
+        {
+            _harness.ServePatient("p1");
+        }
+
+        JsonObject observation = JsonNode.Parse(OtherObservation("hr", "1", readablePatient ? "Patient/p1" : null))!.AsObject();
+        foreach ((string name, JsonNode? value) in JsonNode.Parse(members)!.AsObject().ToList())
+        {
+            observation[name] = value!.DeepClone();
+        }
+
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 }, content);
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.Count.ShouldBe(readablePatient ? 2 : 1);
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+    }
+
     [Fact]
     public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundle_WhenRun_ThenTheResourceIsCommittedWithThePatientsFamilyName()
     {
