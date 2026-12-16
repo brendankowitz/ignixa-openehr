@@ -740,16 +740,25 @@ Entries are handled oldest first.
   the job does not read, a refusal for its subject) is **skipped** instead (**replayed** when the stored version is this
   very one, which `$commit` committed meanwhile), with nothing recorded, if a stored version supersedes it by then. A
   Patient read's transport failure always stops the run with the client's reason, without a supersession re-check.
-- Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
-  it (a composition without content) and the conversion reports no loss of source data (F215: every issue is a
-  `Configuration` one, which concerns the mappings or the template and never the source's content, or
-  `unmapped-source`, the admitted content no mapping covers), reading its Patient could not change that (a resource
-  type or code the mappings do not cover, such as the Patients themselves), so it is **skipped** with nothing read or
-  recorded. Any other issue is a loss: a `SourceData` issue (an invalid value such as a `code.text` that is a number or
-  empty, an unresolved reference, a withheld resource, a party reference to a resource of another type, ...) or a
-  `Limit`. When it maps nothing and reports a loss but no `unresolved-reference` issue, only a reference the Patient
-  resolves could add content, so the entry **fails** (`The FHIR resource version maps nothing, and its conversion
-  reports source data it did not carry.`) without a Patient read, holding the checkpoint while its receipt is pending.
+- Otherwise it is converted on its own (a probe), which establishes its subject. When the engine names a Patient of
+  the tenant's source as that subject, the entry is always hydrated (next item) and decided on the hydrated
+  conversion, whatever the probe maps (F215b): a mapping can read the hydration Bundle's Patient entry directly
+  (`$resource.entry.resource.ofType(Patient).name.family` in a model that starts at the Bundle), following no
+  reference, so a probe that maps nothing and reports no `unresolved-reference` issue does not show that the Patient
+  cannot add content. The cost: every resource that names a readable Patient costs one Patient read, even one the
+  mappings do not cover. Only when the engine names no Patient of the source to read (no subject, another server's
+  Patient, a subject of another type, or the Patient itself) does the probe decide. When the engine admits it and the
+  template maps nothing of it (a composition without content), it is **skipped** with nothing read or recorded if the
+  conversion reports no loss of source data (F215: every issue is a `Configuration` one, which concerns the mappings
+  or the template and never the source's content, or `unmapped-source`, the admitted content no mapping covers; a
+  resource type or code the mappings do not cover, such as the Patients themselves). Any other issue is a loss: a
+  `SourceData` issue (an invalid value such as a `code.text` that is a number or empty, an unresolved reference, a
+  withheld resource, a party reference to a resource of another type, ...) or a `Limit`. When it reports an
+  `unresolved-reference` issue, the subject could add content but the job does not read it, so whether it is unmapped
+  cannot be decided and the entry **fails** (`The FHIR resource's content depends on a subject the sync job does not
+  read from its source.`); when it reports any other loss the entry **fails** (`The FHIR resource version maps
+  nothing, and its conversion reports source data it did not carry.`). Either failure holds the checkpoint while its
+  receipt is pending.
 - When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
   read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
@@ -814,17 +823,17 @@ Entries are handled oldest first.
   skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
   committer with the same text.
   A hydrated conversion that is admitted, names the Patient and maps nothing (no content) never files an empty
-  composition, and has two outcomes. When it reports no loss of source data (the probe's test above; for example a
-  mapping that reads only the Patient and a Patient without that data) it is **skipped** with nothing recorded. When it
+  composition, and has two outcomes. When it reports no loss of source data (the same test as above; for example a
+  resource the mappings do not cover, or a mapping that reads only the Patient and a Patient without that data) it is
+  **skipped** with nothing recorded. When it
   reports one (the Patient's mapped `name.family` a number, empty, duplicated, an array or an unpaired surrogate, a
-  `name` that is `[{}]` or an object, more names than one read may match, or a reference to the Patient naming another
+  `name` that is `[{}]` or an object, more names than one read may match, the resource's own mapped `code.text` a
+  number or empty, or a reference to the Patient naming another
   version than the one read, say `focus` = `Patient/p1/_history/2` beside a subject naming version 1) it is not
   unmapped, so the entry **fails** (`The FHIR resource version maps nothing, and its conversion reports source data it
   did not carry.`) and,
-  like any item failure, holds the checkpoint while its receipt is pending (a poison receipt no longer does). When no Patient is read (the subject is another server's
-  Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
-  is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
-  does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
+  like any item failure, holds the checkpoint while its receipt is pending (a poison receipt no longer does). When no
+  Patient is read, the probe decides as above. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
   version, committed with the deletion's receipt, the association unchanged as its precondition, the FHIR Patient link

@@ -123,6 +123,44 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>
+    /// Bootstraps the tenant again with three more mappings in the blood pressure composition model, whose start is the
+    /// source Bundle, each reading the Bundle's Patient entry directly: its family name
+    /// (<c>$resource.entry.resource.ofType(Patient).name.family</c>, one-way) as the description, and its
+    /// <c>meta.lastUpdated</c> as the observation's mandatory history origin and event time (which a mapping of the
+    /// Bundle cannot take from an Observation's <c>effective</c>). They follow no reference, so a resource alone reports
+    /// no <c>unresolved-reference</c> issue for them, yet the Bundle it is hydrated into gains that content from its
+    /// Patient entry: <see cref="OtherObservation"/> maps nothing alone and its Patient's name when hydrated.
+    /// </summary>
+    public async Task MapTheBundlesPatientFamilyNameAsync()
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure-parent.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        text.ShouldContain("structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle");
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string[] lines =
+        [
+            "  - name: \"bundlePatientFamily\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).name.family\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0033]\"",
+            "  - name: \"bundlePatientOrigin\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/origin\"",
+            "  - name: \"bundlePatientTime\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/time\"",
+        ];
+        await File.WriteAllTextAsync(model, text.TrimEnd() + newLine + newLine + string.Join(newLine, lines) + newLine, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
+    /// <summary>
     /// Builds the handler over the harness, with a unit of work, ingestion store or versioned object store (the committer's
     /// reads of compositions and EHR_STATUS versions) in place of the in-memory store's, and a clock in place of
     /// <see cref="Time"/> for the handler alone (its run deadline, say).
@@ -371,11 +409,21 @@ internal sealed class FhirSyncRunHarness : IDisposable
     public static string Observation(string id, string version, string patient = "p1", int minutes = 0) =>
         WithLastUpdated(FhirIntegrationHarness.BloodPressureObservationWith(id, version, $"Patient/{patient}"), minutes);
 
-    /// <summary>An Observation of a code the blood pressure mappings do not cover.</summary>
-    public static string OtherObservation(string id, string version) =>
-        WithLastUpdated(
-            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]},"subject":{"reference":"Patient/p1"}}""",
-            minutes: 0);
+    /// <summary>
+    /// An Observation of a code the blood pressure mappings do not cover, whose subject is <paramref name="subject"/> (none
+    /// when null).
+    /// </summary>
+    public static string OtherObservation(string id, string version, string? subject = "Patient/p1")
+    {
+        JsonObject observation = JsonNode.Parse(
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]}}""")!.AsObject();
+        if (subject is not null)
+        {
+            observation["subject"] = new JsonObject { ["reference"] = subject };
+        }
+
+        return WithLastUpdated(observation.ToJsonString(), minutes: 0);
+    }
 
     /// <summary>
     /// An Observation <paramref name="id"/> version <paramref name="version"/> of Patient <paramref name="patient"/> that
