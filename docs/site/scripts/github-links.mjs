@@ -125,6 +125,13 @@ export function extractRepoLinks(html) {
 }
 
 /**
+ * The first url or string of the CSS `css` (cssUrls) with userinfo (hasUserinfo), or undefined: how a `<style>`
+ * element's text and a stylesheet in dist/ are judged. Every string counts, as image-set(), src() and @import load one.
+ * @param {string} css
+ */
+export const cssUserinfo = (css) => cssUrls(css).find(({ value }) => hasUserinfo(value));
+
+/**
  * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
  * The page is read as the HTML parser gives it (rawElements): every attribute as written, entities decoded, not as hast
  * coerces it into properties. Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
@@ -152,7 +159,7 @@ export function findUserinfoUrls(html) {
     }
     if (element.tagName === 'style') {
       const css = element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('');
-      if (cssUrls(css).some(({ value }) => hasUserinfo(value))) {
+      if (cssUserinfo(css) !== undefined) {
         report('style URL has userinfo');
       }
     }

@@ -1,7 +1,7 @@
 // Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/,
 // the conformance page shows the committed report's totals and runner checks, and every link to a file of this
 // repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks, and no attribute (its CSS and decoded
-// data: payloads included) or <style> CSS URL of any page has userinfo.
+// data: payloads included) or <style> CSS URL of any page, nor any URL or string of a stylesheet, has userinfo.
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +9,8 @@ import { fromHtml } from 'hast-util-from-html';
 import { sidebar } from '../sidebar.mjs';
 import { parseConformanceReport } from '../src/lib/conformance.mjs';
 import { primaryRunnerCheckTable } from './conformance-page.mjs';
-import { extractRepoLinks, findBadRepoLinks, findUserinfoUrls } from './github-links.mjs';
+import { preprocessCss } from './css-urls.mjs';
+import { cssUserinfo, extractRepoLinks, findBadRepoLinks, findUserinfoUrls } from './github-links.mjs';
 import { distPageFor, listSyncedSources, listTrackedPaths } from './sync-docs.mjs';
 
 const SYNCED_PAGES = ['adr/adr-2612-ignixa-openehr-architecture', 'guides/fhir-connect-feature-matrix'];
@@ -163,25 +164,48 @@ export function userinfoProblems(page, html) {
 }
 
 /**
- * The checks that run on every HTML page under `distDir`, in path order: its links to this repository on GitHub
- * (repoLinkProblems) and its URLs with userinfo (userinfoProblems). A page is named `dist/<path>`, `/`-separated,
- * whatever `distDir` is called, as the build log shows it.
+ * The userinfo in one stylesheet of dist/: its url()s and strings are read as a `<style>` element's text is, and
+ * judged the same way (cssUserinfo). One problem at most, where the first one with userinfo starts (its line:column in
+ * the CSS as the tokenizer reads it, so CR LF and CR are one line break), with a fixed reason, never the URL.
+ * @param {string} file the stylesheet's path, for messages, e.g. `dist/_astro/x.css`
+ * @param {string} css the stylesheet
+ */
+export function stylesheetProblems(file, css) {
+  const found = cssUserinfo(css);
+  return found === undefined ? [] : [`${showPath(file)}:${positionAt(preprocessCss(css), found.offset)}: CSS URL or string has userinfo`];
+}
+
+/**
+ * The checks that run on every HTML page and stylesheet under `distDir`, in path order: a page's links to this
+ * repository on GitHub (repoLinkProblems) and its URLs with userinfo (userinfoProblems), and a stylesheet's
+ * (stylesheetProblems). A file is named `dist/<path>`, `/`-separated, whatever `distDir` is called, as the build log
+ * shows it.
  * @param {string} distDir the build output folder
  * @param {{ tracked: { files: Set<string>, directories: Set<string> } }} options `tracked`, from listTrackedPaths
- * @returns {Promise<{ problems: string[], pageCount: number, repoLinkCount: number }>}
+ * @returns {Promise<{ problems: string[], pageCount: number, stylesheetCount: number, repoLinkCount: number }>}
  */
 export async function checkDist(distDir, { tracked }) {
-  const pages = (await readdir(distDir, { recursive: true })).filter((file) => file.endsWith('.html')).sort();
+  const files = (await readdir(distDir, { recursive: true }))
+    .filter((file) => file.endsWith('.html') || file.endsWith('.css'))
+    .map((file) => ({ file, shown: `dist/${file.split(path.sep).join('/')}` }))
+    .sort((a, b) => (a.shown < b.shown ? -1 : a.shown > b.shown ? 1 : 0));
   const problems = [];
+  let pageCount = 0;
+  let stylesheetCount = 0;
   let repoLinkCount = 0;
-  for (const page of pages) {
-    const distPage = `dist/${page.split(path.sep).join('/')}`;
-    const html = await readFile(path.join(distDir, page), 'utf8');
-    const { problems: broken, count } = repoLinkProblems(distPage, html, tracked);
+  for (const { file, shown } of files) {
+    const text = await readFile(path.join(distDir, file), 'utf8');
+    if (file.endsWith('.css')) {
+      stylesheetCount += 1;
+      problems.push(...stylesheetProblems(shown, text));
+      continue;
+    }
+    pageCount += 1;
+    const { problems: broken, count } = repoLinkProblems(shown, text, tracked);
     repoLinkCount += count;
-    problems.push(...broken, ...userinfoProblems(distPage, html));
+    problems.push(...broken, ...userinfoProblems(shown, text));
   }
-  return { problems, pageCount: pages.length, repoLinkCount };
+  return { problems, pageCount, stylesheetCount, repoLinkCount };
 }
 
 async function main() {
@@ -230,7 +254,7 @@ async function main() {
     problems.push(...conformancePageProblems('dist/conformance/index.html', conformanceHtml, report));
   }
 
-  const { problems: pageProblems, pageCount, repoLinkCount } = await checkDist(dist, { tracked: listTrackedPaths(repoRoot) });
+  const { problems: pageProblems, pageCount, stylesheetCount, repoLinkCount } = await checkDist(dist, { tracked: listTrackedPaths(repoRoot) });
   problems.push(...pageProblems);
 
   if (problems.length > 0) {
@@ -238,7 +262,7 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no attribute (its CSS and decoded data: payloads included) or <style> CSS URL or string in them has userinfo)`,
+    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no attribute (its CSS and decoded data: payloads included) or <style> CSS URL or string in them, nor any CSS URL or string in the ${stylesheetCount} stylesheets, has userinfo)`,
   );
 }
 

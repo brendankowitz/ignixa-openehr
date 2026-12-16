@@ -419,11 +419,37 @@ describe('checkDist', () => {
       'guides/bad/index.html': '<!doctype html>\n<p>x</p>\n  <a href="https://u@example.org/">x</a>',
       'assets/site.css': 'a { background: url(https://u@example.org/not-html.png) }',
     });
-    assert.deepEqual(result, { problems: ['dist/guides/bad/index.html:3:3: href attribute has userinfo'], pageCount: 2, repoLinkCount: 1 });
+    assert.deepEqual(result, {
+      problems: ['dist/assets/site.css:1:17: CSS URL or string has userinfo', 'dist/guides/bad/index.html:3:3: href attribute has userinfo'],
+      pageCount: 2,
+      stylesheetCount: 1,
+      repoLinkCount: 1,
+    });
+  });
+
+  // A stylesheet in dist (Starlight's, Expressive Code's, a hand-written one) loads its url()s and strings as a <style>
+  // element's would, so each is read by the CSS tokenizer and judged the same way; one problem per file, where the
+  // first URL or string with userinfo starts (CR LF and CR count as one line break), never the URL.
+  it('reads every CSS file in dist as a <style> is read, reporting the first URL or string with userinfo by file and line:column', async () => {
+    const result = await checkPages({
+      'index.html': '<p>a</p>',
+      '_astro/a.css': '.a{background:url("data:image/png;base64,AA")}\r\n.b{background:image-set("https://MARKER:pw@example.org/a.png" 1x)}\r\n.c{x:url(//MARKER@example.org/)}',
+      '_astro/nested/b.css': '/* https://MARKER@example.org/ in a comment */\r.b{mask:URL( \'//MARKER\\40 example.org/m.svg\' )}',
+      'c.css': '@import "https://MARKER@example.org/x.css";',
+      'clean.css': '.a{background:url(https://example.org/a@b.png)} .b::after{content:"mail a@b"} .c{font-family:"Segoe UI"}',
+      'not-css.css.map': '{"x":"https://MARKER@example.org/"}',
+    });
+    assert.deepEqual(result.problems, [
+      'dist/_astro/a.css:2:25: CSS URL or string has userinfo',
+      'dist/_astro/nested/b.css:2:9: CSS URL or string has userinfo',
+      'dist/c.css:1:9: CSS URL or string has userinfo',
+    ]);
+    assert.equal(result.stylesheetCount, 4);
+    assert.doesNotMatch(result.problems.join('\n'), /MARKER|example|pw/);
   });
 
   it('reports nothing for a dist of clean pages', async () => {
     const result = await checkPages({ 'a/index.html': '<p>a</p>', 'b/index.html': '<a href="https://example.org/a@b">b</a>' });
-    assert.deepEqual(result, { problems: [], pageCount: 2, repoLinkCount: 0 });
+    assert.deepEqual(result, { problems: [], pageCount: 2, stylesheetCount: 0, repoLinkCount: 0 });
   });
 });

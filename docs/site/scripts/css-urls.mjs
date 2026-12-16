@@ -40,6 +40,13 @@ const startsNumber = (first, second, third) =>
   first === '+' || first === '-' ? isDigit(second) || (second === '.' && isDigit(third)) : first === '.' ? isDigit(second) : isDigit(first);
 
 /**
+ * `css` as the tokenizer reads it, after the spec's preprocessing: CR LF, CR and FF become LF; NUL and lone surrogates
+ * become U+FFFD. The offsets cssUrls gives index this text.
+ * @param {string} css
+ */
+export const preprocessCss = (css) => css.toWellFormed().replace(/\r\n?|\f/g, '\n').replace(/\0/g, '\uFFFD');
+
+/**
  * Every value in `css` that a browser may load as a URL, in order, CSS escapes decoded, failing closed: anything a
  * string can carry is collected, since image-set(), -webkit-image-set(), src() and @import load a string argument.
  * - kind `url`: the value of every url token (`url(a.png)`), every string that is the first argument of a `url(`
@@ -51,12 +58,13 @@ const startsNumber = (first, second, third) =>
  *   in the docs should hold (userinfo, say), never as a relative URL.
  * Comments are skipped, and a bad url (`url(a b)`) or bad string, which a browser drops, is not collected. A url or
  * string cut short by the end of the input counts as it stands. Each code point is consumed once, so the scan is linear.
- * @param {string} css a style attribute's value or a <style> element's text
- * @returns {{ value: string, kind: 'url' | 'string' }[]}
+ * `offset` is where the value's token starts in preprocessCss(css): a url token or `url(` function at its name, a
+ * string at its opening quote.
+ * @param {string} css a style attribute's value, a <style> element's text or a stylesheet
+ * @returns {{ value: string, kind: 'url' | 'string', offset: number }[]}
  */
 export function cssUrls(css) {
-  // Preprocessing: CR LF, CR and FF become LF; NUL and lone surrogates become U+FFFD.
-  const input = css.toWellFormed().replace(/\r\n?|\f/g, '\n').replace(/\0/g, '\uFFFD');
+  const input = preprocessCss(css);
   const found = [];
   let at = 0;
   // Set by an `@import` at-keyword, cleared by the next token other than whitespace or a comment.
@@ -166,8 +174,9 @@ export function cssUrls(css) {
     return value;
   };
 
-  // An ident, a function, a url token or, for `url(` and a quote, the url function and its string argument.
-  const consumeIdentLike = () => {
+  // An ident, a function, a url token or, for `url(` and a quote, the url function and its string argument; `start` is
+  // where the ident starts.
+  const consumeIdentLike = (start) => {
     const name = consumeIdentSequence();
     if (peek() !== '(') {
       return;
@@ -186,7 +195,7 @@ export function cssUrls(css) {
       value = consumeUrl();
     }
     if (value !== undefined) {
-      found.push({ value, kind: 'url' });
+      found.push({ value, kind: 'url', offset: start });
     }
   };
 
@@ -221,11 +230,12 @@ export function cssUrls(css) {
     }
     const isImportUrl = afterImport;
     afterImport = false;
+    const start = at;
     if (c === '"' || c === "'") {
       at += 1;
       const value = consumeString(c);
       if (value !== undefined) {
-        found.push({ value, kind: isImportUrl ? 'url' : 'string' });
+        found.push({ value, kind: isImportUrl ? 'url' : 'string', offset: start });
       }
     } else if (c === '#' && (isIdentCodePoint(peek(1)) || isValidEscape(peek(1), peek(2)))) {
       at += 1;
@@ -240,7 +250,7 @@ export function cssUrls(css) {
     } else if (startsNumber(c, peek(1), peek(2))) {
       consumeNumeric();
     } else if (startsIdentSequence(c, peek(1), peek(2))) {
-      consumeIdentLike();
+      consumeIdentLike(start);
     } else {
       at += 1;
     }
