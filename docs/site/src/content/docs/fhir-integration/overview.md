@@ -6,16 +6,16 @@ description: How Ignixa openEHR relates FHIR and openEHR data, and what of the F
 Two FHIR integration libraries exist: the data-type converters (`Ignixa.OpenEhr.Fhir.DataTypes`), which convert single
 values and report the fidelity and issues of every conversion, and `Ignixa.OpenEhr.FhirConnect`, which loads and
 validates FHIR Connect mapping files and runs them in both directions. The server uses the engine for its FHIR Connect
-[operations](/ignixa-openehr/fhir-integration/operations/), `$toopenehr`, `$commit` and `$tofhir`; the sync job is
-planned.
+[operations](/ignixa-openehr/fhir-integration/operations/), `$toopenehr`, `$commit` and `$tofhir`, and for its
+[sync job](/ignixa-openehr/fhir-integration/operations/#sync-job).
 
 ADR 2612 builds FHIR integration into the openEHR server rather than running a separate bridge. Ignixa FHIR stays the
 FHIR system of record and the openEHR server is the openEHR system of record. openEHR to FHIR runs on demand through
 `$tofhir`. Mappings are lossy, so every conversion reports its fidelity and issues.
 
-:::note[Planned]
-Automatic sync, which will run one way, from Ignixa FHIR to openEHR, is planned and not implemented.
-:::
+Sync runs one way, from FHIR to openEHR: the server's hosted sync job polls each configured tenant's FHIR source for its
+history and commits every resource version as `$commit` does. See
+[Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job).
 
 | Piece | What it does | Status |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Automatic sync, which will run one way, from Ignixa FHIR to openEHR, is planned 
 | [FHIR Connect engine](#the-engine), openEHR → FHIR | Maps a composition to a FHIR R4 collection Bundle. | Implemented (`FhirConnectEngine.ToFhir`) |
 | [FHIR Connect engine](#the-engine), FHIR → openEHR | Maps a FHIR R4 resource or Bundle to a composition of a given template. | Implemented (`FhirConnectEngine.ToOpenEhr`) |
 | [Operations](/ignixa-openehr/fhir-integration/operations/) | `$toopenehr`, `$commit`, `$tofhir`; subject linkage, receipts and replay; per-tenant bootstrap and reload. | Implemented |
-| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Ingests FHIR data from an Ignixa FHIR server as compositions. | Planned |
+| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Polls each configured tenant's FHIR source for its history and commits every resource version as a composition; lists the versions that failed for good. | Implemented (hosted by `Ignixa.OpenEhr.Web`) |
 
 ## FHIR Connect
 

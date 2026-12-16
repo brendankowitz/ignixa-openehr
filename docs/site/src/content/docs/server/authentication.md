@@ -50,8 +50,9 @@ Tokens are validated for issuer, lifetime and signing key, and for audience when
 
 ## Tenant authorization
 
-Protected endpoints in the tenant-qualified route groups (`/tenant/{tenantId}/openehr/v1/...`, and the FHIR Connect
-routes `/tenant/{tenantId}/fhir-connect/...` and `/tenant/{tenantId}/admin/fhir-connect/...`) also require the
+Protected endpoints in the tenant-qualified route groups (`/tenant/{tenantId}/openehr/v1/...`, the FHIR Connect
+routes `/tenant/{tenantId}/fhir-connect/...` and `/tenant/{tenantId}/admin/fhir-connect/...`, and the FHIR sync route
+`/tenant/{tenantId}/admin/fhir-sync/...`) also require the
 `OpenEhrTenantAccess` policy: the route's tenant id must appear in the caller's `TenantClaim` values.
 
 - The claim may repeat, and each value may hold several tenant ids separated by spaces.
@@ -94,7 +95,8 @@ existence are not checked. With JWT bearer authentication, a request without a v
 
 ## Admin endpoints
 
-The admin endpoints, today the FHIR Connect reload (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`), also require
+The admin endpoints, the FHIR Connect reload (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`) and the FHIR sync
+failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`), also require
 the `OpenEhrAdmin` policy: the caller passes the tenant check above for the route's tenant and holds `AdminRole` among
 the values of its `AdminRoleClaim` claims. The claim may repeat, each value may hold several roles separated by spaces,
 and roles are compared as exact strings. Without the role the caller gets 403
@@ -123,7 +125,11 @@ Never put `LocalDemo` in an appsettings file. Use the `LocalDemo` launch profile
 `ASPNETCORE_ENVIRONMENT=Development` and `OpenEhr__Authentication__Mode=LocalDemo`. See
 [Getting Started](/ignixa-openehr/getting-started/).
 
-:::note[Planned]
-The sync job from Ignixa FHIR is planned; its design, outbound credentials included, is in
-[ADR 2612, Key technical decisions](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/#key-technical-decisions).
-:::
+## Sync job credentials
+
+The FHIR sync job authenticates to each tenant's FHIR source as `OpenEhr:FhirSync:Tenants:{i}:Auth` says: `None`,
+`Bearer` with a static token, or `ClientCredentials`, which posts the client id and secret to an `https` token endpoint
+(`http` only for a loopback host), caches the token until shortly before it expires, and on a 401 renews it and
+retries once. The token and the secret are never logged or echoed, and a configuration failure names their keys only.
+See [Configuration](/ignixa-openehr/server/configuration/#fhir-sync-job) and the
+[Application reference, Outbound security](/ignixa-openehr/reference/application/#outbound-security-summary).

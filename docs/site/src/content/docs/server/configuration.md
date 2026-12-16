@@ -5,7 +5,7 @@ description: Every setting of the Ignixa openEHR server, with defaults and range
 
 The server reads its settings from the `OpenEhr` section of the ASP.NET Core configuration (`appsettings.json`,
 environment variables, the command line) and validates them at host start: an invalid value fails startup with an
-`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility` and `FhirIntegration` sections are read key by
+`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility`, `FhirIntegration` and `FhirSync` sections are read key by
 key, so an unknown key fails too, and their errors name the key, never the value. Environment variables use double underscores, for
 example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-openehr/reference/api/#configuration) has the
 validation rules of every key.
@@ -24,6 +24,14 @@ validation rules of every key.
     "FhirIntegration": {
       "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
       "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
+    },
+    "FhirSync": {
+      "Tenants": [
+        {
+          "TenantId": 1, "Enabled": true, "Interval": "00:01:00", "InitialStart": "2026-12-01T00:00:00Z",
+          "TemplateId": "Blood Pressure", "Auth": { "Mode": "None" }
+        }
+      ]
     },
     "Authentication": { "Mode": "JwtBearer", "Authority": null, "Audience": null, "TenantClaim": "tenant_id" }
   }
@@ -107,6 +115,41 @@ does not serve.
 
 The [Application reference](/ignixa-openehr/reference/application/#configuration-openehrfhirintegration) has the full
 `SourceBaseUrl` rule.
+
+## FHIR sync job
+
+`OpenEhr:FhirSync` configures the [sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) per tenant. Without
+the section no tenant is synced. Each entry's `TenantId` must be a tenant this host serves and a tenant of
+`OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must then use `https` unless its host is loopback. A disabled entry is
+validated like any other. A value that breaks a rule fails startup as `OpenEhr:FhirSync:Tenants[i].Field: <rule>` (or
+`Tenants[i].Auth.Field`), never quoting the value: the bearer token and the client secret are named by key only.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Tenants:{i}:TenantId` | none | The tenant to sync; positive, each at most once. |
+| `Tenants:{i}:Enabled` | `true` | Whether this host runs the job for the tenant. With several instances, `true` on exactly one of them; see [One runner per tenant](/ignixa-openehr/fhir-integration/operations/#one-runner-per-tenant). |
+| `Tenants:{i}:Interval` | `00:01:00` | The wait after a run ends before the next one starts. At least one second, at most 49 days. |
+| `Tenants:{i}:Overlap` | `00:05:00` | 0 to 1 day: a window starts this long before the checkpoint. |
+| `Tenants:{i}:Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now. |
+| `Tenants:{i}:InitialStart` | none (required) | Where the first window starts when the tenant has no checkpoint, so how much history the first run reads is the operator's decision. Ignored once a checkpoint exists. |
+| `Tenants:{i}:PageSize` | 100 | 1 to 1000: the history page size (`_count`), and the most entries a page may hold. |
+| `Tenants:{i}:MaxPagesPerRun` | 100 | Positive: the most pages one walk of a window reads. |
+| `Tenants:{i}:MaxResponseBytes` | 8388608 (8 MiB) | Positive: the largest response body the job reads. |
+| `Tenants:{i}:MaxWindowBytes` | 67108864 (64 MiB) | Positive: the most bytes of history pages one walk reads in all, which bounds a run's memory. |
+| `Tenants:{i}:RequestTimeout` | `00:00:30` | Positive, at most 49 days. |
+| `Tenants:{i}:RunTimeout` | `00:10:00` | Positive, at most 49 days, and at least `RequestTimeout`. |
+| `Tenants:{i}:MaxAttempts` | 5 | Positive: the failed attempts after which a source version is failed for good. |
+| `Tenants:{i}:DeleteMode` | `Ignore` | `Ignore` skips FHIR deletions; `Delete` gives the associated composition a deleted version. |
+| `Tenants:{i}:TemplateId` | none (required) | The one template the tenant's FHIR sources convert to. Not blank; each run checks that the engine maps to it. |
+| `Tenants:{i}:Auth:Mode` | `None` | `None`, `Bearer` or `ClientCredentials`; only the fields of the configured mode are checked. |
+| `Tenants:{i}:Auth:BearerToken` | none | `Bearer`: the static token. A secret. |
+| `Tenants:{i}:Auth:TokenEndpoint`, `ClientId`, `ClientSecret`, `Scope` | none | `ClientCredentials`: an absolute `https` token endpoint (`http` only for a loopback host), a client id and secret (not blank; the secret is a secret), and an optional scope. |
+
+Values are read strictly: time spans as `[d.]hh:mm:ss[.fffffff]` (`00:01:00`, not `60` or `PT30S`), `InitialStart`
+with a required offset (`2026-12-01T00:00:00Z`), `Enabled` as `true` or `false`, and `DeleteMode` and `Auth:Mode` as a
+name in any case, never a number. The
+[Application reference](/ignixa-openehr/reference/application/#configuration-openehrfhirsync) has every rule, and the
+[Api reference](/ignixa-openehr/reference/api/#configuration) the accepted forms.
 
 ## Tenancy and authentication
 
