@@ -648,7 +648,8 @@ refused conversion's reason is on its receipt). No issue code, message, path or 
   not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
   or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
   MaxResponseBytes.`), a Patient read's transport
-  failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, and a concurrent
+  failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, or skip it when
+  the probe maps nothing and reports no loss, and a concurrent
   supersession does not suppress the transport failure), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
   configuration changed during the run.` (below)
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
@@ -800,7 +801,8 @@ Entries are handled oldest first.
   `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base, the validated id and `vid`, never
   from the reference's text; under the source's base like any read), and the answer must also have that
   `meta.versionId`, else the entry fails as not the Patient (below); a 404 or 410 fails it as a Patient the source
-  does not have, as for the current version. The subject elements are the R4 elements `subject` and `patient` **of the
+  does not have, as for the current version, unless the probe maps nothing and reports no loss, which skips it (the
+  table below). The subject elements are the R4 elements `subject` and `patient` **of the
   entry resource's type** that allow a Reference (every repetition of a repeating one, mirroring FhirConnect's
   `FhirSource.CheckSubjects`), so a member the type does not have, such as `Observation.patient`, is ignored as the
   engine ignores it. Only the entry's resource itself is read (F196-r2): references in the resources it holds
@@ -839,9 +841,10 @@ Entries are handled oldest first.
   Patient once its entry is dropped. This text is used only for that confirmed admission failure. A hydrated
   conversion whose Patient is admitted but which does not name it as the subject (no subject is established, for
   example when a reference to the Patient names another version than the one read, which it does not resolve to) also
-  **fails**, whatever it maps, with the committer's refusal for want of a subject of the source (`The FHIR resource
-  version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
-  skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
+  **fails**, whatever the hydration maps, with the committer's refusal for want of a subject of the source (`The FHIR
+  resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is
+  never committed without its Patient; it is skipped as unmapped only when the probe and the hydration both map nothing
+  and report no loss and no fatal or error issue (F220-r1, below). A hydration the engine does not admit at all is refused by the
   committer with the same text (a Patient with a security label the engine withholds, say, which refuses the whole
   Bundle: one subject cannot be established without withheld evidence; or a resource within the engine's 4 MiB
   compact-input cap alone whose Bundle with its Patient is past it: the engine checks that limit before a Patient's
