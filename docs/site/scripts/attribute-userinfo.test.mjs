@@ -189,9 +189,10 @@ describe('textUserinfo', () => {
     }
   });
 
-  // The Fetch spec's data: URL processor reads base64 only when the media type, trailing ASCII whitespace stripped, ends
-  // with `;`, optional ASCII whitespace and `base64`: a `;base64` inside a quoted parameter value, or before another
-  // parameter, is not the marker, and the payload is percent-decoded, not base64-decoded.
+  // The Fetch spec's data: URL processor reads base64 only when the media type, outer ASCII whitespace stripped, ends
+  // with `;`, zero or more U+0020 SPACE and `base64`: a `;base64` inside a quoted parameter value, before another
+  // parameter, or after other whitespace (a form feed; tabs and line breaks the URL parser has already dropped) is not
+  // the marker, and the payload is percent-decoded, not base64-decoded.
   it('decodes base64 only when the media type ends with the marker', () => {
     const escaped = encodeURIComponent(URL);
     assert.equal(textUserinfo(`data:text/plain;x=";base64",${escaped}`), DATA, 'a quoted value holding ;base64');
@@ -202,7 +203,10 @@ describe('textUserinfo', () => {
     assert.equal(textUserinfo(`data:text/plain;x=";base64";base64,${b64(URL)}`), DATA, 'a quoted ;base64 and a real one');
     assert.equal(textUserinfo(`data:text/plain;base64 ,${b64(URL)}`), DATA, 'trailing whitespace before the comma');
     assert.equal(textUserinfo(`data:text/plain;base64\f ,${b64(URL)}`), DATA, 'trailing form feed and space');
-    assert.equal(textUserinfo(`data:text/plain;\f base64,${b64(URL)}`), DATA, 'whitespace after the semicolon');
+    assert.equal(textUserinfo(`data:text/plain;  base64,${b64(URL)}`), DATA, 'spaces after the semicolon');
+    assert.equal(textUserinfo(`data:text/plain;\tbase64,${b64(URL)}`), DATA, 'a tab the URL parser drops');
+    assert.equal(textUserinfo(`data:text/plain;\f base64,${b64(URL)}`), undefined, 'a form feed after the semicolon');
+    assert.equal(textUserinfo(`data:text/plain;\f base64,${escaped}`), DATA, 'is then read percent-decoded');
   });
 
   // Fetch removes the terminal `;base64` marker before it parses the MIME type, so an unterminated quoted charset that

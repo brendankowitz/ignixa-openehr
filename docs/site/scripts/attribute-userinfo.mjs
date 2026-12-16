@@ -22,10 +22,11 @@ const MAX_DECODED = 1024 * 1024;
 const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
-// The Fetch spec's data: URL processor: base64 only when the media type, trailing ASCII whitespace stripped, ends with `;`,
-// optional ASCII whitespace and `base64`. Anchored at the end, so `;base64` inside a quoted parameter value or before
-// another parameter (see declaredCharset) is not the marker.
-const BASE64_HEADER = /;[\t\n\f\r ]*base64[\t\n\f\r ]*$/i;
+// The Fetch spec's data: URL processor: base64 only when the media type, outer ASCII whitespace stripped, ends with `;`,
+// zero or more U+0020 SPACE and `base64` (the tabs and line breaks the URL parser drops are already gone; a form feed
+// after the `;` is not allowed). Anchored at the end, so `;base64` inside a quoted parameter value or before another
+// parameter (see declaredCharset) is not the marker.
+const BASE64_HEADER = /; *base64[\t\n\f\r ]*$/i;
 // HTTP whitespace (MIME Sniffing) and ASCII whitespace (the Encoding spec's label trim; it adds form feed).
 const HTTP_WHITESPACE = /[\t\n\r ]/;
 const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
