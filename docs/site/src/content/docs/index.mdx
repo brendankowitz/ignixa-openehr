@@ -21,7 +21,7 @@ EHR_STATUS, COMPOSITION, CONTRIBUTION and, opt-in, ad-hoc AQL) over a SQL Server
 composition create or update against the RM and its template. The FHIR Connect engine maps in both directions, and the
 server serves the FHIR operations `$toopenehr`, `$commit` and `$tofhir` and hosts a sync job that copies each tenant's
 FHIR source into openEHR. A docker compose
-reference deployment runs the server on SQL Server. The openEHR conformance (CNF) runner
+reference deployment runs the server on SQL Server beside an Ignixa FHIR server. The openEHR conformance (CNF) runner
 runs the CORE suites against the server; its latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
 Each page marks what is implemented and what is planned.
 </Aside>

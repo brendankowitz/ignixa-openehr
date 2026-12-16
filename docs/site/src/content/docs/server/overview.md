@@ -12,7 +12,7 @@ Implemented: the v0.1 openEHR REST endpoints (templates, EHR, EHR_STATUS, COMPOS
 AQL), RM and template validation on every composition create and update, two storage providers, SQL Server and
 in-memory, the FHIR Connect operations (`$toopenehr`, `$commit`, `$tofhir`) with a per-tenant bootstrap and reload, and
 the hosted sync job from a tenant's FHIR source into openEHR, with its failed-receipts listing.
-A docker compose reference deployment is in `deploy/`; see
+A docker compose reference deployment, with an Ignixa FHIR server that tenant 1 syncs from, is in `deploy/`; see
 [Getting Started](/ignixa-openehr/getting-started/).
 Planned: per-tenant databases. The openEHR conformance (CNF)
 CORE suites run against the server; the latest report is on the [Conformance](/ignixa-openehr/conformance/) page.
@@ -137,7 +137,9 @@ The exact events and categories are in the [Api reference](/ignixa-openehr/refer
 
 | Capability | Source |
 | --- | --- |
-| Sync job from Ignixa FHIR | ADR 2612, decision 10 |
-| Per-tenant connection strings | ADR 2612, decision 6 |
+| Per-tenant connection strings | ADR 2612, decision 6; [Api reference, Storage](/ignixa-openehr/reference/api/#storage) |
 | A Domain tenant store in place of the configured tenant list | The `ITenantRegistry` seam |
-| Ignixa FHIR in the compose stack | [Getting-started guide, step 12](/ignixa-openehr/guides/getting-started/#12-fhir-integration) |
+| The template list's filter and paging parameters (`template_id`, `concept`, `version`, `offset`, `fetch`) | [Api reference, Definition endpoints](/ignixa-openehr/reference/api/#definition-endpoints) |
+| A `patient` parameter on `$tofhir` | [Api reference, FHIR Connect](/ignixa-openehr/reference/api/#fhir-connect) |
+| A separate connection string, and SQL Server workload group, for AQL | [Api reference, SQL workload isolation](/ignixa-openehr/reference/api/#sql-workload-isolation) |
+| Streaming the AQL `RESULT_SET` to slow readers | [Api reference, Known limitations](/ignixa-openehr/reference/api/#known-limitations) |
