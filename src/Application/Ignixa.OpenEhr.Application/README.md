@@ -807,13 +807,13 @@ Entries are handled oldest first.
   version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
   skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
   committer with the same text.
-  A hydrated conversion that is admitted, names the Patient and maps nothing (no content, for
-  example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
-  so no empty composition is ever filed in the Patient's EHR. One that maps nothing but still reports an
-  `unresolved-reference` issue (the probe's test above: a reference to the Patient naming another version
-  than the one read, say `focus` = `Patient/p1/_history/2` beside a subject naming version 1) cannot be decided as
-  unmapped, so the entry **fails** (`The resource maps nothing with its Patient read, and a reference it holds remains
-  unresolved.`) and holds the checkpoint rather than being skipped past it with no receipt. When no Patient is read (the subject is another server's
+  A hydrated conversion that is admitted, names the Patient and maps nothing (no content) never files an empty
+  composition, and has two outcomes. When it reports no `unresolved-reference` issue (for example a mapping that reads
+  only the Patient and a Patient without that data) it is **skipped** with nothing recorded. When it still reports one
+  (the probe's test above: a reference to the Patient naming another version than the one read, say
+  `focus` = `Patient/p1/_history/2` beside a subject naming version 1) it cannot be decided as unmapped, so the entry
+  **fails** (`The resource maps nothing with its Patient read, and a reference it holds remains unresolved.`) and,
+  like any item failure, holds the checkpoint while its receipt is pending (a poison receipt no longer does). When no Patient is read (the subject is another server's
   Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
   is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
   does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome

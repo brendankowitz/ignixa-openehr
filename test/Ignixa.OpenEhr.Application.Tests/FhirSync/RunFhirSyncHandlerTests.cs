@@ -2833,7 +2833,12 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await CheckpointAsync()).ShouldBe(checkpoint);
         _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1/_history/1");
         _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
-        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.HydrationUnresolvedError, null));
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(
+            Key("obs", "1"),
+            ReceiptState.Pending,
+            1,
+            "The resource maps nothing with its Patient read, and a reference it holds remains unresolved.",
+            null));
         (await AssociationAsync("obs")).ShouldBeNull();
         (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
     }

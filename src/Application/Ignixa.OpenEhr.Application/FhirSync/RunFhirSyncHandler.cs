@@ -78,10 +78,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// admits it but the hydrated conversion does not name it as the subject (a reference to it names another version than
 /// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
 /// conversion without a subject of the source, whatever it maps. A hydrated
-/// conversion that is admitted, names the Patient and maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
-/// no empty composition is ever committed, unless it still reports an <c>unresolved-reference</c> issue (a reference to
-/// the Patient naming another version than the one read, say): what it maps cannot then be decided, so the entry fails
-/// with <see cref="HydrationUnresolvedError"/> and holds the checkpoint; a probe that maps nothing with an unresolved reference but no Patient of the
+/// conversion that is admitted, names the Patient and maps nothing commits nothing (no empty composition is ever
+/// committed) and has two outcomes: when it reports no <c>unresolved-reference</c> issue it is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded; when it does (a reference to the Patient naming another
+/// version than the one read, say), what it maps cannot be decided, so the entry fails with
+/// <see cref="HydrationUnresolvedError"/>, holding the checkpoint while its receipt is pending; a probe that maps nothing with an unresolved reference but no Patient of the
 /// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
 /// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
