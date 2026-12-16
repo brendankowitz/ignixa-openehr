@@ -31,6 +31,8 @@ public sealed class StartupFailureStackTests : IDisposable
 
     private const string BootstrapFailed = "InvalidOperationException: FHIR Connect bootstrap of tenant 3 failed; the host will not start.";
 
+    private const string BootstrapCategory = "Ignixa.OpenEhr.Web.Composition.FhirConnectBootstrapService";
+
     private readonly BootstrapFolder _folder = new();
 
     public static TheoryData<string, string> Failures => new()
@@ -70,6 +72,26 @@ public sealed class StartupFailureStackTests : IDisposable
 
         failure.ShouldBe(SchemaDeploymentFailed);
         RecordedLogEntry logged = factory.Logs.Entries.Where(entry => entry.Category == SchemaDeploymentCategory && entry.EventId.Id == 4)
+            .ShouldHaveSingleItem();
+        logged.Level.ShouldBe(LogLevel.Error);
+        logged.Exception.ShouldBeNull();
+        logged.Message.ShouldBe(
+            "Starting faulted unexpectedly; the host will not start. Exception types: System.AggregateException, System.InvalidOperationException.");
+        ShouldNameNoSourceFile(factory);
+    }
+
+    // The bootstrap's own error handling faulting (its failure log throws, once, after the bootstrap threw) fails startup
+    // with the bootstrap's fixed text that names no tenant; the fault is logged by its category as its types only.
+    [Fact]
+    public void GivenABootstrapStartThatFaultsUnexpectedly_WhenHostStarts_ThenTheFaultIsLoggedAsItsTypesOnly()
+    {
+        using WebFactory factory = Failing("bootstrap throws").WithServices(services => services.AddSingleton<ILoggerProvider>(
+            new ErrorThrowingLoggerProvider(BootstrapCategory, onlyOnce: true)));
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldBe("InvalidOperationException: FHIR Connect bootstrap failed; the host will not start.");
+        RecordedLogEntry logged = factory.Logs.Entries.Where(entry => entry.Category == BootstrapCategory && entry.EventId.Id == 4)
             .ShouldHaveSingleItem();
         logged.Level.ShouldBe(LogLevel.Error);
         logged.Exception.ShouldBeNull();
