@@ -338,8 +338,10 @@ In order:
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
 
-An admitted conversion that maps nothing (a composition without content) is committed as an empty composition (201,
-`fidelity` `unmapped`, every issue in `outcome`); the sync job never commits one (**Entries**). Recorded as F218.
+An admitted conversion that maps nothing (a composition without content) is not refused: when the normal commit checks
+pass, `$commit` persists it as an empty composition (201 when it creates the composition, 200 when it updates or
+replays one), and the response carries the engine's `fidelity` and every issue in `outcome`; the sync job never
+commits one (**Entries**). Recorded as F218.
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
@@ -1133,5 +1135,7 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   with nothing recorded, and the checkpoint moves past it. Example: a mapping whose target is an `INTERVAL_EVENT` (the
   vendored blood pressure model's `position` and `confoundingFactors`, at `events[at1042]`): an `INTERVAL_EVENT` needs a
   width, a math function and period semantics that no FHIR source supplies, so it is never constructed. The operator
-  verifies the mappings with `$commit` (its `fidelity` and `outcome`, which report these issues) before syncing.
-  Refusing such a mapping belongs in bootstrap (load-time) validation, follow-up F217.
+  verifies the mappings before syncing with the read-only `$toopenehr` over a representative resource (and, where the
+  mapping reads the Patient, a collection Bundle holding it and its Patient, as the job hydrates), inspecting its
+  `fidelity` and `outcome`. Not with `$commit`: that persists what it converts and records a receipt the job then
+  replays. Refusing such a mapping belongs in bootstrap (load-time) validation, follow-up F217.
