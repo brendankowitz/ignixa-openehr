@@ -124,11 +124,36 @@ public sealed record ContributionWrite
     /// applies nothing (the ingestion write included). The opt-in <c>SubjectLinkPreconditionContractTests</c> suite of the
     /// DataLayer test support is that obligation's test, and a store enforces the precondition once it subscribes to
     /// that suite. A store either declares that it enforces it (its unit of work is
-    /// <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store that has not subscribed yet (the SQL
-    /// Server store until it does) would ignore it, so the application states it only to a unit of work that declares the
-    /// capability and refuses the operations that rely on it otherwise.
+    /// <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store that has not subscribed would ignore it,
+    /// so the application states it only to a unit of work that declares the capability and refuses the operations that
+    /// rely on it otherwise. The key alone does not tell apart links of another scheme or party type under the same key;
+    /// a writer that relies on the link's shape states <see cref="ExpectedSubjectLink"/> too.
     /// </remarks>
     public SubjectKey? ExpectedSubject { get; init; }
+
+    /// <summary>
+    /// Gets the whole subject link the EHR must have for the contribution to apply (C-DOMAIN@2): its key, the
+    /// <c>GENERIC_ID</c> scheme of <c>external_ref.id</c> and the party type (<c>external_ref.type</c>); or null when the
+    /// writer states only <see cref="ExpectedSubject"/> (or nothing). A writer that chose the EHR by a link of a particular
+    /// shape (FHIR <c>$commit</c> and the FHIR sync job, by the Patient's FHIR Patient link) states it, so a concurrent
+    /// EHR_STATUS change of the link's scheme or party type under the same key cannot file the contribution under a party
+    /// the key alone does not tell apart.
+    /// </summary>
+    /// <remarks>
+    /// Invariant: when it is set, <see cref="ExpectedSubject"/> is set too and equals its <see cref="SubjectLinkIdentity.Key"/>.
+    /// The store checks the invariant (a write that breaks it is a programmer error: <see cref="ArgumentException"/>,
+    /// nothing applied, before any precondition), not this record, since an <c>init</c> check would depend on the order of
+    /// the initializers. The link in effect before the contribution decides, exactly as for <see cref="ExpectedSubject"/>
+    /// (for a <see cref="NewEhr"/>, the EHR_STATUS it is created with), read as <see cref="SubjectLinkIdentity.TryFromEhrStatus"/>
+    /// reads it, and it is checked at the same point of the order (after <see cref="CommitResult.EhrNotFound"/> and
+    /// <see cref="CommitResult.EhrAlreadyExists"/>, before every other precondition): when any of the four parts differs
+    /// (ordinal), or the EHR has no link of that shape, the commit returns <see cref="CommitResult.SubjectLinkMismatch"/>
+    /// and applies nothing, the ingestion write included. Only a store whose unit of work declares
+    /// <see cref="IEnforcesSubjectLinkIdentity"/> (it subscribes to the DataLayer test support's
+    /// <c>SubjectLinkIdentityPreconditionContractTests</c>) may be given it: a store that compares the key alone would pass
+    /// such a change, so the application refuses the operations that rely on it with any other store.
+    /// </remarks>
+    public SubjectLinkIdentity? ExpectedSubjectLink { get; init; }
 
     private static void ValidateNewEhr(Guid ehrId, IReadOnlyList<VersionWrite> versions, NewEhrWrite? newEhr)
     {

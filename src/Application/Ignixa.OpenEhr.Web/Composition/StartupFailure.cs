@@ -25,7 +25,8 @@ internal static partial class StartupFailure
     /// with an <see cref="InvalidOperationException"/> of fixed text and no inner exception otherwise: the failure
     /// message <paramref name="start"/> returned or, if it faulted or was canceled without the start token (it is
     /// expected to log and return its failures, so only a programmer error gets here), <paramref name="unexpectedFailure"/>.
-    /// A fault is logged to <paramref name="logger"/> as the type of every exception in it, nothing more.
+    /// A fault is logged to <paramref name="logger"/> as the type of every exception in it, nothing more (event 4), and so is
+    /// a cancellation without the start token (event 5).
     /// </summary>
     /// <param name="start">The start, returning null when it succeeded and a fixed failure message when it did not.</param>
     /// <param name="unexpectedFailure">The fixed message for a fault of <paramref name="start"/> itself.</param>
@@ -48,7 +49,13 @@ internal static partial class StartupFailure
 #pragma warning restore CA1849
             case TaskStatus.Canceled:
                 // Not the canceled start itself: awaiting it would rethrow the cancellation thrown in our code, frames and all.
-                return cancellationToken.IsCancellationRequested ? Task.FromCanceled(cancellationToken) : Failed(unexpectedFailure);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromCanceled(cancellationToken);
+                }
+
+                LogCancellation(logger, completed);
+                return Failed(unexpectedFailure);
             default:
                 // Reading Exception observes the fault, so it is not reported unobserved; its text and frames are replaced.
                 LogFault(logger, completed.Exception!);
@@ -71,10 +78,39 @@ internal static partial class StartupFailure
         }
     }
 
+    // A canceled task carries its cancellation only for its awaiter, so it is observed here, never rethrown, and logged as
+    // the types of its chain, like a fault; a failure to log it is dropped for the same reason as LogFault's.
+    private static void LogCancellation(ILogger logger, Task<string?> canceled)
+    {
+        try
+        {
+#pragma warning disable CA1849 // The task has completed (canceled): GetResult does not block, it throws the cancellation.
+            canceled.GetAwaiter().GetResult();
+#pragma warning restore CA1849
+        }
+        catch (OperationCanceledException cancellation)
+        {
+            try
+            {
+                UnexpectedCancellation(logger, ExceptionDescription.TypeNames(cancellation));
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
     // Event 4 in the category of the starting service, whose own events are 1 to 3.
     [LoggerMessage(
         EventId = 4,
         Level = LogLevel.Error,
         Message = "Starting faulted unexpectedly; the host will not start. Exception types: {ExceptionTypes}.")]
     private static partial void UnexpectedFault(ILogger logger, string exceptionTypes);
+
+    // Event 5, beside event 4: a start that ended canceled although the start token was not canceled.
+    [LoggerMessage(
+        EventId = 5,
+        Level = LogLevel.Error,
+        Message = "Starting was canceled although the host did not ask it to stop; the host will not start. Exception types: {ExceptionTypes}.")]
+    private static partial void UnexpectedCancellation(ILogger logger, string exceptionTypes);
 }

@@ -8,7 +8,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
-public sealed partial class SqlServerOpenEhrStore
+public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore, IIngestionReceiptQuery
 {
     // Each key component matches ordinally. The hashes seek the index; the value comparisons make the match exact without
     // relying on the hashes being collision-free: '=' under the BIN2 collation compares code points but ignores trailing
@@ -33,6 +33,33 @@ public sealed partial class SqlServerOpenEhrStore
 
             AND VersionIdHash = CAST(HASHBYTES('SHA2_256', @versionId) AS binary(32))
             AND VersionId = @versionId AND DATALENGTH(VersionId) = DATALENGTH(@versionId);
+        """;
+
+    // The same encoding drives the exclusive cursor and ORDER BY, including keys that are not
+    // present. Recompile so SQL can remove unused predicates for the four filter/cursor shapes.
+    private const string ListReceiptsSql =
+        """
+        SELECT TOP (@limit) r.SourceEndpoint, r.ResourceType, r.LogicalId, r.VersionId,
+                            r.State, r.Attempts, r.LastError, r.ContributionUid
+        FROM dbo.IngestionReceipt AS r
+        CROSS APPLY (VALUES (dbo.ReceiptOrdinalKey(r.SourceEndpoint), dbo.ReceiptOrdinalKey(r.ResourceType),
+                             dbo.ReceiptOrdinalKey(r.LogicalId), dbo.ReceiptOrdinalKey(r.VersionId)))
+            AS k(EndpointKey, TypeKey, IdKey, VersionKey)
+        CROSS APPLY (VALUES (dbo.ReceiptOrdinalKey(@afterEndpoint), dbo.ReceiptOrdinalKey(@afterType),
+                             dbo.ReceiptOrdinalKey(@afterId), dbo.ReceiptOrdinalKey(@afterVersion)))
+            AS a(EndpointKey, TypeKey, IdKey, VersionKey)
+        WHERE r.TenantId = @tenantId AND r.State = @state
+          AND (@sourceEndpoint IS NULL OR (
+              r.SourceEndpointHash = CAST(HASHBYTES('SHA2_256', @sourceEndpoint) AS binary(32))
+              AND CONVERT(varbinary(max), r.SourceEndpoint) = CONVERT(varbinary(max), @sourceEndpoint)
+              AND DATALENGTH(r.SourceEndpoint) = DATALENGTH(@sourceEndpoint)))
+          AND (@afterEndpoint IS NULL
+               OR k.EndpointKey > a.EndpointKey
+               OR (k.EndpointKey = a.EndpointKey AND k.TypeKey > a.TypeKey)
+               OR (k.EndpointKey = a.EndpointKey AND k.TypeKey = a.TypeKey AND k.IdKey > a.IdKey)
+               OR (k.EndpointKey = a.EndpointKey AND k.TypeKey = a.TypeKey AND k.IdKey = a.IdKey AND k.VersionKey > a.VersionKey))
+        ORDER BY k.EndpointKey, k.TypeKey, k.IdKey, k.VersionKey
+        OPTION (RECOMPILE);
         """;
 
     private const string InsertReceiptSql =
@@ -73,6 +100,33 @@ public sealed partial class SqlServerOpenEhrStore
             tenantId, SelectReceiptSql, ReadReceipt, cancellationToken, ReceiptKeyParameters(key));
         return stored?.ToReceipt(key);
     }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SourceReceipt>> ListReceiptsAsync(
+        TenantId tenantId, ReceiptState state, string? sourceEndpoint, int limit, SourceVersionKey? after,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IIngestionReceiptQuery.MaxLimit);
+
+        return await QueryListAsync(
+            tenantId, ListReceiptsSql, ReadListedReceipt, cancellationToken,
+            SqlParameters.Int("@state", (int)state),
+            SqlParameters.Int("@limit", limit),
+            SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint),
+            SqlParameters.NVarCharMax("@afterEndpoint", after?.Resource.SourceEndpoint),
+            SqlParameters.NVarCharMax("@afterType", after?.Resource.ResourceType),
+            SqlParameters.NVarCharMax("@afterId", after?.Resource.LogicalId),
+            SqlParameters.NVarCharMax("@afterVersion", after?.VersionId));
+    }
+
+    private static SourceReceipt ReadListedReceipt(SqlDataReader reader) =>
+        new(
+            new SourceVersionKey(new SourceResourceKey(reader.GetString(0), reader.GetString(1), reader.GetString(2)), reader.GetString(3)),
+            (ReceiptState)reader.GetByte(4),
+            reader.GetInt32(5),
+            reader.GetNullableString(6),
+            reader.IsDBNull(7) ? null : reader.GetGuid(7));
 
     /// <inheritdoc />
     public async Task<SourceReceipt> RecordFailureAsync(
@@ -150,6 +204,41 @@ public sealed partial class SqlServerOpenEhrStore
             cancellationToken,
             SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint));
     }
+
+    /// <inheritdoc />
+    public async Task<bool> TryAdvanceCheckpointAsync(
+        TenantId tenantId,
+        string sourceEndpoint,
+        DateTimeOffset? expected,
+        DateTimeOffset nextCheckpoint,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sourceEndpoint);
+        return await RunInWriteTransactionAsync(
+            tenantId,
+            async (transaction, ct) =>
+            {
+                DateTimeOffset? current = await ReadFirstOrDefaultAsync<DateTimeOffset?>(
+                    transaction, tenantId, SelectCheckpointSql, static reader => reader.GetUtcDateTimeOffset(0),
+                    ct, SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint));
+                if (current != expected || (current is { } previous && nextCheckpoint <= previous))
+                {
+                    return false;
+                }
+
+                await UpsertCheckpointAsync(transaction, tenantId, sourceEndpoint, nextCheckpoint, ct);
+                return true;
+            },
+            cancellationToken);
+    }
+
+    private static Task UpsertCheckpointAsync(
+        SqlTransaction transaction, TenantId tenantId, string sourceEndpoint, DateTimeOffset checkpoint,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            transaction, tenantId, UpsertCheckpointSql, cancellationToken,
+            SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint),
+            SqlParameters.DateTime2Utc("@checkpointTime", checkpoint));
 
     private static SqlParameter[] ResourceKeyParameters(SourceResourceKey key) =>
     [

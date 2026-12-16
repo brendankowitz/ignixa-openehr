@@ -18,8 +18,10 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// ingestion write included. Every store must enforce the precondition; a DataLayer subscribes (subclasses this suite)
 /// once its store does, and every test then fails if it does not. A DataLayer whose store does not enforce it yet does
 /// not subclass it, so it runs none of these tests rather than passing them vacuously: this repository uses xUnit 2,
-/// which has no runtime skip. The SQL Server store subscribes when it enforces the precondition (p22b), and its unit of
-/// work then declares <see cref="IEnforcesCommitPreconditions"/>, which this suite checks.
+/// which has no runtime skip. A subscribing store's unit of work declares <see cref="IEnforcesCommitPreconditions"/>,
+/// which this suite checks. The precondition compares the subject key alone; a store that also compares the link's scheme
+/// and party type (<see cref="ContributionWrite.ExpectedSubjectLink"/>) subscribes to
+/// <see cref="SubjectLinkIdentityPreconditionContractTests"/> too.
 /// </summary>
 public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContractTestBase
 {
@@ -148,6 +150,26 @@ public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContrac
         result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
     }
 
+    // F165: the subject precondition comes before every precondition other than the EHR's existence, the duplicate
+    // contribution uid included, so a writer that lost the EHR to another subject learns that rather than a uid clash.
+    [Fact]
+    public async Task GivenAnEhrRelinkedToAnotherSubject_WhenACommitExpectsTheFirstSubjectWithAContributionUidAlreadyUsed_ThenSubjectLinkMismatchIsReportedBeforeContributionAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        ContributionWrite relink = TestWrites.UpdateEhrStatus(ehr.EhrId, ehr.StatusUid, 2, SubjectB, TestRm.At(1));
+        await CommitAsync(stores, Tenant1, relink);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = Expecting(
+            TestWrites.Contribution(ehr.EhrId, TestRm.At(2), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2))], uid: relink.Uid),
+            SubjectA);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenACommitExpectsASubject_ThenEhrNotFoundIsReportedFirst()
     {
@@ -158,6 +180,34 @@ public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContrac
         CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
 
         result.ShouldBe(new CommitResult.EhrNotFound(ehrId));
+    }
+
+    // The F165 order applies only to a commit that states a subject: one that states none keeps the duplicate
+    // contribution uid first, so a repeated EHR creation is a uid clash rather than an existing EHR.
+    [Fact]
+    public async Task GivenAnEhrCreatedByAContribution_WhenTheSameCreationIsCommittedAgainWithoutAnExpectedSubject_ThenContributionAlreadyExistsIsReportedBeforeEhrAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite creation = NewEhrWithComposition(ehrId, SubjectA, Guid.NewGuid());
+        await CommitAsync(stores, Tenant1, creation);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, creation, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.ContributionAlreadyExists(creation.Uid));
+    }
+
+    [Fact]
+    public async Task GivenAnEhrCreatedByAContribution_WhenTheSameCreationIsCommittedAgainExpectingItsSubject_ThenEhrAlreadyExistsIsReportedBeforeContributionAlreadyExists()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite creation = Expecting(NewEhrWithComposition(ehrId, SubjectA, Guid.NewGuid()), SubjectA);
+        await CommitAsync(stores, Tenant1, creation);
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, creation, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.EhrAlreadyExists(ehrId));
     }
 
     private static ContributionWrite Expecting(ContributionWrite contribution, SubjectKey subject) =>
