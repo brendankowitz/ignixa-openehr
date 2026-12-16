@@ -5,8 +5,8 @@ description: Every setting of the Ignixa openEHR server, with defaults and range
 
 The server reads its settings from the `OpenEhr` section of the ASP.NET Core configuration (`appsettings.json`,
 environment variables, the command line) and validates them at host start: an invalid value fails startup with an
-`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql` and `Api:Compatibility` sections are read key by key, so an unknown key
-fails too, and their errors name the key, never the value. Environment variables use double underscores, for
+`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility` and `FhirIntegration` sections are read key by
+key, so an unknown key fails too, and their errors name the key, never the value. Environment variables use double underscores, for
 example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-openehr/reference/api/#configuration) has the
 validation rules of every key.
 
@@ -17,9 +17,14 @@ validation rules of every key.
     "Application": { "DefaultSystemId": "ignixa-openehr", "TenantSystemIds": { "2": "tenant-two.example" } },
     "Api": {
       "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
+      "MaxFhirConnectBodyBytes": 8388608,
       "Aql": { "Enabled": false }
     },
     "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
+    "FhirIntegration": {
+      "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
+      "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
+    },
     "Authentication": { "Mode": "JwtBearer", "Authority": null, "Audience": null, "TenantClaim": "tenant_id" }
   }
 }
@@ -73,6 +78,7 @@ to the catalog.
 | `Api:MaxTemplateUploadBytes` | 16777216 (16 MiB) | 1 to 209,715,200 | Largest template upload; over it, 413. Keep it below `Kestrel:Limits:MaxRequestBodySize`, so the template-specific 413 applies. |
 | `Api:MaxContributionVersions` | 500 | 1 to 10,000 | Most versions in one contribution; over it, 400. |
 | `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution, AQL `POST`), or the server's request body limit if that is lower; over it, 413. |
+| `Api:MaxFhirConnectBodyBytes` | 8388608 (8 MiB) | 1 to 104,857,600 | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`), or the server's request body limit if that is lower; over it, 413. `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`. The default is the engine's own bound, so raising it does not let the engine read more. |
 | `Api:Aql:Enabled` | `false` | `true` or `false` | Maps the `/query/aql` endpoints; see [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
 | `Api:Aql:MaxQueryLength`, `MaxQueryParameters`, `MaxQueryParameterValueLength` | 16384, 64, 4096 | | The AQL request bounds; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
 | `Api:Compatibility:EmbedEhrStatusInEhr` | `false` | `true` or `false` | Interoperability testing only, not for production. When `true`, EHR answers carry the current EHR_STATUS as `ehr_status` instead of the OBJECT_REF; see [Deviations from the specification](/ignixa-openehr/server/rest-api/#deviations-from-the-specification). |
@@ -81,12 +87,33 @@ to the catalog.
 startup. `OpenEhr:Api:Compatibility` is read the same way: a bad value, an unknown key, child keys under the setting or a
 non-empty value on `Compatibility` itself fails startup naming the key, never the value.
 
+## FHIR integration
+
+`OpenEhr:FhirIntegration` configures the built-in FHIR integration per tenant; see
+[Operations](/ignixa-openehr/fhir-integration/operations/). The defaults serve no tenant. A value that breaks a rule fails
+startup as `OpenEhr:FhirIntegration:Tenants[i].Field: <rule>`, never quoting the value, and so does a tenant the host
+does not serve.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BootstrapPath` | none | The folder the tenants' templates and mappings are bootstrapped from, `{BootstrapPath}/{tenantId}/templates` and `.../mappings`. Not blank when set. Operator-owned: writable only by the operator. |
+| `Tenants:{i}:TenantId` | none | A tenant this host serves; positive, each at most once. |
+| `Tenants:{i}:SourceBaseUrl` | none (required) | The tenant's FHIR source: an absolute `http` or `https` URL in its canonical form without a final slash, with no user information, query, fragment or percent-encoding, for example `https://fhir.example.org/r4`. It is the receipt endpoint and the EHR subject namespace, and relative Patient references resolve against it. |
+| `Tenants:{i}:CarriedSecurityLabels:{k}` | none | The FHIR security labels the tenant's records carry, each `system\|code`, matched exactly. With none, a resource that has a security label is not converted. |
+| `Tenants:{i}:ComposerName` | `Ignixa openEHR FHIR integration` | The composer of every composition the integration builds. Not blank. |
+| `Tenants:{i}:Language` | `en` | The compositions' language: ISO 639-1, two lower-case letters; one the templates lack fails each conversion. |
+| `Tenants:{i}:Territory` | `US` | The compositions' territory: ISO 3166-1 alpha-2, two upper-case letters. |
+| `Tenants:{i}:Setting` | `238` (other care) | The openEHR `setting` code: `225` or `227` to `238`. |
+
+The [Application reference](/ignixa-openehr/reference/application/#configuration-openehrfhirintegration) has the full
+`SourceBaseUrl` rule.
+
 ## Tenancy and authentication
 
 | Section | Settings | Page |
 | --- | --- | --- |
 | `OpenEhr:Tenancy` | `Mode`, `Tenants` | [Tenancy](/ignixa-openehr/server/tenancy/#configuration) |
-| `OpenEhr:Authentication` | `Mode`, `Authority`, `Audience`, `RequireHttpsMetadata`, `TenantClaim` | [Authentication](/ignixa-openehr/server/authentication/#jwtbearer-configuration) |
+| `OpenEhr:Authentication` | `Mode`, `Authority`, `Audience`, `RequireHttpsMetadata`, `TenantClaim`, `AdminRoleClaim`, `AdminRole` | [Authentication](/ignixa-openehr/server/authentication/#jwtbearer-configuration) |
 
 ## Host
 

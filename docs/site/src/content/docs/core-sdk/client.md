@@ -6,7 +6,8 @@ description: A typed openEHR REST API 1.1 client over HttpClient.
 `Ignixa.OpenEhr.Client` is a typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options,
 ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. It exchanges RM types from
 `Ignixa.OpenEhr.Rm` as canonical JSON through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
-package dependencies. The repository's end-to-end tests are planned to use it against the server.
+package dependencies. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
+through it; see [Getting Started](/ignixa-openehr/getting-started/).
 
 Full reference: [Ignixa.OpenEhr.Client README](/ignixa-openehr/reference/client/).
 

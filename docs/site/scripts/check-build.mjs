@@ -1,7 +1,7 @@
 // Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/,
 // the conformance page shows the committed report's totals and runner checks, and every link to a file of this
-// repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks, and no URL-bearing attribute of any
-// page has userinfo.
+// repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks, and no attribute (its CSS and decoded
+// data: payloads included) or <style> CSS URL of any page has userinfo.
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -146,9 +146,10 @@ export function repoLinkProblems(page, html, tracked) {
 }
 
 /**
- * The URL-bearing attributes of one built page that hold a URL with userinfo. The sync checks Markdown destinations and
- * raw HTML, but a GFM literal autolink in prose is text to its parser and Astro renders it as a link, and a hand-written
- * page is not synced at all, so the final HTML is judged here. A problem is given by position, attribute and a fixed
+ * The userinfo in one built page: in any attribute, failing closed (with the CSS and decoded data: payloads in it), and
+ * in its `<style>` CSS url()s and strings (findUserinfoUrls). The sync checks Markdown destinations and raw HTML, but a
+ * GFM literal autolink in prose is text to its parser and Astro renders it as a link, and a hand-written page is not
+ * synced at all, so the final HTML is judged here. A problem is given by position, what holds the URL and a fixed
  * reason, never by the URL: it can hold credentials and the result goes to the public build log.
  * @param {string} page the page's path, for messages
  * @param {string} html the built page
@@ -158,7 +159,29 @@ export function userinfoProblems(page, html) {
   if (found === UNREADABLE) {
     return [`${showPath(page)}: ${UNPARSABLE}`];
   }
-  return found.map(({ attribute, line, column }) => `${showPath(page)}${line === undefined ? '' : `:${line}:${column}`}: ${attribute} attribute has userinfo`);
+  return found.map(({ problem, line, column }) => `${showPath(page)}${line === undefined ? '' : `:${line}:${column}`}: ${problem}`);
+}
+
+/**
+ * The checks that run on every HTML page under `distDir`, in path order: its links to this repository on GitHub
+ * (repoLinkProblems) and its URLs with userinfo (userinfoProblems). A page is named `dist/<path>`, `/`-separated,
+ * whatever `distDir` is called, as the build log shows it.
+ * @param {string} distDir the build output folder
+ * @param {{ tracked: { files: Set<string>, directories: Set<string> } }} options `tracked`, from listTrackedPaths
+ * @returns {Promise<{ problems: string[], pageCount: number, repoLinkCount: number }>}
+ */
+export async function checkDist(distDir, { tracked }) {
+  const pages = (await readdir(distDir, { recursive: true })).filter((file) => file.endsWith('.html')).sort();
+  const problems = [];
+  let repoLinkCount = 0;
+  for (const page of pages) {
+    const distPage = `dist/${page.split(path.sep).join('/')}`;
+    const html = await readFile(path.join(distDir, page), 'utf8');
+    const { problems: broken, count } = repoLinkProblems(distPage, html, tracked);
+    repoLinkCount += count;
+    problems.push(...broken, ...userinfoProblems(distPage, html));
+  }
+  return { problems, pageCount: pages.length, repoLinkCount };
 }
 
 async function main() {
@@ -207,23 +230,15 @@ async function main() {
     problems.push(...conformancePageProblems('dist/conformance/index.html', conformanceHtml, report));
   }
 
-  const tracked = listTrackedPaths(repoRoot);
-  const pages = (await readdir(dist, { recursive: true })).filter((file) => file.endsWith('.html')).sort();
-  let repoLinkCount = 0;
-  for (const page of pages) {
-    const distPage = `dist/${page.split(path.sep).join('/')}`;
-    const html = await readFile(path.join(dist, page), 'utf8');
-    const { problems: broken, count } = repoLinkProblems(distPage, html, tracked);
-    repoLinkCount += count;
-    problems.push(...broken, ...userinfoProblems(distPage, html));
-  }
+  const { problems: pageProblems, pageCount, repoLinkCount } = await checkDist(dist, { tracked: listTrackedPaths(repoRoot) });
+  problems.push(...pageProblems);
 
   if (problems.length > 0) {
     console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
     process.exit(1);
   }
   console.log(
-    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pages.length} pages name tracked paths, and no URL attribute in them has userinfo)`,
+    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no attribute (its CSS and decoded data: payloads included) or <style> CSS URL or string in them has userinfo)`,
   );
 }
 

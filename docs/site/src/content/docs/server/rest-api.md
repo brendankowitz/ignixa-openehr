@@ -47,10 +47,17 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
 Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
-REST admin endpoints and the demographic API. The FHIR integration's own admin endpoints (mapping reload, sync failures)
-are planned separately; see [Operations](/ignixa-openehr/fhir-integration/operations/).
+REST admin endpoints and the demographic API.
 
-The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of these endpoints.
+The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
+endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+
+The FHIR Connect operations are not part of the openEHR REST API and are mapped outside its base routes, tenant-qualified
+only:
+
+| Route | Status |
+| --- | --- |
+| `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 
 ## `OPTIONS /` (system information)
 
@@ -167,17 +174,27 @@ carry no `ETag` or `Last-Modified`, because their spec responses define none.
   an EHR that is not modifiable are 409 without an `ETag`. A request error is 400, and so is a content error (a
   version's content breaks an RM rule or its template): not 422, which `contribution_create` does not list. A content
   error keeps the message `The request content is not acceptable openEHR content.`, so it can be told from a request
-  error (`The request is not valid.`), and each of its errors is prefixed with its `versions[i]`. `errors` is bounded
+  error (`The request is not valid.`), and each error about one version is prefixed with its `versions[i]` (see
+  [Contribution commit errors](#contribution-commit-errors)). `errors` is bounded
   as on every endpoint (the [error-item limits](/ignixa-openehr/server/errors/#error-items)). A version's `signature`
   and non-empty `attestations` are refused (400). The
   [Api reference, Contributions](/ignixa-openehr/reference/api/#contributions) has the detail.
-- **Validation on commit.** Every COMPOSITION is checked with `RmValidator.Validate` and against the template its
-  `archetype_details.template_id` names, which the tenant must have provisioned. Any finding, `unsupported-constraint`
-  included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is committed. Findings are
+- **Validation on commit.** Every COMPOSITION that is committed is checked with `RmValidator.Validate` and against the
+  template its `archetype_details.template_id` names, which the tenant must have provisioned. Any finding,
+  `unsupported-constraint` included, is 422 on a COMPOSITION create or update and 400 in a contribution, and nothing is
+  committed. Findings are
   reported as fixed sentences with RM paths, never quoting submitted values; the work, findings and templates one
   request may use are bounded (see [Configuration](/ignixa-openehr/server/configuration/#application)).
 - **Committers are client-asserted.** A version's `committer` is what the client sends (or
   `OpenEhr:Application:DefaultCommitterName`); it is not derived from the authenticated principal.
+
+### Contribution commit errors
+
+An error found while reading the body is the Api's: one error naming its field, 400 `The request is not valid.` A body
+that reads is then judged in phases, in this order: no versions, planning, templates, the contribution uid, then the
+store. The first phase that fails is the answer, and nothing is committed. The
+[Api reference, Commit errors](/ignixa-openehr/reference/api/#commit-errors) has what each phase checks, its
+exceptions, which errors carry a `versions[i]: ` label, and every message.
 
 ## AQL queries
 
