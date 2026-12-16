@@ -980,9 +980,11 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   standing refusal the store records atomically with its refusal, or a receipt-carried pin of the Patient the first
   attempt planned for (a C-DOMAIN@3 candidate).
 - **Operator action: a backlog whose overflow and shrunk walk exceed `RunTimeout` (F190).** Each run plans the full
-  window from the checkpoint (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
+  window, from the checkpoint less `Overlap` (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
   (**Shrinking** above), so every run first pays for discovering the overflow (up to `MaxPagesPerRun` pages or
   `MaxWindowBytes`) and then for the shrunk walks, all within one `RunTimeout`. When that takes longer than
   `RunTimeout`, every run fails with `The run took longer than its RunTimeout.` and the checkpoint never moves. The
-  operator raises `RunTimeout`, or lowers `MaxPagesPerRun` so the overflow is found after fewer pages. A per-tenant
+  operator raises `RunTimeout`. Lowering `MaxPagesPerRun` finds the overflow after fewer pages, but only helps while
+  the shortest window a run reads (the overlap plus the minimum span) still fits within it; otherwise every run fails
+  as too dense instead. A per-tenant
   hint of the span a run last fitted, to start the next run's window from, is follow-up F190.
