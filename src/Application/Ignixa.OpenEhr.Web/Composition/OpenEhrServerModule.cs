@@ -66,6 +66,9 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         // services' StartingAsync in registration order, one after another, because AddOpenEhrServer forces
         // HostOptions.ServicesStartConcurrently to false; registration order alone is not a dependency.
         builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
+
+        // After the bootstrap; its loops wait for ApplicationStarted anyway, so the first run finds every engine installed.
+        builder.RegisterType<FhirSyncHostedService>().As<IHostedService>().SingleInstance();
     }
 
     // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is
