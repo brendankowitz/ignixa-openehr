@@ -22,11 +22,12 @@ public sealed class FhirConnectE2ETests
     [E2EFact]
     public async Task GivenConfiguredTenant_WhenReload_ThenEngineIsRegisteredWithTheProvisionedTemplateAndNoStore()
     {
-        using HttpResponseMessage response = await E2EStack.PostRawAsync("tenant/1/admin/fhir-connect/$reload", null);
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
+        using HttpResponseMessage response = await E2EStack.PostRawAsync("tenant/1/admin/fhir-connect/$reload", null, timeout.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
-        JsonNode counts = await E2EFhir.ReadJsonAsync(response);
+        JsonNode counts = await E2EFhir.ReadJsonAsync(response, timeout.Token);
         counts["engineRegistered"]!.GetValue<bool>().ShouldBeTrue();
         counts["mappableTemplates"]!.GetValue<int>().ShouldBe(1);
 
@@ -37,31 +38,34 @@ public sealed class FhirConnectE2ETests
     [E2EFact]
     public async Task GivenTenantWithoutFhirConnect_WhenReload_ThenNotImplemented()
     {
-        using HttpResponseMessage response = await E2EStack.PostRawAsync("tenant/2/admin/fhir-connect/$reload", null);
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
+        using HttpResponseMessage response = await E2EStack.PostRawAsync("tenant/2/admin/fhir-connect/$reload", null, timeout.Token);
 
-        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, NotConfigured);
+        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, NotConfigured, timeout.Token);
     }
 
     [E2EFact]
     public async Task GivenTenantWithoutFhirConnect_WhenCommit_ThenNotImplemented()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
 
-        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantTwo, Observation(patientId));
+        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantTwo, Observation(patientId), timeout.Token);
 
-        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, NotConfigured);
+        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, NotConfigured, timeout.Token);
     }
 
     [E2EFact]
     public async Task GivenObservationOfNewPatient_WhenCommit_ThenCreatedWithLocationAndParameters()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
 
-        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, Observation(patientId));
+        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, Observation(patientId), timeout.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
-        JsonNode parameters = await E2EFhir.ReadJsonAsync(response);
+        JsonNode parameters = await E2EFhir.ReadJsonAsync(response, timeout.Token);
         string ehrId = E2EFhir.ParameterValue(parameters, "ehr_id");
         string versionUid = E2EFhir.ParameterValue(parameters, "composition_uid");
         E2EFhir.ParameterValue(parameters, "status", "valueCode").ShouldBe("created");
@@ -72,11 +76,12 @@ public sealed class FhirConnectE2ETests
     [E2EFact]
     public async Task GivenCommittedObservation_WhenReadTheCompositionThroughTheOpenEhrRoute_ThenFeederAuditNamesTheSourceVersionAndNoInstant()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
         string observationId = E2EFhirData.NewId();
-        (string ehrId, string versionUid) = await CommitCreatedAsync(Observation(patientId, observationId));
+        (string ehrId, string versionUid) = await CommitCreatedAsync(Observation(patientId, observationId), timeout.Token);
 
-        OpenEhrResponse<Composition?> read = await E2EStack.Client(E2EStack.TenantOne).GetCompositionAsync(ehrId, versionUid);
+        OpenEhrResponse<Composition?> read = await E2EStack.Client(E2EStack.TenantOne).GetCompositionAsync(ehrId, versionUid, cancellationToken: timeout.Token);
 
         Composition composition = read.Value.ShouldNotBeNull();
         composition.Uid.ShouldNotBeNull().Value.ShouldBe(versionUid);
@@ -87,28 +92,30 @@ public sealed class FhirConnectE2ETests
     [E2EFact]
     public async Task GivenCommittedObservation_WhenCommitTheIdenticalBodyAgain_ThenReplayedWithTheSameCompositionAndNoNewVersion()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string body = Observation(E2EFhirData.NewId());
-        (string ehrId, string versionUid) = await CommitCreatedAsync(body);
+        (string ehrId, string versionUid) = await CommitCreatedAsync(body, timeout.Token);
 
-        using HttpResponseMessage again = await E2EFhir.CommitAsync(E2EStack.TenantOne, body);
+        using HttpResponseMessage again = await E2EFhir.CommitAsync(E2EStack.TenantOne, body, timeout.Token);
 
         again.StatusCode.ShouldBe(HttpStatusCode.OK);
-        JsonNode parameters = await E2EFhir.ReadJsonAsync(again);
+        JsonNode parameters = await E2EFhir.ReadJsonAsync(again, timeout.Token);
         E2EFhir.ParameterValue(parameters, "status", "valueCode").ShouldBe("replayed");
         E2EFhir.ParameterValue(parameters, "ehr_id").ShouldBe(ehrId);
         E2EFhir.ParameterValue(parameters, "composition_uid").ShouldBe(versionUid);
         RevisionHistory history = (await E2EStack.Client(E2EStack.TenantOne)
-            .GetCompositionRevisionHistoryAsync(ehrId, ObjectVersionId.Parse(versionUid).ObjectIdPart)).Value;
+            .GetCompositionRevisionHistoryAsync(ehrId, ObjectVersionId.Parse(versionUid).ObjectIdPart, timeout.Token)).Value;
         history.Items.ShouldNotBeNull().Select(item => item.VersionId.ShouldNotBeNull().Value).ShouldBe([versionUid]);
     }
 
     [E2EFact]
     public async Task GivenCommittedObservation_WhenGetEhrBySubject_ThenTheEhrIsLinkedToTheFhirPatientInTenantOneOnly()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
-        (string ehrId, _) = await CommitCreatedAsync(Observation(patientId));
+        (string ehrId, _) = await CommitCreatedAsync(Observation(patientId), timeout.Token);
 
-        string linked = await E2EFhir.AssertPatientEhrAsync(patientId);
+        string linked = await E2EFhir.AssertPatientEhrAsync(patientId, timeout.Token);
 
         linked.ShouldBe(ehrId);
     }
@@ -118,13 +125,14 @@ public sealed class FhirConnectE2ETests
     [E2EFhirFact]
     public async Task GivenSubjectReferencedAbsolutelyThroughTheHostFacingPort_WhenCommit_ThenUnprocessableAsAnotherServersPatient()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string hostFacingBase = E2EEnvironment.RequireHealthyFhirBaseUri().AbsoluteUri.TrimEnd('/');
         hostFacingBase.ShouldNotBe(E2EFhir.SourceBase, "the FHIR server's host-facing base must differ from the base openEHR sees for this test");
         string body = E2EFhirData.BloodPressureObservation(E2EFhirData.NewId(), $"{hostFacingBase}/Patient/{E2EFhirData.NewId()}", versionId: "1");
 
-        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, body);
+        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, body, timeout.Token);
 
-        IReadOnlyList<string> errors = await E2EFhir.ReadErrorAsync(response, HttpStatusCode.UnprocessableEntity, message: null);
+        IReadOnlyList<string> errors = await E2EFhir.ReadErrorAsync(response, HttpStatusCode.UnprocessableEntity, message: null, timeout.Token);
         errors.ShouldContain("The FHIR source's Patient belongs to another FHIR server.");
     }
 
@@ -132,11 +140,11 @@ public sealed class FhirConnectE2ETests
     private static string Observation(string patientId, string? observationId = null)
         => E2EFhirData.BloodPressureObservation(observationId ?? E2EFhirData.NewId(), $"Patient/{patientId}", versionId: "1");
 
-    private static async Task<(string EhrId, string VersionUid)> CommitCreatedAsync(string body)
+    private static async Task<(string EhrId, string VersionUid)> CommitCreatedAsync(string body, CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, body);
-        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
-        JsonNode parameters = await E2EFhir.ReadJsonAsync(response);
+        using HttpResponseMessage response = await E2EFhir.CommitAsync(E2EStack.TenantOne, body, cancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync(cancellationToken));
+        JsonNode parameters = await E2EFhir.ReadJsonAsync(response, cancellationToken);
         return (E2EFhir.ParameterValue(parameters, "ehr_id"), E2EFhir.ParameterValue(parameters, "composition_uid"));
     }
 }

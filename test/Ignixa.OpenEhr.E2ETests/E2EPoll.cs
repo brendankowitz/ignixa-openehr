@@ -24,7 +24,7 @@ internal static class E2EPoll
     /// <param name="probe">Answers the value once the condition holds, else null.</param>
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <exception cref="TimeoutException">The bound (<see cref="SyncBound"/>) was reached first; the message names <paramref name="awaited"/>.</exception>
-    public static async Task<T> UntilAsync<T>(string awaited, Func<CancellationToken, Task<T?>> probe, CancellationToken cancellationToken = default)
+    public static async Task<T> UntilAsync<T>(string awaited, Func<CancellationToken, Task<T?>> probe, CancellationToken cancellationToken)
         where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

@@ -24,21 +24,28 @@ internal static class E2EFhir
     public static string SourceBase => E2EEnvironment.RequireFhirSourceBase();
 
     /// <summary>Creates or updates the Patient <paramref name="id"/> on the FHIR server (tenant 1).</summary>
-    public static async Task PutPatientAsync(string id, CancellationToken cancellationToken = default)
+    public static async Task PutPatientAsync(string id, CancellationToken cancellationToken)
         => await PutAsync($"Patient/{id}", E2EFhirData.Patient(id), cancellationToken);
 
     /// <summary>
-    /// Creates or updates the blood pressure Observation <paramref name="id"/> on the FHIR server (tenant 1) and returns
-    /// the version id the server assigned.
+    /// Creates or updates the blood pressure Observation <paramref name="id"/> (the fixture's values) on the FHIR server
+    /// (tenant 1) and returns the version id the server assigned.
     /// </summary>
-    public static async Task<string> PutObservationAsync(string id, string subjectReference, int systolic = 125, CancellationToken cancellationToken = default)
+    public static Task<string> PutObservationAsync(string id, string subjectReference, CancellationToken cancellationToken)
+        => PutObservationAsync(id, subjectReference, E2EFhirData.FixtureSystolic, cancellationToken);
+
+    /// <summary>
+    /// Creates or updates the blood pressure Observation <paramref name="id"/> with the given systolic pressure on the FHIR
+    /// server (tenant 1) and returns the version id the server assigned.
+    /// </summary>
+    public static async Task<string> PutObservationAsync(string id, string subjectReference, int systolic, CancellationToken cancellationToken)
     {
         JsonNode written = await PutAsync($"Observation/{id}", E2EFhirData.BloodPressureObservation(id, subjectReference, systolic: systolic), cancellationToken);
         return written["meta"]?["versionId"]?.GetValue<string>().ShouldNotBeNull($"the FHIR server's answer to PUT Observation/{id} has no meta.versionId")!;
     }
 
     /// <summary>POSTs <paramref name="fhirJson"/> to <c>/tenant/{tenantId}/fhir-connect/$commit?templateId=Blood%20Pressure</c>.</summary>
-    public static async Task<HttpResponseMessage> CommitAsync(int tenantId, string fhirJson, CancellationToken cancellationToken = default)
+    public static async Task<HttpResponseMessage> CommitAsync(int tenantId, string fhirJson, CancellationToken cancellationToken)
     {
         using var content = new StringContent(fhirJson, Encoding.UTF8, FhirJson);
         return await E2EStack.PostRawAsync(
@@ -46,7 +53,7 @@ internal static class E2EFhir
     }
 
     /// <summary>Reads a response body as JSON.</summary>
-    public static async Task<JsonNode> ReadJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken = default)
+    public static async Task<JsonNode> ReadJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         string text = await response.Content.ReadAsStringAsync(cancellationToken);
         return JsonNode.Parse(text).ShouldNotBeNull($"the body of a {(int)response.StatusCode} answer is JSON null");
@@ -61,7 +68,7 @@ internal static class E2EFhir
     }
 
     /// <summary>Asserts an openEHR error body: its <c>message</c> and <c>code</c>, and returns the texts of its <c>errors</c>.</summary>
-    public static async Task<IReadOnlyList<string>> ReadErrorAsync(HttpResponseMessage response, HttpStatusCode status, string? message, CancellationToken cancellationToken = default)
+    public static async Task<IReadOnlyList<string>> ReadErrorAsync(HttpResponseMessage response, HttpStatusCode status, string? message, CancellationToken cancellationToken)
     {
         response.StatusCode.ShouldBe(status);
         JsonNode error = await ReadJsonAsync(response, cancellationToken);
@@ -79,7 +86,7 @@ internal static class E2EFhir
     /// specifies (PARTY_SELF, namespace the source base, type PERSON, GENERIC_ID in scheme <c>fhir</c>), and that tenant
     /// 2 does not; returns the EHR id.
     /// </summary>
-    public static async Task<string> AssertPatientEhrAsync(string patientId, CancellationToken cancellationToken = default)
+    public static async Task<string> AssertPatientEhrAsync(string patientId, CancellationToken cancellationToken)
     {
         OpenEhrClient tenantOne = E2EStack.Client(E2EStack.TenantOne);
         OpenEhrResponse<Ehr> ehr = await tenantOne.GetEhrBySubjectAsync(patientId, SourceBase, cancellationToken);

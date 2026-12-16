@@ -14,6 +14,12 @@ internal static class E2EStack
     public const int TenantOne = 1;
     public const int TenantTwo = 2;
 
+    /// <summary>
+    /// How long one FHIR scenario may take in all, its bounded polls (<see cref="E2EPoll.SyncBound"/> each) included. xUnit
+    /// 2 gives a test no cancellation token, so each scenario makes its own with <see cref="StartScenarioTimeout"/>.
+    /// </summary>
+    public static readonly TimeSpan ScenarioBound = TimeSpan.FromMinutes(3);
+
     /// <summary>The one transport every E2E request uses (<see cref="CreateHttpClient"/>), to the openEHR stack and the FHIR server alike.</summary>
     internal static HttpClient Http { get; } = CreateHttpClient();
 
@@ -32,15 +38,21 @@ internal static class E2EStack
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HttpClient owns the handler and disposes it with itself.")]
     internal static HttpClient CreateHttpClient() => new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
 
+    /// <summary>A token source canceled after <see cref="ScenarioBound"/>: the token a scenario passes to every request, helper and poll.</summary>
+    public static CancellationTokenSource StartScenarioTimeout() => new(ScenarioBound);
+
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to tenant 1 on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;
 
     /// <summary>A raw GET of <paramref name="pathAfterRoot"/> (no leading slash), for routes the client refuses to build.</summary>
-    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot, CancellationToken cancellationToken = default)
+    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot) => GetRawAsync(pathAfterRoot, CancellationToken.None);
+
+    /// <summary>A raw GET of <paramref name="pathAfterRoot"/> (no leading slash), for routes the client refuses to build.</summary>
+    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot, CancellationToken cancellationToken)
         => Http.GetAsync(RawUri(pathAfterRoot), cancellationToken);
 
     /// <summary>A raw POST of <paramref name="content"/> (none when null) to <paramref name="pathAfterRoot"/> (no leading slash), for routes the client has no method for.</summary>
-    public static Task<HttpResponseMessage> PostRawAsync(string pathAfterRoot, HttpContent? content, CancellationToken cancellationToken = default)
+    public static Task<HttpResponseMessage> PostRawAsync(string pathAfterRoot, HttpContent? content, CancellationToken cancellationToken)
         => Http.PostAsync(RawUri(pathAfterRoot), content, cancellationToken);
 
     /// <summary>Creates an EHR with a server-assigned id and returns the id.</summary>

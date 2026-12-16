@@ -16,6 +16,9 @@ internal static class E2EFhirData
     /// <summary>The template the stack's tenant 1 converts blood pressure Observations to.</summary>
     public const string TemplateId = "Blood Pressure";
 
+    /// <summary>The fixture's systolic pressure in mm[Hg].</summary>
+    public const int FixtureSystolic = 125;
+
     private const string BloodPressureObservationTemplate = """
         {"resourceType":"Observation","status":"final",
          "code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel with all children optional"}],"text":"Blood pressure"},
@@ -37,7 +40,7 @@ internal static class E2EFhirData
     /// <param name="subjectReference">The literal <c>subject.reference</c>, for instance <c>Patient/{id}</c>.</param>
     /// <param name="versionId">The <c>meta.versionId</c>, or null for none (a FHIR server assigns it on write).</param>
     /// <param name="systolic">The systolic pressure in mm[Hg], to make a later version differ.</param>
-    public static string BloodPressureObservation(string id, string subjectReference, string? versionId = null, int systolic = 125)
+    public static string BloodPressureObservation(string id, string subjectReference, string? versionId = null, int systolic = FixtureSystolic)
     {
         JsonObject observation = JsonNode.Parse(BloodPressureObservationTemplate)!.AsObject();
         observation.Insert(1, "id", id);

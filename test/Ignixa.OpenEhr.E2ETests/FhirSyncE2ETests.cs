@@ -23,17 +23,18 @@ public sealed class FhirSyncE2ETests
     [E2EFhirFact]
     public async Task GivenPatientAndObservationInTheFhirSource_WhenTheJobRuns_ThenThePatientsEhrHoldsTheCompositionOfThatSourceVersion()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
         string observationId = E2EFhirData.NewId();
-        await E2EFhir.PutPatientAsync(patientId);
-        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}")).ShouldBe("1");
+        await E2EFhir.PutPatientAsync(patientId, timeout.Token);
+        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", timeout.Token)).ShouldBe("1");
         string sourceVersion = E2EFhirData.ObservationVersion(observationId, "1");
 
-        string ehrId = await WaitForEhrAsync(patientId);
-        string versionUid = await WaitForCompositionAsync(ehrId, sourceVersion);
+        string ehrId = await WaitForEhrAsync(patientId, timeout.Token);
+        string versionUid = await WaitForCompositionAsync(ehrId, sourceVersion, timeout.Token);
 
-        (await E2EFhir.AssertPatientEhrAsync(patientId)).ShouldBe(ehrId);
-        Composition composition = (await Client.GetCompositionAsync(ehrId, versionUid)).Value.ShouldNotBeNull();
+        (await E2EFhir.AssertPatientEhrAsync(patientId, timeout.Token)).ShouldBe(ehrId);
+        Composition composition = (await Client.GetCompositionAsync(ehrId, versionUid, cancellationToken: timeout.Token)).Value.ShouldNotBeNull();
         composition.ArchetypeDetails.ShouldNotBeNull().TemplateId.ShouldNotBeNull().Value.ShouldBe(E2EFhirData.TemplateId);
 
         // Unlike $commit, the job records the source version's instant, which it orders later versions by.
@@ -46,20 +47,21 @@ public sealed class FhirSyncE2ETests
     [E2EFhirFact]
     public async Task GivenCommittedObservation_WhenLaterRunsReadItAgain_ThenItsCompositionKeepsOneVersion()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
         string firstId = E2EFhirData.NewId();
-        await E2EFhir.PutPatientAsync(patientId);
-        await E2EFhir.PutObservationAsync(firstId, $"Patient/{patientId}");
-        string ehrId = await WaitForEhrAsync(patientId);
-        string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(firstId, "1"));
+        await E2EFhir.PutPatientAsync(patientId, timeout.Token);
+        await E2EFhir.PutObservationAsync(firstId, $"Patient/{patientId}", timeout.Token);
+        string ehrId = await WaitForEhrAsync(patientId, timeout.Token);
+        string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(firstId, "1"), timeout.Token);
 
         string markerId = E2EFhirData.NewId();
-        await E2EFhir.PutObservationAsync(markerId, $"Patient/{patientId}");
-        await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(markerId, "1"));
+        await E2EFhir.PutObservationAsync(markerId, $"Patient/{patientId}", timeout.Token);
+        await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(markerId, "1"), timeout.Token);
 
-        RevisionHistory history = (await Client.GetCompositionRevisionHistoryAsync(ehrId, ObjectVersionId.Parse(firstUid).ObjectIdPart)).Value;
+        RevisionHistory history = (await Client.GetCompositionRevisionHistoryAsync(ehrId, ObjectVersionId.Parse(firstUid).ObjectIdPart, timeout.Token)).Value;
         history.Items.ShouldNotBeNull().Select(item => item.VersionId.ShouldNotBeNull().Value).ShouldBe([firstUid]);
-        (await CompositionsAsync(ehrId)).Select(composition => composition.SourceVersion).ShouldBe(
+        (await CompositionsAsync(ehrId, timeout.Token)).Select(composition => composition.SourceVersion).ShouldBe(
             [E2EFhirData.ObservationVersion(firstId, "1"), E2EFhirData.ObservationVersion(markerId, "1")],
             ignoreOrder: true);
     }
@@ -67,26 +69,27 @@ public sealed class FhirSyncE2ETests
     [E2EFhirFact]
     public async Task GivenCommittedObservation_WhenTheSourceUpdatesItToVersionTwo_ThenItsCompositionGetsVersionTwoNamingThatVersion()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string patientId = E2EFhirData.NewId();
         string observationId = E2EFhirData.NewId();
-        await E2EFhir.PutPatientAsync(patientId);
-        await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}");
-        string ehrId = await WaitForEhrAsync(patientId);
-        string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(observationId, "1"));
+        await E2EFhir.PutPatientAsync(patientId, timeout.Token);
+        await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", timeout.Token);
+        string ehrId = await WaitForEhrAsync(patientId, timeout.Token);
+        string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(observationId, "1"), timeout.Token);
 
-        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", systolic: 130)).ShouldBe("2");
-        string secondUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(observationId, "2"));
+        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", systolic: 130, timeout.Token)).ShouldBe("2");
+        string secondUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(observationId, "2"), timeout.Token);
 
         ObjectVersionId second = ObjectVersionId.Parse(secondUid);
         second.ObjectIdPart.ShouldBe(ObjectVersionId.Parse(firstUid).ObjectIdPart);
         second.TrunkVersion.ShouldBe(2);
-        Composition composition = (await Client.GetCompositionAsync(ehrId, secondUid)).Value.ShouldNotBeNull();
+        Composition composition = (await Client.GetCompositionAsync(ehrId, secondUid, cancellationToken: timeout.Token)).Value.ShouldNotBeNull();
         E2EFhir.AssertFeederAudit(composition, patientId, E2EFhirData.ObservationVersion(observationId, "2"));
-        RevisionHistory history = (await Client.GetCompositionRevisionHistoryAsync(ehrId, second.ObjectIdPart)).Value;
+        RevisionHistory history = (await Client.GetCompositionRevisionHistoryAsync(ehrId, second.ObjectIdPart, timeout.Token)).Value;
         history.Items.ShouldNotBeNull().Select(item => item.VersionId.ShouldNotBeNull().Value).ShouldBe([firstUid, secondUid]);
     }
 
-    private static Task<string> WaitForEhrAsync(string patientId, CancellationToken cancellationToken = default)
+    private static Task<string> WaitForEhrAsync(string patientId, CancellationToken cancellationToken)
         => E2EPoll.UntilAsync(
             $"the sync job to create the EHR of FHIR Patient {patientId}",
             async token =>
@@ -103,13 +106,13 @@ public sealed class FhirSyncE2ETests
             cancellationToken);
 
     // The composition is found by AQL, by the source version its FEEDER_AUDIT names; the answer is its latest version uid.
-    private static Task<string> WaitForCompositionAsync(string ehrId, string sourceVersion, CancellationToken cancellationToken = default)
+    private static Task<string> WaitForCompositionAsync(string ehrId, string sourceVersion, CancellationToken cancellationToken)
         => E2EPoll.UntilAsync(
             $"the sync job to commit {sourceVersion} to EHR {ehrId}",
             async token => (await CompositionsAsync(ehrId, token)).Where(composition => composition.SourceVersion == sourceVersion).Select(composition => composition.VersionUid).FirstOrDefault(),
             cancellationToken);
 
-    private static async Task<IReadOnlyList<(string VersionUid, string? SourceVersion)>> CompositionsAsync(string ehrId, CancellationToken cancellationToken = default)
+    private static async Task<IReadOnlyList<(string VersionUid, string? SourceVersion)>> CompositionsAsync(string ehrId, CancellationToken cancellationToken)
     {
         var query = new OpenEhrAqlQuery(CompositionsOfEhr) { Parameters = new Dictionary<string, object> { ["ehr"] = ehrId } };
         OpenEhrResultSet result = (await Client.ExecuteAqlAsync(query, cancellationToken)).Value;

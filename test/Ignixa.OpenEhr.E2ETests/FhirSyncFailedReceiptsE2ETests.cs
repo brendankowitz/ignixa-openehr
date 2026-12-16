@@ -20,8 +20,9 @@ public sealed class FhirSyncFailedReceiptsE2ETests
     [E2EFhirFact]
     public async Task GivenObservationOfPatientTheSourceDoesNotHave_WhenTheJobGivesUpOnIt_ThenTheFailedReceiptsListIt()
     {
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
         string observationId = E2EFhirData.NewId();
-        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{E2EFhirData.NewId()}")).ShouldBe("1");
+        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{E2EFhirData.NewId()}", timeout.Token)).ShouldBe("1");
 
         // Keys are ordered by resource type, id and version id, each ordinally, so version "0" of the same id is the key
         // just before this receipt's: the page's one receipt is this one once it is listed.
@@ -34,13 +35,14 @@ public sealed class FhirSyncFailedReceiptsE2ETests
                 polled.StatusCode.ShouldBe(HttpStatusCode.OK);
                 JsonNode receipts = (await E2EFhir.ReadJsonAsync(polled, token))["receipts"].ShouldNotBeNull();
                 return receipts.AsArray().Any(receipt => receipt?["id"]?.GetValue<string>() == observationId) ? receipts : null;
-            });
+            },
+            timeout.Token);
 
-        using HttpResponseMessage response = await E2EStack.GetRawAsync(page);
+        using HttpResponseMessage response = await E2EStack.GetRawAsync(page, timeout.Token);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
-        JsonNode body = await E2EFhir.ReadJsonAsync(response);
+        JsonNode body = await E2EFhir.ReadJsonAsync(response, timeout.Token);
         JsonNode receipt = body["receipts"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem().ShouldNotBeNull();
         receipt["resourceType"]!.GetValue<string>().ShouldBe("Observation");
         receipt["id"]!.GetValue<string>().ShouldBe(observationId);
@@ -57,17 +59,19 @@ public sealed class FhirSyncFailedReceiptsE2ETests
     [E2EFact]
     public async Task GivenTenantWithoutFhirConnect_WhenListFailedReceipts_ThenNotImplemented()
     {
-        using HttpResponseMessage response = await E2EStack.GetRawAsync(Path(E2EStack.TenantTwo));
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
+        using HttpResponseMessage response = await E2EStack.GetRawAsync(Path(E2EStack.TenantTwo), timeout.Token);
 
-        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, "FHIR Connect is not configured for this tenant.");
+        await E2EFhir.ReadErrorAsync(response, HttpStatusCode.NotImplemented, "FHIR Connect is not configured for this tenant.", timeout.Token);
     }
 
     [E2EFact]
     public async Task GivenLimitZero_WhenListFailedReceipts_ThenBadRequest()
     {
-        using HttpResponseMessage response = await E2EStack.GetRawAsync(Path(E2EStack.TenantOne) + "?limit=0");
+        using CancellationTokenSource timeout = E2EStack.StartScenarioTimeout();
+        using HttpResponseMessage response = await E2EStack.GetRawAsync(Path(E2EStack.TenantOne) + "?limit=0", timeout.Token);
 
-        IReadOnlyList<string> errors = await E2EFhir.ReadErrorAsync(response, HttpStatusCode.BadRequest, message: null);
+        IReadOnlyList<string> errors = await E2EFhir.ReadErrorAsync(response, HttpStatusCode.BadRequest, message: null, timeout.Token);
         errors.ShouldBe(["The limit must be from 1 to 1000."]);
     }
 
