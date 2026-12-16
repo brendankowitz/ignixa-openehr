@@ -500,7 +500,7 @@ caller's token is thrown). The caller builds the URI and parses the body.
   follow.`
 - A success body over `MaxResponseBytes` (declared or streamed) is abandoned, and the read is the typed
   `FhirSourceRead.TooLarge` rather than a failure with a sentence: the caller decides what it means (the walk stops at
-  it and the run shrinks the window, **Shrinking** below; a Patient read fails the entry, **Entries** below). A request
+  it and the run shrinks the window, **Shrinking** below; a Patient read skips or fails the entry, **Entries** below). A request
   over `RequestTimeout`: `The FHIR source did not answer within
   the request timeout.` A network failure: `The FHIR source could not be reached, or broke off its response.` Any
   other status: `The FHIR source answered with HTTP status {status}.` (the number only; the body is not read).
