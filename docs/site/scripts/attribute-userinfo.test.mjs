@@ -331,6 +331,31 @@ describe('textUserinfo', () => {
     assert.ok(elapsed < 1000, `${elapsed.toFixed(0)} ms for 160,000 comma-free data: markers`);
   });
 
+  // Trimming a MIME parameter value or a charset label with a `+$` regex retried from every position of an interior
+  // whitespace run, so cost grew with its square (8,000 spaces 133 ms, 32,000 spaces 1.97 s). The same total text in
+  // runs 4 times as long must then cost about the same, not 4 times as much: a ratio, not a wall-clock limit, so the
+  // guard does not depend on the machine's speed.
+  it('trims header whitespace in linear time', () => {
+    const cost = (header, calls) => {
+      let best = Number.POSITIVE_INFINITY;
+      for (let trial = 0; trial < 3; trial += 1) {
+        const started = performance.now();
+        for (let call = 0; call < calls; call += 1) {
+          textUserinfo(header);
+        }
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+    for (const [name, value] of [['unquoted', (run) => `a${run}b`], ['quoted', (run) => `"a${run}b"`]]) {
+      const header = (spaces) => `data:text/plain;charset=${value(' '.repeat(spaces))},hi`;
+      cost(header(1_000), 8); // warm up
+      const short = cost(header(4_000), 64);
+      const long = cost(header(16_000), 16);
+      assert.ok(long < short * 2.5, `${name}: ${long.toFixed(1)} ms for 16 runs of 16,000 spaces, ${short.toFixed(1)} ms for 64 of 4,000`);
+    }
+  });
+
   it('accepts text with no userinfo, clean data: URLs, and an @ that is not in an authority', () => {
     for (const text of [
       'Contact a@b',

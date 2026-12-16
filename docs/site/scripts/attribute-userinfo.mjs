@@ -30,7 +30,7 @@ const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
 const BASE64_HEADER = /; *base64[\t\n\f\r ]*$/i;
 // HTTP whitespace (MIME Sniffing) and ASCII whitespace (the Encoding spec's label trim; it adds form feed).
 const HTTP_WHITESPACE = /[\t\n\r ]/;
-const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
 // A valid parameter value, quoted or not: HTTP quoted-string token code points. A non-ASCII character is allowed too:
 // the URL parser percent-encodes it, and `%XX` is valid.
 const PARAMETER_VALUE = /^[\t\u0020-\u007E\u0080-\u{10FFFF}]*$/u;
@@ -272,7 +272,7 @@ function declaredCharset(header) {
       i = nextSemicolon(i);
     } else {
       const end = nextSemicolon(i);
-      value = header.slice(i, end).replace(/[\t\n\r ]+$/, '');
+      value = trimEnd(header.slice(i, end), HTTP_WHITESPACE);
       i = end;
       if (value === '') {
         continue;
@@ -285,6 +285,19 @@ function declaredCharset(header) {
   return undefined;
 }
 
+// Index-based trims: a `[...]+$` regex retries from every position of an interior whitespace run (quadratic time).
+function trimStart(text, whitespace) {
+  let start = 0;
+  while (start < text.length && whitespace.test(text[start])) start += 1;
+  return text.slice(start);
+}
+
+function trimEnd(text, whitespace) {
+  let end = text.length;
+  while (end > 0 && whitespace.test(text[end - 1])) end -= 1;
+  return text.slice(0, end);
+}
+
 /**
  * The encodings a browser may decode the bytes of the data: payload `payload` with, besides the Latin-1 reading the
  * scan makes: the charset its header `header` declares (declaredCharset), its label trimmed of leading and trailing ASCII
@@ -295,7 +308,7 @@ function declaredCharset(header) {
  */
 function payloadEncodings(header, payload) {
   const labels = new Set();
-  const label = (declaredCharset(header) ?? '').replace(ASCII_WHITESPACE, '');
+  const label = trimEnd(trimStart(declaredCharset(header) ?? '', ASCII_WHITESPACE), ASCII_WHITESPACE);
   const name = label.toLowerCase();
   if (name !== '' && name !== 'us-ascii' && name !== 'utf-8') {
     labels.add(label);
