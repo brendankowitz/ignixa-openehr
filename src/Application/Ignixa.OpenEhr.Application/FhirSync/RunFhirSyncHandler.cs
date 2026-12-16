@@ -61,9 +61,12 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// recorded, so a version superseded meanwhile (for example, by a relink and a <c>$commit</c> during its Patient read) is
 /// skipped rather than failed (replayed when the stored version is this very one). A Patient read's transport failure
 /// always stops the run with the client's reason, without a supersession re-check. Otherwise it is converted on its own
-/// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
-/// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
-/// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
+/// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no loss of
+/// source data (every issue a <see cref="FhirConnectIssueCategory.Configuration"/> one or <c>unmapped-source</c>: F215),
+/// hydration could not change that (a resource of a type or code the mappings do not
+/// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When it maps nothing and
+/// reports a loss (any other issue: an invalid value, a limit, ...) but no <c>unresolved-reference</c> issue, the Patient
+/// could not add content either, so the entry fails with <see cref="SourceDataLossError"/> with nothing read. When the engine names a
 /// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>, the
 /// job's read policy, or <c>{base}/Patient/{id}/_history/{vid}</c> when every reference to it in the resource's own
 /// top-level subject elements names that version, which the answer must then be; nested resources' references do not
@@ -79,10 +82,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
 /// conversion without a subject of the source, whatever it maps. A hydrated
 /// conversion that is admitted, names the Patient and maps nothing commits nothing (no empty composition is ever
-/// committed) and has two outcomes: when it reports no <c>unresolved-reference</c> issue it is
-/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded; when it does (a reference to the Patient naming another
-/// version than the one read, say), what it maps cannot be decided, so the entry fails with
-/// <see cref="HydrationUnresolvedError"/>, holding the checkpoint while its receipt is pending; a probe that maps nothing with an unresolved reference but no Patient of the
+/// committed) and has two outcomes: when it reports no loss of source data (as for the probe) it is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded; when it does (the Patient's mapped data in a form the
+/// engine does not carry, a limit, a reference to the Patient naming another version than the one read, say), the entry
+/// fails with <see cref="SourceDataLossError"/>, holding the checkpoint while its receipt is pending; a probe that maps nothing with an unresolved reference but no Patient of the
 /// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
 /// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
@@ -123,7 +126,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
 /// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, a Patient the engine
-/// does not admit when converted alone, a hydrated conversion that maps nothing while a reference stays unresolved,
+/// does not admit when converted alone, a conversion that maps nothing while it reports a loss of source data,
 /// content that depends on
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
@@ -206,7 +209,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
     public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
-    public const string HydrationUnresolvedError = "The resource maps nothing with its Patient read, and a reference it holds remains unresolved.";
+    public const string SourceDataLossError = "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.";
     public const string ForeignFullUrlError = "The history entry's fullUrl is not the FHIR source's URL of its resource.";
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
@@ -286,6 +289,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
     private static bool IsUnresolvedReference(FhirConnectIssue issue) =>
         string.Equals(issue.Code, FhirConnectIssueCodes.UnresolvedReference, StringComparison.Ordinal);
+
+    // Whether an issue says source content was lost, so a conversion that maps nothing while reporting it is not unmapped
+    // (F215). Not a loss: a Configuration issue (the mappings or template, never the source's content: F130) and
+    // unmapped-source (admitted content no mapping covers, which is what an unmapped resource reports). Every other
+    // issue is: a SourceData issue (an invalid value, an unresolved reference, a party reference of another type, a
+    // withheld resource, ...), a Limit, and an Unclassified one (FHIR → openEHR classifies every issue, so it fails closed).
+    private static bool IsLoss(FhirConnectIssue issue) =>
+        issue.Category != FhirConnectIssueCategory.Configuration
+        && !string.Equals(issue.Code, FhirConnectIssueCodes.UnmappedSource, StringComparison.Ordinal);
 
     // An admitted conversion without a refusal whose composition has no content: the template maps nothing of the source.
     private static bool IsEmpty(FhirConnectResult<Composition> result) =>
@@ -639,11 +651,18 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return Step.Fail(IdentityMismatchError);
         }
 
-        // Unmapped for sure only when the probe maps nothing and no reference went unresolved: hydration then cannot add
-        // anything, so no Patient is read.
-        if (IsEmpty(result) && !result.Issues.Any(IsUnresolvedReference))
+        // Unmapped for sure only when the probe maps nothing and reports no loss (IsLoss; an unresolved reference is one):
+        // hydration then cannot add anything, so no Patient is read. A probe that maps nothing and reports a loss but no
+        // unresolved reference fails without a Patient read: only a reference the Patient resolves could add content, so
+        // hydration cannot change it either.
+        if (IsEmpty(result) && !result.Issues.Any(IsLoss))
         {
             return Step.Done(FhirSyncItemOutcome.Skipped);
+        }
+
+        if (IsEmpty(result) && !result.Issues.Any(IsUnresolvedReference))
+        {
+            return Step.Fail(SourceDataLossError);
         }
 
         FhirConversion conversion = probe.Value;
@@ -731,14 +750,14 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran
-            // with the Patient: when no reference went unresolved (the probe's test), nothing more can be resolved and the
-            // resource is unmapped. When one still did (a reference to the Patient naming another version than the one
-            // read, say), what it maps cannot be decided, so it fails and holds the checkpoint rather than being skipped
-            // past it with no receipt.
+            // with the Patient, so nothing more can be resolved: when it reports no loss (the probe's test) the resource
+            // is unmapped. When it reports one (the Patient's mapped data in a form the engine does not carry, a limit, a
+            // reference to the Patient naming another version than the one read, say), it fails and holds the
+            // checkpoint rather than being skipped past lost data with no receipt.
             if (IsEmpty(conversion.Result))
             {
-                return conversion.Result.Issues.Any(IsUnresolvedReference)
-                    ? Step.Fail(HydrationUnresolvedError)
+                return conversion.Result.Issues.Any(IsLoss)
+                    ? Step.Fail(SourceDataLossError)
                     : Step.Done(FhirSyncItemOutcome.Skipped);
             }
         }

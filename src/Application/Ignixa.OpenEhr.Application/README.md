@@ -741,9 +741,15 @@ Entries are handled oldest first.
   very one, which `$commit` committed meanwhile), with nothing recorded, if a stored version supersedes it by then. A
   Patient read's transport failure always stops the run with the client's reason, without a supersession re-check.
 - Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
-  it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
-  could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
-  **skipped** with nothing read or recorded.
+  it (a composition without content) and the conversion reports no loss of source data (F215: every issue is a
+  `Configuration` one, which concerns the mappings or the template and never the source's content, or
+  `unmapped-source`, the admitted content no mapping covers), reading its Patient could not change that (a resource
+  type or code the mappings do not cover, such as the Patients themselves), so it is **skipped** with nothing read or
+  recorded. Any other issue is a loss: a `SourceData` issue (an invalid value such as a `code.text` that is a number or
+  empty, an unresolved reference, a withheld resource, a party reference to a resource of another type, ...) or a
+  `Limit`. When it maps nothing and reports a loss but no `unresolved-reference` issue, only a reference the Patient
+  resolves could add content, so the entry **fails** (`The FHIR resource version maps nothing, and its conversion
+  reports source data it did not carry.`) without a Patient read, holding the checkpoint while its receipt is pending.
 - When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
   read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
@@ -808,11 +814,13 @@ Entries are handled oldest first.
   skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
   committer with the same text.
   A hydrated conversion that is admitted, names the Patient and maps nothing (no content) never files an empty
-  composition, and has two outcomes. When it reports no `unresolved-reference` issue (for example a mapping that reads
-  only the Patient and a Patient without that data) it is **skipped** with nothing recorded. When it still reports one
-  (the probe's test above: a reference to the Patient naming another version than the one read, say
-  `focus` = `Patient/p1/_history/2` beside a subject naming version 1) it cannot be decided as unmapped, so the entry
-  **fails** (`The resource maps nothing with its Patient read, and a reference it holds remains unresolved.`) and,
+  composition, and has two outcomes. When it reports no loss of source data (the probe's test above; for example a
+  mapping that reads only the Patient and a Patient without that data) it is **skipped** with nothing recorded. When it
+  reports one (the Patient's mapped `name.family` a number, empty, duplicated, an array or an unpaired surrogate, a
+  `name` that is `[{}]` or an object, more names than one read may match, or a reference to the Patient naming another
+  version than the one read, say `focus` = `Patient/p1/_history/2` beside a subject naming version 1) it is not
+  unmapped, so the entry **fails** (`The FHIR resource version maps nothing, and its conversion reports source data it
+  did not carry.`) and,
   like any item failure, holds the checkpoint while its receipt is pending (a poison receipt no longer does). When no Patient is read (the subject is another server's
   Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
   is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
@@ -878,8 +886,8 @@ Entries are handled oldest first.
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
-  subject the sync job does not read from its source.`, `The resource maps nothing with its Patient read, and a
-  reference it holds remains unresolved.`, `The stored composition's FHIR source version cannot be
+  subject the sync job does not read from its source.`, `The FHIR resource version maps nothing, and its conversion
+  reports source data it did not carry.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
   against.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's

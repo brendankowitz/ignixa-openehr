@@ -1787,6 +1787,86 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("po", "1")).ShouldBeNull();
     }
 
+    /// <summary>
+    /// Patients whose name the description mapping (<see cref="FhirSyncRunHarness.MapDescriptionFromPatientAsync"/>)
+    /// reads, each in a form the engine does not carry: an invalid value of the Patient (source data), or more names than
+    /// one read may match (a limit).
+    /// </summary>
+    public static TheoryData<string, string> PatientsWhoseMappedNameIsNotCarried()
+    {
+        string names = string.Join(",", Enumerable.Range(0, 1100).Select(i => string.Create(CultureInfo.InvariantCulture, $"{{\"family\":\"F{i}\"}}")));
+        return new()
+        {
+            { "a number", """{"resourceType":"Patient","id":"p1","name":[{"family":123}]}""" },
+            { "an empty string", """{"resourceType":"Patient","id":"p1","name":[{"family":""}]}""" },
+            { "a duplicated member", """{"resourceType":"Patient","id":"p1","name":[{"family":"Smith","family":"Jones"}]}""" },
+            { "an empty name", """{"resourceType":"Patient","id":"p1","name":[{}]}""" },
+            { "an unpaired surrogate", """{"resourceType":"Patient","id":"p1","name":[{"family":"\ud800"}]}""" },
+            { "an array", """{"resourceType":"Patient","id":"p1","name":[{"family":["Smith"]}]}""" },
+            { "a name that is an object", """{"resourceType":"Patient","id":"p1","name":{"family":"Smith"}}""" },
+            { "1100 names", $$"""{"resourceType":"Patient","id":"p1","name":[{{names}}]}""" },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(PatientsWhoseMappedNameIsNotCarried))]
+    public async Task GivenAHydratedConversionThatMapsNothingWhileItReportsLostData_WhenRun_ThenTheEntryFailsAndHoldsTheCheckpoint(string family, string patient)
+    {
+        // F215: the only content is the Patient's family name, which this Patient holds in a form the engine does not carry
+        // (an invalid-value or mapping-limit issue), so the hydrated conversion maps nothing. That is not an unmapped
+        // resource (the Patient without a name, above): skipping it would advance the checkpoint past lost data with no
+        // receipt.
+        await _harness.MapDescriptionFromPatientAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", patient);
+        await _harness.ServeHistoryAsync([Upsert(ObservationWithoutReadings("po", "1"))]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }, family);
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("po", "1")).ShouldBe(new SourceReceipt(
+            Key("po", "1"),
+            ReceiptState.Pending,
+            1,
+            "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.",
+            null));
+        (await AssociationAsync("po")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("123")]
+    [InlineData("\"\"")]
+    public async Task GivenAResourceThatMapsNothingAloneWhileItReportsAnInvalidValueOfItsOwn_WhenRun_ThenTheEntryFailsWithoutAPatientRead(string codeText)
+    {
+        // F215: the default description mapping reads code.text, which is not a string or is empty (invalid-value), and the
+        // probe reports no unresolved reference, so hydration cannot add anything: the entry fails without reading its
+        // Patient, rather than being skipped as unmapped past the checkpoint.
+        _harness.ServePatient("p1");
+        JsonObject observation = JsonNode.Parse(ObservationWithoutReadings("po", "1"))!.AsObject();
+        observation["code"] = JsonNode.Parse($$"""{"text":{{codeText}}}""");
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
+        (await ReceiptAsync("po", "1")).ShouldBe(new SourceReceipt(
+            Key("po", "1"),
+            ReceiptState.Pending,
+            1,
+            "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.",
+            null));
+        (await AssociationAsync("po")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("https://elsewhere.example.org/r4/Patient/p1")]
     [InlineData("Group/g1")]
@@ -2817,7 +2897,8 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     {
         // FINAL1-1: the subject names version 1, so version 1 is read (F196) and the subject resolves; the only mapping
         // follows `focus`, which names version 2, so it stays unresolved and the hydrated conversion maps nothing. That is
-        // not an unmapped resource: skipping it would advance the checkpoint past it with no receipt.
+        // not an unmapped resource: skipping it would advance the checkpoint past it with no receipt. The unresolved
+        // reference is lost data like any other (F215), so it fails with the same text.
         await _harness.MapOnlyTheSubjectsFamilyNameAsync("focus");
         _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
         _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
@@ -2837,7 +2918,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             Key("obs", "1"),
             ReceiptState.Pending,
             1,
-            "The resource maps nothing with its Patient read, and a reference it holds remains unresolved.",
+            "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.",
             null));
         (await AssociationAsync("obs")).ShouldBeNull();
         (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
