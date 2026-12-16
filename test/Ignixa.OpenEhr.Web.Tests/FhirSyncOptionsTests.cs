@@ -204,6 +204,8 @@ public sealed class FhirSyncOptionsTests : IDisposable
     [InlineData("Tenants:0:Skew", "-00:00:30", "OpenEhr:FhirSync:Tenants:0:Skew must be a time span ([d.]hh:mm:ss[.fffffff]).")]
     [InlineData("Tenants:0:RequestTimeout", "PT30S", "OpenEhr:FhirSync:Tenants:0:RequestTimeout must be a time span ([d.]hh:mm:ss[.fffffff]).")]
     [InlineData("Tenants:0:RunTimeout", "00:10:00\0", "OpenEhr:FhirSync:Tenants:0:RunTimeout must be a time span ([d.]hh:mm:ss[.fffffff]).")]
+    [InlineData("Tenants:0:Interval", "00:00:01.", "OpenEhr:FhirSync:Tenants:0:Interval must be a time span ([d.]hh:mm:ss[.fffffff]).")]
+    [InlineData("Tenants:0:RunTimeout", "1.00:00:00.", "OpenEhr:FhirSync:Tenants:0:RunTimeout must be a time span ([d.]hh:mm:ss[.fffffff]).")]
     [InlineData("Tenants:0:InitialStart", "2026-12-01T00:00:00", "OpenEhr:FhirSync:Tenants:0:InitialStart must be an instant with an offset (yyyy-MM-ddTHH:mm:ss[.fffffff] then Z or +hh:mm or -hh:mm).")]
     [InlineData("Tenants:0:InitialStart", "2026-12-01", "OpenEhr:FhirSync:Tenants:0:InitialStart must be an instant with an offset (yyyy-MM-ddTHH:mm:ss[.fffffff] then Z or +hh:mm or -hh:mm).")]
     [InlineData("Tenants:0:InitialStart", "12/01/2026 00:00:00 +00:00", "OpenEhr:FhirSync:Tenants:0:InitialStart must be an instant with an offset (yyyy-MM-ddTHH:mm:ss[.fffffff] then Z or +hh:mm or -hh:mm).")]

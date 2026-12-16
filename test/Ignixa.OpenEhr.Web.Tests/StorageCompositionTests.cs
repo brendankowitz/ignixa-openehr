@@ -260,6 +260,8 @@ public sealed class StorageCompositionTests
     [InlineData("AdmissionWaitTimeout", "00:00:00", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
     [InlineData("AdmissionWaitTimeout", "-00:00:01", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
     [InlineData("AdmissionWaitTimeout", "250", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("AdmissionWaitTimeout", "00:00:01.", "OpenEhr:Storage:SqlServer:Aql:AdmissionWaitTimeout must be a positive time span (for example 00:00:00.250).")]
+    [InlineData("CommandTimeout", "1.00:00:30.", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("CommandTimeout", "30", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("CommandTimeout", "0:30", "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]
     [InlineData("CommandTimeout", Secret, "OpenEhr:Storage:SqlServer:Aql:CommandTimeout must be a positive time span of at most 2147483647 seconds (for example 00:00:30).")]

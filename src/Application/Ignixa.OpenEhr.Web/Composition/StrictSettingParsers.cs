@@ -50,11 +50,16 @@ internal static partial class StrictSettingParsers
         return value || string.Equals(text, bool.FalseString, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Reads a time span written <see cref="DurationFormat"/>; no sign, so never negative.</summary>
+    /// <summary>
+    /// Reads a time span written <see cref="DurationFormat"/>; no sign, so never negative. A fraction has at least one
+    /// digit: the framework's optional <c>F</c> digits would also read <c>00:00:01.</c>, a dot with none.
+    /// </summary>
     public static bool TryParseDuration(string? text, out TimeSpan value)
     {
         value = default;
-        return text is not null && TimeSpan.TryParseExact(text, DurationFormats, CultureInfo.InvariantCulture, out value);
+        return text is not null
+            && !text.EndsWith('.')
+            && TimeSpan.TryParseExact(text, DurationFormats, CultureInfo.InvariantCulture, out value);
     }
 
     /// <summary>
