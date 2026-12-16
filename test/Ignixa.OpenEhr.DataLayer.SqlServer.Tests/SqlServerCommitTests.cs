@@ -139,6 +139,31 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenSourceDeletionWithAuditProvenance_WhenReloadingTheTombstone_ThenItsAuditAndReceiptNameTheSameDeletion()
+    {
+        const string Description = "FHIR source deletion Observation/obs-1/_history/2 lastUpdated 2026-01-01T00:00:02.1234567+00:00";
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+        ContributionWrite deletion = TestWrites.DeleteComposition(ehrId, compositionUid, 2, TestRm.At(2));
+        deletion.Versions[0].CommitAudit.Description = new DvText { Value = Description };
+        SourceVersionKey key = TestWrites.SourceVersion(logicalId: "obs-1", versionId: "2");
+        await CommitAsync(store, Tenant, deletion, TestWrites.Ingestion(key));
+
+        var reader = new SqlServerOpenEhrStore(_ => database);
+        VersionRecord latest = (await reader.GetLatestVersionAsync(Tenant, ehrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+        SourceReceipt receipt = (await reader.GetReceiptAsync(Tenant, key, CancellationToken.None)).ShouldNotBeNull();
+
+        latest.Data.ShouldBeNull();
+        latest.CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe(Description);
+        latest.ContributionUid.ShouldBe(deletion.Uid);
+        receipt.State.ShouldBe(ReceiptState.Committed);
+        receipt.ContributionUid.ShouldBe(deletion.Uid);
+    }
+
+    [SqlServerFact]
     public async Task GivenCoincidingEhrObjectAndContributionIdsInTwoTenants_WhenCommitted_ThenEachTenantHasOnlyItsOwnNodeRowsAndVersions()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
@@ -306,6 +331,26 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenTimeBeforeEhrCreationAndMismatchedSubject_WhenCommitted_ThenSubjectLinkMismatchWins()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), new SubjectKey("test-ns", "actual"), TestRm.At(2)));
+        IReadOnlyList<(string Table, int Rows)> before = await CountRowsAsync(database, Tenant);
+        ContributionWrite write = TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)) with
+        {
+            ExpectedSubject = new SubjectKey("test-ns", "unexpected"),
+        };
+
+        CommitResult result = await store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await CountRowsAsync(database, Tenant)).ShouldBe(before);
+    }
+
+    [SqlServerFact]
     public async Task GivenEhrWhoseStoredStatusHasNoData_WhenACompositionIsCommitted_ThenTheMessageNamesNoIdentifier()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
@@ -319,6 +364,58 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             Tenant, TestWrites.CreateComposition(ehrId, Guid.NewGuid(), TestRm.At(1)), null, CancellationToken.None));
 
         ShouldBeFixed(failure, "The EHR has no stored EHR_STATUS data.", ehrId, statusUid);
+    }
+
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenLatestStatusWithMissingJson_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosedWithoutWrites(
+        bool expectFullIdentity)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        var subject = new SubjectKey("test-ns", "test-subject");
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, statusUid, subject, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.UpdateEhrStatus(ehrId, statusUid, 2, subject, TestRm.At(1)));
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = NULL WHERE TenantId = 1 AND ObjectUid = @statusUid AND IsLatest = 1;",
+            ("@statusUid", statusUid));
+        IReadOnlyList<(string Table, int Rows)> before = await CountRowsAsync(database, Tenant);
+        (await store.FindEhrIdAsync(Tenant, subject, CancellationToken.None)).ShouldBe(ehrId);
+        ContributionWrite write = TestWrites.UpdateEhrStatus(ehrId, statusUid, 3, subject, TestRm.At(2)) with
+        {
+            ExpectedSubject = subject,
+            ExpectedSubjectLink = expectFullIdentity ? TestRm.LinkOf(subject) : null,
+        };
+
+        CommitResult result = await store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await CountRowsAsync(database, Tenant)).ShouldBe(before);
+    }
+
+    [SqlServerFact]
+    public async Task GivenAnUnreadableLatestStatus_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosed()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        var subject = new SubjectKey("test-ns", "test-subject");
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, statusUid, subject, TestRm.At(0)));
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.ObjectVersion SET DataJson = N'{}' WHERE ObjectUid = @statusUid;", ("@statusUid", statusUid));
+        ContributionWrite write = TestWrites.UpdateEhrStatus(ehrId, statusUid, 2, subject, TestRm.At(1)) with
+        {
+            ExpectedSubject = subject,
+        };
+
+        CommitResult result = await store.CommitAsync(Tenant, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await store.GetAsync(Tenant, ehrId, write.Uid, CancellationToken.None)).ShouldBeNull();
     }
 
     [SqlServerFact]

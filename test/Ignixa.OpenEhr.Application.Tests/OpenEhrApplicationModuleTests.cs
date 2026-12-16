@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -34,8 +36,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(19);
-        HandlerInterfaces().Count.ShouldBe(19);
+        requests.Length.ShouldBe(25);
+        HandlerInterfaces().Count.ShouldBe(25);
     }
 
     [Theory]
@@ -53,6 +55,103 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve<TemplateCatalog>().ShouldBeSameAs(container.Resolve<TemplateCatalog>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheCodeMembershipRegistry_ThenOneEmptyInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        ITenantCodeMembershipRegistry registry = container.Resolve<ITenantCodeMembershipRegistry>();
+
+        registry.ShouldBeSameAs(container.Resolve<ITenantCodeMembershipRegistry>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirConnectServices_ThenOneRegistryAndOneTransformerOverItAreShared()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirConnectEngineRegistry registry = container.Resolve<FhirConnectEngineRegistry>();
+        IFhirToOpenEhrTransformer transformer = container.Resolve<IFhirToOpenEhrTransformer>();
+
+        registry.ShouldBeSameAs(container.Resolve<FhirConnectEngineRegistry>());
+        transformer.ShouldBeOfType<FhirConnectToOpenEhrTransformer>().ShouldBeSameAs(container.Resolve<IFhirToOpenEhrTransformer>());
+        registry.TryGet(new TenantId(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSourceCommitter_ThenEachResolutionIsANewInstance()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSourceCommitter committer = container.Resolve<FhirSourceCommitter>();
+
+        committer.ShouldNotBeSameAs(container.Resolve<FhirSourceCommitter>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSyncSettings_ThenOneSnapshotOfTheDefaultsIsSharedAndSyncsNoTenant()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSyncSettings settings = container.Resolve<FhirSyncSettings>();
+
+        settings.ShouldBeSameAs(container.Resolve<FhirSyncSettings>());
+        settings.Tenants.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSyncMetrics_ThenOneInstanceOnTheSyncMeterIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        FhirSyncMetrics metrics = container.Resolve<FhirSyncMetrics>();
+
+        metrics.ShouldBeSameAs(container.Resolve<FhirSyncMetrics>());
+        metrics.Meter.Name.ShouldBe("Ignixa.OpenEhr.FhirSync");
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheFhirSourceClient_ThenOneHttpClientIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        IFhirSourceClient client = container.Resolve<IFhirSourceClient>();
+
+        client.ShouldBeOfType<HttpFhirSourceClient>().ShouldBeSameAs(container.Resolve<IFhirSourceClient>());
+    }
+
+    [Fact]
+    public void GivenInvalidFhirSyncOptions_WhenBuildingTheContainer_ThenBuildThrowsListingTheFailure()
+    {
+        var sync = new FhirSyncOptions();
+        sync.Tenants.Add(new FhirSyncTenantOptions { TenantId = 3 });
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(sync);
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        Exception thrown = Should.Throw<Exception>(() => builder.Build());
+
+        InvalidOperationException invalid = Innermost<InvalidOperationException>(thrown);
+        invalid.Message.ShouldStartWith("The FHIR sync options are invalid:");
+        invalid.Message.ShouldContain("Tenants[0].TenantId: the tenant is not served by the FHIR integration");
+    }
+
+    [Fact]
+    public void GivenTheHostsOwnCodeMembershipRegistryRegisteredBeforeTheModule_WhenResolving_ThenItIsKept()
+    {
+        var hostRegistry = new TenantCodeMembershipRegistry();
+        var builder = new ContainerBuilder();
+        builder.RegisterInstance(hostRegistry).As<ITenantCodeMembershipRegistry>();
+        builder.RegisterModule<OpenEhrApplicationModule>();
+        builder.RegisterModule<InMemoryDataLayerModule>();
+
+        using IContainer container = builder.Build();
+
+        container.Resolve<ITenantCodeMembershipRegistry>().ShouldBeSameAs(hostRegistry);
     }
 
     [Fact]
@@ -158,6 +257,18 @@ public sealed class OpenEhrApplicationModuleTests
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             found = current as ArgumentException ?? found;
+        }
+
+        return found.ShouldNotBeNull();
+    }
+
+    private static TException Innermost<TException>(Exception exception)
+        where TException : Exception
+    {
+        TException? found = null;
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            found = current as TException ?? found;
         }
 
         return found.ShouldNotBeNull();

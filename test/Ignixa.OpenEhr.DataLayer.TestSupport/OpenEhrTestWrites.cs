@@ -76,7 +76,9 @@ public static class OpenEhrTestWrites
         Guid statusUid,
         SubjectKey? subject,
         DateTimeOffset time,
-        bool isModifiable = true)
+        bool isModifiable = true,
+        string scheme = OpenEhrTestRm.SubjectScheme,
+        string partyType = OpenEhrTestRm.SubjectPartyType)
     {
         ObjectVersionId uid = OpenEhrTestRm.VersionId(statusUid, 1);
         return new VersionWrite(
@@ -88,7 +90,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid));
+            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable, scheme: scheme, partyType: partyType), uid));
     }
 
     public static VersionWrite UpdateEhrStatusVersion(
@@ -97,7 +99,9 @@ public static class OpenEhrTestWrites
         SubjectKey? subject,
         DateTimeOffset time,
         ObjectVersionId? expectedPreceding = null,
-        bool isModifiable = true)
+        bool isModifiable = true,
+        string scheme = OpenEhrTestRm.SubjectScheme,
+        string partyType = OpenEhrTestRm.SubjectPartyType)
     {
         ObjectVersionId uid = OpenEhrTestRm.VersionId(statusUid, trunk);
         return new VersionWrite(
@@ -109,7 +113,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time, OpenEhrTerms.Modification, OpenEhrTerms.ModificationRubric),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable), uid));
+            WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable, scheme: scheme, partyType: partyType), uid));
     }
 
     /// <summary>Wraps <paramref name="versions"/> in a contribution to <paramref name="ehrId"/>.</summary>

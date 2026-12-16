@@ -38,6 +38,10 @@ public static class CnfFixtures
     public static Composition QueryComposition(string name) =>
         Load(Path.Combine(Root, "query-compositions", name + ".composition.json"));
 
+    /// <summary>Returns the canonical JSON text of the CNF query data-load composition <paramref name="name"/>.</summary>
+    public static string QueryCompositionJson(string name) =>
+        File.ReadAllText(Path.Combine(Root, "query-compositions", name + ".composition.json"));
+
     /// <summary>Returns a CNF canonical JSON composition (<c>compositions/CANONICAL_JSON/{name}.json</c>).</summary>
     public static Composition CanonicalComposition(string name) => Load(Path.Combine(Root, "compositions", name + ".json"));
 

@@ -56,15 +56,18 @@ internal static class EhrRouteParameters
     /// Application's OBJECT_VERSION_ID and HIER_OBJECT_ID reading. The message is the Application's for a value that is
     /// neither form.
     /// </summary>
-    public static OpenEhrResult<string> UidBased(string value)
+    public static OpenEhrResult<string> UidBased(string value) =>
+        IsUidBased(value)
+            ? value
+            : new OpenEhrProblem.Invalid(
+                ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."]);
+
+    /// <summary>Whether <paramref name="value"/> passes the <see cref="UidBased"/> check.</summary>
+    public static bool IsUidBased(string value)
     {
         bool padded = value.Length != value.AsSpan().Trim().Length;
-        bool malformed = padded || (!value.Contains("::", StringComparison.Ordinal) && !TryParseUuid(value, out _));
 
-        return malformed
-            ? new OpenEhrProblem.Invalid(
-                ["uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID)."])
-            : value;
+        return !padded && (value.Contains("::", StringComparison.Ordinal) || TryParseUuid(value, out _));
     }
 
     // The layout is checked here rather than left to Guid.TryParseExact's "D" format, which also reads a 36-character

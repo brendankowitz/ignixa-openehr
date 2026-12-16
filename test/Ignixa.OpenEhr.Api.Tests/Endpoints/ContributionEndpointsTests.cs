@@ -497,6 +497,145 @@ public sealed class ContributionEndpointsTests
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
+    // Planning (no store state read) lists every error it detects: the nil contribution uid unlabelled, the contribution
+    // audit's after "audit: ", then each version's request errors and then each version's content errors after its
+    // "versions[i]: ". Any request error makes it the request message. The content error is on the earlier version, so
+    // taking the versions in order, each with its request and then its content errors, would list them the other way.
+    [Fact]
+    public async Task GivenANilUidAnAuditErrorAVersionContentErrorAndALaterVersionRequestError_WhenPosted_Then400ListingTheRequestErrorFirst()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string statusUid = await StatusVersionAsync(client, ehrId);
+        string unnamedStatus = """{"_type":"EHR_STATUS","archetype_node_id":"openEHR-EHR-EHR_STATUS.generic.v1","subject":{"_type":"PARTY_SELF"},"is_queryable":true,"is_modifiable":true}""";
+        string body = Contributions.Body(
+            [
+                Contributions.Update(unnamedStatus, statusUid),
+                Contributions.Version(Compositions.Evaluation, $"{Guid.NewGuid():D}::ignixa-openehr::1", Contributions.Audit("249")),
+            ],
+            Contributions.Audit("999"),
+            uid: "00000000-0000-0000-0000-000000000000");
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe(
+        [
+            "The nil UUID is not a valid contribution uid.",
+            "audit: change_type is not an openEHR audit change type.",
+            "versions[1]: A creation (change_type 249) has no preceding_version_uid.",
+            "versions[0]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.",
+        ]);
+    }
+
+    // The template check runs only on a plan without errors: a COMPOSITION whose template the tenant has not is not
+    // reported while another version has a request error.
+    [Fact]
+    public async Task GivenAnUnknownTemplateAndAnotherVersionsRequestError_WhenPosted_Then400ListingOnlyTheRequestError()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        string body = Contributions.Body(
+        [
+            Contributions.Create(Compositions.Evaluation),
+            Contributions.Version(Compositions.Evaluation, $"{Guid.NewGuid():D}::ignixa-openehr::1", Contributions.Audit("249")),
+        ]);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        await ShouldBeInvalidAsync(response, "versions[1]: A creation (change_type 249) has no preceding_version_uid.");
+    }
+
+    // A client uid already used in the tenant is answered in place of every check that reads the EHR, even its absence.
+    [Fact]
+    public async Task GivenAContributionUidUsedInTheTenant_WhenPostedToAnEhrThatDoesNotExist_Then409ForTheUidRatherThan404()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid);
+        using HttpResponseMessage first = await PostAsync(client, ehrId, body);
+
+        using HttpResponseMessage response = await PostAsync(client, Guid.NewGuid().ToString("D"), body);
+
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await response.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The contribution uid is already used in the tenant.");
+    }
+
+    // The templates are checked before the contribution uid: a version whose template the tenant has not is answered with
+    // its content finding even when the uid is already used in the tenant.
+    [Fact]
+    public async Task GivenAContributionUidUsedInTheTenantAndAnUnknownTemplate_WhenPosted_Then400ForTheTemplateRatherThan409()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+        string statusUid = await StatusVersionAsync(client, ehrId);
+        using HttpResponseMessage first = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Update(EhrStatuses.Anonymous(), statusUid)], uid: ContributionUid));
+
+        using HttpResponseMessage response = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid));
+
+        first.StatusCode.ShouldBe(HttpStatusCode.Created, await first.Content.ReadAsStringAsync());
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.UnprocessableMessage);
+        errors.ShouldBe(["versions[0]: /archetype_details/template_id: The composition's template is not known."]);
+    }
+
+    // The checks against the store take the versions in order and answer the first that fails alone, without a label.
+    [Fact]
+    public async Task GivenAVersionOfAnotherKindThanItsPredecessorThenAnUpdateTheEhrDoesNotHave_WhenPosted_Then400ForTheFirstAloneAndUnlabelled()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string composition = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        string body = Contributions.Body(
+        [
+            Contributions.Update(EhrStatuses.Anonymous(), composition),
+            Contributions.Update(Compositions.Evaluation, $"{Guid.NewGuid():D}::ignixa-openehr::1"),
+        ]);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+
+        await ShouldBeInvalidAsync(response, "The version's content and its preceding version are of different kinds (EHR_STATUS, composition).");
+    }
+
+    [Fact]
+    public async Task GivenACompositionAlreadyDeleted_WhenAContributionDeletesItsLatestVersion_Then400AlreadyDeleted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string first = await client.CreateCompositionAsync(ehrId, Compositions.Evaluation);
+        using HttpResponseMessage deleted = await PostAsync(client, ehrId, Contributions.Body([Contributions.Delete(first)]));
+
+        using HttpResponseMessage response = await PostAsync(
+            client, ehrId, Contributions.Body([Contributions.Delete($"{ObjectIdOf(first)}::ignixa-openehr::2")]));
+
+        deleted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        await ShouldBeInvalidAsync(response, "The composition is already deleted.");
+    }
+
+    // An EHR that is not modifiable refuses a contribution that writes a COMPOSITION, not one that changes only its status.
+    [Fact]
+    public async Task GivenAnEhrThatIsNotModifiable_WhenAContributionUpdatesOnlyItsStatus_Then201()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage ehr = await client.SendJsonAsync(HttpMethod.Post, $"{Base}/ehr", EhrStatuses.Anonymous(isModifiable: false));
+        string ehrId = ehr.ETagUid();
+        string statusUid = await StatusVersionAsync(client, ehrId);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, Contributions.Body([Contributions.Update(EhrStatuses.Anonymous(), statusUid)]));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task GivenAnAcceptWithoutJson_WhenPosted_Then406AndNothingIsCommitted()
     {

@@ -4,6 +4,7 @@
  * this returns, so a report the site does not understand fails the build instead of publishing wrong numbers.
  * Unknown extra keys are ignored: the format is additive.
  */
+import { hasUserinfo } from './url-userinfo.mjs';
 
 const SUPPORTED_SCHEMA_VERSION = '1.0';
 const REPO_BLOB_URL = 'https://github.com/brendankowitz/ignixa-openehr/blob/main/';
@@ -285,20 +286,23 @@ function readEvidence(value, where) {
 export const evidenceHref = (path, { isTracked }) => repoHref(path, isTracked);
 
 // A URL reference must be the whole link: whitespace or a control character means a URL followed by a note, or a URL
-// the parser would silently repair. Not applied to a repository path, which git alone decides.
-const NOT_IN_URL = /[\s\x00-\x1f\x7f]/;
-const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f]/g;
+// the parser would silently repair. Control is every Cc character: C0, DEL and C1, U+0085 (NEL) included, which JS `\s`
+// misses although Python counts it as whitespace. Not applied to a repository path, which git alone decides.
+const NOT_IN_URL = /[\s\x00-\x1f\x7f-\x9f]/;
+const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f-\x9f]/g;
 
 /**
  * Where a named exception's reference links to, or null when it is shown as text. named_exceptions.py accepts any
  * non-blank reference; only two shapes become links:
- * - a repository path, decided by git and not by its shape: the part before any `#anchor` names a tracked file (GitHub
- *   blob) or a tracked directory (GitHub tree), each segment percent-encoded and the `#anchor` kept, with any
- *   whitespace or control character in it encoded. A bare word such as `TBD` therefore stays text, `README.md` links
+ * - a repository path, decided by git and not by its shape: the whole reference, or else the part before its first
+ *   `#anchor`, names a tracked file (GitHub blob) or a tracked directory (GitHub tree), each segment percent-encoded
+ *   (a `#` in a tracked name as %23) and the `#anchor` kept, with any
+ *   whitespace or control character (C1 included) in it encoded. A bare word such as `TBD` therefore stays text, `README.md` links
  *   because it is tracked, and so does a tracked name with spaces. Control characters are not excluded either: git can
  *   track such names, so only what git tracks decides;
  * - an http(s) URL with a host and no userinfo (not even an empty one), as the URL parser serializes it. The whole
- *   reference must be the URL: anything with whitespace, such as a URL followed by a note, is text.
+ *   reference must be the URL: anything with whitespace, such as a URL followed by a note, or with a control character
+ *   (C0, DEL or C1, U+0085 included) is text.
  * @param {string} reference a validated, non-blank reference
  * @param {{ isTracked: (path: string) => 'file' | 'directory' | undefined }} tracking what git tracks, per repository-relative path
  * @returns {string | null}
@@ -306,17 +310,23 @@ const NOT_IN_FRAGMENT = /[\s\x00-\x1f\x7f]/g;
 export function referenceHref(reference, { isTracked }) {
   // A lone surrogate cannot be percent-encoded, and the URL parser would silently replace it, so the text is shown as is.
   if (!reference.isWellFormed()) return null;
+  // Whatever its spelling (`https:///user@host/` too), a reference a browser reads as a URL with userinfo is never a link,
+  // not even to a tracked path spelled so.
+  if (hasUserinfo(reference)) return null;
   if (/^https?:\/\//i.test(reference)) {
     if (NOT_IN_URL.test(reference)) return null;
     const authority = reference.slice(reference.indexOf('//') + 2).split(/[/?#]/, 1)[0];
-    if (authority === '' || authority.includes('@') || reference.includes('\\') || !URL.canParse(reference)) return null;
+    if (authority === '' || reference.includes('\\') || !URL.canParse(reference)) return null;
     const url = new URL(reference);
-    return url.hostname !== '' && url.username === '' && url.password === '' ? url.href : null;
+    return url.hostname !== '' ? url.href : null;
   }
+  // Git can track a name holding `#`, so the whole reference is looked up first (its `#` then encoded as %23); only when
+  // git does not track it is the part after the first `#` read as an anchor.
+  const whole = repoHref(reference, isTracked);
   const anchorAt = reference.indexOf('#');
-  const path = anchorAt === -1 ? reference : reference.slice(0, anchorAt);
-  const href = repoHref(path, isTracked);
-  return href === null || anchorAt === -1 ? href : `${href}${reference.slice(anchorAt).replace(NOT_IN_FRAGMENT, encodeURIComponent)}`;
+  if (whole !== null || anchorAt === -1) return whole;
+  const href = repoHref(reference.slice(0, anchorAt), isTracked);
+  return href === null ? null : `${href}${reference.slice(anchorAt).replace(NOT_IN_FRAGMENT, encodeURIComponent)}`;
 }
 
 function readAdaptation(value, where) {
@@ -488,6 +498,10 @@ function readSuite(value, index) {
     const exceptionId = test.exceptionId === null || test.exceptionId === undefined ? null : requireString(test.exceptionId, `${at}.exceptionId`);
     return { id: testId, name: requireString(test.name, `${at}.name`), outcome, exceptionId };
   });
+  // runner.py (_collect_suites) stops on a suite with no test results, so every suite it reports ran at least one test.
+  if (tests.length === 0) {
+    fail(`${where}.tests must not be empty: the runner records at least one test for every suite it runs`);
+  }
   const summary = readSummary(value.summary, `${where}.summary`);
   requireSameSummary(summary, countOutcomes(tests.map((t) => t.outcome)), `${where}.summary`, 'count over its tests');
   return { id, title: requireString(value.title, `${where}.title`), summary, tests };
@@ -597,7 +611,7 @@ const pendingProblems = (namedExceptions) => namedExceptions.filter((e) => e.pen
  * @throws {Error} naming the field, on an unsupported `schemaVersion`, a missing or mistyped field, an unknown outcome
  *   or Robot status, an outcome report.py cannot derive from the test's robotStatus (see OUTCOMES_BY_ROBOT_STATUS),
  *   category, approval, runner check or status, runner adaptations other than exactly one RA-1, RA-2 and RA-3 and at
- *   most one RA-4, no suites or a total of 0 tests, a summary that does not add up or does not match the tests, a
+ *   most one RA-4, no suites or a suite with no tests, a summary that does not add up or does not match the tests, a
  *   duplicate suite, test or named exception id, a suite (or a variant's differing test) of a suite that is not
  *   configured, a test id outside its suite, or named exceptions that disagree with
  *   the tests' outcomes and exceptionIds under the runner's rules (see checkNamedExceptions), or a variant that is not
@@ -620,7 +634,7 @@ export function summarizeReport(report) {
   requireUnique(namedExceptions.map((e, i) => [e.id, `namedExceptions[${i}].id`]), 'named exception id');
 
   const suites = requireArray(report.suites, 'suites').map(readSuite);
-  // runner.py runs at least one suite and records every test it ran; an empty report would publish 0 of 0 as a result.
+  // runner.py runs at least one suite, and each suite at least one test (readSuite), so a report never totals 0 tests.
   if (suites.length === 0) {
     fail('suites must not be empty: the runner runs at least one suite');
   }
@@ -628,9 +642,6 @@ export function summarizeReport(report) {
   requireUnique(suites.flatMap((s, si) => s.tests.map((t, ti) => [t.id, `suites[${si}].tests[${ti}].id`])), 'test id');
   const summary = readSummary(report.summary, 'summary');
   requireSameSummary(summary, addSummaries(suites.map((s) => s.summary)), 'summary', 'sum over suites');
-  if (summary.total === 0) {
-    fail('summary.total must be greater than 0: the runner runs at least one test');
-  }
   const owners = listOwners(namedExceptions);
   checkNamedExceptions(namedExceptions, owners, suites);
   const runnerChecks = readRunnerChecks(report.runnerChecks, 'runnerChecks');

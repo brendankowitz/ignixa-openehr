@@ -21,6 +21,8 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// </summary>
 internal sealed class TenantState
 {
+    private static readonly Comparer<SourceVersionKey> ReceiptKeyOrder = Comparer<SourceVersionKey>.Create((x, y) => CompareKeys(x!, y!));
+
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, EhrRecord> _ehrs = [];
     private readonly Dictionary<SubjectKey, Guid> _ehrBySubject = [];
@@ -39,6 +41,7 @@ internal sealed class TenantState
         lock (_gate)
         {
             ValidateAssociation(contribution, ingestion);
+            ValidateExpectedSubjectLink(contribution);
 
             // Everything the commit reads from the caller's RM objects (the versions' data and audits, the contribution
             // audit) is captured before any precondition is checked, and every check that reads content (the new EHR's
@@ -50,7 +53,12 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
-            CommitResult? failure = CheckContributionUid(contribution) ?? CheckEhr(contribution);
+            // The SQL Server store's order. A commit that states a subject (ContributionWrite.ExpectedSubject, F165): the
+            // EHR's existence, then the subject link, then the contribution uid. One that states none keeps the duplicate
+            // contribution uid first, then the EHR's existence. Every other precondition follows.
+            CommitResult? failure = contribution.ExpectedSubject is null
+                ? CheckContributionUid(contribution) ?? CheckEhr(contribution)
+                : CheckEhr(contribution) ?? CheckExpectedSubject(contribution, versions) ?? CheckContributionUid(contribution);
             if (failure is not null)
             {
                 return failure;
@@ -72,7 +80,7 @@ internal sealed class TenantState
                 }
             }
 
-            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion) ?? CheckAssociation(ingestion);
             if (failure is not null)
             {
                 return failure;
@@ -254,8 +262,52 @@ internal sealed class TenantState
         }
     }
 
+    // A scan of every receipt of the tenant: the in-memory store is for development and tests, so no index is kept.
+    public IReadOnlyList<SourceReceipt> ListReceipts(ReceiptState state, string? sourceEndpoint, int limit, SourceVersionKey? after)
+    {
+        lock (_gate)
+        {
+            return _receipts.Values
+                .Where(r => r.State == state
+                    && (sourceEndpoint is null || string.Equals(r.Key.Resource.SourceEndpoint, sourceEndpoint, StringComparison.Ordinal))
+                    && (after is null || CompareKeys(r.Key, after) > 0))
+                .OrderBy(r => r.Key, ReceiptKeyOrder)
+                .Take(limit)
+                .ToArray();
+        }
+    }
+
+    // Compare-and-set under the tenant's lock: the checkpoint moves only from the value the caller read, and only forwards.
+    // The lock is waited for synchronously, so a cancellation that arrived meanwhile is honoured once it is held, before
+    // anything is compared or changed.
+    public bool TryAdvanceCheckpoint(
+        string sourceEndpoint, DateTimeOffset? expected, DateTimeOffset nextCheckpoint, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DateTimeOffset? stored = _checkpoints.TryGetValue(sourceEndpoint, out DateTimeOffset checkpoint) ? checkpoint : null;
+            if (stored != expected || nextCheckpoint <= stored)
+            {
+                return false;
+            }
+
+            _checkpoints[sourceEndpoint] = nextCheckpoint;
+            return true;
+        }
+    }
+
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    // IIngestionReceiptQuery's order: endpoint, resource type, logical id, version id, each ordinal.
+    private static int CompareKeys(SourceVersionKey x, SourceVersionKey y)
+    {
+        int order = string.CompareOrdinal(x.Resource.SourceEndpoint, y.Resource.SourceEndpoint);
+        order = order != 0 ? order : string.CompareOrdinal(x.Resource.ResourceType, y.Resource.ResourceType);
+        order = order != 0 ? order : string.CompareOrdinal(x.Resource.LogicalId, y.Resource.LogicalId);
+        return order != 0 ? order : string.CompareOrdinal(x.VersionId, y.VersionId);
+    }
 
     // Programmer errors, so they throw before any precondition is looked at.
     private void ValidateAssociation(ContributionWrite contribution, IngestionWrite? ingestion)
@@ -305,6 +357,38 @@ internal sealed class TenantState
         {
             throw new ArgumentException(
                 "The contribution or one of its versions is committed earlier than its EHR was created.", nameof(contribution));
+        }
+    }
+
+    // Like CheckModifiable, the link in effect before this contribution decides: an existing EHR's current link (an
+    // EHR_STATUS version in the contribution does not count), or a new EHR's captured status. Compared under the lock, so
+    // a concurrent EHR_STATUS change cannot relink the EHR between this check and the write. A stated whole link
+    // (C-DOMAIN@2) is compared with the latest EHR_STATUS's link, read from the same stored snapshot as the key, so an EHR
+    // whose subject keeps its key but changes its scheme or party type no longer matches.
+    private CommitResult? CheckExpectedSubject(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (contribution.ExpectedSubject is not { } expected)
+        {
+            return null;
+        }
+
+        StoredVersion status = contribution.NewEhr is null
+            ? _objects[_ehrs[contribution.EhrId].EhrStatusUid].Latest
+            : versions[NewEhrStatusIndex(contribution)];
+        bool matches = status.Subject == expected
+            && (contribution.ExpectedSubjectLink is not { } link || status.SubjectLink == link);
+        return matches ? null : new CommitResult.SubjectLinkMismatch(contribution.EhrId);
+    }
+
+    // C-DOMAIN@2: a stated whole link names the stated key, so the two preconditions can never disagree. A programmer
+    // error, checked before any precondition.
+    private static void ValidateExpectedSubjectLink(ContributionWrite contribution)
+    {
+        if (contribution.ExpectedSubjectLink is { } link && contribution.ExpectedSubject != link.Key)
+        {
+            throw new ArgumentException(
+                "A contribution that states an expected subject link must state its key as the expected subject.",
+                nameof(contribution));
         }
     }
 
@@ -411,6 +495,19 @@ internal sealed class TenantState
         ingestion is not null && _receipts.GetValueOrDefault(ingestion.Receipt)?.State == ReceiptState.Committed
             ? new CommitResult.ReceiptAlreadyCommitted(ingestion.Receipt)
             : null;
+
+    // The stated precondition is compared with the association as it stands under the lock, so of writers that planned
+    // against the same association exactly one commits; the others see the one it stored.
+    private CommitResult? CheckAssociation(IngestionWrite? ingestion)
+    {
+        if (ingestion?.ExpectedAssociation is not { } precondition)
+        {
+            return null;
+        }
+
+        SourceAssociation? current = _associations.GetValueOrDefault(ingestion.Receipt.Resource);
+        return current == precondition.Expected ? null : new CommitResult.AssociationConflict(current);
+    }
 
     // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
     private void Apply(

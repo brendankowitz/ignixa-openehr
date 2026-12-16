@@ -42,4 +42,11 @@
     <None Include="../../vendor/openehr-cnf-compositions/contributions/valid/minimal/*.contribution.json" LinkBase="cnf/contributions" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The FHIR Connect blood pressure slice (the vendored OPT and the ported mappings, see vendor/openfhir-fixtures),
+       copied under fhirconnect/ in the test output in the layout of a tenant's bootstrap folder. -->
+  <ItemGroup>
+    <None Include="../../vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt" LinkBase="fhirconnect/blood_pressure/templates" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openfhir-fixtures/ported/blood_pressure/*.yml" LinkBase="fhirconnect/blood_pressure/mappings" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

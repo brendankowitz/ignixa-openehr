@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { textUserinfo } from './attribute-userinfo.mjs';
+
+const HAS = 'has userinfo';
+const DATA = 'has a data: URL with userinfo';
+const BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+const b64 = (text) => Buffer.from(text, 'latin1').toString('base64');
+const URL = 'https://user:pw@example.org/a.png';
+
+// The channel cases run through both checks (sync-docs.test.mjs, check-build.test.mjs); these pin the decoding edges.
+describe('textUserinfo', () => {
+  it('finds userinfo in the text, or in a CSS url or string in it once CSS escapes are decoded', () => {
+    assert.equal(textUserinfo(`<img src='${URL}'>`), HAS);
+    assert.equal(textUserinfo('url(https://user\\40 example.org/a.png)'), HAS);
+    assert.equal(textUserinfo('x:image-set("https://user\\@example.org/a.png" 1x)'), HAS);
+  });
+
+  it('decodes a data: URL however its scheme and base64 marker are spelled', () => {
+    for (const text of [
+      `DATA:text/html;BASE64,${b64(`<img src='${URL}'>`)}`,
+      `da\tta:text/html;\nbase64,${b64(`<img src='${URL}'>`)}`,
+      `data:text/html;charset=utf-8; base64 ,${b64(`<img src='${URL}'>`).replace(/(.{4})/g, '$1 ')}`,
+      `data:,${encodeURIComponent(`<img src='${URL}'>`)}`,
+      `data:text/html;base64,${encodeURIComponent(b64(`<img src='${URL}'>`))}`,
+    ]) {
+      assert.equal(textUserinfo(text), DATA, text);
+    }
+  });
+
+  it('decodes each of several data: URLs, and one nested in another by percent-encoding', () => {
+    assert.equal(textUserinfo(`data:,a data:;base64,QQ== data:;base64,${b64(URL)}`), DATA);
+    assert.equal(textUserinfo(`data:text/html,${encodeURIComponent(`<iframe src="data:,${encodeURIComponent(URL)}">`)}`), DATA);
+    assert.equal(textUserinfo(`data:text/css,@import url(data:text/css;base64,${b64(`@import '${URL}';`)});`), DATA);
+    // A data: URL inside a percent-escaped one is decoded twice, as a browser decodes it, even when written unescaped.
+    assert.equal(textUserinfo('data:text/html,%3Ciframe src="data:text/html,%253Cimg src=https://u%2540h%253E"%3E'), DATA);
+  });
+
+  it('decodes 1 MiB in all, and refuses one byte more, unscanned', () => {
+    const MiB = 'QUFB'.repeat(349_525) + 'QQ=='; // 1,048,575 + 1 bytes
+    assert.equal(textUserinfo(`data:;base64,${MiB}`), undefined);
+    assert.equal(textUserinfo(`data:;base64,${'QUFB'.repeat(349_525)}QUE=`), BOUND); // 1,048,575 + 2 bytes
+    // The bound is on the sum over every data: URL in the value, not on each.
+    const half = 'QUFB'.repeat(180_000);
+    assert.equal(textUserinfo(`data:;base64,${half} data:;base64,${half}`), BOUND);
+  });
+
+  it('decodes 4 levels of data: URLs within data: URLs, and refuses a fifth, unscanned', () => {
+    const nested = (levels, inner) => (levels === 0 ? inner : `data:text/plain;base64,${b64(`x ${nested(levels - 1, inner)} y`)}`);
+    assert.equal(textUserinfo(nested(4, URL)), DATA);
+    assert.equal(textUserinfo(nested(4, 'data:,plain')), BOUND, 'a plain payload is a level too');
+    assert.equal(textUserinfo(nested(4, `data:;base64,${b64('clean')}`)), BOUND);
+    assert.equal(textUserinfo(nested(5, 'https://example.org/a.png')), BOUND);
+  });
+
+  it('decodes a percent-escaped base64 payload in one level, not two', () => {
+    const nested = (levels, inner) => (levels === 0 ? inner : `data:text/plain;base64,${b64(`x ${nested(levels - 1, inner)} y`)}`);
+    const escaped = (text) => `data:text/plain;base64,${encodeURIComponent(b64(text)).replace(/=/g, '%3D')}`;
+    assert.match(escaped('clean?>'), /%2F|%2B|%3D/, 'the base64 is escaped');
+    assert.equal(textUserinfo(nested(3, escaped('clean?>'))), undefined);
+    assert.equal(textUserinfo(nested(3, escaped(`<img src='${URL}'>`))), DATA);
+    assert.equal(textUserinfo(nested(4, escaped('clean?>'))), BOUND);
+  });
+
+  it('bounds a plain payload, one neither percent-escaped nor base64, as any other', () => {
+    assert.equal(textUserinfo(`data:,${'a'.repeat(1024 * 1024)}`), undefined);
+    assert.equal(textUserinfo(`data:,${'a'.repeat(1024 * 1024 + 1)}`), BOUND);
+  });
+
+  // A data: URL in a list is not nested in the one before it: each runs to the next `data:` (srcset, several url()s).
+  it('decodes plain data: URLs side by side as one level', () => {
+    assert.equal(textUserinfo(['a', 'b', 'c', 'd', 'e'].map((x, i) => `data:,${x} ${i + 1}x`).join(', ')), undefined);
+  });
+
+  it('charges the payload only, not the data: header before it', () => {
+    assert.equal(textUserinfo(`data:text/plain;charset=utf-8,${'%41'.repeat(1024 * 1024)}`), undefined);
+    assert.equal(textUserinfo(`data:text/plain;charset=utf-8,${'%41'.repeat(1024 * 1024 + 1)}`), BOUND);
+  });
+
+  // The raw pass reads every data: URL in the text, a CSS url()'s included, so the CSS pass does not decode it again.
+  it('charges a data: URL in a CSS url() once', () => {
+    const bytes = 'A'.repeat(550_000);
+    assert.equal(textUserinfo(`background:url(data:image/png;base64,${b64(bytes)})`), undefined);
+    assert.equal(textUserinfo(`background:url("data:image/svg+xml,${'%41'.repeat(bytes.length)}")`), undefined);
+    // A CSS escape can make a data: URL the raw text does not spell, so then the CSS value's data: URLs are decoded.
+    assert.equal(textUserinfo(`fill:url(d\\61 ta:;base64,${b64(URL)})`), DATA);
+  });
+
+  it('refuses a payload past the bounds before decoding it', (t) => {
+    const oversize = `data:;base64,${'QUFB'.repeat(350_000)}`; // 1,050,000 bytes decoded
+    const fifth = ((levels, inner) => {
+      let text = inner;
+      for (let i = 0; i < levels; i += 1) text = `data:;base64,${b64(text)}`;
+      return text;
+    })(4, `data:;base64,${b64('clean')}`);
+    const from = t.mock.method(Buffer, 'from');
+    const base64Decodes = () => from.mock.calls.filter((call) => call.arguments[1] === 'base64').length;
+    assert.equal(textUserinfo(oversize), BOUND);
+    assert.equal(base64Decodes(), 0, 'decoded the oversize payload');
+    // 12 million characters: the run is read without a regexp backtracking stack, so it is refused, not thrown on.
+    assert.equal(textUserinfo(`data:;base64,${'QUFB'.repeat(3_000_000)}%3D`), BOUND);
+    assert.equal(base64Decodes(), 0, 'decoded the 12 million character payload');
+    assert.equal(textUserinfo(fifth), BOUND);
+    assert.equal(base64Decodes(), 4, 'decoded the fifth level');
+  });
+
+  it('refuses a percent-escaped base64 payload past the bounds before building anything from it', (t) => {
+    // 1.4 million base64 characters, a quarter of them written as `%2B`: 1,050,000 bytes decoded.
+    const oversize = `data:;base64,${'QUF%2B'.repeat(350_000)}`;
+    const fromCharCode = t.mock.method(String, 'fromCharCode');
+    const from = t.mock.method(Buffer, 'from');
+    assert.equal(textUserinfo(oversize), BOUND);
+    assert.equal(fromCharCode.mock.callCount(), 0, 'percent-decoded the oversize run before refusing it');
+    assert.equal(from.mock.callCount(), 0, 'built a buffer for the oversize run');
+  });
+
+  it('decodes a percent-escaped base64 payload within the bounds exactly as before the preflight', () => {
+    // `%2B` is `+`, `%20` and `%0A` are whitespace, and the data ends at `%3D` (`=`).
+    const escaped = b64(`${URL} ??>`).replace(/\+/g, '%2B').replace(/=+$/, '').replace(/(.{8})/g, '$1%20%0A');
+    assert.equal(textUserinfo(`data:;base64,${escaped}%3Dtrailing`), DATA);
+  });
+
+  it('scans many data: markers with no comma in linear time', () => {
+    // Each marker's comma search used to run to the end of the text, so comma-free text cost quadratic time
+    // (80,000 markers 0.86 s, 160,000 markers 3.22 s); a search that stops at the next marker is linear.
+    const text = 'data:'.repeat(160_000);
+    const started = performance.now();
+    assert.equal(textUserinfo(text), undefined);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 1000, `${elapsed.toFixed(0)} ms for 160,000 comma-free data: markers`);
+  });
+
+  it('accepts text with no userinfo, clean data: URLs, and an @ that is not in an authority', () => {
+    for (const text of [
+      'Contact a@b',
+      'mailto:a@b',
+      'see https://example.org/a@b',
+      'data:text/plain,a@b',
+      `data:image/png;base64,${b64('\x89PNG binary @ //')}`,
+      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E",
+      '',
+    ]) {
+      assert.equal(textUserinfo(text), undefined, text);
+    }
+  });
+});

@@ -23,7 +23,7 @@ from source until packages are released.
 | [`Ignixa.OpenEhr.Aql`](/ignixa-openehr/core-sdk/aql/) | `Ignixa.OpenEhr.Aql` (`.Ast`, `.Parsing`) | AQL 1.1 subset parser producing an immutable AST. | C-AQL@1 | Implemented (the server's SQL Server store executes the AST) |
 | [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) | `Ignixa.OpenEhr.Client` | Typed openEHR REST API 1.1 client over `HttpClient`. | none | Implemented |
 | [`Ignixa.OpenEhr.Fhir.DataTypes`](/ignixa-openehr/core-sdk/fhir-data-types/) | `Ignixa.OpenEhr.Fhir.DataTypes` | `DV_*` ↔ FHIR data-type converters (HL7 data-type mapping IG). | C-DT@1 | Implemented |
-| [`Ignixa.OpenEhr.FhirConnect`](/ignixa-openehr/fhir-integration/overview/) | `Ignixa.OpenEhr.FhirConnect` (`.Model`, `.Writing`) | FHIR Connect v1.0.0 loader, validator and typed model; FHIR R4 target writer; mapping engine. | C-FC@1 | Loader and openEHR → FHIR engine implemented; FHIR → openEHR planned |
+| [`Ignixa.OpenEhr.FhirConnect`](/ignixa-openehr/fhir-integration/overview/) | `Ignixa.OpenEhr.FhirConnect` (`.Model`, `.Writing`) | FHIR Connect v1.0.0 loader, validator and typed model; FHIR R4 target writer; mapping engine in both directions. | C-FC@1 | Implemented |
 
 The contracts are defined in ADR 2612, Appendix A. They fix the public surface that other parts of the system rely on.
 
@@ -57,7 +57,8 @@ canonical JSON ──Serialization──► typed RM (Rm) ◄──Paths: Compos
 FHIR data types ◄──Fhir.DataTypes──► DV_* values
 
 FHIR Connect YAML ──FhirConnect──► resolved mapping contexts
-typed RM (Rm) ──FhirConnect: FhirConnectEngine.ToFhir──► FHIR R4 Bundle   (FHIR → openEHR planned)
+typed RM (Rm) ──FhirConnect: FhirConnectEngine.ToFhir──► FHIR R4 Bundle
+FHIR R4 JSON ──FhirConnect: FhirConnectEngine.ToOpenEhr──► COMPOSITION (Rm)
 AQL text ──Aql──► AST ──► the server's SQL Server store executes it
 REST ◄──Client──► openEHR server
 ```

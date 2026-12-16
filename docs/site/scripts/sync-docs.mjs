@@ -8,6 +8,9 @@ import { fromHtml } from 'hast-util-from-html';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
+import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { attributeUserinfo, parseRawDocument, parseRawFragment, rawElements } from './attribute-userinfo.mjs';
+import { cssUrls } from './css-urls.mjs';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -34,6 +37,7 @@ export const REFERENCE_READMES = Object.freeze(
     { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
     { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
     { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+    { source: 'deploy/README.md', route: 'reference/deploy' },
   ].map((reference) => Object.freeze(reference)),
 );
 
@@ -56,6 +60,22 @@ const decodePath = (rawPath, fail) => {
   }
 };
 
+/**
+ * `parse()`, any exception it throws replaced by one saying `${where}: ${reason}`. A library's message can quote its
+ * input (JSON.parse does; a URL error carries it as `input`) and goes to the public build log, so the original error is
+ * dropped, not kept as a `cause`, which Node prints with an uncaught error.
+ */
+const parsedOrFail = (where, reason, parse) => {
+  try {
+    return parse();
+  } catch {
+    throw new Error(`${where}: ${reason}`);
+  }
+};
+const MARKDOWN_PARSER_FAILED = 'the Markdown parser failed on it (its message is not shown, as it can quote the source)';
+const HTML_PARSER_FAILED = 'the HTML parser failed on this raw HTML (its message is not shown, as it can quote the source)';
+const parseHtmlFragment = (html, where, options = {}) => parsedOrFail(where, HTML_PARSER_FAILED, () => fromHtml(html, { ...options, fragment: true }));
+
 // Each segment is encoded exactly once (the path was decoded first); parentheses are encoded too so the
 // emitted destination never needs balancing.
 const encodePath = (resolved) =>
@@ -72,12 +92,18 @@ const encodePath = (resolved) =>
  */
 function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, isImage = false) {
   const target = node.url;
-  // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone.
-  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target)) {
-    return target;
-  }
   const { line, column } = node.position.start;
   const fail = (reason) => new Error(`${repoRelativePath}:${line}:${column}: ${node.type} target ${reason}`);
+  // Empty (`[a]()`, the current page), absolute, protocol-relative, `#anchor` and `?query` targets are left alone, once
+  // an external http(s) URL passes externalUrlProblem. So is any destination a browser reads as a URL with userinfo,
+  // whatever it looks like: `\\user@host/x` is scheme-relative, not a repository path.
+  if (/^(?:$|[a-z][a-z0-9+.-]*:|[#?/])/i.test(target) || hasUserinfo(target)) {
+    const problem = externalUrlProblem(target);
+    if (problem !== undefined) {
+      throw fail(`is ${problem}`);
+    }
+    return target;
+  }
   const suffixAt = target.search(/[#?]/);
   const rawPath = suffixAt === -1 ? target : target.slice(0, suffixAt);
   const suffix = suffixAt === -1 ? '' : target.slice(suffixAt);
@@ -100,15 +126,22 @@ function resolveTarget(node, { repoRelativePath, routes, exists, isDirectory }, 
   if (!exists(resolved)) {
     throw fail('does not exist in the repository (git does not track it); fix the path');
   }
+  let encodedPath;
+  try {
+    encodedPath = encodePath(resolved);
+  } catch {
+    // encodeURIComponent throws on a lone surrogate; git cannot track one, but a caller may still ask.
+    throw fail('has a lone surrogate in its path, which cannot be percent-encoded; fix the path');
+  }
   if (isDirectory(resolved)) {
     if (isImage) {
       throw fail('is a directory, not an image file; fix the path');
     }
     // GitHub shows a directory on its /tree/ page; the repository root is the tree of the default branch itself.
-    return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodePath(resolved)}`}${suffix}`;
+    return `${REPO_URL}/tree/main${resolved === '.' ? '' : `/${encodedPath}`}${suffix}`;
   }
   // Images must load inline, so they point at the raw file rather than GitHub's HTML blob page.
-  return isImage ? `${RAW_URL}/${encodePath(resolved)}${suffix}` : `${REPO_URL}/blob/main/${encodePath(resolved)}${suffix}`;
+  return isImage ? `${RAW_URL}/${encodedPath}${suffix}` : `${REPO_URL}/blob/main/${encodedPath}${suffix}`;
 }
 
 // Raw destinations cannot hold whitespace or unbalanced parentheses, so such a URL is written as `<...>`.
@@ -153,19 +186,22 @@ function collectNodes(node, skip, found = []) {
 
 // Whether an inline HTML node is a `<br>` tag in any case, slash or attributes (`<br>`, `<BR/>`, `<br title=">">`), not
 // `<bra>`: an HTML parser reads the tag, so a `>` inside a quoted attribute value does not end it.
-const isLineBreak = (html) => fromHtml(html, { fragment: true }).children.some((n) => n.type === 'element' && n.tagName === 'br');
+const isLineBreak = (html, where) => parseHtmlFragment(html, where).children.some((n) => n.type === 'element' && n.tagName === 'br');
+
+/** `repoRelativePath:line:column` of `node`, for messages. */
+const locate = (repoRelativePath, node) => `${repoRelativePath}:${node.position.start.line}:${node.position.start.column}`;
 
 /**
  * The plain text of a heading: its text and inline-code values in order (as mdast-util-to-string does, but with no
  * raw HTML and no image alt text), each `<br>` read as a space since it renders as a break, with each run of ASCII
  * whitespace collapsed to one space and the ends trimmed.
  */
-function plainText(node) {
+function plainText(node, repoRelativePath) {
   const parts = [];
   const visit = (n) => {
     if (n.type === 'text' || n.type === 'inlineCode') {
       parts.push(n.value);
-    } else if (n.type === 'html' && isLineBreak(n.value)) {
+    } else if (n.type === 'html' && isLineBreak(n.value, locate(repoRelativePath, n))) {
       parts.push(' ');
     }
     n.children?.forEach(visit);
@@ -182,11 +218,13 @@ const hasDelete = (node) => node.type === 'delete' || (node.children ?? []).some
  * is used for this check only, since strikethrough changes no block structure. `singleTilde` is on (the extension's
  * default, written out) because the site renderer strikes through `~text~` too, as GitHub does.
  */
-function strikesThrough(text, offset) {
-  const gfm = fromMarkdown(text, {
-    extensions: [gfmStrikethrough({ singleTilde: true })],
-    mdastExtensions: [gfmStrikethroughFromMarkdown()],
-  });
+function strikesThrough(text, offset, repoRelativePath) {
+  const gfm = parsedOrFail(repoRelativePath, MARKDOWN_PARSER_FAILED, () =>
+    fromMarkdown(text, {
+      extensions: [gfmStrikethrough({ singleTilde: true })],
+      mdastExtensions: [gfmStrikethroughFromMarkdown()],
+    }),
+  );
   return hasDelete(gfm.children.find((node) => node.position.start.offset === offset));
 }
 
@@ -227,10 +265,35 @@ const hasHost = (url) => {
     return false;
   }
 };
-// An `@` in the authority of an http(s) URL (before the first `/`, `?`, `#` or `\`, which a browser reads as `/`):
-// userinfo, even empty. Repository docs have no reason to embed credentials, and such a URL is phishing-shaped
-// (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
-const hasUserinfo = (url) => /^https?:\/\/[^/?#\\]*@/i.test(url);
+// An http(s) URL with userinfo, even empty (hasUserinfo, shared with the Conformance page, reads the authority as a
+// browser does, after any run of `/` and `\`). Repository docs have no reason to embed credentials, and such a URL is
+// phishing-shaped (`https://a&nbsp;b@example.org/x` parses, the space percent-encoded), so it is refused although it is portable.
+// Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` and trim() miss although
+// Python counts it as whitespace. A browser's URL parser drops a tab or line feed inside a URL and percent-encodes the
+// others, so an http(s) URL holding one is not the URL as written, and the checks here would judge another string.
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
+const CONTROL_IN_URL =
+  'an `http:`, `https:` or protocol-relative (`//`) URL with a control character (such as U+0085 NEL), which a browser drops or percent-encodes, so the link is not the URL as written; remove it';
+const USERINFO_IN_URL = 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+// A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so it is checked as one.
+const asAbsolute = (url) => (url.startsWith('//') ? `https:${url}` : url);
+
+/**
+ * Why an external Markdown destination (one with a scheme, or one starting with `/`) is refused, as the rest of a
+ * sentence (`... target is <reason>`), or undefined if it passes: an http(s) or protocol-relative URL with a control
+ * character, or a URL a browser reads as http(s) with userinfo (hasUserinfo: `https:///user@host/` and the
+ * scheme-relative `/\user@host/` included), as in raw HTML (urlProblem). Other schemes are not judged; the reason never
+ * quotes the URL.
+ */
+function externalUrlProblem(url) {
+  if (/^https?:/i.test(asAbsolute(url)) && CONTROL_CHARACTER.test(url)) {
+    return CONTROL_IN_URL;
+  }
+  if (hasUserinfo(url)) {
+    return USERINFO_IN_URL;
+  }
+  return undefined;
+}
 
 /**
  * Why a URL from a raw HTML `attribute` is refused, as the rest of a sentence (`... attribute has <reason>`), or
@@ -245,30 +308,58 @@ function urlProblem(url, attribute) {
     return 'a relative URL, which the sync does not rewrite, so it would break on the site; use a Markdown link or image instead';
   }
   // A protocol-relative URL takes the page's scheme, https on GitHub and on the site, so its authority is checked as one.
-  const absolute = url.startsWith('//') ? `https:${url}` : url;
+  const absolute = asAbsolute(url);
+  if (/^https?:/i.test(absolute) && CONTROL_CHARACTER.test(absolute)) {
+    return CONTROL_IN_URL;
+  }
   if (/^https?:/i.test(absolute) && !(/^https?:\/\/[^/?#\\\s]/i.test(absolute) && hasHost(absolute))) {
     return 'an `http:`, `https:` or protocol-relative (`//`) URL with no host after the `//`, which does not name the same place on the site as on GitHub; write the full URL';
   }
   if (attribute === 'ping' && url.startsWith('#')) {
     return "a fragment-only URL, which pings the page's own path, which differs between GitHub and the site; write the full URL";
   }
-  if (hasUserinfo(absolute)) {
-    return 'a URL with userinfo (`@` before the host); docs must not embed credentials, so remove the userinfo';
+  if (hasUserinfo(url)) {
+    return USERINFO_IN_URL;
   }
   return undefined;
 }
 
+/**
+ * Why a CSS string that is not known to be a URL (cssUrls kind `string`) is refused, as urlProblem's reason, or
+ * undefined. image-set() or src() may load it, but it may as well be prose (`content: "→"`, `font-family: "Segoe UI"`),
+ * so it never fails as a relative URL: only one that reads as an `http:`, `https:` or protocol-relative URL gets the
+ * control-character, no-host and userinfo rules, and any other only the userinfo rule (hasUserinfo, `/\user@host/`).
+ */
+function cssStringProblem(value) {
+  const url = trimAsciiWhitespace(value);
+  if (/^https?:/i.test(asAbsolute(url))) {
+    return urlProblem(url, 'style URL');
+  }
+  return hasUserinfo(url) ? USERINFO_IN_URL : undefined;
+}
+
 // HTML's "ASCII whitespace": a browser trims and splits URL attributes on these only. JavaScript's `\s` and `trim()`
 // also take Unicode spaces such as U+00A0, which a browser keeps, turning `&nbsp;https://...` into a relative URL.
-const trimAsciiWhitespace = (value) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
+// Trimmed by index: a trailing-run regex retries at each position of an interior run, which is quadratic in its length.
+/** `value` without the HTML "ASCII whitespace" a browser strips from both ends of a URL attribute. */
+export const trimAsciiWhitespace = (value) => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && ASCII_WHITESPACE.test(value[start])) start += 1;
+  while (end > start && ASCII_WHITESPACE.test(value[end - 1])) end -= 1;
+  return value.slice(start, end);
+};
 
 /** The URLs of an HTML `srcset`: each is a run of non-ASCII-whitespace (trailing commas end it), then descriptors up to a comma. */
-function srcsetUrls(srcset) {
+export function srcsetUrls(srcset) {
   const urls = [];
   let rest = srcset.replace(/^[\t\n\f\r ,]+/, '');
   while (rest !== '') {
     const candidate = rest.match(/^[^\t\n\f\r ]+/)[0];
-    const url = candidate.replace(/,+$/, '');
+    let urlEnd = candidate.length; // by index: a trailing-run regex retries at each position of an interior comma run
+    while (urlEnd > 0 && candidate[urlEnd - 1] === ',') urlEnd -= 1;
+    const url = candidate.slice(0, urlEnd);
     urls.push(url);
     rest = rest.slice(candidate.length);
     if (url === candidate) {
@@ -279,12 +370,87 @@ function srcsetUrls(srcset) {
   return urls;
 }
 
+const ASCII_DIGIT = /[0-9]/;
+
+/**
+ * The URL of a `<meta http-equiv="refresh">` `content`, read by the HTML standard's "shared declarative refresh
+ * steps": a time (digits and dots), then `;`, `,` or ASCII whitespace, then the URL with or without `url=` (any case,
+ * whitespace around `=`), cut at the matching quote if it opens with one. Undefined when the content has no URL (a
+ * refresh of the page itself) or is not a refresh a browser runs (`x; url=a`, `5x; url=a`); `''` for an empty `url=`.
+ * The URL is as written: the caller trims or judges it.
+ * @param {string} content
+ */
+export function refreshUrl(content) {
+  let at = 0;
+  const skipWhitespace = () => {
+    while (at < content.length && ASCII_WHITESPACE.test(content[at])) at += 1;
+  };
+  skipWhitespace();
+  const timeStart = at;
+  while (at < content.length && ASCII_DIGIT.test(content[at])) at += 1;
+  if (at === timeStart && content[at] !== '.') {
+    return undefined;
+  }
+  while (at < content.length && /[0-9.]/.test(content[at])) at += 1;
+  if (at < content.length) {
+    if (!/[;,\t\n\f\r ]/.test(content[at])) {
+      return undefined;
+    }
+    skipWhitespace();
+    if (content[at] === ';' || content[at] === ',') at += 1;
+    skipWhitespace();
+  }
+  if (at >= content.length) {
+    return undefined;
+  }
+  // A whole `url =` keyword is skipped; without one, the value is the rest as written. After letters of `url` that are
+  // not a whole keyword (`u'x'`) the spec jumps to "Parse", keeping any quote; the quote check below agrees without a
+  // branch of its own, as such a value starts with a letter, not a quote.
+  const rest = content.slice(at);
+  const keyword = /^url[\t\n\f\r ]*=[\t\n\f\r ]*/i.exec(rest);
+  const value = keyword === null ? rest : rest.slice(keyword[0].length);
+  const quote = /^["']/.exec(value)?.[0];
+  if (quote === undefined) {
+    return value;
+  }
+  const end = value.indexOf(quote, 1);
+  return end === -1 ? value.slice(1) : value.slice(1, end);
+}
+
+/**
+ * The URLs `node` holds outside its URL attributes, by what holds them: the URL of a `<meta http-equiv="refresh">`
+ * (refreshUrl), and the CSS url()s and strings of its `style` attribute and, for a `<style>`, its text (cssUrls, whose
+ * `kind` each CSS value keeps: a `string` may be prose rather than a URL). `http-equiv` is
+ * compared case-insensitively, its tokens rejoined (hast splits it), so ` refresh ` counts although a browser would
+ * not run it: a check that judges too much fails closed.
+ * @param {import('hast').Element} node
+ * @param {string} [styleContinuation] CSS that follows `node` in the source when it is an unclosed `<style>` (see assertNoRelativeHtmlUrls)
+ * @returns {{ subject: 'meta refresh URL' | 'style URL', values: { value: string, kind: 'url' | 'string' }[] }[]}
+ */
+function embeddedUrls(node, styleContinuation = '') {
+  const found = [];
+  const { httpEquiv, content, style } = node.properties;
+  if (node.tagName === 'meta' && [httpEquiv ?? []].flat().join(' ').toLowerCase() === 'refresh' && typeof content === 'string') {
+    const url = refreshUrl(content);
+    if (url !== undefined) {
+      found.push({ subject: 'meta refresh URL', values: [{ value: url, kind: 'url' }] });
+    }
+  }
+  const styleText = node.tagName === 'style' ? node.children.map((child) => (child.type === 'text' ? child.value : '')).join('') + styleContinuation : '';
+  const css = [typeof style === 'string' ? style : '', styleText];
+  const values = css.flatMap(cssUrls);
+  if (values.length > 0) {
+    found.push({ subject: 'style URL', values });
+  }
+  return found;
+}
+
 /**
  * The value of `node`'s attribute as written, entities decoded. hast splits a space-separated attribute such as `ping`
  * into tokens after trimming it with String#trim, which also drops the Unicode spaces a browser keeps, so such a value
  * is read again from its source (the `verbose` parse records where each attribute is) as a `title`, which hast leaves whole.
  */
-function attributeValue(node, property, html) {
+function attributeValue(node, property, html, where) {
   const value = node.properties[property];
   if (!Array.isArray(value)) {
     return value;
@@ -292,7 +458,7 @@ function attributeValue(node, property, html) {
   const { start, end } = node.data.position.properties[property];
   const source = html.slice(start.offset, end.offset);
   const afterName = source.slice(source.search(/[\t\n\f\r =]|$/));
-  return fromHtml(`<a title${afterName}>`, { fragment: true }).children[0].properties.title;
+  return parseHtmlFragment(`<a title${afterName}>`, where).children[0].properties.title;
 }
 
 /** The URLs in an attribute value already trimmed of ASCII whitespace. */
@@ -306,20 +472,36 @@ function attributeUrls(attribute, value) {
   return [value];
 }
 
+/** `rest` up to its first `</style` end tag (any case), or all of it when there is none. */
+const untilStyleEnd = (rest) => {
+  const end = rest.search(/<\/style[\t\n\f\r />]/i);
+  return end === -1 ? rest : rest.slice(0, end);
+};
+
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
  * `poster` and the rest of HTML_URL_ATTRIBUTES) would 404 on the site. Fails closed on any URL urlProblem refuses:
  * one with no scheme that is neither protocol-relative nor a `#fragment`, one that starts with a Unicode space, an
- * `http:`/`https:` or protocol-relative URL without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * `http:`/`https:` or protocol-relative URL with a control character, without a non-empty authority or with userinfo (hasUserinfo), or a fragment-only `ping`.
+ * A `<meta http-equiv="refresh">` URL and a CSS url() or `@import` string in a `style` attribute or `<style>` text (embeddedUrls) resolve
+ * against the page too, so they get the same checks, reported as `meta refresh URL` and `style URL`; any other CSS
+ * string, which may be prose, gets only the control-character, no-host and userinfo checks (cssStringProblem).
  * The error names the file, the attribute and the reason, never the value, which can hold credentials or tokens.
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
- * nodes), so only real element attributes are checked, with entities decoded; comments and text are ignored.
+ * nodes), so only real element attributes and <style> text are checked, with entities decoded in attributes; comments and other text are ignored.
+ * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
+ * `<style>` this fragment leaves unclosed reads on in `rest`, the Markdown source after the node, up to the first
+ * `</style>` (or the end of the document): the CSS the browser reads however mdast split the nodes.
+ * After the URL rules have judged every element, every attribute of every element is scanned for userinfo anywhere in
+ * its value, as the parser gives it rather than as hast coerces it, with the CSS urls and strings in it and its data:
+ * payloads decoded (attributeUserinfo): a URL loads from attributes these rules do not know (`srcdoc`, SVG `fill`,
+ * `manifest`) and from inside a data: URL. That scan adds userinfo refusal only.
  */
-function assertNoRelativeHtmlUrls(html, repoRelativePath) {
+function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
-        const raw = attributeValue(node, property, html);
+        const raw = attributeValue(node, property, html, where);
         if (typeof raw !== 'string' || !appliesTo(attribute, node.tagName)) {
           continue;
         }
@@ -330,13 +512,33 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath) {
           }
         }
       }
+      const unclosedStyle = node.tagName === 'style' && node.data.position.closing === undefined;
+      for (const { subject, values } of embeddedUrls(node, unclosedStyle ? untilStyleEnd(rest) : '')) {
+        for (const { value, kind } of values) {
+          const problem = kind === 'url' ? urlProblem(trimAsciiWhitespace(value), subject) : cssStringProblem(value);
+          if (problem !== undefined) {
+            throw new Error(`${repoRelativePath}: raw HTML ${subject} has ${problem}`);
+          }
+        }
+      }
     }
     // A <template>'s parsed children live in `content`, not `children`.
     for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
       visit(child);
     }
   };
-  visit(fromHtml(html, { fragment: true, verbose: true }));
+  visit(parseHtmlFragment(html, where, { verbose: true }));
+  // The userinfo scan reads the parser's raw attributes (rawElements), not hast's properties. A fragment parse (its
+  // context is a <template>) drops the attributes of an <html>, <head> or <body> tag, which a browser adds to the
+  // page's own elements, so a document parse reads those.
+  const fragment = parsedOrFail(where, HTML_PARSER_FAILED, () => parseRawFragment(html));
+  const page = parsedOrFail(where, HTML_PARSER_FAILED, () => parseRawDocument(html)).childNodes.find((node) => node.nodeName === 'html');
+  for (const element of [...rawElements(fragment), page, ...page.childNodes.filter((node) => node.attrs !== undefined)]) {
+    const [found] = attributeUserinfo(element);
+    if (found !== undefined) {
+      throw new Error(`${repoRelativePath}: raw HTML ${found.attribute} attribute ${found.reason}`);
+    }
+  }
 }
 
 /**
@@ -399,7 +601,7 @@ function linkEdits(text, nodes, context) {
  * @throws {Error} naming the file if it already has frontmatter, has no top-level `# Title` heading or one with no text
  *   or with GFM strikethrough in its text, has raw HTML with a relative URL (the H1 included), or links
  *   outside the repository or to a path that does not exist, or has an image of a directory, or a target with a
- *   trailing slash that is not a directory
+ *   trailing slash that is not a directory, or an external http(s) or protocol-relative destination that externalUrlProblem refuses
  */
 export function transformMarkdown(source, options) {
   return transformWithTitle(source, options).page;
@@ -411,7 +613,7 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
     throw new Error(`${repoRelativePath}: canonical docs must not have frontmatter (the sync generates it); remove it from the source file`);
   }
 
-  const tree = fromMarkdown(text, { mdastExtensions: [recordSpans] });
+  const tree = parsedOrFail(repoRelativePath, MARKDOWN_PARSER_FAILED, () => fromMarkdown(text, { mdastExtensions: [recordSpans] }));
   // The parser decides what is a heading, so a `# ` line inside code, HTML or a container never counts; an
   // indented heading (its `#` past column 1) does not count either.
   const h1 = tree.children.find(
@@ -428,18 +630,18 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
   // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
   for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath);
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), text.slice(node.position.end.offset));
   }
 
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from
   // the heading would render differently.
-  const title = plainText(h1);
+  const title = plainText(h1, repoRelativePath);
   if (title === '') {
     throw new Error(`${repoRelativePath}: the H1 has no text (only HTML or images); the sync takes the page title from it, so give it text`);
   }
   // GFM strikethrough renders on the site and on GitHub, but the CommonMark parse leaves tildes in the text, so the
   // title and the index labels would show them literally. Only tildes the GFM parser strikes through are refused.
-  if (strikesThrough(text, h1Start)) {
+  if (strikesThrough(text, h1Start, repoRelativePath)) {
     throw new Error(`${repoRelativePath}: the H1 must not use GFM strikethrough (\`~text~\` or \`~~text~~\`), which the page title and the indexes would show as literal tildes; remove it from the heading`);
   }
 
@@ -559,11 +761,12 @@ export function distPageFor(route) {
 
 const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
-const README_SOURCE = /^src\/[^/\\]+(?:\/[^/\\]+)*\/README\.md$/;
+// A README under src/, or exactly deploy/README.md (the reference deployment's README).
+const README_SOURCE = /^(?:src\/[^/\\]+(?:\/[^/\\]+)*|deploy)\/README\.md$/;
 
 /**
- * A README list entry must be a canonical repo-relative POSIX path to a README under src/ (it is used verbatim as the
- * route map key and in the edit URL), name a fixed, slug-safe route under reference/, and appear once.
+ * A README list entry must be a canonical repo-relative POSIX path to a README under src/, or deploy/README.md (it is
+ * used verbatim as the route map key and in the edit URL), name a fixed, slug-safe route under reference/, and appear once.
  */
 function assertReferenceList(references) {
   const seen = new Set();

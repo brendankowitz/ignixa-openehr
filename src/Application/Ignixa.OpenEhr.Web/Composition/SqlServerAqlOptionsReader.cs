@@ -21,10 +21,6 @@ internal sealed class SqlServerAqlOptionsReader(IConfigurationSection section, L
 {
     private const string PositiveInteger = "a positive integer";
 
-    // Time spans in the one shape the README documents, [d.]hh:mm:ss[.fffffff], invariant culture. TimeSpan.TryParse
-    // would also read a bare number as days ("30") and hh:mm ("0:30") as hours and minutes.
-    private static readonly string[] DurationFormats = [@"hh\:mm\:ss", @"hh\:mm\:ss\.FFFFFFF", @"d\.hh\:mm\:ss", @"d\.hh\:mm\:ss\.FFFFFFF"];
-
     private readonly HashSet<string> _settings = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Reads the options, adding a failure for each setting that cannot be used.</summary>
@@ -79,12 +75,14 @@ internal sealed class SqlServerAqlOptionsReader(IConfigurationSection section, L
             TryParseInteger,
             check);
 
+    // Time spans in the one shape the README documents, [d.]hh:mm:ss[.fffffff] (StrictSettingParsers, as OpenEhr:FhirSync
+    // reads them).
     private TimeSpan Duration(string name, TimeSpan defaultValue, string requirement, Func<TimeSpan, SqlServerAqlOptions> check) =>
         Setting(
             name,
             defaultValue,
             requirement,
-            (string text, out TimeSpan value) => TimeSpan.TryParseExact(text, DurationFormats, CultureInfo.InvariantCulture, out value),
+            (string text, out TimeSpan value) => StrictSettingParsers.TryParseDuration(text, out value),
             check);
 
     private T Setting<T>(string name, T defaultValue, string requirement, TryParse<T> parse, Func<T, SqlServerAqlOptions> check)
