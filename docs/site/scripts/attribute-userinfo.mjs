@@ -385,12 +385,19 @@ function scan(text, depth, data, budget) {
 }
 
 /**
+ * Whether `html` is parsed as the HTML document it is: it holds a tag or a character reference. Without either, it has
+ * no attribute and nothing to decode, so its text, which the caller has scanned, is all there is.
+ */
+const hasMarkup = (html) => html.includes('<') || html.includes('&');
+
+/**
  * The reason the HTML document `html`, at `depth`, is refused, or undefined: the first of its attributes, read as the
- * parser gives them (character references decoded), that valueReason refuses. Only a document that holds a `&` is
- * parsed: without one its attribute values are its own text, which the caller has scanned.
+ * parser gives them (character references decoded), that valueReason refuses. Each attribute is scanned alone, since
+ * the text and CSS scans of the whole document can read across attribute boundaries (a `/*` in its text opens a CSS
+ * comment that hides a later `style`'s URL). Only a document that holds markup (hasMarkup) is parsed.
  */
 function htmlUserinfo(html, depth, data, budget) {
-  if (!html.includes('&')) {
+  if (!hasMarkup(html)) {
     return undefined;
   }
   for (const element of rawElements(parse(html))) {
@@ -411,7 +418,7 @@ function htmlUserinfo(html, depth, data, budget) {
  */
 function valueReason(written, value, depth, data, budget) {
   const reason = scan(value, depth, data, budget);
-  if (reason !== undefined || written.toLowerCase() !== SRCDOC_ATTRIBUTE || !value.includes('&')) {
+  if (reason !== undefined || written.toLowerCase() !== SRCDOC_ATTRIBUTE || !hasMarkup(value)) {
     return reason;
   }
   return depth === MAX_DEPTH ? HTML_BOUND : htmlUserinfo(value, depth + 1, data, budget);
@@ -420,7 +427,7 @@ function valueReason(written, value, depth, data, budget) {
 /**
  * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
  * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
- * either does, at any depth, read as text and, when it holds a character reference, as HTML; or its data: payloads come
+ * either does, at any depth, read as text and, when it holds a tag or a character reference, as HTML; or its data: payloads come
  * to more than 1 MiB in all, or nest more than 4 deep, which fails closed. The reason is fixed: it never quotes the text.
  * @param {string} text
  */

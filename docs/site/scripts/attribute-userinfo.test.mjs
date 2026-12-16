@@ -86,7 +86,18 @@ describe('textUserinfo', () => {
     it('decodes a srcdoc within a srcdoc once per level, up to 4 levels, and refuses a fifth unscanned', () => {
       assert.deepEqual(problems('srcdoc', srcdocs(3, '<img src="https://u&#64;h/">')), [{ attribute: 'srcdoc', reason: HAS }]);
       assert.deepEqual(problems('srcdoc', srcdocs(4, '<img src="https://example.org/&#97;.png">')), [{ attribute: 'srcdoc', reason: HTML_BOUND }]);
-      assert.deepEqual(problems('srcdoc', srcdocs(4, '<img src="https://example.org/a.png">')), [], 'no reference at the fifth level: nothing to decode');
+      assert.deepEqual(problems('srcdoc', srcdocs(4, '<img src="https://example.org/a.png">')), [{ attribute: 'srcdoc', reason: HTML_BOUND }], 'a tag at the fifth level, no reference');
+      assert.deepEqual(problems('srcdoc', srcdocs(4, 'plain text')), [], 'neither a tag nor a reference at the fifth level: nothing to parse');
+    });
+
+    // A document with no reference to decode is parsed too: read whole by the text and CSS scans, a `/*` in its text
+    // opens a CSS comment that hides a later style attribute's escaped URL; read attribute by attribute, it does not.
+    it('parses a srcdoc document or a data: payload that holds a tag, and scans each attribute alone', () => {
+      const hidden = '<p>/*</p><p style="background:url(https://u\\40 h/)">x</p>';
+      assert.deepEqual(problems('srcdoc', hidden), [{ attribute: 'srcdoc', reason: HAS }]);
+      assert.equal(textUserinfo(`data:text/html,${hidden}`), DATA);
+      assert.equal(textUserinfo(`data:text/html;base64,${b64(hidden)}`), DATA);
+      assert.deepEqual(problems('srcdoc', '<p>/*</p><p style="background:url(https://example.org/a.png)">x</p>'), []);
     });
 
     it('reads a data: payload that holds a character reference as HTML too, whatever its media type', () => {
