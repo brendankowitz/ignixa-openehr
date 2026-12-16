@@ -189,7 +189,10 @@ stack of its own frames only. A fault of the service's own error handling (a log
 startup with a fixed text, its message unlogged: the schema deployment's usual failure text, or for the bootstrap
 `FHIR Connect bootstrap failed; the host will not start.`, which names no tenant. The fault is logged at Error by the
 service's category (event 4) as `Starting faulted unexpectedly; the host will not start. Exception types: <every type
-in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text.
+in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text. A start
+that ends canceled although the host did not ask it to stop (a cancellation of some other token escaping it) is such a
+fault too: it fails startup with the same fixed text and is logged as event 5, `Starting was canceled although the host
+did not ask it to stop; the host will not start. Exception types: <every type in it>.`
 
 Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
 runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
