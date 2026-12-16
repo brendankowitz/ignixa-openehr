@@ -186,7 +186,9 @@ function scanText(text, depth, data, budget, decode = true) {
       return DATA_BOUND;
     }
     const bytes = () => (base64 ? Buffer.from(payload, 'latin1') : bodyBytes(body));
-    const reason = scanPayload(payload, depth + 1, budget) ?? charsetUserinfo(header, payload, bytes, depth + 1, budget);
+    // Fetch drops the terminal `;base64` marker before it parses the MIME type, so the charset is read without it.
+    const mimeHeader = base64 ? header.replace(BASE64_HEADER, '') : header;
+    const reason = scanPayload(payload, depth + 1, budget) ?? charsetUserinfo(mimeHeader, payload, bytes, depth + 1, budget);
     if (reason !== undefined || toEnd) {
       return reason;
     }

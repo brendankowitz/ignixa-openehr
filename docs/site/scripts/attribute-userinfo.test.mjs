@@ -205,6 +205,14 @@ describe('textUserinfo', () => {
     assert.equal(textUserinfo(`data:text/plain;\f base64,${b64(URL)}`), DATA, 'whitespace after the semicolon');
   });
 
+  // Fetch removes the terminal `;base64` marker before it parses the MIME type, so an unterminated quoted charset that
+  // swallows the marker still yields its charset.
+  it('parses the charset of a base64 header without its marker', () => {
+    assert.equal(textUserinfo(`data:text/plain;charset="utf-8;base64,${b64('harmless')}`), undefined);
+    assert.equal(textUserinfo(`data:text/plain;charset="utf-8;base64,${b64(URL)}`), DATA);
+    assert.equal(textUserinfo(`data:text/plain;charset="utf-8; base64 ,${b64(URL)}`), DATA, 'whitespace around the marker');
+  });
+
   it('decodes each of several data: URLs, and one nested in another by percent-encoding', () => {
     assert.equal(textUserinfo(`data:,a data:;base64,QQ== data:;base64,${b64(URL)}`), DATA);
     assert.equal(textUserinfo(`data:text/html,${encodeURIComponent(`<iframe src="data:,${encodeURIComponent(URL)}">`)}`), DATA);
