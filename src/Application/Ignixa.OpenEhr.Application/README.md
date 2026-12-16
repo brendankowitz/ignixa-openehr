@@ -809,7 +809,11 @@ Entries are handled oldest first.
   committer with the same text.
   A hydrated conversion that is admitted, names the Patient and maps nothing (no content, for
   example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
-  so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
+  so no empty composition is ever filed in the Patient's EHR. One that maps nothing but still reports an
+  `unresolved-reference` issue (the probe's test above: a reference to the Patient naming another version
+  than the one read, say `focus` = `Patient/p1/_history/2` beside a subject naming version 1) cannot be decided as
+  unmapped, so the entry **fails** (`The resource maps nothing with its Patient read, and a reference it holds remains
+  unresolved.`) and holds the checkpoint rather than being skipped past it with no receipt. When no Patient is read (the subject is another server's
   Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
   is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
   does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
@@ -874,7 +878,8 @@ Entries are handled oldest first.
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
-  subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
+  subject the sync job does not read from its source.`, `The resource maps nothing with its Patient read, and a
+  reference it holds remains unresolved.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
   against.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's

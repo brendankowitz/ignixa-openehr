@@ -2813,6 +2813,32 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAHydratedConversionThatMapsNothingWhileAReferenceStaysUnresolved_WhenRun_ThenTheEntryFailsAndHoldsTheCheckpoint()
+    {
+        // FINAL1-1: the subject names version 1, so version 1 is read (F196) and the subject resolves; the only mapping
+        // follows `focus`, which names version 2, so it stays unresolved and the hydrated conversion maps nothing. That is
+        // not an unmapped resource: skipping it would advance the checkpoint past it with no receipt.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync("focus");
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        JsonObject observation = JsonNode.Parse(ObservationOfSubject("obs", "1", "Patient/p1/_history/1"))!.AsObject();
+        observation["focus"] = new JsonArray(new JsonObject { ["reference"] = "Patient/p1/_history/2" });
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1/_history/1");
+        _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.HydrationUnresolvedError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAVersionedSubjectReferenceWithAnUpperCaseSchemeAndHost_WhenRun_ThenTheEngineEstablishesNoPatientAndNothingIsHydrated()
     {
         // F196-r2: the job compares a written base canonically (scheme and host case-insensitive), but the engine's

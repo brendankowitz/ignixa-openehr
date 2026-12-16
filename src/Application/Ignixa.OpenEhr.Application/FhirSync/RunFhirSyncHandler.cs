@@ -79,7 +79,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
 /// conversion without a subject of the source, whatever it maps. A hydrated
 /// conversion that is admitted, names the Patient and maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
-/// no empty composition is ever committed; a probe that maps nothing with an unresolved reference but no Patient of the
+/// no empty composition is ever committed, unless it still reports an <c>unresolved-reference</c> issue (a reference to
+/// the Patient naming another version than the one read, say): what it maps cannot then be decided, so the entry fails
+/// with <see cref="HydrationUnresolvedError"/> and holds the checkpoint; a probe that maps nothing with an unresolved reference but no Patient of the
 /// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
 /// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
@@ -120,7 +122,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
 /// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, a Patient the engine
-/// does not admit when converted alone, content that depends on
+/// does not admit when converted alone, a hydrated conversion that maps nothing while a reference stays unresolved,
+/// content that depends on
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
@@ -202,6 +205,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
     public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
+    public const string HydrationUnresolvedError = "The resource maps nothing with its Patient read, and a reference it holds remains unresolved.";
     public const string ForeignFullUrlError = "The history entry's fullUrl is not the FHIR source's URL of its resource.";
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
@@ -726,10 +730,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran
-            // with the Patient, so nothing more can be resolved: the resource is unmapped.
+            // with the Patient: when no reference went unresolved (the probe's test), nothing more can be resolved and the
+            // resource is unmapped. When one still did (a reference to the Patient naming another version than the one
+            // read, say), what it maps cannot be decided, so it fails and holds the checkpoint rather than being skipped
+            // past it with no receipt.
             if (IsEmpty(conversion.Result))
             {
-                return Step.Done(FhirSyncItemOutcome.Skipped);
+                return conversion.Result.Issues.Any(IsUnresolvedReference)
+                    ? Step.Fail(HydrationUnresolvedError)
+                    : Step.Done(FhirSyncItemOutcome.Skipped);
             }
         }
         else if (IsEmpty(result))
