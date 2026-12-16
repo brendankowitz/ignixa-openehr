@@ -161,6 +161,44 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>
+    /// Bootstraps the tenant again with three more mappings in the blood pressure composition model, whose start is the
+    /// source Bundle, each reading the Bundle entry whose <c>fullUrl</c> is <paramref name="fullUrl"/> (the resource's own
+    /// entry in the sync job's hydration Bundle): its <c>id</c> (one-way) as the description, and its
+    /// <c>meta.lastUpdated</c> as the observation's history origin and event time. None reads the Patient, and none maps
+    /// anything of a resource converted alone, which has no entries: <see cref="OtherObservation"/> maps nothing alone and
+    /// its own id and time in the hydration Bundle, whatever the Patient entry holds.
+    /// </summary>
+    public async Task MapTheBundlesEntryAsync(string fullUrl)
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure-parent.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        text.ShouldContain("structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle");
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string entry = $"$resource.entry.where(fullUrl = '{fullUrl}').resource";
+        string[] lines =
+        [
+            "  - name: \"bundleEntryId\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.id\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0033]\"",
+            "  - name: \"bundleEntryOrigin\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/origin\"",
+            "  - name: \"bundleEntryTime\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/time\"",
+        ];
+        await File.WriteAllTextAsync(model, text.TrimEnd() + newLine + newLine + string.Join(newLine, lines) + newLine, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
+    /// <summary>
     /// Builds the handler over the harness, with a unit of work, ingestion store or versioned object store (the committer's
     /// reads of compositions and EHR_STATUS versions) in place of the in-memory store's, and a clock in place of
     /// <see cref="Time"/> for the handler alone (its run deadline, say).

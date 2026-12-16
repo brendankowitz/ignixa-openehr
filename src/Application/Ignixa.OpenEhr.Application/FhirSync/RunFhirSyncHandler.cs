@@ -88,13 +88,17 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// admits it but the hydrated conversion does not name it as the subject (a reference to it names another version than
 /// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
 /// conversion without a subject of the source, whatever it maps. F220: when the probe maps nothing and reports no loss
-/// (the test above), a Patient that cannot be read or admitted adds nothing a mapping could read, so each of those
-/// failures (404 or 410, too large, not that Patient, not admitted alone) is <see cref="FhirSyncItemOutcome.Skipped"/>
-/// with nothing recorded instead; so is a hydration the engine does not admit at all when the Patient alone is not
-/// admitted either (one it withholds for a security label), and one that names no subject when it too maps nothing and
-/// reports no loss (F220-r1). A hydration refused while the Patient alone is admitted (the Bundle past the engine's
-/// compact-input cap, say) and one that names no subject yet maps something or reports a loss are still refused with
-/// <see cref="RefusedError"/>; a transport failure still stops the run, and entry bytes the Bundle cannot hold still fail.
+/// (the test above), a Patient read that gives no usable bytes of the Patient (404 or 410, too large, or not that
+/// Patient, each known before anything is converted with it) adds nothing a mapping could read, so the entry is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded instead; so is one that names no subject when the
+/// hydration too maps nothing and reports no loss (F220-r1). F220-r2: every admission refusal fails closed, whatever the
+/// probe gave: a Patient not admitted alone fails with <see cref="PatientNotAdmittedError"/> (the engine may drop only
+/// its entry and map the rest of the Bundle), and a hydration the engine does not admit at all (one whose Patient it
+/// withholds for a security label, or past its compact-input cap, a limit it checks first) is refused with
+/// <see cref="RefusedError"/>, so a security-labelled or malformed Patient of an otherwise unmapped resource fails
+/// visibly rather than being skipped. A hydration that names no subject yet maps something or reports a loss is refused
+/// with <see cref="RefusedError"/>; a transport failure still stops the run, and entry bytes the Bundle cannot hold still
+/// fail.
 /// A hydrated
 /// conversion that is admitted, names the Patient and maps nothing commits nothing (no empty composition is ever
 /// committed) and has two outcomes: when it reports no loss of source data (the same test) it is
@@ -680,16 +684,17 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             // every such resource, mapped or not.
             //
             // F220: when the probe maps nothing and reports no loss, the Patient can matter only to a mapping that reads the
-            // Bundle's Patient entry, and a Patient that cannot be read or admitted (404 or 410, too large, not that
-            // Patient, not admitted alone, which a withheld one is not either) has nothing to add to it: the entry is
-            // skipped, as it was before every named Patient was read, rather than failed for a read nothing needs. A
-            // Patient that is read and admitted still decides: content is committed, lost data still fails, and a
-            // hydration that names no subject or that the engine refuses as a whole while the Patient alone is admitted is
-            // refused (F220-r1, below). Otherwise (the probe maps something or reports a loss) each such Patient failure
-            // fails the entry. A transport failure stops the run either way: it is retryable, and says nothing about the
-            // Patient.
+            // Bundle's Patient entry, and a Patient read that gives no usable bytes of it (404 or 410, too large, or not that
+            // Patient, each known before anything is converted with it) has nothing to add: the entry is skipped, as it was
+            // before every named Patient was read, rather than failed for a read nothing needs. F220-r2: a Patient that is
+            // read is always converted with the resource, and every admission refusal fails closed as before F220 (not
+            // admitted alone -> PatientNotAdmittedError; withheld, or a hydration not admitted -> RefusedError): an
+            // admission refusal does not show that the Patient adds nothing, since the engine may refuse the Bundle for a
+            // limit before it looks at the Patient, or drop only the Patient's entry and map the rest. Otherwise (the probe
+            // maps something or reports a loss) each read failure fails the entry. A transport failure stops the run either
+            // way: it is retryable, and says nothing about the Patient.
             bool unmappedAlone = IsEmpty(result) && !result.Issues.Any(IsLoss);
-            Step PatientUnavailable(string error) => unmappedAlone ? Step.Done(FhirSyncItemOutcome.Skipped) : Step.Fail(error);
+            Step PatientUnreadable(string error) => unmappedAlone ? Step.Done(FhirSyncItemOutcome.Skipped) : Step.Fail(error);
 
             // A versioned subject reference resolves only to the version it names, so when every reference to the Patient in
             // the resource's own top-level subject elements names one version, it is read (its history URL, built from the
@@ -709,16 +714,16 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                         // Not the Patient requested; or the entry's resource bytes are not one JSON value the Bundle can
                         // hold, so it cannot be converted with its Patient, whatever the Patient read (never thrown): the
                         // entry's own failure, not the Patient's.
-                        return refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? Step.Fail(NotAdmittedError) : PatientUnavailable(NotThePatientError);
+                        return refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? Step.Fail(NotAdmittedError) : PatientUnreadable(NotThePatientError);
                     }
 
                     break;
                 case FhirSourceRead.NotFound or FhirSourceRead.Gone:
-                    return PatientUnavailable(PatientMissingError);
+                    return PatientUnreadable(PatientMissingError);
                 case FhirSourceRead.TooLarge:
                     // This Patient's answer is over the response bound every time, not a failure of the source or the
                     // network: the entry fails (and holds the checkpoint until it is poison), not the run.
-                    return PatientUnavailable(PatientTooLargeError);
+                    return PatientUnreadable(PatientTooLargeError);
                 case FhirSourceRead.Failed failed:
                     // The source or the network failed, not the entry: nothing is recorded against it, and the run stops
                     // regardless of whether a version stored during the read supersedes it.
@@ -745,17 +750,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             // reference elsewhere in the resource (an absolute one in a contained Bundle) can still name that Patient once
             // its entry is dropped. Converted alone, the same bytes are the root, and the engine reports an admitted root
             // (SourceRoot) only when it read it; so an admitted hydration whose Patient is not admitted alone fails,
-            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below. F220-r1: when
-            // the probe maps nothing and reports no loss, it is skipped instead only when the refusal is the Patient's: the
-            // Patient alone is not admitted either (a security label: the engine withholds the root alone, resource-withheld,
-            // and the Bundle's subject check refuses the whole Bundle, FhirSourceReader's SubjectCheck.Withheld). A refusal
-            // the Patient alone does not share (the Bundle past the engine's compact-input cap, a resource that fits it
-            // alone, say) is the hydration's, whose Bundle mappings could have read the Patient, so it is refused. The probe is
+            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below, whatever the
+            // probe gave (F220-r2): the refusal may be the Bundle's own (past the engine's compact-input cap, a limit the
+            // engine checks before a Patient's security label), so it is never attributed to the Patient. The probe is
             // the Patient's JSON value exactly as the Bundle embeds it, not the response: the engine bounds its raw input
             // including formatting, and a tenant may raise MaxResponseBytes past that bound, so a valid Patient padded with
             // whitespace is admitted in the Bundle yet would not be alone.
-            bool hydrationAdmitted = conversion.Result.SourceAdmitted;
-            if (hydrationAdmitted || unmappedAlone)
+            if (conversion.Result.SourceAdmitted)
             {
                 OpenEhrResult<FhirConversion> patient = await _committer
                     .ConvertAsync(run.Engine, tenant.TenantId, patientValue, FhirVersion.R4, tenant.TemplateId, cancellationToken)
@@ -765,9 +766,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                     return ProblemStep(patient.Problem);
                 }
 
+                // F220-r2: whatever the probe gave. The engine may have dropped only the Patient's entry and mapped the rest
+                // of the Bundle (a mapping of the resource's own entry, say), so this is never taken as an unmapped entry.
                 if (!patient.Value.Result.SourceAdmitted)
                 {
-                    return PatientUnavailable(PatientNotAdmittedError);
+                    return Step.Fail(PatientNotAdmittedError);
                 }
 
                 // The Patient is admitted, yet the engine does not name it as the subject (a reference to it names another
@@ -776,7 +779,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                 // the hydration both map nothing and report no loss (IsEmpty: and no fatal or error issue), so that the
                 // Patient it did not resolve to added nothing; content or lost data from a Patient version the resource does
                 // not name is refused, never committed or skipped.
-                if (hydrationAdmitted && HydrationPatient(tenant, entry, conversion.Result) != patientId)
+                if (HydrationPatient(tenant, entry, conversion.Result) != patientId)
                 {
                     return unmappedAlone && IsEmpty(conversion.Result) && !conversion.Result.Issues.Any(IsLoss)
                         ? Step.Done(FhirSyncItemOutcome.Skipped)
