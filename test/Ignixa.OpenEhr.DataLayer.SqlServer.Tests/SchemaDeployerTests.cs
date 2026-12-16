@@ -3,6 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -26,7 +29,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         GROUP BY i.name, i.type_desc, i.is_unique;
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes"];
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery"];
 
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
@@ -50,7 +53,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
-    public async Task GivenVersionTwoDatabaseWithNodeRows_WhenDeployingLatest_ThenOnlyTheIndexAndLedgerRowAreAdded()
+    public async Task GivenVersionTwoDatabaseWithNodeRows_WhenDeployingVersionThree_ThenOnlyTheIndexAndLedgerRowAreAdded()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, 2, CancellationToken.None);
@@ -66,14 +69,45 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         IReadOnlyList<string> ledgerBefore = await TestSql.StringsAsync(database, LedgerWithTimesSql);
         (await TestSql.StringsAsync(database, NodeParentIndexSql)).ShouldBeEmpty();
 
-        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 3, CancellationToken.None);
 
         string.Concat(await TestSql.StringsAsync(database, NodesSql)).ShouldBe(nodesBefore);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(2);
         IReadOnlyList<string> ledgerAfter = await TestSql.StringsAsync(database, LedgerWithTimesSql);
         ledgerAfter.Take(2).ShouldBe(ledgerBefore);
-        ledgerAfter.Select(row => row[..row.IndexOf('@', StringComparison.Ordinal)]).ShouldBe(LatestLedger);
+        ledgerAfter.Select(row => row[..row.IndexOf('@', StringComparison.Ordinal)]).ShouldBe(LatestLedger[..3]);
         (await TestSql.StringsAsync(database, NodeParentIndexSql)).ShouldHaveSingleItem();
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionThreeWithReceipts_WhenDeployingVersionFourTwice_ThenTheIndexAndExistingReceiptsAreAvailable()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 3, CancellationToken.None);
+        var store = new SqlServerOpenEhrStore(_ => database);
+        var tenant = new TenantId(1);
+        var key = new SourceVersionKey(new SourceResourceKey("endpoint", "Observation", "id "), "1");
+        SourceReceipt existing = await store.RecordFailureAsync(tenant, key, "kept", 1, CancellationToken.None);
+        const string IndexSql =
+            """
+            SELECT c.name
+            FROM sys.indexes AS i
+            JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE i.object_id = OBJECT_ID(N'dbo.IngestionReceipt') AND i.name = N'IX_IngestionReceipt_StateEndpoint'
+                AND ic.key_ordinal > 0
+            ORDER BY ic.key_ordinal;
+            """;
+        (await TestSql.StringsAsync(database, IndexSql)).ShouldBeEmpty();
+
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, IndexSql)).ShouldBe(["TenantId", "State", "SourceEndpointHash"]);
+        var query = ((IIngestionStore)store as IIngestionReceiptQuery).ShouldNotBeNull();
+        (await query.ListReceiptsAsync(tenant, ReceiptState.Failed, "endpoint", 1, null, CancellationToken.None))
+            .ShouldBe([existing]);
     }
 
     [SqlServerFact]
@@ -271,7 +305,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 3");
+        ex.Message.ShouldContain("version 4");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 }
