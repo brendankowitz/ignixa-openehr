@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Ignixa.OpenEhr.E2ETests;
@@ -18,11 +19,38 @@ public sealed partial class DeployFhirServiceTests
     private const string OpenEhrService = "openehr";
     private const string NameRule = "name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'";
 
+    private static readonly string[] HealthcheckTimings = ["start_period", "retries", "interval", "timeout"];
+
     [GeneratedRegex(@"^\s*image:\s*ghcr\.io/brendankowitz/ignixa-fhir@sha256:[0-9a-f]{64}\s*$")]
     private static partial Regex DigestPinnedFhirImage();
 
     [GeneratedRegex(@"^\s*ASPNETCORE_URLS:\s*""?http://\+:(?<port>[0-9]+)""?\s*$")]
     private static partial Regex FhirListenUrl();
+
+    [GeneratedRegex(@"--(?<key>interval|timeout|start-period|retries)=(?<value>\S+)")]
+    private static partial Regex DockerfileHealthcheckOption();
+
+    // A call of db-init's sqlcmd wrapper (not its definition, `sql() {`).
+    [GeneratedRegex(@"^(if )?sql ")]
+    private static partial Regex SqlcmdCall();
+
+    [GeneratedRegex(@"^sql\(\) \{ \S*/sqlcmd .*-l (?<n>[0-9]+) ")]
+    private static partial Regex SqlcmdLoginTimeout();
+
+    [GeneratedRegex(@"^sql -t (?<n>[0-9]+) -Q ""IF DB_ID\(")]
+    private static partial Regex BoundedCreate();
+
+    [GeneratedRegex(@"^for _ in \$\$\(seq 1 (?<n>[0-9]+)\); do$")]
+    private static partial Regex OnlineAttempts();
+
+    [GeneratedRegex(@"^if sql -t (?<n>[0-9]+) -d ")]
+    private static partial Regex BoundedOnlineProbe();
+
+    [GeneratedRegex(@"^sleep (?<n>[0-9]+)$")]
+    private static partial Regex OnlinePause();
+
+    [GeneratedRegex(@"^for db in (?<databases>.+); do$")]
+    private static partial Regex DbInitDatabases();
 
     [Fact]
     public void GivenCompose_WhenReadFhirServiceImage_ThenItIsTheIgnixaFhirImagePinnedByDigest()
@@ -109,17 +137,31 @@ public sealed partial class DeployFhirServiceTests
         Value(healthcheck, "interval").ShouldBe("10s");
         Value(healthcheck, "timeout").ShouldBe("5s");
         Value(healthcheck, "retries").ShouldBe("3");
-        Value(healthcheck, "start_period").ShouldBe("180s");
         healthcheck.ShouldNotContain(
             line => line.TrimStart().StartsWith("start_interval:", StringComparison.Ordinal),
             "start_interval needs Docker Engine 25 or later, and the stack must start on older engines");
-        Seconds(Value(healthcheck, "start_period")).ShouldBeGreaterThanOrEqualTo(
-            Seconds(Value([.. Section(fhir, "healthcheck")], "start_period")) + Seconds(Value([.. Section(Service(OpenEhrService), "healthcheck")], "start_period")),
-            "net turns healthy only once both servers are up, which comes after both servers' start periods");
         foreach (string service in new[] { FhirService, OpenEhrService })
         {
             DependsOn(Service(service))[NetService].ShouldBe("service_started", $"{service} waiting for net to be healthy would be circular");
         }
+    }
+
+    // net starts with the stack, but its first probe can pass only once sqlserver, db-init, fhir and openehr are all up,
+    // one after another. Docker marks a container healthy at the first passing probe, so a long start period costs a
+    // normal start nothing; it only delays noticing a stranded namespace after net restarts (start_period + retries x
+    // interval). So net's start period must cover the chain's worst case, derived here from the files: any dependency's
+    // bounds raised without raising net's fails this test.
+    [Fact]
+    public void GivenCompose_WhenSumTheStartupChainsWorstCase_ThenNetsStartPeriodCoversIt()
+    {
+        int sqlServer = WorstCaseToHealthy(HealthcheckTiming("sqlserver", image: null));
+        int dbInit = DbInitWorstCase(Service("db-init"));
+        int fhir = WorstCaseToHealthy(HealthcheckTiming(FhirService, image: null));
+        int openEhr = WorstCaseToHealthy(HealthcheckTiming(OpenEhrService, DockerfileHealthcheckTiming()));
+
+        Seconds(Value([.. Section(Service(NetService), "healthcheck")], "start_period")).ShouldBeGreaterThanOrEqualTo(
+            sqlServer + dbInit + fhir + openEhr,
+            $"net's start period must cover sqlserver ({sqlServer} s) + db-init ({dbInit} s) + fhir ({fhir} s) + openehr ({openEhr} s)");
     }
 
     [Fact]
@@ -166,6 +208,69 @@ public sealed partial class DeployFhirServiceTests
 
         Value(dbInit, "IGNIXA_FHIR_SQL_DATABASE").ShouldBe("${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir}");
         dbInit.ShouldContain(line => line.Trim() == "for db in \"$$OPENEHR_SQL_DATABASE\" \"$$IGNIXA_FHIR_SQL_DATABASE\"; do");
+    }
+
+    // The worst case to healthy: probes in the start period do not count, and after it `retries` consecutive failures,
+    // each up to interval + timeout after the last, mark the container unhealthy instead.
+    private static int WorstCaseToHealthy(IReadOnlyDictionary<string, string> timing)
+        => Seconds(timing["start_period"]) + Count(timing["retries"]) * (Seconds(timing["interval"]) + Seconds(timing["timeout"]));
+
+    // A service's healthcheck timing; a setting compose does not override comes from the image's HEALTHCHECK, if given.
+    private static Dictionary<string, string> HealthcheckTiming(string service, IReadOnlyDictionary<string, string>? image)
+    {
+        string[] healthcheck = [.. Section(Service(service), "healthcheck")];
+        healthcheck.ShouldNotBeEmpty($"{service} has no healthcheck");
+        var timing = new Dictionary<string, string>();
+        foreach (string key in HealthcheckTimings)
+        {
+            string? value = healthcheck.Any(line => line.TrimStart().StartsWith(key + ":", StringComparison.Ordinal))
+                ? Value(healthcheck, key)
+                : image?.GetValueOrDefault(key);
+            timing[key] = value.ShouldNotBeNull($"neither {service}'s healthcheck nor its image sets {key}");
+        }
+
+        return timing;
+    }
+
+    // The options of deploy/Dockerfile's HEALTHCHECK (before its CMD), keyed as compose names them (start_period).
+    private static Dictionary<string, string> DockerfileHealthcheckTiming()
+    {
+        string healthcheck = DockerfileInstructions.Parse(File.ReadAllText(RepoFile("deploy", "Dockerfile")))
+            .Where(instruction => instruction.StartsWith("HEALTHCHECK ", StringComparison.Ordinal))
+            .ShouldHaveSingleItem("deploy/Dockerfile must have one HEALTHCHECK");
+        int command = healthcheck.IndexOf(" CMD ", StringComparison.Ordinal);
+        command.ShouldBeGreaterThan(0, "the HEALTHCHECK must name its CMD");
+        return DockerfileHealthcheckOption().Matches(healthcheck[..command])
+            .ToDictionary(option => option.Groups["key"].Value.Replace('-', '_'), option => option.Groups["value"].Value, StringComparer.Ordinal);
+    }
+
+    // db-init creates each database, then waits for it to accept logins; every sqlcmd attempt is bounded by its login
+    // timeout (-l, on the wrapper) plus its query timeout (-t), and the wait pauses after each failed attempt.
+    private static int DbInitWorstCase(IReadOnlyList<string> dbInit)
+    {
+        string[] script = [.. dbInit.Select(line => line.Trim())];
+        script.Where(line => SqlcmdCall().IsMatch(line)).ShouldNotBeEmpty();
+        script.Where(line => SqlcmdCall().IsMatch(line)).ShouldAllBe(
+            line => line.Contains(" -t ", StringComparison.Ordinal),
+            "every sqlcmd db-init runs needs a query timeout, or its wait has no bound");
+        int login = Capture(script, SqlcmdLoginTimeout(), "the sqlcmd wrapper must set a login timeout (-l)");
+        int create = Capture(script, BoundedCreate(), "CREATE DATABASE must set a query timeout (-t)");
+        int attempts = Capture(script, OnlineAttempts(), "the online wait must loop a fixed number of times");
+        int probe = Capture(script, BoundedOnlineProbe(), "the online probe must set a query timeout (-t)");
+        int pause = Capture(script, OnlinePause(), "the online wait must sleep a fixed time between attempts");
+        int databases = script.Select(line => DbInitDatabases().Match(line)).Where(match => match.Success)
+            .ShouldHaveSingleItem("db-init must loop over its databases once")
+            .Groups["databases"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        return databases * (login + create + (attempts * (login + probe + pause)));
+    }
+
+    private static int Capture(IEnumerable<string> lines, Regex pattern, string missing)
+        => Count(lines.Select(line => pattern.Match(line)).Where(match => match.Success).ShouldHaveSingleItem("db-init: " + missing).Groups["n"].Value);
+
+    private static int Count(string number)
+    {
+        number.ShouldMatch("^[0-9]+$");
+        return int.Parse(number, CultureInfo.InvariantCulture);
     }
 
     private static IReadOnlyList<string> Service(string name)
@@ -259,7 +364,7 @@ public sealed partial class DeployFhirServiceTests
     private static int Seconds(string duration)
     {
         duration.ShouldMatch("^[0-9]+s$", "durations here are written in whole seconds");
-        return int.Parse(duration[..^1], System.Globalization.CultureInfo.InvariantCulture);
+        return int.Parse(duration[..^1], CultureInfo.InvariantCulture);
     }
 
     private static string Unquote(string value)

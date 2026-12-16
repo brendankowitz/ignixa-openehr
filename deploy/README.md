@@ -120,8 +120,13 @@ integration, so its FHIR Connect routes answer 501.
   other reachable, and `sqlserver` resolves from both (`net` is on the stack's network). Restarting or recreating `net`
   itself strands both servers in the old namespace, where their own health checks still pass; so `net`'s health check
   probes, from the new namespace, openEHR's `/health/live` on 8080, the FHIR server's `/tenant/1/metadata` on 8081 and
-  that `sqlserver` resolves, and `net` turns unhealthy (see [Troubleshooting](#troubleshooting)). Its start period (180 s)
-  covers the stack's startup, so `up --wait` waits for it. **In production the FHIR
+  that `sqlserver` resolves, and `net` turns unhealthy (see [Troubleshooting](#troubleshooting)). Its start period
+  (2400 s) covers the worst case of everything that starts after it, one after another: `sqlserver`, `db-init`'s waits
+  for both databases (every `sqlcmd` there has a login and a query timeout) and the two servers, each up to its start
+  period plus retries × (interval + timeout), 2360 s in all; `DeployFhirServiceTests` derives that sum from
+  `compose.yaml` and the Dockerfile's `HEALTHCHECK`, and fails if the start period stops covering it. A container is
+  healthy at its first passing probe, so this costs a normal start nothing and `up --wait` returns as soon as the stack
+  is up. **In production the FHIR
   source is `https` on its own host** (with `Bearer` or `ClientCredentials` auth), and the two servers need no shared
   namespace.
 - **Image.** Pinned by digest in [`compose.yaml`](compose.yaml) (tag `release`, OCI revision
@@ -287,7 +292,10 @@ If you change `FHIR_HTTP_PORT`, change the first to match. See
 - **`net` is unhealthy, or `fhir` and `openehr` cannot reach anything, after `net` was restarted or recreated**: both
   servers live in the `net` container's network namespace, which goes away with that container, so they are stranded
   in the old one (their own health checks still pass there; `net`'s, run in the new one, does not). `net` turns
-  unhealthy once its start period (180 s) and retries have passed. Recreate both servers:
+  unhealthy only once its start period and retries have passed (start period + retries × interval, 2400 s + 3 × 10 s:
+  about 40 minutes after the restart; the start period is that long because it must cover a cold start of the whole
+  stack, see [FHIR server, integration and sync](#fhir-server-integration-and-sync)). Do not wait for it: after
+  restarting or recreating `net`, recreate both servers:
   `docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --force-recreate fhir openehr` (or `down` and
   `up` the stack); `net` is healthy again at its next probe. Restarting `fhir` or `openehr` alone needs nothing more.
 - **`openehr` exits at startup with `FHIR Connect bootstrap of tenant 1 failed`**: the bootstrap refused the mounted

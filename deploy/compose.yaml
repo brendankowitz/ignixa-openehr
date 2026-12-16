@@ -109,20 +109,22 @@ services:
         # The password reaches sqlcmd through SQLCMDPASSWORD (inherited by every sqlcmd below), never as an argument,
         # so it does not appear in the host's process list.
         export SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
-        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa "$$@"; }
+        # Every sqlcmd here is bounded: -l is the login timeout, and each call sets -t, its query timeout. The net
+        # service's start period is derived from these bounds (DeployFhirServiceTests), so keep them explicit.
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -l 5 "$$@"; }
         # After a restart a database persisted in the volume is still recovering when sqlserver first reports
         # healthy, and logins to it fail until it is online. Wait for that, so neither server's schema deployment
         # races the recovery.
         online() {
           for _ in $$(seq 1 60); do
-            if sql -d "$$1" -Q "SELECT 1" >/dev/null 2>&1; then return 0; fi
+            if sql -t 5 -d "$$1" -Q "SELECT 1" >/dev/null 2>&1; then return 0; fi
             sleep 2
           done
           echo "Database $$1 did not come online." >&2
           return 1
         }
         for db in "$$OPENEHR_SQL_DATABASE" "$$IGNIXA_FHIR_SQL_DATABASE"; do
-          sql -Q "IF DB_ID(N'$$db') IS NULL CREATE DATABASE [$$db]"
+          sql -t 30 -Q "IF DB_ID(N'$$db') IS NULL CREATE DATABASE [$$db]"
           online "$$db"
         done
     restart: "no"
@@ -150,15 +152,20 @@ services:
     healthcheck:
       # Healthy only while both servers answer in THIS namespace and `sqlserver` resolves from it. After net restarts,
       # the servers are stranded in the old namespace, where their own probes still pass; this probe fails, so net
-      # turns unhealthy (start_period + retries x interval after the restart) until they are recreated. Same bash
-      # /dev/tcp probe as deploy/Dockerfile, and getent, both in the mssql image ($$ stops compose interpolating).
-      # The start period covers the whole stack's startup, which comes after net starts, so `up --wait` succeeds.
-      # Nothing waits for net to be healthy (that would be circular): the servers depend on it being started.
+      # turns unhealthy (start_period + retries x interval after the restart: 2430 s, about 40 minutes) until they are
+      # recreated. Same bash /dev/tcp probe as deploy/Dockerfile, and getent, both in the mssql image ($$ stops compose
+      # interpolating). Nothing waits for net to be healthy (that would be circular): the servers depend on it being
+      # started.
+      # The start period covers the worst case of the whole chain that comes after net starts: sqlserver, db-init's
+      # waits for both databases, fhir and openehr, each its start_period + retries x (interval + timeout), 2360 s in
+      # all, rounded up. A long start period does not slow a normal start (a container is healthy at its first passing
+      # probe); it only delays noticing a stranded namespace. DeployFhirServiceTests derives the sum from this file and
+      # deploy/Dockerfile, so raising any of those bounds without raising this one fails that test.
       test: ["CMD", "bash", "-c", "probe() { exec 3<>/dev/tcp/127.0.0.1/$$1 && printf 'GET %s HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' \"$$2\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]; }; probe 8080 /health/live && probe 8081 /tenant/1/metadata && getent hosts sqlserver >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 180s
+      start_period: 2400s
     restart: unless-stopped
 
   # The Ignixa FHIR server: the FHIR system of record, and the source the openEHR server's sync job polls.
