@@ -271,8 +271,10 @@ describe('userinfoProblems', () => {
     ]);
   });
 
-  it('reports a page the HTML parser fails on by page and a fixed reason, never the parser message', () => {
-    assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://author@example.org/">x</a>${DEEP}`), [`${PAGE_PATH}: ${UNPARSABLE}`]);
+  // The scan reads parse5's tree with a stack, so a page too deep for hast (repoLinkProblems reports it as unparsable)
+  // is still scanned; a parser failure would be reported by page and a fixed reason, never the parser message.
+  it('scans a page nested too deep for hast', () => {
+    assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://author@example.org/">x</a>${DEEP}`), [`${PAGE_PATH}:1:1: href attribute has userinfo`]);
   });
 
   // A URL also loads from an attribute the sync's URL rules do not know, or from inside a data: URL, so every attribute
@@ -287,6 +289,8 @@ describe('userinfoProblems', () => {
     // A data: URL `levels` deep, each level an HTML page whose iframe loads the next, the last an image of `src`.
     const nested = (levels, src) =>
       levels === 1 ? `data:text/html;base64,${b64(`<img src='${src}'>`)}` : `data:text/html;base64,${b64(`<iframe src="${nested(levels - 1, src)}"></iframe>`)}`;
+    // `//MARKER@example.org/` in base64, split by a space at a 4-character boundary: one payload to a base64 decoder.
+    const SPLIT_B64 = b64('//MARKER@example.org/').replace(/^(.{8})/, '$1 ');
 
     // [channel, page, where the element starts, attribute, reason]
     for (const [channel, html, where, attribute, reason] of [
@@ -310,6 +314,12 @@ describe('userinfoProblems', () => {
       // The parser merges a later <html> tag's attributes into the root element it implied, which has no source position.
       ['html manifest after content', `<p>x</p><html manifest="${URL}">`, '', 'manifest', HAS],
       ['an unknown attribute', `<div data-src="${URL}">x</div>`, ':1:1', 'data-src', HAS],
+      // The parser's raw attributes are scanned, not hast's properties: hast splits a list attribute into tokens, and
+      // maps `arialabel` and `aria-label` (in any case) to one property, keeping only the last.
+      ['a class list', '<p class="a //MARKER@example.org b">x</p>', ':1:1', 'class', HAS],
+      ['a class list holding a base64 payload across its tokens', `<p class="a data:;base64,${SPLIT_B64} b">x</p>`, ':1:1', 'class', DATA],
+      ['an attribute hast drops for a later one it names alike', `<p ARIALABEL="${URL}" aria-label="clean">x</p>`, ':1:1', 'arialabel', HAS],
+      ['an attribute a stray <body> merges onto the body, which hast drops', `<p>x</p><body arialabel="${URL}" aria-label="clean">`, '', 'arialabel', HAS],
       ['a title', `<a title="${URL}">t</a>`, ':1:1', 'title', HAS],
       ['a template', `<template><p title="${URL}">x</p></template>`, ':1:11', 'title', HAS],
       ['a data: URL nested in a data: URL', `<object data="${nested(2, URL)}"></object>`, ':1:1', 'data', DATA],

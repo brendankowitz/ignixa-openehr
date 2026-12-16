@@ -3,7 +3,7 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { attributeUserinfo } from './attribute-userinfo.mjs';
+import { attributeUserinfo, parseRawDocument, rawElements } from './attribute-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 import { trimAsciiWhitespace } from './sync-docs.mjs';
 
@@ -21,10 +21,10 @@ const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 
 const HTML_PARSER_FAILED = 'the HTML parser failed on this page (its message is not shown, as it can quote the page)';
 
-/** The parsed tree of `html` (`options` as fromHtml takes them); a parser failure becomes an error with a fixed message and no cause. */
-function parseHtml(html, options) {
+/** `parse()`; a parser failure becomes an error with a fixed message and no cause. */
+function parsedPage(parse) {
   try {
-    return fromHtml(html, options);
+    return parse();
   } catch {
     throw new Error(HTML_PARSER_FAILED);
   }
@@ -110,7 +110,7 @@ function walk(node, visit) {
  */
 export function extractRepoLinks(html) {
   const links = new Map();
-  walk(parseHtml(html), (node) => {
+  walk(parsedPage(() => fromHtml(html)), (node) => {
     for (const property of URL_PROPERTIES) {
       const value = node.properties?.[property];
       const link = typeof value === 'string' && !links.has(value) ? parseRepoLink(value) : undefined;
@@ -126,7 +126,8 @@ export function extractRepoLinks(html) {
 
 /**
  * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
- * Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
+ * The page is read as the HTML parser gives it (rawElements): every attribute as written, entities decoded, not as hast
+ * coerces it into properties. Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
  * SVG `fill="url(...)"`, `manifest`, a meta refresh `content` or a `title` all count), in a CSS url or string in it,
  * or in a data: payload in either, decoded. That holds every URL the sync checks in an attribute (HTML_URL_ATTRIBUTES,
  * a meta refresh URL, a `style` attribute's CSS), so they need no pass of their own here. A `<style>` element's text is
@@ -143,22 +144,19 @@ export function extractRepoLinks(html) {
  */
 export function findUserinfoUrls(html) {
   const found = [];
-  walk(parseHtml(html, { verbose: true }), (node) => {
-    if (node.type !== 'element') {
-      return;
-    }
-    const start = node.position?.start;
-    const report = (problem) => found.push({ problem, line: start?.line, column: start?.column });
-    for (const { attribute, reason } of attributeUserinfo(node, html)) {
+  for (const element of rawElements(parsedPage(() => parseRawDocument(html)))) {
+    const start = element.sourceCodeLocation ?? undefined;
+    const report = (problem) => found.push({ problem, line: start?.startLine, column: start?.startCol });
+    for (const { attribute, reason } of attributeUserinfo(element)) {
       report(`${attribute} attribute ${reason}`);
     }
-    if (node.tagName === 'style') {
-      const css = node.children.map((child) => (child.type === 'text' ? child.value : '')).join('');
+    if (element.tagName === 'style') {
+      const css = element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('');
       if (cssUrls(css).some(({ value }) => hasUserinfo(value))) {
         report('style URL has userinfo');
       }
     }
-  });
+  }
   return found;
 }
 

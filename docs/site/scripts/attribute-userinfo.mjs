@@ -2,6 +2,7 @@
 // checks judge the attributes and CSS that are known to hold a URL; a URL can also reach a page through an attribute
 // they do not know (`srcdoc`, SVG `fill="url(...)"`, `manifest`) or inside a data: URL (`data:text/css,@import ...`),
 // so this scans every attribute value as text, and every data: payload in it, decoded. It is defense in depth.
+import { parse, parseFragment } from 'parse5';
 import { containsUserinfoUrl } from '../src/lib/url-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 
@@ -100,28 +101,53 @@ export function textUserinfo(text) {
   return scan(text, 0, { left: MAX_DECODED });
 }
 
-/** The name of `node`'s attribute `property` as its source spells it, or the hast property name when it has no source position. */
-function attributeName(node, property, html) {
-  const place = node.data?.position?.properties?.[property]; // none for an attribute the parser added or merged
-  const name = place === undefined ? property : /^[^\t\n\f\r />=]*/.exec(html.slice(place.start.offset, place.end.offset))[0];
-  return PRINTABLE_NAME.test(name) ? name : '(unprintable name)';
+// The scan reads the HTML parser's own tree (parse5, which hast is built from), not hast: hast coerces attributes into
+// properties, splitting a list attribute (`class`, `ping`) into tokens and mapping names it knows alike (`arialabel`,
+// `aria-label`) to one property, keeping one value. parse5 keeps every attribute as written: its name lowercased by
+// the tokenizer (or adjusted in SVG and MathML) and its value entity-decoded. With source positions, so a check can
+// say where an element starts; a parser-supplied element (an implied <html> or <body>, which a stray tag's
+// attributes are merged onto) has none.
+const PARSE_OPTIONS = { sourceCodeLocationInfo: true };
+
+/** The parse5 tree of `html` as a page: a stray <html>, <head> or <body> tag's attributes land on the page's own element. */
+export const parseRawDocument = (html) => parse(html, PARSE_OPTIONS);
+
+/** The parse5 tree of `html` as a fragment, in a <template> context, which keeps elements a page would move or drop. */
+export const parseRawFragment = (html) => parseFragment(html, PARSE_OPTIONS);
+
+/**
+ * Every element of the parse5 tree `root`, in document order, <template> content included (it lives in `content`, not
+ * `childNodes`, and cloned into the page it is live). Walked with a stack, not recursion, so no nesting depth fails it.
+ * @param {import('parse5').DefaultTreeAdapterMap['parentNode']} root
+ * @returns {Generator<import('parse5').DefaultTreeAdapterMap['element']>}
+ */
+export function* rawElements(root) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node.attrs !== undefined) {
+      yield node;
+    }
+    const children = [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])];
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      pending.push(children[i]);
+    }
+  }
 }
 
 /**
- * Every attribute of the hast element `node` whose value textUserinfo refuses, in order. A value hast split into tokens
- * (`class`, `ping`, `accept`) is joined with `,`, which keeps both a comma list and a data: URL's comma.
- * @param {import('hast').Element} node parsed with `verbose`, so an attribute is named as `html` spells it
- * @param {string} html the source `node` was parsed from
+ * Every attribute of the parse5 element `element` whose value textUserinfo refuses, in order, named as the parser
+ * names it (`xlink:href` for a prefixed SVG attribute); a name that is not printable is given by a fixed phrase.
+ * @param {import('parse5').DefaultTreeAdapterMap['element']} element
  * @returns {{ attribute: string, reason: string }[]}
  */
-export function attributeUserinfo(node, html) {
-  const found = [];
-  for (const [property, value] of Object.entries(node.properties)) {
-    const text = typeof value === 'string' ? value : Array.isArray(value) ? value.join(',') : undefined;
-    const reason = text === undefined ? undefined : textUserinfo(text);
-    if (reason !== undefined) {
-      found.push({ attribute: attributeName(node, property, html), reason });
+export function attributeUserinfo(element) {
+  return element.attrs.flatMap(({ name, prefix, value }) => {
+    const reason = textUserinfo(value);
+    if (reason === undefined) {
+      return [];
     }
-  }
-  return found;
+    const written = prefix === undefined ? name : `${prefix}:${name}`;
+    return [{ attribute: PRINTABLE_NAME.test(written) ? written : '(unprintable name)', reason }];
+  });
 }

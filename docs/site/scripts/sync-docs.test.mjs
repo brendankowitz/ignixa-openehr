@@ -1190,6 +1190,8 @@ describe('transformMarkdown links', () => {
         // A data: URL `levels` deep, each level an HTML page whose iframe loads the next, the last an image of `src`.
         const nested = (levels, src) =>
           levels === 1 ? `data:text/html;base64,${b64(`<img src='${src}'>`)}` : `data:text/html;base64,${b64(`<iframe src="${nested(levels - 1, src)}"></iframe>`)}`;
+        // `//MARKER@example.org/` in base64, split by a space at a 4-character boundary: one payload to a base64 decoder.
+        const SPLIT_B64 = b64('//MARKER@example.org/').replace(/^(.{8})/, '$1 ');
 
         for (const [channel, html, attribute, reason] of [
           ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, 'srcdoc', HAS],
@@ -1211,6 +1213,12 @@ describe('transformMarkdown links', () => {
           ['html manifest', `<html manifest="${URL}"></html>`, 'manifest', HAS],
           ['body background, which only the document parse sees', `<body background="${URL}">`, 'background', HAS],
           ['an unknown attribute', `<div data-src="${URL}">x</div>`, 'data-src', HAS],
+          // The parser's raw attributes are scanned, not hast's properties: hast splits a list attribute into tokens,
+          // and maps `arialabel` and `aria-label` (in any case) to one property, keeping only the last.
+          ['a class list', '<p class="a //MARKER@example.org b">x</p>', 'class', HAS],
+          ['a class list holding a base64 payload across its tokens', `<p class="a data:;base64,${SPLIT_B64} b">x</p>`, 'class', DATA],
+          ['an attribute hast drops for a later one it names alike', `<p ARIALABEL="${URL}" aria-label="clean">x</p>`, 'arialabel', HAS],
+          ['an attribute of a <body> tag, which hast drops', `<body arialabel="${URL}" aria-label="clean">`, 'arialabel', HAS],
           ['a template', `<template><p title="${URL}">x</p></template>`, 'title', HAS],
           ['a data: URL nested in a data: URL', `<object data="${nested(2, URL)}"></object>`, 'data', DATA],
           ['a data: URL nested 4 deep', `<object data="${nested(4, URL)}"></object>`, 'data', DATA],

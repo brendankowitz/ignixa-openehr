@@ -9,7 +9,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { attributeUserinfo } from './attribute-userinfo.mjs';
+import { attributeUserinfo, parseRawDocument, parseRawFragment, rawElements } from './attribute-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 
 const REPO_URL = 'https://github.com/brendankowitz/ignixa-openehr';
@@ -492,17 +492,12 @@ const untilStyleEnd = (rest) => {
  * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
  * `<style>` this fragment leaves unclosed reads on in `rest`, the Markdown source after the node, up to the first
  * `</style>` (or the end of the document): the CSS the browser reads however mdast split the nodes.
- * After an element's URL rules, every one of its attributes is scanned for userinfo anywhere in its value, with the CSS
- * urls and strings in it and its data: payloads decoded (attributeUserinfo): a URL loads from attributes these rules do
- * not know (`srcdoc`, SVG `fill`, `manifest`) and from inside a data: URL. That scan adds userinfo refusal only.
+ * After the URL rules have judged every element, every attribute of every element is scanned for userinfo anywhere in
+ * its value, as the parser gives it rather than as hast coerces it, with the CSS urls and strings in it and its data:
+ * payloads decoded (attributeUserinfo): a URL loads from attributes these rules do not know (`srcdoc`, SVG `fill`,
+ * `manifest`) and from inside a data: URL. That scan adds userinfo refusal only.
  */
 function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
-  const assertNoUserinfo = (element) => {
-    const [found] = attributeUserinfo(element, html);
-    if (found !== undefined) {
-      throw new Error(`${repoRelativePath}: raw HTML ${found.attribute} attribute ${found.reason}`);
-    }
-  };
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
@@ -526,7 +521,6 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
           }
         }
       }
-      assertNoUserinfo(node);
     }
     // A <template>'s parsed children live in `content`, not `children`.
     for (const child of [...(node.children ?? []), ...(node.content ? [node.content] : [])]) {
@@ -534,10 +528,17 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
     }
   };
   visit(parseHtmlFragment(html, where, { verbose: true }));
-  // A fragment parse (its context is a <template>) drops the attributes of an <html>, <head> or <body> tag, which a
-  // browser adds to the page's own elements, so a document parse reads those.
-  const page = parsedOrFail(where, HTML_PARSER_FAILED, () => fromHtml(html, { verbose: true })).children.find((node) => node.tagName === 'html');
-  [page, ...page.children.filter((node) => node.type === 'element')].forEach(assertNoUserinfo);
+  // The userinfo scan reads the parser's raw attributes (rawElements), not hast's properties. A fragment parse (its
+  // context is a <template>) drops the attributes of an <html>, <head> or <body> tag, which a browser adds to the
+  // page's own elements, so a document parse reads those.
+  const fragment = parsedOrFail(where, HTML_PARSER_FAILED, () => parseRawFragment(html));
+  const page = parsedOrFail(where, HTML_PARSER_FAILED, () => parseRawDocument(html)).childNodes.find((node) => node.nodeName === 'html');
+  for (const element of [...rawElements(fragment), page, ...page.childNodes.filter((node) => node.attrs !== undefined)]) {
+    const [found] = attributeUserinfo(element);
+    if (found !== undefined) {
+      throw new Error(`${repoRelativePath}: raw HTML ${found.attribute} attribute ${found.reason}`);
+    }
+  }
 }
 
 /**
