@@ -7,6 +7,7 @@ using Autofac;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -15,8 +16,8 @@ using Microsoft.Extensions.Options;
 namespace Ignixa.OpenEhr.Web.Composition;
 
 /// <summary>
-/// Composes the server behind the Api: the Application layer with the bound <see cref="OpenEhrApplicationOptions"/> and
-/// <see cref="FhirIntegrationOptions"/>, and the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one
+/// Composes the server behind the Api: the Application layer with the bound <see cref="OpenEhrApplicationOptions"/>,
+/// <see cref="FhirIntegrationOptions"/> and <see cref="FhirSyncOptions"/>, and the data layer chosen by <c>OpenEhr:Storage:Provider</c>. This is the one
 /// place a storage provider is selected and registered. Pair it with
 /// <see cref="OpenEhrServerServiceCollectionExtensions.AddOpenEhrServer"/>.
 /// </summary>
@@ -37,6 +38,11 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         // container is built, so a malformed OpenEhr:FhirIntegration section fails the host build.
         builder.Register(context => context.Resolve<IOptions<FhirIntegrationOptions>>().Value)
             .As<FhirIntegrationOptions>()
+            .SingleInstance();
+
+        // And for the FHIR sync job, whose options the module snapshots into FhirSyncSettings over the integration's.
+        builder.Register(context => context.Resolve<IOptions<FhirSyncOptions>>().Value)
+            .As<FhirSyncOptions>()
             .SingleInstance();
         builder.RegisterModule<OpenEhrApplicationModule>();
 
@@ -60,6 +66,9 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         // services' StartingAsync in registration order, one after another, because AddOpenEhrServer forces
         // HostOptions.ServicesStartConcurrently to false; registration order alone is not a dependency.
         builder.RegisterType<FhirConnectBootstrapService>().As<IHostedService>().SingleInstance();
+
+        // After the bootstrap; its loops wait for ApplicationStarted anyway, so the first run finds every engine installed.
+        builder.RegisterType<FhirSyncHostedService>().As<IHostedService>().SingleInstance();
     }
 
     // One store instance serves every storage port it implements, as the in-memory module does. The settings instance is

@@ -30,6 +30,14 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
     "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
     "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
   },
+  "FhirSync": {
+    "Tenants": [
+      {
+        "TenantId": 1, "Enabled": true, "Interval": "00:01:00", "InitialStart": "2026-12-01T00:00:00Z",
+        "TemplateId": "Blood Pressure", "Auth": { "Mode": "None" }
+      }
+    ]
+  },
   "Authentication": {
     "Mode": "JwtBearer",
     "Authority": null,
@@ -47,6 +55,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Storage:*` | `Provider` is `InMemory` (the default) or `SqlServer`, case-insensitive; see [Storage](#storage). |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `Application` itself (e.g. `OpenEhr__Application=x`) or on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
 | `FhirIntegration:*` | `FhirIntegrationOptions`, the built-in FHIR integration: `BootstrapPath` and `Tenants:{i}` with `TenantId`, `SourceBaseUrl`, `CarriedSecurityLabels:{k}`, `ComposerName`, `Language`, `Territory` and `Setting`. The rules on the values are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirintegration)); the defaults serve no tenant. Bound setting by setting like `Application:*`: an unknown key, a `TenantId` that is not an integer, a non-empty value on `FhirIntegration`, on a list or on a tenant entry, child keys under a single value, or list keys that are not the indices 0 to n-1 (so `Tenants[i]` in a failure is `Tenants:i` in the configuration) fail startup naming the key; a value that breaks an Application rule fails it as `OpenEhr:FhirIntegration:Tenants[i].Field: <rule>`. Each `TenantId` must also be a tenant this host serves (`Tenancy:*`; in `SingleTenant` mode its one tenant), or startup fails with `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.` before anything is bootstrapped (see the FHIR Connect bootstrap note under [Configuration](#configuration)). None of these failures ever quotes a value. |
+| `FhirSync:*` | `FhirSyncOptions`, the FHIR sync job (see [FHIR sync job](#fhir-sync-job)): `Tenants:{i}` with `TenantId`, `Enabled`, `Interval`, `Overlap`, `Skew`, `InitialStart`, `PageSize`, `MaxPagesPerRun`, `MaxResponseBytes`, `MaxWindowBytes`, `RequestTimeout`, `RunTimeout`, `MaxAttempts`, `DeleteMode`, `TemplateId` and `Auth` (`Mode`, `BearerToken`, `TokenEndpoint`, `ClientId`, `ClientSecret`, `Scope`). The defaults, rules and the meaning of each field are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirsync)); without the section no tenant is synced and the host starts. Bound setting by setting like `FhirIntegration:*` (unknown keys, values on the section, a list, a tenant entry or `Auth`, child keys under a single value, list keys other than 0 to n-1 fail startup naming the key), and each value is read strictly: integers as an optional sign and ASCII digits (`MaxWindowBytes` within 64 bits, the others within 32); `Enabled` exactly `true` or `false` in any case; the time spans as `[d.]hh:mm:ss[.fffffff]` (`00:01:00`, `1.00:00:00`; not `60`, `0:05` or `PT30S`, and never negative); `InitialStart` as `yyyy-MM-ddTHH:mm:ss[.fffffff]` with a required offset, `Z` or `+hh:mm`/`-hh:mm` (`2026-12-01T00:00:00Z`; a value without an offset, a date alone or `+0000` is refused, so the instant never depends on the host's time zone); `DeleteMode` (`Ignore`, `Delete`) and `Auth:Mode` (`None`, `Bearer`, `ClientCredentials`) as a name in any case, never a number. A value that breaks an Application rule fails as `OpenEhr:FhirSync:Tenants[i].Field: <rule>` (or `Tenants[i].Auth.Field`). A `TenantId` this host does not serve fails with `OpenEhr:FhirSync:Tenants[i].TenantId: the tenant is not served by this host.` alone (it is never a FHIR integration tenant either, whose rule is then not repeated); one the host serves but the FHIR integration does not fails with the Application's rule. The host also requires `Interval` to be at least one second (`OpenEhr:FhirSync:Tenants[i].Interval: the interval must be at least 00:00:01.`; an interval that is not positive gets the Application's rule instead): a shorter delay can complete at once, and a run skipped at once (the EventSource guard) would spin the tenant's loop. No failure quotes a value: the bearer token and the client secret are credentials, and are named by key only even when malformed. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
 | `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
@@ -189,11 +198,28 @@ stack of its own frames only. A fault of the service's own error handling (a log
 startup with a fixed text, its message unlogged: the schema deployment's usual failure text, or for the bootstrap
 `FHIR Connect bootstrap failed; the host will not start.`, which names no tenant. The fault is logged at Error by the
 service's category (event 4) as `Starting faulted unexpectedly; the host will not start. Exception types: <every type
-in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text.
+in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text. A start
+that ends canceled although the host did not ask it to stop (a cancellation of some other token escaping it) is such a
+fault too: it fails startup with the same fixed text and is logged as event 5, `Starting was canceled although the host
+did not ask it to stop; the host will not start. Exception types: <every type in it>.`
 
 Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
 runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
-ends with the entry point's frame, `Program.<Main>$(String[] args) in <build path>/Program.cs:line <n>`. Every startup
+ends with the entry point's frames: the top-level statements' `Program.<Main>$(String[] args) in <build
+path>/Program.cs:line <n>`, then, because they are asynchronous, the synthesized `Program.<Main>(String[] args)`, which
+has no file. A bootstrap failure, for example, prints (the build path shortened here):
+
+```text
+Unhandled exception. System.InvalidOperationException: FHIR Connect bootstrap of tenant 1 failed; the host will not start. The FHIR integration bootstrap path does not exist.
+   at Microsoft.Extensions.Hosting.Internal.Host.ForeachService[T](IEnumerable`1 services, CancellationToken token, Boolean concurrent, Boolean abortOnFirstException, List`1 exceptions, Func`3 operation)
+   at Microsoft.Extensions.Hosting.Internal.Host.StartAsync(CancellationToken cancellationToken)
+   at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)
+   at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)
+   at Program.<Main>$(String[] args) in <build path>\src\Application\Ignixa.OpenEhr.Web\Program.cs:line <n>
+   at Program.<Main>(String[] args)
+```
+
+Every startup
 failure that leaves the entry point does so, an `OptionsValidationException` from the options validation `Program.cs`
 runs included; its message carries no configured value (for a lifecycle service, it is the fixed text the host
 logged). It is not caught: an in-process host such as
@@ -283,10 +309,11 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 
 - `/tenant/{tenantId}/openehr/v1` is always mapped. `/openehr/v1` is mapped only in `SingleTenant` mode and addresses the
   single tenant.
-- The FHIR Connect operations (`/tenant/{tenantId}/fhir-connect/...`) and their admin operation
-  (`/tenant/{tenantId}/admin/fhir-connect/...`) are mapped tenant-qualified only, in every mode: the FHIR integration is
+- The FHIR Connect operations (`/tenant/{tenantId}/fhir-connect/...`), their admin operation
+  (`/tenant/{tenantId}/admin/fhir-connect/...`) and the FHIR sync admin operation (`/tenant/{tenantId}/admin/fhir-sync/...`)
+  are mapped tenant-qualified only, in every mode: the FHIR integration is
   configured per tenant, and these routes are not part of the openEHR REST API that `/openehr/v1` stands in for. They use
-  the same tenant scope (see [FHIR Connect](#fhir-connect)).
+  the same tenant scope (see [FHIR Connect](#fhir-connect) and [FHIR sync job](#fhir-sync-job)).
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
@@ -726,6 +753,170 @@ this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdmin
   integration does not configure. Startup sends the same command for every configured tenant (see
   [Configuration](#configuration)).
 
+## FHIR sync job
+
+The built-in one-way sync from each tenant's FHIR source into openEHR. The contract (the window, the history walk,
+entries, refusals, the run summary, metrics, receipts) is the Application README's
+[FHIR sync job](../Ignixa.OpenEhr.Application/README.md#fhir-sync-job-apiweb-contract-for-bison-task-24): the Application
+runs one window of one tenant per `RunFhirSyncCommand`. The Web host schedules the runs (`FhirSyncHostedService`) and
+exports the metrics; the Api serves the failed-receipts listing (`FhirSyncAdminEndpoints`). Configuration is
+`OpenEhr:FhirSync` (see [Configuration](#configuration)).
+
+### Scheduling
+
+- The job starts once the host has started (`IHostApplicationLifetime.ApplicationStarted`: after the schema deployment
+  and the FHIR Connect bootstrap, with the server listening). It runs one loop per tenant of `OpenEhr:FhirSync:Tenants`
+  whose `Enabled` is `true`, independently and concurrently: the first run at once, then each next run `Interval` after
+  the previous one **ended**, on the registered `TimeProvider`. So the runs of one tenant never overlap in one process: a
+  run longer than `Interval` is followed by the next one `Interval` after it ends. Each run sends `RunFhirSyncCommand`
+  in a fresh DI scope.
+- A disabled tenant never runs (its entry is still validated). With no enabled tenant the job does nothing and logs
+  nothing.
+- Stopping the host cancels a run in progress (the Application propagates the cancellation; the checkpoint moves last,
+  so it has not moved, and receipts make the next run's re-read a no-op) and ends every loop without logging; so does a
+  run that fails with any other exception once the stop is requested (a `SqlException` for a command the stop canceled).
+- A refusal, a failed run, an exception and a skipped run (below) are each followed by the next run after `Interval`:
+  none stops the host or another tenant's loop.
+
+### Logging
+
+Category `Ignixa.OpenEhr.Web.Composition.FhirSyncHostedService`. Nothing logged is a source value, and no exception
+object or message is logged; every placeholder is also a structured state value.
+
+| Event | Level | When | Message |
+| --- | --- | --- | --- |
+| 1 | Information | a run returned its summary (`Completed` or `Failed`) | `FHIR sync run of tenant <id>: <outcome>, window <start> to <end>, <n> pages read; <n> committed, <n> updated, <n> replayed, <n> deleted, <n> skipped, <n> failed, <n> poison, <n> deferred, <n> lossy; checkpoint advanced <True or False>. Reason: <reason> Foreign entry error: <error>`, the instants in the round-trip format, `Reason` and `Foreign entry error` the run view's fixed sentences or `(null)` |
+| 2 | Warning | a refusal (a problem) | `The FHIR sync job did not run for tenant <id>; it tries again after its interval. <the problem's fixed text>` |
+| 3 | Error | the run threw (a store failure, a bug) | `The FHIR sync run of tenant <id> failed; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then each exception's frames as method signatures (`ExceptionDescription`, as the exception middleware and the bootstrap log a failure) |
+| 4 | Error | the run threw with a `DbException` in its chain | the same line ending `Database error numbers: <numbers>.` instead of the frames |
+| 5 | Error | a sensitive HTTP EventSource is enabled (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.` |
+| 6 | Error | such an EventSource cannot be found to check (below) | `The FHIR sync job did not run for tenant <id>: the <name> EventSource could not be found to check that it is disabled. It tries again after its interval.` |
+| 7 | Error | anything else the turn threw (a log sink that fails while the run is logged, say) | `The FHIR sync job's turn for tenant <id> faulted unexpectedly; it tries again after its interval. Exception types: <every type in the chain>. Stack frames:` then the frames as for event 3; a failure to log this is dropped, and the loop goes on either way |
+
+A `Failed` run is a result, not a problem (the source misbehaved, or the run's bounds or time ran out), so it is event
+1 with its `Reason`; alert on that or on the metrics. A foreign entry (`Foreign entry error`) leaves no receipt, so event 1
+is its only durable record (Application README, Known limits).
+
+The refusals are the Application's (Running the job): `This server's storage cannot run the FHIR sync job safely.`
+(501); `FHIR Connect is not configured for this tenant.` (no engine: no bootstrap folder for the tenant, or a reload that
+has not happened yet); `The templateId is not a template this tenant's FHIR Connect mappings convert to.` A bootstrap or
+a reload may fix the last two; the next interval tries again. The first answers a store without the checkpoint and
+receipt query ports or the whole subject link (Application README, Storage); both stores this host composes, SQL Server
+and in-memory, implement them, so the job runs on either.
+
+### HTTP EventSource guard (F172)
+
+.NET writes every request to process-wide EventSources that no HTTP client can opt out of. Before each run the job checks
+them; while one is enabled it **pauses, failing closed**: that run is skipped with one event 5 per tenant (the run of
+that interval is its only one, and nothing else is logged), and the first interval after the session ends runs again.
+This is the intended behaviour, not an outage to work around: a run would record the sync job's request paths (Patient
+ids) or its credentials.
+
+- `System.Net.Http` at any level: its `RequestStart` event (Informational, without keywords) carries the request's path
+  (the query is redacted). Any session pauses the job, even one below `Informational`: EventSource merges its sessions
+  into one level, the larger level number, and `LogAlways` is 0, so a `LogAlways` session (which receives `RequestStart`)
+  beside a `Warning` one reads as not enabled at `Informational`, and no public API reports each session's level.
+- `Private.InternalDiagnostics.System.Net.Http` at any level: the full URL and the headers, the bearer token included.
+- `Private.InternalDiagnostics.System.Net.Sockets` at any level: the raw bytes sent (the request itself to a plaintext
+  loopback source, only ciphertext over `https`).
+- `Private.InternalDiagnostics.System.Net.Security` at any level: `SslStream` dumps the plaintext of every record it
+  encrypts or decrypts (`NetEventSource.DumpBuffer`, up to 1024 bytes a record, at `Verbose` with its `Debug` keyword):
+  over `https` the request line with the Patient path, the bearer token and a token request's `client_secret`.
+- `Private.InternalDiagnostics.System.Net.Quic` at any level, as defence in depth: the client cannot reach HTTP/3 (its
+  requests are HTTP/1.1 with `RequestVersionOrLower`, and `SocketsHttpHandler` tries QUIC only for a request of version
+  3 or with `RequestVersionOrHigher`, so an `Alt-Svc` advertisement is never followed), but if it did, QUIC's
+  diagnostics would see what TLS protects.
+
+Not guarded, because what the client makes them write carries no path, header or body. Surveyed on .NET 10 with a
+loopback TLS source, every `System.Net` EventSource enabled at `Verbose` with every keyword, a request with a bearer
+token to `/r4/Patient/{id}` and a token request with a `client_secret`: only the guarded sources carried any of them
+(`System.Net.Http`'s `RequestStart`, `Private.InternalDiagnostics.System.Net.Http`'s `HandlerMessage`,
+`Private.InternalDiagnostics.System.Net.Security`'s `DumpBuffer`). Of the others, only `System.Net.NameResolution`
+(host names), `System.Net.Sockets` (connect events: addresses and ports) and `System.Net.Security` (handshakes: the
+target host name) wrote anything. `Private.InternalDiagnostics.System.Net.NameResolution` logs host names and addresses;
+`Private.InternalDiagnostics.System.Net.Primitives` logs cookie containers and credential caches, which the client does
+not use (cookies off, no credentials); `HttpListener`, `Mail`, `NetworkInformation`, `Requests` and `WebSockets` belong
+to APIs it does not call.
+
+`EventSource.IsEnabled` reflects every session: an in-process `EventListener`, EventPipe (`dotnet-trace` with these
+providers, or a `DOTNET_EnableEventPipe` configuration) and ETW (PerfView). `dotnet-counters monitor` on `System.Net.Http`
+pauses the job too: it enables the source to read its EventCounters (per its `MetricSourceConfiguration`); read the
+`System.Net.Http` meter through the OpenTelemetry
+export instead. The runtime creates these sources lazily, on the first request, and a session configured for a source
+that does not exist yet enables it as it is created; so each check first creates them (by running the class constructors
+of the runtime's internal types that own them). A source that cannot be found that way (a runtime that moved it) cannot
+be shown to be disabled: every run is skipped with event 6 until the host is updated. The guard is best-effort: it is
+checked once per run, before the run, so a session attached while a run is in progress sees the rest of that run
+(time of check to time of use); keep these sources off where the job runs.
+
+The host itself turns none of them on: it registers no `EventListener`, and the OpenTelemetry HttpClient instrumentation
+`Program.cs` registers (`AddHttpClientInstrumentation`) uses `ActivitySource`, `DiagnosticListener` and the
+`System.Net.Http` meter, not these EventSources. The sync job's client has no trace propagator either, so it starts no
+`System.Net.Http` activity and raises no `DiagnosticListener` event (Application README, Outbound security).
+
+### Metrics
+
+`Program.cs` adds the job's meter, `Ignixa.OpenEhr.FhirSync` (`FhirSyncMetrics.MeterName`), to the OpenTelemetry
+metrics pipeline (`AddMeter`), exported with the rest over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. The
+instruments (`fhir_sync.items`, `fhir_sync.fidelity`, `fhir_sync.issues`, `fhir_sync.run.duration`) and their tags are
+the Application's (Metrics); alert on `fhir_sync.items` with `outcome` `poison`, once per source version that failed for
+good. A refused or skipped run records nothing.
+
+### Failed receipts
+
+| Route | Medino request | Success |
+| --- | --- | --- |
+| `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts?limit=&after=` | `ListFailedFhirReceiptsQuery` | 200, `application/json` page (below) |
+
+- **Access.** The `OpenEhrAdmin` policy (see [Authentication](#authentication-and-tenant-authorization); `LocalDemo` in
+  Development only), the tenant scope of the other routes (tenant-qualified only; 404 for a tenant the host does not
+  serve), no request body (415), `application/json; charset=utf-8` (406 for an `Accept` that does not allow it), and
+  `Cache-Control: no-store` on every answer.
+- **`limit`**: optional, default 100, the most receipts in the page. ASCII digits from 1 to 1000 (leading zeros
+  allowed); anything else is 400 `The limit must be from 1 to 1000.`, the Application's text and rule: a value that is
+  not an integer is handed to the Application as out of range, so it is answered after the 501s below.
+- **`after`**: optional, the previous page's `next`: `{resourceType}/{id}/_history/{versionId}`, the type a FHIR type name
+  (`[A-Z][A-Za-z]{0,63}`) and the id and version FHIR ids (`[A-Za-z0-9\-.]{1,64}`), as the sync job reads them from the
+  source. Anything else is 400 `The after parameter is not a FHIR resource version.`, which never echoes it. The Api keys
+  it by the tenant's `SourceBaseUrl`, the receipts' endpoint.
+- Each parameter at most once, its name compared ignoring case: 400 `The limit parameter must be given at most once.` or
+  `The after parameter must be given at most once.` Other parameters are ignored.
+- **Answer**, in key order (resource type, id, version id, each ordinal), written field by field:
+  `{"receipts":[{"resourceType":"Observation","id":"bp","versionId":"3","attempts":5,"lastError":"The FHIR resource version could not be committed."}],"next":"Observation/bp/_history/3"}`.
+  `lastError` is one of the job's fixed sentences (Application README, Entries). `next` is set when the page is full
+  (there may be more; a last page that happens to be full is followed by an empty one) and `null` on the last page.
+- **The keys are FHIR source identifiers**: the resource type, logical id and version id of a resource version of the
+  tenant's FHIR source (a Patient's or a clinical resource's id); treat the answer as the source's data (it is
+  `no-store`, behind the admin role). This listing is the only answer that lists receipts, and it never writes the
+  source's base URL. The job's logs, metrics and run summary carry no source identifier. A composition the job (or
+  `$commit`) committed carries its own source identity in its `FEEDER_AUDIT` (`system_id` the `SourceBaseUrl`, `id`
+  `{type}/{id}/_history/{versionId}`), which every reader of the tenant sees through the composition routes.
+- **Problems**: 501 `This server's storage cannot list FHIR ingestion receipts.` for an ingestion store without the
+  receipt query (`IIngestionReceiptQuery`; both stores this host composes implement it), then 501 `FHIR Connect is not
+  configured for this tenant.` for a tenant the FHIR integration does not serve; 400 as above. Entries with a foreign `fullUrl` leave no receipt and are never listed.
+
+### Operator rules
+
+1. **One runner per tenant across instances (F171).** The Application requires at most one sync run per tenant at a
+   time across every instance of the server; the host guarantees it only within its process (the loop above), and there
+   is no cross-instance lease (the SQL Server store would need one, a lease row or an application lock). This is an
+   operator requirement: with several instances, run the job for a tenant on exactly one of them and set
+   `OpenEhr:FhirSync:Tenants:{i}:Enabled` to `false` for that tenant on every other instance (the entry stays, so the
+   configuration is validated alike everywhere). Concurrent runs of a tenant still deduplicate entries by receipt and
+   move the checkpoint by compare-and-set, but they can apply a resource's versions out of order and a late run can
+   commit a version another run had already failed for good (Application README, Running the job).
+2. **Do not edit FHIR-synced compositions through the openEHR API (F179).** The job orders every update and deletion
+   against the FHIR source version stored on the composition's latest version (its `FEEDER_AUDIT`), so that a
+   resource's versions are applied in the order the source made them and an older one never overwrites a newer one. A
+   composition API update changes what the job orders against: one that drops the `FEEDER_AUDIT` makes every later
+   version of the resource fail as unorderable until it is poison; one that keeps the identifier but sets a later time
+   makes genuine later source versions look not newer, so they are skipped with nothing recorded; a native deletion is
+   ordered against the version it removed. The openEHR API cannot tell such compositions apart, so this is the
+   operator's rule to keep (Application README,
+   [Known limits and operator duties](../Ignixa.OpenEhr.Application/README.md#known-limits-and-operator-duties)).
+3. **Keep the clocks in step** within `Skew + Overlap` (both synchronized by NTP, say): a window ends at the job host's
+   clock less `Skew`, versions carry the source's (same section).
+
 ## Headers
 
 Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
@@ -800,7 +991,7 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
-**Admin endpoints** (today the FHIR Connect reload) additionally require the `OpenEhrAdmin` policy: an authenticated
+**Admin endpoints** (the FHIR Connect reload and the FHIR sync failed-receipts listing) additionally require the `OpenEhrAdmin` policy: an authenticated
 caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
 `openehr.admin`) among the values of its `AdminRoleClaim` claims (default `roles`; the claim may repeat and each value
 may hold a space-separated list; exact strings). Without the role the caller gets **403** with the fixed
