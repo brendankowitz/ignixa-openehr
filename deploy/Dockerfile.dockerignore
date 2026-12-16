@@ -12,6 +12,9 @@
 !stylecop.json
 !.editorconfig
 !src/**
+# Vendored files the src projects link (the FHIR Connect schemas, embedded in Ignixa.OpenEhr.FhirConnect). A linked
+# wildcard that matches nothing is not a build error, so without this the image builds and fails at run time.
+!vendor/fhirconnect-spec/schemas/*.schema.json
 
 # Untracked local files inside src/ must not reach the context: publish copies appsettings.*.json into the image, so a
 # developer's appsettings.Local.json (connection strings, tokens) would be baked in. Later rules win.

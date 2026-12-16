@@ -14,7 +14,16 @@ internal static class E2EStack
     public const int TenantOne = 1;
     public const int TenantTwo = 2;
 
-    private static readonly HttpClient Http = CreateHttpClient();
+    /// <summary>
+    /// How long one FHIR scenario may take in all, its bounded polls (<see cref="E2EPoll.SyncBound"/> each) included. The
+    /// longest scenarios poll three times in a row, so this is longer than three bounds and the poll's own timeout, which
+    /// names what was awaited, fires before the scenario's. xUnit 2 gives a test no cancellation token, so each scenario
+    /// makes its own with <see cref="StartScenarioTimeout"/>.
+    /// </summary>
+    public static readonly TimeSpan ScenarioBound = TimeSpan.FromMinutes(5);
+
+    /// <summary>The one transport every E2E request uses (<see cref="CreateHttpClient"/>), to the openEHR stack and the FHIR server alike.</summary>
+    internal static HttpClient Http { get; } = CreateHttpClient();
 
     // Templates are per tenant and a second upload of an id is 409. Each run has its own template id, so the upload
     // happens once per run, to tenant 1 only, and a 409 would be a real failure. Tenant 2 never gets it, which keeps
@@ -31,12 +40,22 @@ internal static class E2EStack
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The HttpClient owns the handler and disposes it with itself.")]
     internal static HttpClient CreateHttpClient() => new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
 
+    /// <summary>A token source canceled after <see cref="ScenarioBound"/>: the token a scenario passes to every request, helper and poll.</summary>
+    public static CancellationTokenSource StartScenarioTimeout() => new(ScenarioBound);
+
     /// <summary>Uploads this run's template (<see cref="E2EData.TemplateId"/>) to tenant 1 on first use.</summary>
     public static Task EnsureTemplateAsync() => TemplateReady.Value;
 
     /// <summary>A raw GET of <paramref name="pathAfterRoot"/> (no leading slash), for routes the client refuses to build.</summary>
-    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot)
-        => Http.GetAsync(new Uri(E2EEnvironment.RequireHealthyBaseUri().AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot));
+    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot) => GetRawAsync(pathAfterRoot, CancellationToken.None);
+
+    /// <summary>A raw GET of <paramref name="pathAfterRoot"/> (no leading slash), for routes the client refuses to build.</summary>
+    public static Task<HttpResponseMessage> GetRawAsync(string pathAfterRoot, CancellationToken cancellationToken)
+        => Http.GetAsync(RawUri(pathAfterRoot), cancellationToken);
+
+    /// <summary>A raw POST of <paramref name="content"/> (none when null) to <paramref name="pathAfterRoot"/> (no leading slash), for routes the client has no method for.</summary>
+    public static Task<HttpResponseMessage> PostRawAsync(string pathAfterRoot, HttpContent? content, CancellationToken cancellationToken)
+        => Http.PostAsync(RawUri(pathAfterRoot), content, cancellationToken);
 
     /// <summary>Creates an EHR with a server-assigned id and returns the id.</summary>
     public static async Task<string> CreateEhrAsync(int tenantId = TenantOne)
@@ -52,4 +71,6 @@ internal static class E2EStack
         OpenEhrWriteResponse<Composition> created = await Client(TenantOne).CreateCompositionAsync(ehrId, composition ?? E2EData.NewComposition());
         return created.ETag.ShouldNotBeNull();
     }
+
+    private static Uri RawUri(string pathAfterRoot) => new(E2EEnvironment.RequireHealthyBaseUri().AbsoluteUri.TrimEnd('/') + "/" + pathAfterRoot);
 }
