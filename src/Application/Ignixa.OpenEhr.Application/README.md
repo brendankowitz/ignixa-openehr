@@ -776,12 +776,21 @@ Entries are handled oldest first.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
   **Order**; `$commit` records none, so its compositions are unchanged.
-  Otherwise the resource alone is converted. A hydrated conversion that is admitted but does not name the Patient read
-  as its subject **fails** (`The FHIR Connect engine did not admit the FHIR source's Patient as the resource's
-  subject.`), whatever it maps (F201): the engine reads a resource only whole, and drops from the Bundle a Patient whose
-  `id`, `meta` or `contained` resources lack their R4 JSON form (an empty object, a duplicate member such as two
-  `meta.source`, which the job's identity checks do not refuse), reporting it with an ordinary source-data warning; the
-  subject it establishes is then none, so the entry is neither skipped as unmapped nor committed without its Patient.
+  Otherwise the resource alone is converted. When the hydrated conversion is admitted, the Patient read is also
+  converted alone (where it is the root, so the engine reports it as the admitted root exactly when it read it). A
+  Patient the engine does not admit alone **fails** the entry (`The FHIR Connect engine did not admit the FHIR source's
+  Patient.`), whatever it maps and whatever subject the Bundle names (F201): the engine reads a resource only whole, and
+  drops from the Bundle a Patient whose `id`, `meta` or `contained` resources lack their R4 JSON form (an empty object, a
+  duplicate member such as two `meta.source`, which the job's identity checks do not refuse), reporting it with an
+  ordinary source-data warning that no structured field tells from a lossy one at the same path. The subject cannot
+  tell either: a reference elsewhere in the resource (an absolute one in a contained Bundle, say) can still name that
+  Patient once its entry is dropped. This text is used only for that confirmed admission failure. A hydrated
+  conversion whose Patient is admitted but which does not name it as the subject (no subject is established, for
+  example when a reference to the Patient names another version than the one read, which it does not resolve to) also
+  **fails**, whatever it maps, with the committer's refusal for want of a subject of the source (`The FHIR resource
+  version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
+  skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
+  committer with the same text.
   A hydrated conversion that is admitted, names the Patient and maps nothing (no content, for
   example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
   so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
@@ -844,7 +853,7 @@ Entries are handled oldest first.
   one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
-  FHIR Connect engine did not admit the FHIR source's Patient as the resource's subject.`, `The
+  FHIR Connect engine did not admit the FHIR source's Patient.`, `The
   FHIR source's response is larger than the sync job reads (MaxResponseBytes).` (the Patient read), `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is

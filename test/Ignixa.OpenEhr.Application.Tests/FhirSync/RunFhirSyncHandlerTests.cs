@@ -2725,6 +2725,69 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAPatientTheEngineDropsWhileANestedReferenceStillNamesItAsTheSubject_WhenRun_ThenTheEntryFailsAsNotAdmittedAndHoldsTheCheckpoint()
+    {
+        // F201-r1: the mapping reads the Patient through `focus`, which is not a subject element, and the only subject is
+        // an absolute reference to that Patient inside a contained Bundle. With meta:{} the engine drops the Patient entry
+        // from the hydration Bundle, yet the nested literal still establishes Patient/p1 as the subject, so the subject
+        // alone cannot tell; the conversion maps nothing. The entry fails on the Patient's admission instead of being
+        // skipped without a receipt.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync("focus");
+        _harness.Source.Serve($"{Base}/Patient/p1", """{"resourceType":"Patient","id":"p1","meta":{},"name":[{"family":"Current"}]}""");
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfFocus("obs", "1", NestedBundle(InnerObservation($"{Base}/Patient/p1"))))]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientNotAdmittedError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAPatientTheEngineAdmitsAndANestedReferenceNamingItAsTheSubject_WhenRun_ThenTheEntryCommitsWithTheFocusPatientsContent()
+    {
+        // F201-r1 guard for the case above: with a Patient the engine admits, the same Observation maps the Patient read
+        // through `focus` and commits.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync("focus");
+        _harness.Source.Serve($"{Base}/Patient/p1", """{"resourceType":"Patient","id":"p1","name":[{"family":"Current"}]}""");
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfFocus("obs", "1", NestedBundle(InnerObservation($"{Base}/Patient/p1"))))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.Failed.ShouldBe(0);
+        (view.Counts.Committed + view.Counts.Updated).ShouldBe(1);
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("obs", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>()).ShouldContain("\"Current\"");
+    }
+
+    [Fact]
+    public async Task GivenAnAdmittedPatientThatANestedVersionedReferenceDoesNotResolveTo_WhenRun_ThenTheEntryFailsAsRefusedRatherThanAsNotAdmitted()
+    {
+        // F201-r1: the resource's own top-level subject elements name no version (it has none; the mapping reads `focus`),
+        // so the current Patient (version 2) is read, and the engine admits it, alone as in the Bundle. The contained
+        // Observation's subject names version 1, which the Patient entry is not, so the engine establishes no subject.
+        // That is not a Patient the engine dropped: the entry fails with the committer's refusal for want of a subject
+        // (at 24f95ac7 it failed with the dropped-Patient text).
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync("focus");
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfFocus("obs", "1", InnerObservation("Patient/p1/_history/1")))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/_history/", StringComparison.Ordinal));
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.RefusedError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAVersionedSubjectReferenceWithAnUpperCaseSchemeAndHost_WhenRun_ThenTheEngineEstablishesNoPatientAndNothingIsHydrated()
     {
         // F196-r2: the job compares a written base canonically (scheme and host case-insensitive), but the engine's
@@ -2871,6 +2934,36 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    // An Observation whose Patient is its `focus` (Patient/p1; it has no subject element of its own) and which contains
+    // the resource given, whose subject is the only one the engine sees.
+    private static string ObservationOfFocus(string id, string version, JsonObject contained)
+    {
+        JsonObject observation = JsonNode.Parse(ObservationOfPatient(id, version))!.AsObject();
+        observation.Remove("subject");
+        observation["focus"] = new JsonArray(new JsonObject { ["reference"] = "Patient/p1" });
+        observation["contained"] = new JsonArray(contained);
+        return observation.ToJsonString();
+    }
+
+    // An Observation to contain whose subject is written as the reference given.
+    private static JsonObject InnerObservation(string subject) => new()
+    {
+        ["resourceType"] = "Observation",
+        ["id"] = "inner",
+        ["status"] = "final",
+        ["code"] = new JsonObject { ["text"] = "x" },
+        ["subject"] = new JsonObject { ["reference"] = subject },
+    };
+
+    // A collection Bundle to contain, holding the resource given.
+    private static JsonObject NestedBundle(JsonObject resource) => new()
+    {
+        ["resourceType"] = "Bundle",
+        ["id"] = "nested",
+        ["type"] = "collection",
+        ["entry"] = new JsonArray(new JsonObject { ["resource"] = resource }),
+    };
 
     private static string WithFullUrl(string entry, string fullUrl)
     {

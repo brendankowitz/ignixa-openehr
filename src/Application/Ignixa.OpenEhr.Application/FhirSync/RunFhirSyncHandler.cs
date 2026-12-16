@@ -69,11 +69,15 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// top-level subject elements names that version, which the answer must then be; nested resources' references do not
 /// affect the choice: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
-/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
-/// conversion that is admitted but does not name the Patient read as its subject (the engine did not admit that Patient,
-/// and dropped it from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say) fails with
-/// <see cref="PatientNotAdmittedError"/>, whatever it maps, so it is never skipped as unmapped. A hydrated
-/// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
+/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. When the
+/// hydrated conversion is admitted, the Patient read is also converted alone, where it is the root: if the engine does not
+/// admit it (it drops such a Patient from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say),
+/// the entry fails with <see cref="PatientNotAdmittedError"/>, whatever it maps and whatever subject the Bundle names (a
+/// reference elsewhere in the resource can still name that Patient), so it is never skipped as unmapped. If the engine
+/// admits it but the hydrated conversion does not name it as the subject (a reference to it names another version than
+/// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
+/// conversion without a subject of the source, whatever it maps. A hydrated
+/// conversion that is admitted, names the Patient and maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
 /// no empty composition is ever committed; a probe that maps nothing with an unresolved reference but no Patient of the
 /// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
 /// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
@@ -115,7 +119,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
 /// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, a Patient the engine
-/// does not admit, content that depends on
+/// does not admit when converted alone, content that depends on
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
@@ -188,7 +192,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
     public const string PatientMissingError = "The FHIR source has no Patient the resource names (404 or 410).";
     public const string NotThePatientError = "The FHIR source's answer to the Patient read is not that Patient.";
-    public const string PatientNotAdmittedError = "The FHIR Connect engine did not admit the FHIR source's Patient as the resource's subject.";
+    public const string PatientNotAdmittedError = "The FHIR Connect engine did not admit the FHIR source's Patient.";
     public const string PatientTooLargeError = "The FHIR source's response is larger than the sync job reads (MaxResponseBytes).";
     public const string RefusedError = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
     public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
@@ -647,6 +651,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
             byte[]? bundle;
+            ReadOnlyMemory<byte> patientBody;
             switch (read)
             {
                 case FhirSourceRead.Succeeded succeeded:
@@ -658,6 +663,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
                         return Step.Fail(refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? NotAdmittedError : NotThePatientError);
                     }
 
+                    patientBody = succeeded.Body;
                     break;
                 case FhirSourceRead.NotFound or FhirSourceRead.Gone:
                     return Step.Fail(PatientMissingError);
@@ -683,16 +689,37 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
             conversion = hydrated.Value;
 
-            // The engine reads a resource only whole: one whose id, meta or contained resources lack their R4 JSON form
-            // (an empty object, a duplicate member: FhirConnect's SourceAdmission) is not read, and a Bundle entry it does
-            // not read is dropped with an ordinary source-data warning, which no structured field tells from a lossy one
-            // and which a full issue list may only count. The subject it establishes does tell: the Patient read when it
-            // admitted that Patient, none when it dropped it. So an admitted hydration that does not name the Patient read
-            // fails, whatever it maps, rather than being skipped as unmapped (or refused for want of a subject). A
-            // hydration the engine does not admit at all is refused by the committer below.
-            if (conversion.Result.SourceAdmitted && HydrationPatient(tenant, entry, conversion.Result) != patientId)
+            // Whether the engine admitted the Patient entry is decided on the Patient read alone, not on the hydrated
+            // result. The engine reads a resource only whole (FhirConnect's SourceAdmission): one whose id, meta or
+            // contained resources lack their R4 JSON form (an empty object, a duplicate member) is not read, and a Bundle
+            // entry it does not read is dropped with an ordinary source-data warning that no structured field tells from a
+            // lossy one at the same path, and that a full issue list may only count. Nor does the subject tell: a
+            // reference elsewhere in the resource (an absolute one in a contained Bundle) can still name that Patient once
+            // its entry is dropped. Converted alone, the same bytes are the root, and the engine reports an admitted root
+            // (SourceRoot) only when it read it; so an admitted hydration whose Patient is not admitted alone fails,
+            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below.
+            if (conversion.Result.SourceAdmitted)
             {
-                return Step.Fail(PatientNotAdmittedError);
+                OpenEhrResult<FhirConversion> patient = await _committer
+                    .ConvertAsync(run.Engine, tenant.TenantId, patientBody, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!patient.IsSuccess)
+                {
+                    return ProblemStep(patient.Problem);
+                }
+
+                if (!patient.Value.Result.SourceAdmitted)
+                {
+                    return Step.Fail(PatientNotAdmittedError);
+                }
+
+                // The Patient is admitted, yet the engine does not name it as the subject (a reference to it names another
+                // version than the one read, so it establishes none): the committer's refusal for want of a subject of
+                // this source, whatever it maps, rather than a skip as unmapped.
+                if (HydrationPatient(tenant, entry, conversion.Result) != patientId)
+                {
+                    return Step.Fail(RefusedError);
+                }
             }
 
             // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran

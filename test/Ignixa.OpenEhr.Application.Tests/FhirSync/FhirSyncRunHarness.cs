@@ -91,9 +91,10 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// Bootstraps the tenant again with the blood pressure observation model's mappings replaced by one: the resource's
     /// <c>subject</c> followed as a Patient reference, whose <c>name.family</c> is the description. With its Patient in
     /// the source, <see cref="ObservationOfPatient"/> then converts losslessly (no issue): the engine consumes every one of
-    /// its elements and the Patient's name.
+    /// its elements and the Patient's name. With <paramref name="element"/> the Patient is followed through that element
+    /// of the resource instead (<c>focus</c>, which is not a subject element).
     /// </summary>
-    public async Task MapOnlyTheSubjectsFamilyNameAsync()
+    public async Task MapOnlyTheSubjectsFamilyNameAsync(string element = "subject")
     {
         string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure.model.yml");
         string text = await File.ReadAllTextAsync(model, CancellationToken.None);
@@ -106,7 +107,7 @@ internal sealed class FhirSyncRunHarness : IDisposable
             "  - name: \"subjectFamily\"",
             "    unidirectional: \"fhir->openehr\"",
             "    with:",
-            "      fhir: \"$resource.subject\"",
+            $"      fhir: \"$resource.{element}\"",
             "      openehr: \"$archetype/data[at0001]/events[at0006]/data[at0003]\"",
             "    reference:",
             "      resourceType: \"Patient\"",
