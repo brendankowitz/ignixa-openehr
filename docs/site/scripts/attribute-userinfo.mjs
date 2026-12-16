@@ -1,0 +1,259 @@
+// The fail-closed userinfo scan of every attribute, shared by the sync (raw HTML) and check-build (built pages). The URL
+// checks judge the attributes and CSS that are known to hold a URL; a URL can also reach a page through an attribute
+// they do not know (`srcdoc`, SVG `fill="url(...)"`, `manifest`) or inside a data: URL (`data:text/css,@import ...`),
+// so this scans every attribute value as text, and every data: payload in it, decoded. It is defense in depth.
+import { parse, parseFragment } from 'parse5';
+import { containsUserinfoUrl } from '../src/lib/url-userinfo.mjs';
+import { cssUrls } from './css-urls.mjs';
+
+const USERINFO = 'has userinfo';
+const DATA_USERINFO = 'has a data: URL with userinfo';
+const DATA_BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+/** data: payloads, in UTF-16 code units (Latin-1 bytes, once percent- or base64-decoded), summed over one attribute value. */
+const MAX_DECODED = 1024 * 1024;
+/** Payloads within payloads: a data: URL's payload is scanned at level 1, a data: URL's in that at level 2. */
+const MAX_DEPTH = 4;
+const DATA_SCHEME = /data:/gi;
+const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
+const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
+// A base64 body as written in a URL: base64 characters, whitespace and percent-escapes (`%2B`, `%2F`, `%3D`). One
+// character class, not an alternation, so a long run costs no regexp backtracking stack; a `%` that starts no escape
+// stays a `%` when decoded, which ends the data.
+const BASE64_RUN = /^[A-Za-z0-9+/=%\t\n\f\r ]*/;
+const BASE64_SPACE = /[\t\n\f\r ]/g;
+const BASE64_DATA = /^[A-Za-z0-9+/]*/;
+// A printable attribute name; any other (a tokenizer accepts control characters in one) is not shown in a log.
+const PRINTABLE_NAME = /^[A-Za-z_:][A-Za-z0-9_:.-]*$/;
+
+/** What is left of MAX_DECODED for one attribute value. A payload is charged before it is decoded, never after. */
+class Budget {
+  #left = MAX_DECODED;
+
+  /** Whether `size` more code units fit, counting them if they do. */
+  take(size) {
+    if (size > this.#left) {
+      return false;
+    }
+    this.#left -= size;
+    return true;
+  }
+}
+
+// The payload decoders. Each knows the size of its output before it decodes, and decodes only if `budget` takes it:
+// undefined means the payload does not fit, so nothing past the budget is ever built.
+
+/** `raw` with each `%XX` decoded to the byte it names, as one Latin-1 code unit. */
+const percentDecode = (raw) => raw.replace(PERCENT_ESCAPES, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+
+/** `raw`, percent-decoded: each escape turns three units into one. */
+function percentPayload(raw, budget) {
+  let escapes = 0;
+  for (const _ of raw.matchAll(PERCENT_ESCAPES)) {
+    escapes += 1;
+  }
+  return budget.take(raw.length - 2 * escapes) ? percentDecode(raw) : undefined;
+}
+
+const isBase64Space = (code) => code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
+const isBase64Char = (code) =>
+  (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x2b || code === 0x2f;
+const hexDigit = (code) => {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30;
+  if (code >= 0x41 && code <= 0x46) return code - 0x41 + 10;
+  if (code >= 0x61 && code <= 0x66) return code - 0x61 + 10;
+  return -1; // also NaN, past the end of the run
+};
+
+/**
+ * How many base64 characters `run` holds once percent-decoded and stripped of whitespace, up to the first character that
+ * is not base64 (the data ends there). Counted in one pass, building no string: a valid `%XX` is one character, and
+ * whitespace, written or escaped, is none.
+ */
+function base64Length(run) {
+  let count = 0;
+  for (let i = 0; i < run.length; ) {
+    let code = run.charCodeAt(i);
+    const high = code === 0x25 ? hexDigit(run.charCodeAt(i + 1)) : -1;
+    const low = high === -1 ? -1 : hexDigit(run.charCodeAt(i + 2));
+    if (low === -1) {
+      i += 1;
+    } else {
+      code = high * 16 + low;
+      i += 3;
+    }
+    if (isBase64Space(code)) {
+      continue;
+    }
+    if (!isBase64Char(code)) {
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * The base64 run `run` as a browser decodes a data: URL's body, percent-decoded and then base64-decoded, as Latin-1:
+ * one payload, one level. Whitespace is dropped and the data ends at the first character that is not base64 (its `=`
+ * padding, say), so the output is floor(3/4) of the characters left. That size is counted (base64Length) and charged
+ * before the percent-decoded, whitespace-stripped string is built, so a run the budget cannot take builds nothing.
+ */
+function base64Payload(run, budget) {
+  if (!budget.take(Math.floor((base64Length(run) * 3) / 4))) {
+    return undefined;
+  }
+  const data = BASE64_DATA.exec(percentDecode(run).replace(BASE64_SPACE, ''))[0];
+  return Buffer.from(data, 'base64').toString('latin1');
+}
+
+/** `raw` as it stands: a payload neither percent-escaped nor base64 is still a payload, charged and scanned a level deeper. */
+const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined);
+
+/**
+ * The reason `text`, at `depth` payloads deep, is refused, or undefined: userinfo in it, or in the payload of a data:
+ * URL in it, scanned at the next level (scan). With `decode` false, only the text itself is judged.
+ * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
+ * first comma that follows its scheme, before the next `data:`, and is read as one of:
+ * - if its header holds `;base64`: the base64 run there, escapes and all, percent- and base64-decoded as one payload.
+ * - else percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data:
+ *   URL's body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next
+ *   level, which reads every later data: URL; none is read at this level. It may run past the URL (into a sibling,
+ *   decoded twice): judging too much fails closed.
+ * - else as it stands, up to the next `data:` or the end of the text. So a data: URL in a list (`srcset`, several
+ *   `url()`s) is read beside the one before it, not in it.
+ * Each payload is charged to `budget` before it is decoded, and one that would be scanned past MAX_DEPTH is refused,
+ * undecoded, as is one the budget cannot take.
+ */
+function scanText(text, depth, budget, decode = true) {
+  if (containsUserinfoUrl(text)) {
+    return depth === 0 ? USERINFO : DATA_USERINFO;
+  }
+  if (!decode) {
+    return undefined;
+  }
+  const plain = text.replace(/[\t\n\r]/g, '');
+  const starts = Array.from(plain.matchAll(DATA_SCHEME), (match) => match.index);
+  let lastEscape = -1;
+  for (const match of plain.matchAll(PERCENT_ESCAPES)) {
+    lastEscape = match.index;
+  }
+  // The first comma at or after each marker's scheme, found in one forward pass: starts rise, so the last comma found
+  // is still the answer until a marker passes it, and a search that finds none (Infinity) is never repeated.
+  let comma = -1;
+  for (const [i, start] of starts.entries()) {
+    const end = starts[i + 1] ?? plain.length;
+    const from = start + 'data:'.length;
+    if (comma < from) {
+      const found = plain.indexOf(',', from);
+      comma = found === -1 ? Number.POSITIVE_INFINITY : found;
+    }
+    if (comma >= end) {
+      continue; // no payload before the next data: URL
+    }
+    if (depth === MAX_DEPTH) {
+      return DATA_BOUND;
+    }
+    const base64 = BASE64_HEADER.test(plain.slice(start, comma));
+    const toEnd = !base64 && lastEscape > comma;
+    let payload;
+    if (base64) {
+      payload = base64Payload(BASE64_RUN.exec(plain.slice(comma + 1, end))[0], budget);
+    } else if (toEnd) {
+      payload = percentPayload(plain.slice(comma + 1), budget);
+    } else {
+      payload = plainPayload(plain.slice(comma + 1, end), budget);
+    }
+    if (payload === undefined) {
+      return DATA_BOUND;
+    }
+    const reason = scan(payload, depth + 1, budget);
+    if (reason !== undefined || toEnd) {
+      return reason;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The reason `text` is refused, or undefined: the text itself, its data: URLs decoded (scanText), then each CSS url and
+ * CSS string in it read as CSS (cssUrls, which decodes CSS escapes such as `\40 ` for `@`). The first pass has read
+ * every data: URL of the text as written, a url()'s among them, and a CSS value differs from what it read only by a
+ * CSS escape, so the data: URLs of a CSS value are decoded (and charged) again only when the text holds a `\`: a
+ * url() data: payload counts once against the budget, and `url(d\61ta:...)` is still decoded.
+ */
+function scan(text, depth, budget) {
+  const reason = scanText(text, depth, budget);
+  if (reason !== undefined) {
+    return reason;
+  }
+  const escaped = text.includes('\\');
+  for (const { value } of cssUrls(text)) {
+    const cssReason = scanText(value, depth, budget, escaped);
+    if (cssReason !== undefined) {
+      return cssReason;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
+ * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
+ * either does, at any depth; or its data: payloads come to more than 1 MiB in all, or nest more than 4 deep, which fails
+ * closed. A payload is scanned as text, never parsed as HTML. The reason is fixed: it never quotes the text.
+ * @param {string} text
+ */
+export function textUserinfo(text) {
+  return scan(text, 0, new Budget());
+}
+
+// The scan reads the HTML parser's own tree (parse5, which hast is built from), not hast: hast coerces attributes into
+// properties, splitting a list attribute (`class`, `ping`) into tokens and mapping names it knows alike (`arialabel`,
+// `aria-label`) to one property, keeping one value. parse5 keeps every attribute as written: its name lowercased by
+// the tokenizer (or adjusted in SVG and MathML) and its value entity-decoded. With source positions, so a check can
+// say where an element starts; a parser-supplied element (an implied <html> or <body>, which a stray tag's
+// attributes are merged onto) has none.
+const PARSE_OPTIONS = { sourceCodeLocationInfo: true };
+
+/** The parse5 tree of `html` as a page: a stray <html>, <head> or <body> tag's attributes land on the page's own element. */
+export const parseRawDocument = (html) => parse(html, PARSE_OPTIONS);
+
+/** The parse5 tree of `html` as a fragment, in a <template> context, which keeps elements a page would move or drop. */
+export const parseRawFragment = (html) => parseFragment(html, PARSE_OPTIONS);
+
+/**
+ * Every element of the parse5 tree `root`, in document order, <template> content included (it lives in `content`, not
+ * `childNodes`, and cloned into the page it is live). Walked with a stack, not recursion, so no nesting depth fails it.
+ * @param {import('parse5').DefaultTreeAdapterMap['parentNode']} root
+ * @returns {Generator<import('parse5').DefaultTreeAdapterMap['element']>}
+ */
+export function* rawElements(root) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node.attrs !== undefined) {
+      yield node;
+    }
+    const children = [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])];
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      pending.push(children[i]);
+    }
+  }
+}
+
+/**
+ * Every attribute of the parse5 element `element` whose value textUserinfo refuses, in order, named as the parser
+ * names it (`xlink:href` for a prefixed SVG attribute); a name that is not printable is given by a fixed phrase.
+ * @param {import('parse5').DefaultTreeAdapterMap['element']} element
+ * @returns {{ attribute: string, reason: string }[]}
+ */
+export function attributeUserinfo(element) {
+  return element.attrs.flatMap(({ name, prefix, value }) => {
+    const reason = textUserinfo(value);
+    if (reason === undefined) {
+      return [];
+    }
+    const written = prefix === undefined ? name : `${prefix}:${name}`;
+    return [{ attribute: PRINTABLE_NAME.test(written) ? written : '(unprintable name)', reason }];
+  });
+}

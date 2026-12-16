@@ -32,6 +32,19 @@ public sealed record OpenEhrStoreSet(
     public ITemplateSummaryStore? TemplateSummaries => Templates as ITemplateSummaryStore;
 
     /// <summary>
+    /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionCheckpointStore"/>, or null when the store does not
+    /// implement that optional port. Derived from <see cref="Ingestion"/>, as the application finds it, so it is always
+    /// the same store.
+    /// </summary>
+    public IIngestionCheckpointStore? Checkpoints => Ingestion as IIngestionCheckpointStore;
+
+    /// <summary>
+    /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
+    /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
+    /// </summary>
+    public IIngestionReceiptQuery? ReceiptQuery => Ingestion as IIngestionReceiptQuery;
+
+    /// <summary>
     /// Gets the AQL executor over the same store, or null when the DataLayer does not supply one; only a DataLayer that
     /// runs <see cref="AqlExecutorContractTests"/> must set it.
     /// </summary>

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Autofac;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Templates;
 using Medino;
 
@@ -29,7 +30,17 @@ namespace Ignixa.OpenEhr.Application;
 /// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
 /// <see cref="BootstrapFhirConnectHandler"/> fills: the host sends <see cref="BootstrapFhirConnectCommand"/> for each
 /// tenant of the settings before it serves requests; and the <see cref="FhirConnectToOpenEhrTransformer"/> over it as
-/// the single <see cref="IFhirToOpenEhrTransformer"/>.
+/// the single <see cref="IFhirToOpenEhrTransformer"/>. The <c>FhirSourceCommitter</c> that <c>$commit</c> and the FHIR
+/// sync job share is registered per dependency, like the handlers, since it holds the unit of work they use.
+/// <see cref="FhirSyncOptions"/> (defaults: the sync job polls no tenant) and the <see cref="FhirSyncSettings"/> snapshot
+/// of them over the FHIR integration settings are registered like the integration's, and the selected settings are
+/// resolved when the container is built, so malformed sync options fail <c>Build()</c> (with its
+/// <see cref="InvalidOperationException"/>, listing every failure, inside Autofac's exception). The
+/// <see cref="HttpFhirSourceClient"/> is the single <see cref="IFhirSourceClient"/>; it owns its two HTTP handlers (both
+/// without redirects, cookies or trace propagation: one for <c>https</c> requests, which may use the system's proxy, and
+/// one for plaintext loopback requests, which never use a proxy) and is disposed with the container. One
+/// <see cref="FhirSyncMetrics"/> (the sync job's meter)
+/// is registered unless the host registered its own, and is disposed with the container.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -71,5 +82,21 @@ public sealed class OpenEhrApplicationModule : Module
             .As<IFhirToOpenEhrTransformer>()
             .SingleInstance()
             .IfNotRegistered(typeof(IFhirToOpenEhrTransformer));
+        builder.RegisterType<FhirSourceCommitter>()
+            .InstancePerDependency();
+        builder.RegisterType<FhirSyncOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncOptions));
+        builder.RegisterType<FhirSyncSettings>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncSettings));
+        builder.RegisterBuildCallback(scope => scope.Resolve<FhirSyncSettings>());
+        builder.RegisterType<HttpFhirSourceClient>()
+            .As<IFhirSourceClient>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IFhirSourceClient));
+        builder.RegisterType<FhirSyncMetrics>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(FhirSyncMetrics));
     }
 }

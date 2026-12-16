@@ -24,8 +24,17 @@ public static class OpenEhrTestRm
     /// <summary>The archetype of every built COMPOSITION, the root of <see cref="TemplateOptXml"/>.</summary>
     public const string CompositionArchetypeId = "openEHR-EHR-COMPOSITION.test.v1";
 
+    /// <summary>The <c>GENERIC_ID</c> scheme of the subject external reference id <see cref="EhrStatus"/> builds by default.</summary>
+    public const string SubjectScheme = "test";
+
+    /// <summary>The party type (<c>external_ref.type</c>) of the subject <see cref="EhrStatus"/> builds by default.</summary>
+    public const string SubjectPartyType = "PERSON";
+
     /// <summary>A fixed base time; version times in tests are offsets from it.</summary>
     public static readonly DateTimeOffset BaseTime = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Returns the whole link of the subject <see cref="EhrStatus"/> builds for <paramref name="subject"/> by default.</summary>
+    public static SubjectLinkIdentity LinkOf(SubjectKey subject) => new(subject, SubjectScheme, SubjectPartyType);
 
     /// <summary>Returns <see cref="BaseTime"/> plus <paramref name="minutes"/>.</summary>
     public static DateTimeOffset At(int minutes) => BaseTime.AddMinutes(minutes);
@@ -51,8 +60,16 @@ public static class OpenEhrTestRm
             Committer = new PartyIdentified { Name = committerName },
         };
 
-    /// <summary>Creates an EHR_STATUS whose subject has an external reference when <paramref name="subject"/> is given.</summary>
-    public static EhrStatus EhrStatus(SubjectKey? subject = null, bool isModifiable = true, string name = "EHR Status") =>
+    /// <summary>
+    /// Creates an EHR_STATUS whose subject has an external reference when <paramref name="subject"/> is given, of type
+    /// <paramref name="partyType"/> and identified by a <c>GENERIC_ID</c> in the <paramref name="scheme"/> scheme.
+    /// </summary>
+    public static EhrStatus EhrStatus(
+        SubjectKey? subject = null,
+        bool isModifiable = true,
+        string name = "EHR Status",
+        string scheme = SubjectScheme,
+        string partyType = SubjectPartyType) =>
         new()
         {
             Name = new DvText { Value = name },
@@ -64,8 +81,8 @@ public static class OpenEhrTestRm
                     : new PartyRef
                     {
                         Namespace = subject.Namespace,
-                        Type = "PERSON",
-                        Id = new GenericId { Value = subject.Id, Scheme = "test" },
+                        Type = partyType,
+                        Id = new GenericId { Value = subject.Id, Scheme = scheme },
                     },
             },
             IsQueryable = true,

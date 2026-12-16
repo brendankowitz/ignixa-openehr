@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.FhirIntegration;
@@ -46,6 +47,14 @@ public static class FhirSubjectReference
     /// </summary>
     public static bool IsPatientLink(PartyProxy? subject) =>
         subject?.ExternalRef is { Type: PartyType, Id: GenericId { Scheme: Scheme } };
+
+    /// <summary>
+    /// The whole subject link <see cref="ForPatient"/> writes for the Patient whose key is <paramref name="patient"/> (the
+    /// source base URL and the logical id): the <see cref="Scheme"/> scheme and the <see cref="PartyType"/> party type. A
+    /// FHIR write states it as its commit's subject precondition (<see cref="Domain.Storage.ContributionWrite.ExpectedSubjectLink"/>),
+    /// so the store refuses the commit when the EHR is no longer linked to exactly that Patient link.
+    /// </summary>
+    public static SubjectLinkIdentity PatientLink(SubjectKey patient) => new(patient, Scheme, PartyType);
 
     /// <summary>
     /// Gives every ENTRY of <paramref name="composition"/> (in its content and, recursively, its SECTIONs) whose subject is

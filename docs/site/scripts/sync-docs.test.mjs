@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, routeFor, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, srcsetUrls, syncDocs, transformMarkdown } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Map(
@@ -157,6 +157,32 @@ describe('listSyncedSources', () => {
     }
   });
 
+  // deploy/README.md documents the reference deployment; it is the one README outside src/ the list may name.
+  it('adds a listed deploy/README.md at its route, and fails naming it when git does not track it', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md']);
+    const references = [{ source: 'deploy/README.md', route: 'reference/deploy' }];
+    try {
+      await write(repoRoot, 'deploy/README.md', '# Deploy\n'); // on disk, but not tracked
+      await assert.rejects(
+        listSyncedSources(repoRoot, references),
+        (error) => error.message.startsWith('deploy/README.md: ') && /not tracked by git/.test(error.message),
+      );
+      git(repoRoot, 'add', '--', 'deploy/README.md');
+      const sources = await listSyncedSources(repoRoot, references);
+      assert.deepEqual(
+        sources.map(({ repoRelativePath, kind, route }) => [repoRelativePath, kind, route]),
+        [
+          ['deploy/README.md', 'reference', '/ignixa-openehr/reference/deploy/'],
+          ['docs/adr/x.md', 'doc', '/ignixa-openehr/adr/x/'],
+          ['docs/guides/y.md', 'doc', '/ignixa-openehr/guides/y/'],
+        ],
+      );
+      assert.equal(sources[0].file, path.join(repoRoot, 'deploy', 'README.md'));
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('matches a listed README against the tracked path exactly, case included, whatever the file system', async () => {
     const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
     try {
@@ -247,6 +273,7 @@ describe('listSyncedSources', () => {
     ['a guide', 'docs/guides/linked.md', []],
     ['an ADR', 'docs/adr/linked.md', []],
     ['a listed README', 'src/L/README.md', [{ source: 'src/L/README.md', route: 'reference/l' }]],
+    ['the listed deploy README', 'deploy/README.md', [{ source: 'deploy/README.md', route: 'reference/deploy' }]],
   ]) {
     it(`rejects ${label} that is itself a symbolic link to a file inside the repository`, async (t) => {
       const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md']);
@@ -299,6 +326,14 @@ describe('listSyncedSources', () => {
     ['a path outside src/', 'docs/A/README.md'],
     ['src/README.md itself', 'src/README.md'],
     ['a file not named exactly README.md', 'src/A/readme.md'],
+    // deploy/README.md is allowed exactly; nothing else outside src/ is.
+    ['the repository root README', 'README.md'],
+    ['a README below deploy/', 'deploy/sub/README.md'],
+    ['deploy/ in another case', 'Deploy/README.md'],
+    ['a deploy README not named exactly README.md', 'deploy/readme.md'],
+    ['a directory that only ends in deploy', 'xdeploy/README.md'],
+    ['a deploy directory below another', 'docs/deploy/README.md'],
+    ['a leading "./" before deploy/', './deploy/README.md'],
   ]) {
     it(`rejects a README path with ${label} (${source}) in the README list`, async () => {
       const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'src/A/README.md']);
@@ -327,6 +362,7 @@ describe('REFERENCE_READMES', () => {
       { source: 'src/Application/Ignixa.OpenEhr.Api/README.md', route: 'reference/api' },
       { source: 'src/Application/Ignixa.OpenEhr.Application/README.md', route: 'reference/application' },
       { source: 'src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/README.md', route: 'reference/sqlserver' },
+      { source: 'deploy/README.md', route: 'reference/deploy' },
     ]);
     assert.ok(Object.isFrozen(REFERENCE_READMES) && REFERENCE_READMES.every(Object.isFrozen));
   });
@@ -346,6 +382,61 @@ describe('buildReferenceIndex', () => {
   it('has no edit link, because the page is generated into a gitignored folder', () => {
     assert.match(buildReferenceIndex([]), /^---\n(?:.*\n)*?editUrl: false\n(?:.*\n)*?---\n/);
   });
+});
+
+// The URLs of an HTML `srcset`: a run of non-whitespace, trailing commas not part of it, then descriptors up to a comma.
+describe('srcsetUrls', () => {
+  // A URL that ends in commas has no descriptors, so what follows it starts the next candidate.
+  it('strips the trailing commas of a URL and reads each candidate', () => {
+    assert.deepEqual(srcsetUrls('a.png 1x, b.png 2x,c.png,d.png,, 3x'), ['a.png', 'b.png', 'c.png,d.png', '3x']);
+    assert.deepEqual(srcsetUrls('a.png,, 1x, b.png'), ['a.png', '1x', 'b.png']);
+  });
+
+  // A trailing-run regex retries at every position of an interior comma run, which is quadratic in its length.
+  it('reads a long interior comma run in linear time', () => {
+    const started = performance.now();
+    const urls = srcsetUrls(`a${','.repeat(100_000)}b`);
+    const took = performance.now() - started;
+    assert.deepEqual(urls, [`a${','.repeat(100_000)}b`]);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+
+  it('reads a long trailing comma run in linear time', () => {
+    const started = performance.now();
+    const urls = srcsetUrls(`a${','.repeat(100_000)} 1x`);
+    const took = performance.now() - started;
+    assert.deepEqual(urls, ['a', '1x']);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+});
+
+// The HTML standard's "shared declarative refresh steps": a time, then `;`, `,` or whitespace, then the URL, with or
+// without `url=` (any case, spaces around `=`), cut at a matching closing quote if it opens with one.
+describe('refreshUrl', () => {
+  for (const [content, url] of [
+    ['0; url=https://example.org/a', 'https://example.org/a'],
+    ['5;URL = "https://example.org/b" trailing', 'https://example.org/b'],
+    ["0, url='//example.org/c'x@y", '//example.org/c'],
+    ['0; url="https://u@example.org/unclosed', 'https://u@example.org/unclosed'],
+    ['  1.5 https://example.org/d ', 'https://example.org/d '],
+    ['0;urlx', 'urlx'],
+    ['0; url=', ''],
+    ['.5;u', 'u'],
+    // Letters of `url` without a whole `url =` jump to the spec's "Parse": the URL is the rest as written, its quotes kept.
+    ["0; u'x'", "u'x'"],
+    ['0; url"x"', 'url"x"'],
+    ['0; URL "x"', 'URL "x"'],
+  ]) {
+    it(`reads ${JSON.stringify(content)} as ${JSON.stringify(url)}`, () => {
+      assert.equal(refreshUrl(content), url);
+    });
+  }
+
+  for (const content of ['', '0', '  30  ', 'x; url=a.md', '5x; url=a.md', ';url=a.md']) {
+    it(`finds no URL in ${JSON.stringify(content)}`, () => {
+      assert.equal(refreshUrl(content), undefined);
+    });
+  }
 });
 
 describe('distPageFor', () => {
@@ -971,9 +1062,195 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
+      // A trailing-run regex retries at every position of an interior run, which is quadratic in its length.
+      it('trims an attribute in linear time: a long interior whitespace run with nothing to trim is quick', () => {
+        const body = `<a href="https://example.org/a${' '.repeat(100_000)}b">x</a>\n`;
+        const started = performance.now();
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+      });
+
+      // A meta refresh navigates and a CSS url() loads, both resolved against the page like a URL attribute, so they get
+      // the same checks and reasons, named `meta refresh URL` and `style URL` (for a style attribute or <style> text).
+      const rejectedAs = (subject, url, reason) => (error) =>
+        error.message.startsWith(`docs/adr/adr-1.md: raw HTML ${subject} has `) && reason.test(error.message) && !error.message.includes(url);
+      for (const [subject, html, url, reason] of [
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0; url=other.md">', 'other.md', RELATIVE],
+        ['meta refresh URL', '<meta HTTP-EQUIV="Refresh" content="5;URL=\'/ignixa-openehr/adr/\'">', '/ignixa-openehr/adr/', RELATIVE],
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0, next.md">', 'next.md', RELATIVE],
+        ['meta refresh URL', '<meta http-equiv="refresh" content="0; url=https://MARKER@example.org/">', 'MARKER', USERINFO],
+        ['style URL', '<p style="background: url(img.png)">x</p>', 'img.png', RELATIVE],
+        ['style URL', '<p style="background: URL( \'../img.png\' )">x</p>', '../img.png', RELATIVE],
+        ['style URL', '<style>\n.a { background: url("i.png") }\n</style>', 'i.png', RELATIVE],
+        ['style URL', '<p style="background: url(//MARKER@example.org/a.png)">x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: url(https://MARKER\\40 example.org/a.png) }</style>', 'MARKER', USERINFO],
+        ['style URL', '<template><p style="background: url(t.png)">x</p></template>', 't.png', RELATIVE],
+        ['style URL', '<p style="background: \\75 rl(img.png)">x</p>', 'img.png', RELATIVE],
+        ['style URL', '<style>.a { background: url("https://exa\\\fmple.org/i.png") url(\'MARKER.png\') }</style>', 'MARKER', RELATIVE],
+        // mdast splits a <style> from its CSS: inline in a paragraph the tags are html nodes and the CSS a text node, and
+        // a `<style/>` (an HTML block that a blank line ends) leaves the CSS in a paragraph and `</style>` in a later node.
+        ['style URL', 'text <style>p{background:url(MARKER.png)}</style>', 'MARKER', RELATIVE],
+        ['style URL', 'text <STYLE>p{background:url(https://MARKER@example.org/a.png)}</STYLE>', 'MARKER', USERINFO],
+        ['style URL', '<style/>\n\np{background:url(MARKER.png)}\n\n</style>', 'MARKER', RELATIVE],
+        ['style URL', '<style/>\n\np{background:url(//MARKER@example.org/a.png)}\n\n</style >', 'MARKER', USERINFO],
+        ['style URL', '<style/>\n\np{background:url(MARKER.png)}', 'MARKER', RELATIVE],
+        ['style URL', '> <style/>\n>\n> p{background:url(MARKER.png)}\n>\n> </style>', 'MARKER', RELATIVE],
+        // Every CSS string is judged, failing closed: image-set(), -webkit-image-set(), src() and @import load a string.
+        ['style URL', '<p style=\'background: image-set("https://MARKER:pw@example.org/a.png" 1x)\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: image-set("https://MARKER:pw@example.org/a.png" 1x) }</style>', 'MARKER', USERINFO],
+        ['style URL', '<p style=\'background: -webkit-image-set("//MARKER@example.org/a.png" 1x)\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', "<style>.a { background: -webkit-image-set('https://MARKER@example.org/a.png' 1x) }</style>", 'MARKER', USERINFO],
+        ['style URL', '<p style=\'@import "https://MARKER:pw@example.org/x.css";\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>@import "https://MARKER:pw@example.org/x.css";</style>', 'MARKER', USERINFO],
+        ['style URL', '<p style=\'src: src("https://MARKER@example.org/f.woff")\'>x</p>', 'MARKER', USERINFO],
+        ['style URL', '<style>@font-face { src: src("https://MARKER@example.org/f.woff") }</style>', 'MARKER', USERINFO],
+        ['style URL', '<style>.a { background: image-set("https:///MARKER.png" 1x) }</style>', 'MARKER', NO_HOST],
+        ['style URL', '<style>.a { background: image-set("https://example.org/a\\85 MARKER.png" 1x) }</style>', 'MARKER', CONTROL],
+        // @import loads the string after it, so it is judged as a url() is: a relative one fails.
+        ['style URL', '<style>@import "MARKER.css";</style>', 'MARKER', RELATIVE],
+        ['style URL', "<p style='@IMPORT /* c */ \"MARKER.css\"'>x</p>", 'MARKER', RELATIVE],
+      ]) {
+        it(`rejects a ${subject} that a URL attribute would fail for the same reason (${html.split('\n').join(' ')})`, () => {
+          assert.throws(() => transform(`# T\n\n${html}\n`), (error) => rejectedAs(subject, url, reason)(error) && !error.message.includes('example.org'));
+        });
+      }
+
+      // A CSS string that does not start with `http:`, `https:` or `//` still gets the userinfo rule (cssStringProblem's
+      // last branch), read as a browser reads a URL: a tab in the scheme (`\9`), a leading C0 control (`\1 `) or `/\`.
+      // Each is refused as a style URL by that rule, before the every-attribute scan would refuse the style attribute.
+      it('rejects a CSS string with userinfo that does not start with http(s): or //, by the CSS string rule', () => {
+        for (const css of ['image-set("ht\\9tps://MARKER:pw@example.org/a.png" 1x)', 'image-set("\\1 https://MARKER:pw@example.org/a.png" 1x)', 'image-set("/\\\\MARKER:pw@example.org/a.png" 1x)']) {
+          assert.throws(() => transform(`# T\n\n<div style='background:${css}'></div>\n`), (error) => rejectedAs('style URL', 'MARKER', USERINFO)(error) && !error.message.includes('example.org'), css);
+        }
+      });
+
+      it('accepts a portable meta refresh URL and CSS url(), one with no URL, and an @ after the host, leaving the HTML byte-identical', () => {
+        const body = [
+          '<meta http-equiv="refresh" content="0; url=https://example.org/a@b"> <meta http-equiv="refresh" content="30">',
+          '<meta name="refresh" content="0; url=relative.md"> <meta http-equiv="content-type" content="text/html; url=x.md">',
+          '<p style="background: url(data:image/png;base64,AA) url(\'#grad\') url(https://example.org/a@b.png)">x</p>',
+          '<style>.a { background: url("data:image/svg+xml,%3Csvg%3E@%3C/svg%3E") } .b { mask: url(//cdn.example.org/m.svg) }</style>',
+          '<p style=\'content: "url(img.png)"\'>x</p> <style>/* url(img.png) */ .c { background: url("https://example.org/i.png" /* note */) }</style>',
+          '<style>.d { background: url("https://exa\\\fmple.org/i.png") }</style>',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a CSS string that is not a URL, and a portable @import or image-set() string, leaving the HTML byte-identical', () => {
+        const body = [
+          '<p style=\'font-family: "Segoe UI", sans-serif\'>x</p> <p style=\'content: "→"\'>y</p>',
+          '<style>.a::before { content: "→" } .b { font-family: "Segoe UI" } .c::after { content: "line\\A next" } .d { quotes: "«" "»" }</style>',
+          '<style>@import "https://example.org/x.css"; .e { background: image-set("https://example.org/a@b.png" 1x, \'data:image/png;base64,AA\' 2x) }</style>',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      // Only url tokens, url() arguments and @import strings get the relative-URL rule; another string may be prose.
+      it('does not judge a relative string in image-set() or src() as relative (a known gap)', () => {
+        const body = '<style>.a { background: image-set("img.png" 1x) } .b { src: src("f.woff") }</style>\n';
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      it('accepts a split <style> with portable URLs, and url() text after its closing tag, leaving the source byte-identical', () => {
+        const body = [
+          'text <style>p{background:url(https://example.org/a.png)}</style> and url(img.png) as plain text',
+          '',
+          '<style/>',
+          '',
+          'p{background:url(data:image/png;base64,AA)}',
+          '',
+          '</style>',
+          '',
+          'url(other.png) outside any style',
+          '',
+        ].join('\n');
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
       it('accepts attribute-like text that is not an attribute', () => {
         const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      // The URL rules above judge the attributes known to hold a URL. A URL also loads from an attribute they do not
+      // know, or from inside a data: URL, so every attribute value is scanned for userinfo as text, failing closed, with
+      // each CSS url and string in it and each data: payload decoded. The reason is fixed and never quotes the value.
+      describe('every attribute is scanned for userinfo, failing closed', () => {
+        const URL = 'https://MARKER:pw@example.org/a.png';
+        const b64 = (text) => Buffer.from(text, 'latin1').toString('base64');
+        const refusedAs = (attribute, reason) => (error) => {
+          assert.equal(error.message, `docs/adr/adr-1.md: raw HTML ${attribute} attribute ${reason}`);
+          return true;
+        };
+        const HAS = 'has userinfo';
+        const DATA = 'has a data: URL with userinfo';
+        const BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+        // A data: URL `levels` deep, each level an HTML page whose iframe loads the next, the last an image of `src`.
+        const nested = (levels, src) =>
+          levels === 1 ? `data:text/html;base64,${b64(`<img src='${src}'>`)}` : `data:text/html;base64,${b64(`<iframe src="${nested(levels - 1, src)}"></iframe>`)}`;
+        // `//MARKER@example.org/` in base64, split by a space at a 4-character boundary: one payload to a base64 decoder.
+        const SPLIT_B64 = b64('//MARKER@example.org/').replace(/^(.{8})/, '$1 ');
+
+        for (const [channel, html, attribute, reason] of [
+          ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, 'srcdoc', HAS],
+          ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', 'srcdoc', HAS],
+          ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, 'href', HAS],
+          // The CSS escape is read in the data: URL's payload, which is scanned a level down, plain as it is.
+          ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", 'href', DATA],
+          ['link href data:text/css with @import, percent-encoded', '<link rel="stylesheet" href="data:text/css,@import%20\'https://MARKER%3Apw%40example.org/x.css\';">', 'href', DATA],
+          ['object data data:text/html', `<object data="data:text/html,<img src='${URL}'>"></object>`, 'data', HAS],
+          ['object data data:text/html, base64', `<object data="data:text/html;base64,${b64(`<img src='${URL}'>`)}"></object>`, 'data', DATA],
+          ['svg fill', `<svg><rect fill="url(${URL}#p)"/></svg>`, 'fill', HAS],
+          ['svg fill, CSS-escaped', '<svg><rect fill="url(https://MARKER\\40 example.org/p.svg#p)"/></svg>', 'fill', HAS],
+          ['svg mask', `<svg><rect mask="url(${URL}#m)"/></svg>`, 'mask', HAS],
+          ['svg filter', `<svg><rect filter="url(${URL}#f)"/></svg>`, 'filter', HAS],
+          ['svg clip-path', `<svg><rect clip-path="url(${URL}#c)"/></svg>`, 'clip-path', HAS],
+          ['svg marker-start', `<svg><path marker-start="url(${URL}#m)"/></svg>`, 'marker-start', HAS],
+          ['svg marker-mid', `<svg><path marker-mid="url(${URL}#m)"/></svg>`, 'marker-mid', HAS],
+          ['svg marker-end', `<svg><path marker-end="url(${URL}#m)"/></svg>`, 'marker-end', HAS],
+          ['svg cursor', `<svg><rect cursor="url(${URL}), auto"/></svg>`, 'cursor', HAS],
+          ['html manifest', `<html manifest="${URL}"></html>`, 'manifest', HAS],
+          ['body background, which only the document parse sees', `<body background="${URL}">`, 'background', HAS],
+          ['an unknown attribute', `<div data-src="${URL}">x</div>`, 'data-src', HAS],
+          // The parser's raw attributes are scanned, not hast's properties: hast splits a list attribute into tokens,
+          // and maps `arialabel` and `aria-label` (in any case) to one property, keeping only the last.
+          ['a class list', '<p class="a //MARKER@example.org b">x</p>', 'class', HAS],
+          ['a class list holding a base64 payload across its tokens', `<p class="a data:;base64,${SPLIT_B64} b">x</p>`, 'class', DATA],
+          ['an attribute hast drops for a later one it names alike', `<p ARIALABEL="${URL}" aria-label="clean">x</p>`, 'arialabel', HAS],
+          ['an attribute of a <body> tag, which hast drops', `<body arialabel="${URL}" aria-label="clean">`, 'arialabel', HAS],
+          ['a template', `<template><p title="${URL}">x</p></template>`, 'title', HAS],
+          ['a data: URL nested in a data: URL', `<object data="${nested(2, URL)}"></object>`, 'data', DATA],
+          ['a data: URL nested 4 deep', `<object data="${nested(4, URL)}"></object>`, 'data', DATA],
+          ['a data: URL nested 5 deep, clean', `<object data="${nested(5, 'https://example.org/a.png')}"></object>`, 'data', BOUND],
+          ['a data: URL over 1 MiB decoded, clean', `<img src="data:text/plain;base64,${'QUFB'.repeat(350_000)}">`, 'src', BOUND],
+        ]) {
+          it(`refuses userinfo in ${channel}, by attribute and a fixed reason`, () => {
+            assert.throws(() => transform(`# T\n\n${html}\n`), refusedAs(attribute, reason));
+          });
+        }
+
+        it('scans a 200k adversarial attribute value in linear time', () => {
+          const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
+          const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);
+          const started = performance.now();
+          const body = `<p title="${value}">x</p>\n`;
+          assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+          assert.throws(() => transform(`# T\n\n<p title="${value}//MARKER@example.org/">x</p>\n`), refusedAs('title', HAS));
+          assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+        });
+
+        it('accepts a clean page, an @ that is not in an authority, and clean data: URLs, leaving the HTML byte-identical', () => {
+          const body = [
+            '<p alt="Contact a@b" title="see https://example.org/a@b">x</p> <a href="mailto:a@b">m</a>',
+            `<object data="${nested(4, 'https://example.org/a.png')}"></object>`,
+            '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E" alt="">',
+            '<svg><rect fill="url(#p)" clip-path="url(https://example.org/c.svg#c)"/></svg>',
+            '',
+          ].join('\n');
+          assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        });
       });
     });
 
@@ -1451,6 +1728,34 @@ describe('syncDocs', () => {
           page,
         );
         assert.match(await readFile(path.join(content, 'guides', 'to-readme.md'), 'utf8'), /\[rm\]\(\/ignixa-openehr\/reference\/rm\/\)/);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('syncs deploy/README.md to reference/deploy, linking the Api README by route and deploy files on GitHub', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      const DEPLOY = 'deploy/README.md';
+      await write(repoRoot, DEPLOY, [
+        '# Reference deployment',
+        '',
+        '[compose](compose.yaml) [api](../src/Application/Ignixa.OpenEhr.Api/README.md#storage) [start](#start)',
+        '',
+        '## Start',
+        '',
+      ].join('\n'));
+      await write(repoRoot, 'deploy/compose.yaml', '');
+      git(repoRoot, 'add', '-A');
+      try {
+        const result = await syncDocs({ repoRoot, siteRoot, references: [...REFERENCE_READMES.filter(({ source }) => source !== DEPLOY), { source: DEPLOY, route: 'reference/deploy' }] });
+        const page = await readFile(path.join(siteRoot, 'src', 'content', 'docs', 'reference', 'deploy.md'), 'utf8');
+        assert.ok(page.startsWith(`---\ntitle: "Reference deployment"\neditUrl: "${REPO}/edit/main/${DEPLOY}"\n---\n\n`), page);
+        assert.ok(page.includes(`[compose](${REPO}/blob/main/deploy/compose.yaml) [api](/ignixa-openehr/reference/api/#storage) [start](#start)`), page);
+        assert.deepEqual(
+          result.find((s) => s.repoRelativePath === DEPLOY),
+          { repoRelativePath: DEPLOY, title: 'Reference deployment', route: '/ignixa-openehr/reference/deploy/' },
+        );
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
       }

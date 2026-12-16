@@ -34,6 +34,16 @@ describe('extractRepoLinks', () => {
     );
   });
 
+  // A long interior run of whitespace in an href reaches here; a trailing-run regex retries at each position of it, which
+  // is quadratic in its length. In postbuild this takes whatever raw HTML a page holds.
+  it('trims an href in linear time: a long interior whitespace run with nothing to trim is quick', () => {
+    const html = `<a href="${REPO}/blob/main/README.md${' '.repeat(100_000)}x">x</a>`;
+    const started = performance.now();
+    extractRepoLinks(html);
+    const took = performance.now() - started;
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+
   it('records the line and column of the element that holds each link', () => {
     const html = `<p>x</p>\n  <a href="${REPO}/blob/main/README.md">a</a>\n<img src="${RAW}/docs/img.png">`;
     assert.deepEqual(

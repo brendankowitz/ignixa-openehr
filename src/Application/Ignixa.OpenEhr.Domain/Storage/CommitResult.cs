@@ -64,9 +64,11 @@ public abstract record CommitResult
     public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
 
     /// <summary>
-    /// The contribution states a <see cref="ContributionWrite.ExpectedSubject"/>, and EHR <paramref name="EhrId"/> is not
-    /// linked to it: another write changed the EHR's subject after the writer looked it up (or, for a new EHR, the
-    /// EHR_STATUS it is created with names another subject). The subject is not repeated: it identifies a patient.
+    /// The contribution states a <see cref="ContributionWrite.ExpectedSubject"/> (and possibly the whole
+    /// <see cref="ContributionWrite.ExpectedSubjectLink"/>), and EHR <paramref name="EhrId"/> is not linked to it: another
+    /// write changed the EHR's subject (its key, or the link's scheme or party type) after the writer looked it up (or, for
+    /// a new EHR, the EHR_STATUS it is created with names another subject). The subject is not repeated: it identifies a
+    /// patient.
     /// </summary>
     public sealed record SubjectLinkMismatch(Guid EhrId) : CommitResult;
 
