@@ -10,11 +10,12 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// <summary>
 /// Reads a Dockerfile as the instructions the builder executes, each on one line: comment lines (first non-blank
 /// character <c>#</c>, which includes parser directives) and blank lines are dropped, also inside a continuation, as the
-/// builder drops them; a line ending in <c>\</c> (trailing blanks allowed) continues on the next; white space runs become
-/// one space and the keyword is upper-cased (keywords are case-insensitive). A minimal reader for guard tests, not a
-/// full parser. It fails closed on what it does not read: it throws <see cref="NotSupportedException"/> for a heredoc
-/// (any <c>&lt;&lt;</c> on an instruction line, which is broader than the builder's heredoc rule) and for an
-/// <c>escape</c> parser directive (on any comment line, although the builder honours one only at the top).
+/// builder drops them; a line ending in <c>\</c> (trailing blanks allowed) is joined to the next with nothing in
+/// between, as the builder joins it; white space runs become one space and the keyword is upper-cased (keywords are
+/// case-insensitive). A minimal reader for guard tests, not a full parser. It fails closed on what it does not read: it
+/// throws <see cref="NotSupportedException"/> for a heredoc (any <c>&lt;&lt;</c> in a joined instruction, also one split
+/// across a continuation, which is broader than the builder's heredoc rule) and for an <c>escape</c> parser directive
+/// (on any comment line, although the builder honours one only at the top).
 /// </summary>
 internal static partial class DockerfileInstructions
 {
@@ -50,30 +51,33 @@ internal static partial class DockerfileInstructions
                 continue;
             }
 
-            if (line.Contains("<<", StringComparison.Ordinal))
-            {
-                throw new NotSupportedException(HeredocNotSupported);
-            }
-
+            // The builder removes the `\` and the line break and inserts nothing, so `<\` then `<EOF` is `<<EOF`.
             Match continuation = Continuation().Match(line);
-            current.Append(continuation.Success ? line[..continuation.Index] : line).Append(' ');
+            current.Append(continuation.Success ? line[..continuation.Index] : line);
             if (!continuation.Success)
             {
-                instructions.Add(Normalise(current.ToString()));
+                instructions.Add(Complete(current.ToString()));
                 current.Clear();
             }
         }
 
         if (current.ToString().Trim().Length > 0)
         {
-            instructions.Add(Normalise(current.ToString()));
+            instructions.Add(Complete(current.ToString()));
         }
 
         return instructions;
     }
 
-    private static string Normalise(string instruction)
+    // Checked on the joined instruction, not on its physical lines: an operator split across a continuation is only
+    // whole here. Each physical line is part of one joined instruction, so this also covers a `<<` on any one line.
+    private static string Complete(string instruction)
     {
+        if (instruction.Contains("<<", StringComparison.Ordinal))
+        {
+            throw new NotSupportedException(HeredocNotSupported);
+        }
+
         string text = WhiteSpace().Replace(instruction, " ").Trim();
         int space = text.IndexOf(' ', StringComparison.Ordinal);
         return space < 0 ? text.ToUpperInvariant() : text[..space].ToUpperInvariant() + text[space..];

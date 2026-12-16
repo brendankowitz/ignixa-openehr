@@ -58,6 +58,7 @@ public sealed partial class DeployDockerBuildContextTests
     [InlineData("COPY vendor/fhirconnect-spec/schemas/ \\\n    vendor/fhirconnect-spec/schemas/")]
     [InlineData("COPY \\\n    # a comment line inside the continuation is dropped\n    vendor/fhirconnect-spec/schemas/ \\  \n\n    vendor/fhirconnect-spec/schemas/")]
     [InlineData("copy   vendor/fhirconnect-spec/schemas/\tvendor/fhirconnect-spec/schemas/")]
+    [InlineData("COPY vendor/fhirconnect-spec/schemas/ vendor/fhirconnect-spec/sche\\\nmas/")]
     public void GivenSchemasCopyWrittenDifferently_WhenChecked_ThenItStillCounts(string replacement)
     {
         string dockerfile = Mutate(RealDockerfile(), SchemasCopy, replacement);
@@ -66,12 +67,15 @@ public sealed partial class DeployDockerBuildContextTests
     }
 
     // A COPY inside a heredoc is the heredoc's text, not an instruction; the reader does not parse heredocs, so it
-    // refuses the file rather than count the COPY.
+    // refuses the file rather than count the COPY. The builder joins continuation lines with nothing in between, so an
+    // operator split across them (`<\` then `<EOF`, also with a dropped comment line between) is a heredoc as well.
     [Theory]
     [InlineData("RUN <<EOF\n" + SchemasCopy + "\nEOF")]
     [InlineData("RUN cat > /tmp/notes <<-'EOF'\n" + SchemasCopy + "\nEOF")]
     [InlineData("COPY <<EOF /tmp/notes\n" + SchemasCopy + "\nEOF")]
     [InlineData("RUN true \\\n    && cat <<\"EOF\"\n" + SchemasCopy + "\nEOF")]
+    [InlineData("RUN cat <\\\n<EOF\n" + SchemasCopy + "\nEOF")]
+    [InlineData("RUN cat <\\  \n# a comment line inside the continuation is dropped\n<EOF\n" + SchemasCopy + "\nEOF")]
     public void GivenSchemasCopyInsideAHeredoc_WhenChecked_ThenTheReaderRefusesTheDockerfile(string replacement)
     {
         string dockerfile = Mutate(RealDockerfile(), SchemasCopy, replacement);
