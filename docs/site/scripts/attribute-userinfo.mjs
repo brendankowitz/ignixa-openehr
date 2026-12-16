@@ -457,15 +457,37 @@ export const parseRawFragment = (html) => parseFragment(html, PARSE_OPTIONS);
  * @returns {Generator<import('parse5').DefaultTreeAdapterMap['element']>}
  */
 export function* rawElements(root) {
-  const pending = [root];
+  for (const [element] of rawElementsWithin(root, undefined, () => undefined)) {
+    yield element;
+  }
+}
+
+/**
+ * Every element of the parse5 tree `root`, walked as rawElements walks it, with the state its ancestors give it, so a
+ * question about an element's ancestors costs nothing per element. `root` has `initial`; each node's children have
+ * `inherit(node, state)` of its own. A <template>'s content has `initial` again: it has no parent element.
+ * @template State
+ * @param {import('parse5').DefaultTreeAdapterMap['parentNode']} root
+ * @param {State} initial
+ * @param {(node: import('parse5').DefaultTreeAdapterMap['parentNode'], state: State) => State} inherit
+ * @returns {Generator<[import('parse5').DefaultTreeAdapterMap['element'], State]>}
+ */
+export function* rawElementsWithin(root, initial, inherit) {
+  const pending = [[root, initial]];
   while (pending.length > 0) {
-    const node = pending.pop();
+    const [node, state] = pending.pop();
     if (node.attrs !== undefined) {
-      yield node;
+      yield [node, state];
     }
-    const children = [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])];
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      pending.push(children[i]);
+    if (node.content) {
+      pending.push([node.content, initial]);
+    }
+    const children = node.childNodes ?? [];
+    if (children.length > 0) {
+      const childState = inherit(node, state);
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        pending.push([children[i], childState]);
+      }
     }
   }
 }

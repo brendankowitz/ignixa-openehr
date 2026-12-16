@@ -291,6 +291,17 @@ describe('userinfoProblems', () => {
       assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="frame"><button data-code="${encode(SNIPPET)}">c</button></div></div>`), [at('1:49', 'data-code')], 'a button not in a copy div');
       assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="copy"><p data-code="${encode(SNIPPET)}">c</p></div></div>`), [at('1:48', 'data-code')], 'not a button');
     });
+
+    // Whether an element is inside Expressive Code is carried down the tree walk, not found by walking each copy
+    // button's ancestors again, which is quadratic in a chain of copy buttons each nested in the last.
+    it('decides Expressive Code for many nested copy buttons under one deep chain in linear time', () => {
+      const depth = 10_000;
+      const chain = '<div class="a b c d"><div class="copy"><button>b</button></div>'.repeat(depth);
+      const html = `<div class="expressive-code">${chain}<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>${'</div>'.repeat(depth)}</div>`;
+      const started = performance.now();
+      assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+    });
   });
 
   // A DEL or C0 control is no boundary of an authority (a browser percent-encodes one into userinfo), so such a URL is

@@ -3,7 +3,7 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { attributeUserinfo, parseRawDocument, rawElements } from './attribute-userinfo.mjs';
+import { attributeUserinfo, parseRawDocument, rawElementsWithin } from './attribute-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 import { trimAsciiWhitespace } from './sync-docs.mjs';
 
@@ -136,27 +136,28 @@ const hasClass = (element, token) =>
   element.attrs?.some(({ name, value }) => name === 'class' && value.split(/[\t\n\f\r ]+/).includes(token)) ?? false;
 
 /**
- * Whether the parse5 element `element` is Expressive Code's copy button, as Starlight's build writes it: a `<button>`
- * in a `<div class="copy">`, inside an element of class `expressive-code` (`<div class="expressive-code"><figure>...
+ * Where an element sits relative to Expressive Code's copy button, as Starlight's build writes it: a `<button>` in a
+ * `<div class="copy">`, inside an element of class `expressive-code` (`<div class="expressive-code"><figure>...
  * <div class="copy"><button data-code="...">`). Only that button's `data-code` holds a code block's lines joined by DEL.
- * @param {import('parse5').DefaultTreeAdapterMap['element']} element
+ * Carried down the tree walk (rawElementsWithin): `inExpressiveCode` is whether an ancestor has class `expressive-code`,
+ * `inCopy` whether the parent is a `<div class="copy">` with such an ancestor of its own.
+ * @typedef {{ inExpressiveCode: boolean, inCopy: boolean }} CodeContext
  */
-function isExpressiveCodeCopyButton(element) {
-  const parent = element.parentNode;
-  if (element.tagName !== 'button' || parent?.tagName !== 'div' || !hasClass(parent, 'copy')) {
-    return false;
-  }
-  for (let ancestor = parent.parentNode; ancestor; ancestor = ancestor.parentNode) {
-    if (hasClass(ancestor, 'expressive-code')) {
-      return true;
-    }
-  }
-  return false;
-}
+const OUTSIDE_CODE = { inExpressiveCode: false, inCopy: false };
+
+/** @type {(node: import('parse5').DefaultTreeAdapterMap['parentNode'], context: CodeContext) => CodeContext} */
+const childCodeContext = (node, { inExpressiveCode }) => ({
+  inExpressiveCode: inExpressiveCode || hasClass(node, 'expressive-code'),
+  inCopy: inExpressiveCode && node.tagName === 'div' && hasClass(node, 'copy'),
+});
+
+/** Whether the parse5 element `element`, in `context`, is Expressive Code's copy button with a `data-code`. */
+const isExpressiveCodeCopyButton = (element, { inCopy }) =>
+  inCopy && element.tagName === 'button' && element.attrs.some(({ name }) => name === 'data-code');
 
 /**
  * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
- * The page is read as the HTML parser gives it (rawElements): every attribute as written, entities decoded, not as hast
+ * The page is read as the HTML parser gives it (rawElementsWithin): every attribute as written, entities decoded, not as hast
  * coerces it into properties. Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
  * SVG `fill="url(...)"`, `manifest`, a meta refresh `content` or a `title` all count), in a CSS url or string in it,
  * or in a data: payload in either, decoded. That holds every URL the sync checks in an attribute (HTML_URL_ATTRIBUTES,
@@ -174,10 +175,10 @@ function isExpressiveCodeCopyButton(element) {
  */
 export function findUserinfoUrls(html) {
   const found = [];
-  for (const element of rawElements(parsedPage(() => parseRawDocument(html)))) {
+  for (const [element, context] of rawElementsWithin(parsedPage(() => parseRawDocument(html)), OUTSIDE_CODE, childCodeContext)) {
     const start = element.sourceCodeLocation ?? undefined;
     const report = (problem) => found.push({ problem, line: start?.startLine, column: start?.startCol });
-    for (const { attribute, reason } of attributeUserinfo(element, { codeLines: isExpressiveCodeCopyButton(element) })) {
+    for (const { attribute, reason } of attributeUserinfo(element, { codeLines: isExpressiveCodeCopyButton(element, context) })) {
       report(`${attribute} attribute ${reason}`);
     }
     if (element.tagName === 'style') {
