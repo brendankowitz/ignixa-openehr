@@ -368,6 +368,33 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenLatestStatusWithMissingJson_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosedWithoutWrites()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var statusUid = Guid.NewGuid();
+        var subject = new SubjectKey("test-ns", "test-subject");
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, statusUid, subject, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.UpdateEhrStatus(ehrId, statusUid, 2, subject, TestRm.At(1)));
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = NULL WHERE TenantId = 1 AND ObjectUid = @statusUid AND IsLatest = 1;",
+            ("@statusUid", statusUid));
+        IReadOnlyList<(string Table, int Rows)> before = await CountRowsAsync(database, Tenant);
+        (await store.FindEhrIdAsync(Tenant, subject, CancellationToken.None)).ShouldBe(ehrId);
+        ContributionWrite write = TestWrites.UpdateEhrStatus(ehrId, statusUid, 3, subject, TestRm.At(2)) with
+        {
+            ExpectedSubject = subject,
+        };
+
+        CommitResult result = await store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await CountRowsAsync(database, Tenant)).ShouldBe(before);
+    }
+
+    [SqlServerFact]
     public async Task GivenAnUnreadableLatestStatus_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosed()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
