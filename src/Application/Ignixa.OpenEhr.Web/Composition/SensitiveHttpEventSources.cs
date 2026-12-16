@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <c>Private.InternalDiagnostics.System.Net.Http</c> (the full URL and headers, the bearer token included),
 /// <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw bytes sent) and
 /// <c>Private.InternalDiagnostics.System.Net.Security</c> (the plaintext of every TLS record: the request line, headers
-/// and bodies), each sensitive whenever it is enabled at
+/// and bodies) and, as defence in depth since the sync client cannot reach HTTP/3, <c>Private.InternalDiagnostics.System.Net.Quic</c>,
+/// each sensitive whenever it is enabled at
 /// all. <see cref="EventSource.IsEnabled()"/> reflects every session: an in-process <see cref="EventListener"/>, EventPipe
 /// (<c>dotnet-trace</c>, <c>dotnet-counters</c>) and ETW.
 /// </summary>
@@ -25,7 +26,9 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// The runtime creates these sources lazily, on the first request, and a session configured for a source that does not
 /// exist yet (an EventPipe session started before it) enables it as it is created. So each check first creates them, by
 /// running the class constructors of the runtime's types that own them; a source that cannot be found that way cannot be
-/// shown to be disabled and fails the check.
+/// shown to be disabled and fails the check. The check is best-effort: the job makes it once per run, before the run, so
+/// a session attached while a run is in progress sees the rest of that run. The other <c>System.Net</c> sources the
+/// client drives write host names, addresses and ports only (the Api README lists what was surveyed).
 /// </remarks>
 internal static class SensitiveHttpEventSources
 {

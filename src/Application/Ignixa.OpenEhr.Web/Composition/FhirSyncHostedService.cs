@@ -35,9 +35,11 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// in progress (the Application propagates the cancellation) and ends every loop without logging.
 /// </para>
 /// <para>
-/// Before each run it checks the process-wide HTTP EventSources that would record the run's request URLs or headers
-/// (<see cref="SensitiveHttpEventSources"/>): while one is enabled the job pauses, failing closed: the run is skipped
-/// with one Error naming the source, and the next interval checks again.
+/// Before each run it checks the process-wide HTTP EventSources that would record the run's request URLs, headers or
+/// bodies (<see cref="SensitiveHttpEventSources"/>: <c>System.Net.Http</c> and
+/// <c>Private.InternalDiagnostics.System.Net.Http</c>, <c>.Sockets</c>, <c>.Security</c> and <c>.Quic</c>): while one is
+/// enabled the job pauses, failing closed: the run is skipped with one Error naming the source, and the next interval
+/// checks again. The check is best-effort, once per run: a session attached during a run sees the rest of that run.
 /// </para>
 /// </remarks>
 internal sealed partial class FhirSyncHostedService(

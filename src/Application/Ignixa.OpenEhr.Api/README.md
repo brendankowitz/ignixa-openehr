@@ -816,7 +816,26 @@ ids) or its credentials.
   into one level, the larger level number, and `LogAlways` is 0, so a `LogAlways` session (which receives `RequestStart`)
   beside a `Warning` one reads as not enabled at `Informational`, and no public API reports each session's level.
 - `Private.InternalDiagnostics.System.Net.Http` at any level: the full URL and the headers, the bearer token included.
-- `Private.InternalDiagnostics.System.Net.Sockets` at any level: the raw bytes sent.
+- `Private.InternalDiagnostics.System.Net.Sockets` at any level: the raw bytes sent (the request itself to a plaintext
+  loopback source, only ciphertext over `https`).
+- `Private.InternalDiagnostics.System.Net.Security` at any level: `SslStream` dumps the plaintext of every record it
+  encrypts or decrypts (`NetEventSource.DumpBuffer`, up to 1024 bytes a record, at `Verbose` with its `Debug` keyword):
+  over `https` the request line with the Patient path, the bearer token and a token request's `client_secret`.
+- `Private.InternalDiagnostics.System.Net.Quic` at any level, as defence in depth: the client cannot reach HTTP/3 (its
+  requests are HTTP/1.1 with `RequestVersionOrLower`, and `SocketsHttpHandler` tries QUIC only for a request of version
+  3 or with `RequestVersionOrHigher`, so an `Alt-Svc` advertisement is never followed), but if it did, QUIC's
+  diagnostics would see what TLS protects.
+
+Not guarded, because what the client makes them write carries no path, header or body. Surveyed on .NET 10 with a
+loopback TLS source, every `System.Net` EventSource enabled at `Verbose` with every keyword, a request with a bearer
+token to `/r4/Patient/{id}` and a token request with a `client_secret`: only the guarded sources carried any of them
+(`System.Net.Http`'s `RequestStart`, `Private.InternalDiagnostics.System.Net.Http`'s `HandlerMessage`,
+`Private.InternalDiagnostics.System.Net.Security`'s `DumpBuffer`). Of the others, only `System.Net.NameResolution`
+(host names), `System.Net.Sockets` (connect events: addresses and ports) and `System.Net.Security` (handshakes: the
+target host name) wrote anything. `Private.InternalDiagnostics.System.Net.NameResolution` logs host names and addresses;
+`Private.InternalDiagnostics.System.Net.Primitives` logs cookie containers and credential caches, which the client does
+not use (cookies off, no credentials); `HttpListener`, `Mail`, `NetworkInformation`, `Requests` and `WebSockets` belong
+to APIs it does not call.
 
 `EventSource.IsEnabled` reflects every session: an in-process `EventListener`, EventPipe (`dotnet-trace` with these
 providers, or a `DOTNET_EnableEventPipe` configuration) and ETW (PerfView). `dotnet-counters monitor` on `System.Net.Http`
@@ -825,8 +844,9 @@ pauses the job too: it enables the source to read its EventCounters (per its `Me
 export instead. The runtime creates these sources lazily, on the first request, and a session configured for a source
 that does not exist yet enables it as it is created; so each check first creates them (by running the class constructors
 of the runtime's internal types that own them). A source that cannot be found that way (a runtime that moved it) cannot
-be shown to be disabled: every run is skipped with event 6 until the host is updated. The check is made before each run:
-a session started during a run sees the rest of that run.
+be shown to be disabled: every run is skipped with event 6 until the host is updated. The guard is best-effort: it is
+checked once per run, before the run, so a session attached while a run is in progress sees the rest of that run
+(time of check to time of use); keep these sources off where the job runs.
 
 The host itself turns none of them on: it registers no `EventListener`, and the OpenTelemetry HttpClient instrumentation
 `Program.cs` registers (`AddHttpClientInstrumentation`) uses `ActivitySource`, `DiagnosticListener` and the
