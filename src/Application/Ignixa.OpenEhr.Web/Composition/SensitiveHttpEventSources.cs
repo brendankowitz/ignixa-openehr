@@ -1,0 +1,76 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Diagnostics.Tracing;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+
+namespace Ignixa.OpenEhr.Web.Composition;
+
+/// <summary>
+/// The process-wide EventSources that would record the FHIR sync job's requests, which no HTTP client can opt out of:
+/// <c>System.Net.Http</c> at <see cref="EventLevel.Informational"/> or more verbose (its <c>RequestStart</c> carries the
+/// request path, so a Patient id; the query is redacted), and <c>Private.InternalDiagnostics.System.Net.Http</c> (the
+/// full URL and headers, the bearer token included) and <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw
+/// bytes sent) at any level. <see cref="EventSource.IsEnabled()"/> reflects every session: an in-process
+/// <see cref="EventListener"/>, EventPipe (<c>dotnet-trace</c>, <c>dotnet-counters</c>) and ETW.
+/// </summary>
+/// <remarks>
+/// The runtime creates these sources lazily, on the first request, and a session configured for a source that does not
+/// exist yet (an EventPipe session started before it) enables it as it is created. So each check first creates them, by
+/// running the class constructors of the runtime's types that own them; a source that cannot be found that way cannot be
+/// shown to be disabled and fails the check.
+/// </remarks>
+internal static class SensitiveHttpEventSources
+{
+    private static readonly Source[] Sources =
+    [
+        // RequestStart is an Informational event without keywords, so a session below Informational (an EventCounters
+        // consumer at Warning, say) receives none of it.
+        new("System.Net.Http", typeof(HttpClient), "System.Net.Http.HttpTelemetry", source => source.IsEnabled(EventLevel.Informational, EventKeywords.None)),
+        new("Private.InternalDiagnostics.System.Net.Http", typeof(HttpClient), "System.Net.NetEventSource", source => source.IsEnabled()),
+        new("Private.InternalDiagnostics.System.Net.Sockets", typeof(Socket), "System.Net.NetEventSource", source => source.IsEnabled()),
+    ];
+
+    /// <summary>
+    /// The name of the first of the sources that is enabled, or that cannot be found to check (<paramref name="missing"/>
+    /// true); null when every one is found and disabled.
+    /// </summary>
+    public static string? FirstEnabled(out bool missing)
+    {
+        foreach (Source source in Sources)
+        {
+            if (Find(source) is not { } eventSource)
+            {
+                missing = true;
+                return source.Name;
+            }
+
+            if (source.IsSensitive(eventSource))
+            {
+                missing = false;
+                return source.Name;
+            }
+        }
+
+        missing = false;
+        return null;
+    }
+
+    private static EventSource? Find(Source source)
+    {
+        if (source.Anchor.Assembly.GetType(source.OwnerType) is not { } owner)
+        {
+            return null;
+        }
+
+        RuntimeHelpers.RunClassConstructor(owner.TypeHandle);
+        return EventSource.GetSources().FirstOrDefault(eventSource => string.Equals(eventSource.Name, source.Name, StringComparison.Ordinal));
+    }
+
+    // Name: the EventSource's; Anchor: a public type of the assembly that defines it; OwnerType: the internal type whose
+    // static constructor creates it.
+    private sealed record Source(string Name, Type Anchor, string OwnerType, Func<EventSource, bool> IsSensitive);
+}

@@ -32,6 +32,11 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// run after the interval: a failing tenant never stops the host or another tenant's loop. The host's stop cancels a run
 /// in progress (the Application propagates the cancellation) and ends every loop without logging.
 /// </para>
+/// <para>
+/// Before each run it checks the process-wide HTTP EventSources that would record the run's request URLs or headers
+/// (<see cref="SensitiveHttpEventSources"/>): while one is enabled the job pauses, failing closed: the run is skipped
+/// with one Error naming the source, and the next interval checks again.
+/// </para>
 /// </remarks>
 internal sealed partial class FhirSyncHostedService(
     FhirSyncSettings settings,
@@ -92,6 +97,22 @@ internal sealed partial class FhirSyncHostedService(
     private async Task RunOnceAsync(FhirSyncTenant tenant, CancellationToken stoppingToken)
     {
         int tenantId = tenant.TenantId.Value;
+
+        // Checked before every run, since a session can start at any time; the run it skips is this interval's only one.
+        if (SensitiveHttpEventSources.FirstEnabled(out bool missing) is { } eventSource)
+        {
+            if (missing)
+            {
+                EventSourceNotFound(logger, tenantId, eventSource);
+            }
+            else
+            {
+                EventSourceEnabled(logger, tenantId, eventSource);
+            }
+
+            return;
+        }
+
         OpenEhrResult<FhirSyncRunView> result;
         try
         {
@@ -195,4 +216,16 @@ internal sealed partial class FhirSyncHostedService(
         Level = LogLevel.Error,
         Message = "The FHIR sync run of tenant {TenantId} failed; it tries again after its interval. Exception types: {ExceptionTypes}. Database error numbers: {DatabaseErrorNumbers}.")]
     private static partial void DatabaseFailure(ILogger logger, int tenantId, string exceptionTypes, string databaseErrorNumbers);
+
+    [LoggerMessage(
+        EventId = 5,
+        Level = LogLevel.Error,
+        Message = "The FHIR sync job did not run for tenant {TenantId}: the {EventSource} EventSource is enabled, and it would record the sync job's request URLs or headers. It tries again after its interval.")]
+    private static partial void EventSourceEnabled(ILogger logger, int tenantId, string eventSource);
+
+    [LoggerMessage(
+        EventId = 6,
+        Level = LogLevel.Error,
+        Message = "The FHIR sync job did not run for tenant {TenantId}: the {EventSource} EventSource could not be found to check that it is disabled. It tries again after its interval.")]
+    private static partial void EventSourceNotFound(ILogger logger, int tenantId, string eventSource);
 }
