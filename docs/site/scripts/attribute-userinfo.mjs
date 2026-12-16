@@ -95,10 +95,17 @@ function scanText(text, depth, budget, decode = true) {
   for (const match of plain.matchAll(PERCENT_ESCAPES)) {
     lastEscape = match.index;
   }
+  // The first comma at or after each marker's scheme, found in one forward pass: starts rise, so the last comma found
+  // is still the answer until a marker passes it, and a search that finds none (Infinity) is never repeated.
+  let comma = -1;
   for (const [i, start] of starts.entries()) {
     const end = starts[i + 1] ?? plain.length;
-    const comma = plain.indexOf(',', start + 'data:'.length);
-    if (comma === -1 || comma >= end) {
+    const from = start + 'data:'.length;
+    if (comma < from) {
+      const found = plain.indexOf(',', from);
+      comma = found === -1 ? Number.POSITIVE_INFINITY : found;
+    }
+    if (comma >= end) {
       continue; // no payload before the next data: URL
     }
     if (depth === MAX_DEPTH) {
