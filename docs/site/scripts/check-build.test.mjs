@@ -260,6 +260,38 @@ describe('userinfoProblems', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
   });
 
+  // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL). The getting-started
+  // guide's PowerShell block holds `"system":"http://loinc.org"` on one line and a here-string terminator `"@` on a later
+  // one; read as one authority, the `@` is a false positive. A real URL with userinfo in a code line is still refused.
+  describe('a data-code attribute of Expressive Code, its lines joined by DEL', () => {
+    const DEL = '\u007F';
+    const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
+    const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+
+    it('reports nothing for a URL on one line and a `"@` on a later one', () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET)), []);
+    });
+
+    it('still reports real userinfo on a single code line, alone or among DEL-joined lines', () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock('curl https://user:pw@host/')), [at('1:1', 'data-code')]);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2))), [at('1:1', 'data-code')]);
+    });
+  });
+
+  // A DEL or C0 control is no boundary of an authority (a browser percent-encodes one into userinfo), so such a URL is
+  // reported wherever it sits in a larger value of any attribute but `data-code`, which is split into lines.
+  it('reports a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
+    for (const control of ['\u007F', '\u0001', '\u001F']) {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://u${control}:p@host/">x</a>`), [at('1:1', 'href')], JSON.stringify(control));
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="x https://u${control}:p@host/">x</p>`), [at('1:1', 'title')], JSON.stringify(control));
+    }
+  });
+
+  it('splits no attribute but data-code at a DEL', () => {
+    assert.deepEqual(userinfoProblems(PAGE_PATH, '<p data-src="x https://u\u007F:p@host/">x</p>'), [at('1:1', 'data-src')]);
+    assert.deepEqual(userinfoProblems(PAGE_PATH, '<p data-code-x="x https://u\u007F:p@host/">x</p>'), [at('1:1', 'data-code-x')]);
+  });
+
   // The parser merges a stray <body> tag's attributes into the body it implied, which has no source position.
   it('reports an element without a source position by page only, with no line:column', () => {
     assert.deepEqual(userinfoProblems(PAGE_PATH, '<div></div><body href="https://author@example.org/">'), [`${PAGE_PATH}: href attribute has userinfo`]);

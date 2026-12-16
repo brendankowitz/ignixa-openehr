@@ -207,6 +207,36 @@ export function textUserinfo(text) {
   return scan(text, 0, new Budget());
 }
 
+/** Expressive Code's generated attribute (case-insensitive): a code block, its lines joined by DEL. */
+const CODE_ATTRIBUTE = 'data-code';
+const CODE_LINE_SEPARATOR = '\u007F';
+
+/**
+ * The reason the value of the attribute `written` is refused (textUserinfo), or undefined. The value of `data-code`, and
+ * of no other attribute, is read line by line: Expressive Code's copy button stores a code block there with its lines
+ * joined by DEL, and a URL on one line (`"system":"http://loinc.org"`) must not read as one authority with a later
+ * line's `"@`, which ends a PowerShell here-string. Each line goes through the same scan as any value (the URL search, the
+ * CSS pass, data: decoding), and the lines share one decoding budget, as one attribute.
+ *
+ * The limit: a line is judged alone, so a URL deliberately split across DEL-joined lines (`x https://u` | `:p@host/`) is
+ * not read as one URL; and a line's own control characters other than DEL are read by the normal scan, as in any value.
+ * Everywhere else a DEL or C0 control is no boundary: `title="x https://u<DEL>:p@host/"` is refused, as a browser percent-encodes the control
+ * into the userinfo.
+ */
+function valueUserinfo(written, value) {
+  if (written.toLowerCase() !== CODE_ATTRIBUTE) {
+    return textUserinfo(value);
+  }
+  const budget = new Budget();
+  for (const line of value.split(CODE_LINE_SEPARATOR)) {
+    const reason = scan(line, 0, budget);
+    if (reason !== undefined) {
+      return reason;
+    }
+  }
+  return undefined;
+}
+
 // The scan reads the HTML parser's own tree (parse5, which hast is built from), not hast: hast coerces attributes into
 // properties, splitting a list attribute (`class`, `ping`) into tokens and mapping names it knows alike (`arialabel`,
 // `aria-label`) to one property, keeping one value. parse5 keeps every attribute as written: its name lowercased by
@@ -249,11 +279,11 @@ export function* rawElements(root) {
  */
 export function attributeUserinfo(element) {
   return element.attrs.flatMap(({ name, prefix, value }) => {
-    const reason = textUserinfo(value);
+    const written = prefix === undefined ? name : `${prefix}:${name}`;
+    const reason = valueUserinfo(written, value);
     if (reason === undefined) {
       return [];
     }
-    const written = prefix === undefined ? name : `${prefix}:${name}`;
     return [{ attribute: PRINTABLE_NAME.test(written) ? written : '(unprintable name)', reason }];
   });
 }

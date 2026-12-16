@@ -1231,6 +1231,34 @@ describe('transformMarkdown links', () => {
           });
         }
 
+        // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL): a URL on one
+        // line and a here-string terminator `"@` on a later one are not one authority. Real userinfo is still refused.
+        describe('a data-code attribute, its lines joined by DEL', () => {
+          const DEL = '\u007F';
+          const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
+          const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+
+          it('accepts a URL on one line and a `"@` on a later one, leaving the HTML byte-identical', () => {
+            const body = `${codeBlock(...SNIPPET)}\n`;
+            assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+          });
+
+          it('still refuses real userinfo on a single code line, alone or among DEL-joined lines', () => {
+            assert.throws(() => transform(`# T\n\n${codeBlock('curl https://user:pw@host/')}\n`), refusedAs('data-code', HAS));
+            const among = codeBlock(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2));
+            assert.throws(() => transform(`# T\n\n${among}\n`), refusedAs('data-code', HAS));
+          });
+
+          // A DEL or C0 control is no boundary of an authority: a browser percent-encodes it into userinfo, so the URL is
+          // refused wherever it sits in a larger value of any attribute but `data-code`.
+          it('refuses a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
+            for (const control of ['\u007F', '\u0001', '\u001F']) {
+              assert.throws(() => transform(`# T\n\n<div data-src="https://u${control}:p@host/">x</div>\n`), refusedAs('data-src', HAS), JSON.stringify(control));
+              assert.throws(() => transform(`# T\n\n<p title="x https://u${control}:p@host/">x</p>\n`), refusedAs('title', HAS), JSON.stringify(control));
+            }
+          });
+        });
+
         it('scans a 200k adversarial attribute value in linear time', () => {
           const piece = "//a/ https:x/ http:/y ///z data:;base64,QQ== data:,%41 url(c\\41) 'd' \\\\e ";
           const value = piece.repeat(Math.ceil(200_000 / piece.length)).slice(0, 200_000);

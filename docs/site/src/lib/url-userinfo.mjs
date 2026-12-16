@@ -37,7 +37,11 @@ export function hasUserinfo(value) {
 }
 
 const isSlash = (code) => code === 0x2f || code === 0x5c; // `/` or `\`
-const ends = (code) => isSlash(code) || code === 0x3f || code === 0x23; // and `?` or `#`: where an authority ends
+// Where an authority ends in a text: `/`, `\`, `?` or `#`, as WHATWG ends it, and nothing else. A DEL, a C0 control, a
+// space, `"`, `<` and `>` are no boundary: WHATWG percent-encodes each into the userinfo, so `https://u<DEL>:p@host/` and
+// prose such as `https://a b@host/` are URLs with userinfo and must fail wherever they sit in a larger value. (Code that
+// joins its lines with DEL, Expressive Code's `data-code`, is split into lines by the attribute scan, not here.)
+const ends = (code) => isSlash(code) || code === 0x3f || code === 0x23;
 const SCHEME_AT = /https?:/iy;
 
 /**
