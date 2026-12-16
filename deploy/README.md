@@ -272,6 +272,11 @@ ignore system and environment proxy settings and do not follow redirects, so the
 test process and must answer at the address named. The tests create data in tenants 1 and 2, so use a stack you do not
 mind writing to.
 
+The FHIR scenarios also read `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` (default `http://localhost:18081/tenant/1`) and
+`IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` (default `http://localhost:8081/tenant/1`), and they also write to FHIR tenant 1.
+If you change `FHIR_HTTP_PORT`, change the first to match. See
+[FHIR integration](../docs/guides/getting-started.md#12-fhir-integration) in the getting-started guide.
+
 ## Troubleshooting
 
 - **Build fails restoring packages** (`NU1301`, TLS or connection errors): the build container cannot reach

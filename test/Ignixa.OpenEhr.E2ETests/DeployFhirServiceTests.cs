@@ -106,6 +106,13 @@ public sealed partial class DeployFhirServiceTests
         Value(healthcheck, "test").ShouldBe(
             "[\"CMD\", \"bash\", \"-c\", \"probe() { exec 3<>/dev/tcp/127.0.0.1/$$1 && printf 'GET %s HTTP/1.0\\\\r\\\\nHost: localhost\\\\r\\\\n\\\\r\\\\n' \\\"$$2\\\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]; }; "
             + $"probe 8080 /health/live && probe {fhirPort} /tenant/1/metadata && getent hosts sqlserver >/dev/null\"]");
+        Value(healthcheck, "interval").ShouldBe("10s");
+        Value(healthcheck, "timeout").ShouldBe("5s");
+        Value(healthcheck, "retries").ShouldBe("3");
+        Value(healthcheck, "start_period").ShouldBe("180s");
+        healthcheck.ShouldNotContain(
+            line => line.TrimStart().StartsWith("start_interval:", StringComparison.Ordinal),
+            "start_interval needs Docker Engine 25 or later, and the stack must start on older engines");
         Seconds(Value(healthcheck, "start_period")).ShouldBeGreaterThanOrEqualTo(
             Seconds(Value([.. Section(fhir, "healthcheck")], "start_period")) + Seconds(Value([.. Section(Service(OpenEhrService), "healthcheck")], "start_period")),
             "net turns healthy only once both servers are up, which comes after both servers' start periods");

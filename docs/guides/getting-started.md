@@ -1,6 +1,7 @@
 # Getting started with the compose stack
 
-This guide starts the reference deployment (SQL Server and the Ignixa openEHR server, in docker compose) and takes you
+This guide starts the reference deployment (SQL Server, the Ignixa FHIR server and the Ignixa openEHR server, in docker
+compose) and takes you
 through the first template, EHR, composition and AQL query. Every command was run against a stack started as described
 in step 2.
 
@@ -72,7 +73,7 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a
 
 | Service | What it does | Expected state |
 | --- | --- | --- |
-| `config-check` | One-shot, no network: validates `OPENEHR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. | `Exited (0)` |
+| `config-check` | One-shot, no network: validates `OPENEHR_SQL_DATABASE`, `IGNIXA_FHIR_SQL_DATABASE` (and that the two differ) and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. | `Exited (0)` |
 | `sqlserver` | SQL Server 2022, data in the volume `sqlserver-data`. Published on `127.0.0.1:14333`. | `Up (healthy)` |
 | `db-init` | One-shot: creates both servers' databases if they are missing (the openEHR server never creates its own). | `Exited (0)` |
 | `net` | Holds the network namespace `fhir` and `openehr` share and publishes their host ports; runs nothing else (step 12). | `Up (healthy)` |
@@ -693,7 +694,11 @@ They read two more settings, besides `IGNIXA_OPENEHR_E2E_BASEURL`:
 | `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` | `http://localhost:18081/tenant/1` | The FHIR server's tenant base, as the test process reaches it. |
 | `IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` | `http://localhost:8081/tenant/1` | The source base as openEHR sees it (the EHR subject namespace). |
 
-When the FHIR endpoint or the openEHR stack is unreachable and nothing else fails, the FHIR tests are skipped with a reason, not failed; a setting that is set but invalid (`IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` included) or a server that answers but is not healthy fails them instead. As for the openEHR URL (step
+When the openEHR stack is unreachable, every E2E test is skipped with a reason. When only the FHIR endpoint is
+unreachable, only the `[E2EFhirFact]` scenarios are skipped: the three sync scenarios, the failed-receipt scenario and
+the `$commit` test through the host-facing FHIR port. The `$reload` test, the other `$commit` tests and the tenant 2 and
+limit tests need only openEHR and still run. A setting that is set but invalid (`IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` included)
+or a server that answers but is not healthy fails the tests instead of skipping them. As for the openEHR URL (step
 10), they connect directly to the configured URLs and ignore system and environment proxy settings. They write Patients
 and Observations to FHIR tenant 1 and compositions to openEHR tenant 1, so use a stack you do not mind writing to.
 
@@ -709,8 +714,9 @@ project name.
 
 ## 14. Troubleshooting
 
-- **Port already in use** (`bind: address already in use`): set `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in
-  `deploy/.env`, then `up` again. Use the new port in the URLs above.
+- **Port already in use** (`bind: address already in use`): set `OPENEHR_HTTP_PORT`, `FHIR_HTTP_PORT` or
+  `OPENEHR_SQL_PORT` in `deploy/.env`, then `up` again. Use the new port in the URLs above. If you change
+  `FHIR_HTTP_PORT`, set `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` to match (step 12).
 - **Build fails restoring packages** (`NU1301`, TLS or connection errors): the build container cannot reach
   `api.nuget.org`, often behind a TLS-intercepting proxy. Set `NUGET_SOURCE` in `deploy/.env` to a NuGet proxy or
   mirror that is reachable from containers and carries every package in `Directory.Packages.props`, then run
@@ -718,8 +724,10 @@ project name.
 - **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing, or the variable is empty, which
   is how `.env.example` ships it. If the file does not exist, copy `deploy/.env.example` to it as in step 2, then set a
   password. If it already exists, the copy step does nothing, so add or fix `MSSQL_SA_PASSWORD` in the existing file.
-- **`config-check` exits 1** (`... is invalid`): `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks its
-  rules: the database name is 1 to 64 letters, digits or underscores starting with a letter; the password is 8 to 128
+- **`config-check` exits 1** (`... is invalid`, or `OPENEHR_SQL_DATABASE and IGNIXA_FHIR_SQL_DATABASE must name different
+  databases.`): `OPENEHR_SQL_DATABASE`, `IGNIXA_FHIR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env` breaks its
+  rules: each database name is 1 to 64 letters, digits or underscores starting with a letter, and the two names differ
+  (ignoring case); the password is 8 to 128
   printable ASCII characters without spaces, excluding `;` `'` `"` `{` `}` `$`. The message names the variable and never
   prints its value. Fix `deploy/.env` and run `up` again; `config-check` runs before SQL Server, so nothing else has
   started.

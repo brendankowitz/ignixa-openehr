@@ -159,7 +159,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 180s
-      start_interval: 5s
     restart: unless-stopped
 
   # The Ignixa FHIR server: the FHIR system of record, and the source the openEHR server's sync job polls.
