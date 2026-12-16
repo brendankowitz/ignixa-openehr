@@ -15,7 +15,7 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// endpoint, in ordinal key order, keyset-paged, tenant-scoped. A DataLayer subscribes (subclasses this suite) once its
 /// ingestion store implements the port, and every test then fails if it does not (<see cref="OpenEhrStoreSet.ReceiptQuery"/>
 /// is null). A DataLayer whose store does not implement it yet does not subclass it (xUnit 2 has no runtime skip). The
-/// SQL Server store subscribes when it implements the port (p24b).
+/// SQL Server store (from schema v4, migration 0004) and the in-memory store both subscribe.
 /// </summary>
 public abstract class IngestionReceiptQueryContractTests : OpenEhrStoreContractTestBase
 {

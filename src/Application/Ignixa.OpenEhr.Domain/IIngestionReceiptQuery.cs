@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.Domain;
 /// <remarks>
 /// It is not in the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers:
 /// a store implements it once it subscribes to the DataLayer test support's opt-in
-/// <c>IngestionReceiptQueryContractTests</c> suite (the SQL Server store does not yet, p24b).
+/// <c>IngestionReceiptQueryContractTests</c> suite (the in-memory store and the SQL Server store do; the latter needs
+/// schema v4, migration 0004, applied before the receipt listing is used).
 /// </remarks>
 public interface IIngestionReceiptQuery
 {

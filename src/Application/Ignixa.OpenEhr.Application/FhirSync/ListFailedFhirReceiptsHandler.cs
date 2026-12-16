@@ -17,7 +17,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </summary>
 /// <remarks>
 /// Problems, each a fixed message, checked in this order: a store that does not implement <see cref="IIngestionReceiptQuery"/>
-/// (the SQL Server store until p24b) is <see cref="OpenEhrProblem.NotSupported"/> (501); a tenant the FHIR integration
+/// (the in-memory store and, from schema v4 (migration 0004, applied before the listing is used), the SQL Server store
+/// implement it) is <see cref="OpenEhrProblem.NotSupported"/> (501); a tenant the FHIR integration
 /// does not serve is <see cref="OpenEhrProblem.NotSupported"/> (501, <c>$commit</c>'s text); a limit outside 1 to
 /// <see cref="IIngestionReceiptQuery.MaxLimit"/> is <see cref="OpenEhrProblem.Invalid"/> (400). The receipts' last
 /// errors are the sync job's own fixed sentences (it is the only writer of failures), returned as stored.

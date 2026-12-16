@@ -15,7 +15,7 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// checkpoint. A DataLayer subscribes (subclasses this suite) once its ingestion store implements the port, and every
 /// test then fails if it does not (<see cref="OpenEhrStoreSet.Checkpoints"/> is null). A DataLayer whose store does not
 /// implement it yet does not subclass it, so it runs none of these tests rather than passing them vacuously: this
-/// repository uses xUnit 2, which has no runtime skip. The SQL Server store subscribes when it implements the port (p24b).
+/// repository uses xUnit 2, which has no runtime skip. The in-memory store and the SQL Server store both subscribe.
 /// </summary>
 public abstract class IngestionCheckpointStoreContractTests : OpenEhrStoreContractTestBase
 {

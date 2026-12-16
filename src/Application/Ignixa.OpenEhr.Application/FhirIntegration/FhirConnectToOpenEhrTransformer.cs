@@ -38,17 +38,30 @@ public sealed class FhirConnectToOpenEhrTransformer(FhirConnectEngineRegistry re
         ArgumentNullException.ThrowIfNull(templateId);
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_registry.TryGet(tenantId, out FhirConnectTenantEngine? tenantEngine))
-        {
-            return Task.FromResult<FhirToOpenEhrOutcome>(new FhirToOpenEhrOutcome.NotConfigured());
-        }
+        return Task.FromResult(
+            _registry.TryGet(tenantId, out FhirConnectTenantEngine? tenantEngine)
+                ? Transform(tenantEngine, utf8Json, fhirVersion, templateId, context, cancellationToken)
+                : new FhirToOpenEhrOutcome.NotConfigured());
+    }
 
+    /// <summary>
+    /// Converts with <paramref name="tenantEngine"/>, an engine snapshot the caller already read from the registry (the
+    /// FHIR sync job's, pinned for its whole run), rather than the snapshot the registry holds now.
+    /// </summary>
+    internal static FhirToOpenEhrOutcome Transform(
+        FhirConnectTenantEngine tenantEngine,
+        ReadOnlyMemory<byte> utf8Json,
+        FhirVersion? fhirVersion,
+        string templateId,
+        ConstructionContext context,
+        CancellationToken cancellationToken)
+    {
         if (!tenantEngine.TemplateIds.Contains(templateId))
         {
-            return Task.FromResult<FhirToOpenEhrOutcome>(new FhirToOpenEhrOutcome.UnknownTemplate());
+            return new FhirToOpenEhrOutcome.UnknownTemplate();
         }
 
         FhirConnectResult<Composition> result = tenantEngine.Engine.ToOpenEhr(utf8Json, fhirVersion, templateId, context, cancellationToken);
-        return Task.FromResult<FhirToOpenEhrOutcome>(new FhirToOpenEhrOutcome.Transformed(result));
+        return new FhirToOpenEhrOutcome.Transformed(result);
     }
 }

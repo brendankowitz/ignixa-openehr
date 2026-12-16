@@ -25,8 +25,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// order: a store whose unit of work does not declare <see cref="IEnforcesSubjectLinkIdentity"/> (one that compares the
 /// subject key alone, declaring only <see cref="IEnforcesCommitPreconditions"/>, would let an EHR_STATUS change of the FHIR
 /// Patient link's scheme or party type pass) or whose ingestion store
-/// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the SQL
-/// Server store until p24b) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
+/// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the
+/// in-memory and SQL Server stores do; the SQL Server receipt query needs schema v4, migration 0004) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
 /// receipts a run leaves behind could not be listed for an operator (<see cref="ListFailedFhirReceiptsQuery"/>); so is a
 /// tenant without an enabled sync configuration, and one without a
 /// FHIR Connect engine (<c>$commit</c>'s message); a sync <see cref="FhirSyncTenant.TemplateId"/> the tenant's engine
@@ -61,16 +61,51 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// recorded, so a version superseded meanwhile (for example, by a relink and a <c>$commit</c> during its Patient read) is
 /// skipped rather than failed (replayed when the stored version is this very one). A Patient read's transport failure
 /// always stops the run with the client's reason, without a supersession re-check. Otherwise it is converted on its own
-/// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
-/// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
-/// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
-/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and
+/// first (a probe), which establishes its subject. When the engine names a
+/// Patient of the tenant's source as its subject, the Patient is always read, whatever the probe maps (F215b: a mapping
+/// can read the hydration Bundle's Patient entry directly, <c>entry.resource.ofType(Patient).name.family</c>, following no
+/// reference, so a probe that maps nothing without an <c>unresolved-reference</c> issue does not show that the Patient
+/// cannot add content; so every resource that names a readable Patient costs one Patient read, even an unmapped one), from the source (<c>{base}/Patient/{id}</c>, the
+/// job's read policy, or <c>{base}/Patient/{id}/_history/{vid}</c> when every reference to it in the resource's own
+/// top-level subject elements names that version, which the answer must then be; nested resources' references do not
+/// affect the choice: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
-/// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
-/// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
-/// no empty composition is ever committed; a probe that maps nothing with an unresolved reference but no Patient of the
-/// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
-/// <see cref="UnreadSubjectError"/>. Any other conversion is committed, and the committer's outcome
+/// entry's identity as the receipt (checked against the probe's root), and the entry is decided on that conversion.
+/// Otherwise the probe is the conversion and decides: when it is admitted and maps nothing (a composition without
+/// content), it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded when it reports no loss of
+/// source data (every issue a <see cref="FhirConnectIssueCategory.Configuration"/> one or <c>unmapped-source</c>: F215;
+/// a resource of a type or code the mappings do not cover; or a <see cref="FhirConnectIssueCategory.SourceData"/> one no
+/// mapping raised, without a <see cref="FhirConnectIssue.MappingName"/>: the engine's whole-resource scan, F219), fails
+/// with <see cref="UnreadSubjectError"/> when it reports
+/// an <c>unresolved-reference</c> issue (another server's Patient, or a subject of another type: hydration could give it
+/// content, but there is nothing the job reads, so it cannot be decided), and fails with
+/// <see cref="SourceDataLossError"/> when it reports any other loss (an invalid value, a limit, ...). When the
+/// hydrated conversion is admitted, the Patient read is also converted alone, where it is the root, as the JSON value
+/// the Bundle embeds (<see cref="FhirHydrationBundle.TryCreate"/>'s <c>patientValue</c>, not the response with its
+/// surrounding whitespace): if the engine does not admit it (it drops such a Patient from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say),
+/// the entry fails with <see cref="PatientNotAdmittedError"/>, whatever it maps and whatever subject the Bundle names (a
+/// reference elsewhere in the resource can still name that Patient), so it is never skipped as unmapped. If the engine
+/// admits it but the hydrated conversion does not name it as the subject (a reference to it names another version than
+/// the one read, so no subject is established), the entry fails with <see cref="RefusedError"/>, as the committer refuses a
+/// conversion without a subject of the source, whatever it maps. F220: when the probe maps nothing and reports no loss
+/// (the test above), a Patient read that gives no usable bytes of the Patient (404 or 410, too large, or not that
+/// Patient, each known before anything is converted with it) adds nothing a mapping could read, so the entry is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded instead; so is one that names no subject when the
+/// hydration too maps nothing and reports no loss (F220-r1). F220-r2: every admission refusal fails closed, whatever the
+/// probe gave: a Patient not admitted alone fails with <see cref="PatientNotAdmittedError"/> (the engine may drop only
+/// its entry and map the rest of the Bundle), and a hydration the engine does not admit at all (one whose Patient it
+/// withholds for a security label, or past its compact-input cap, a limit it checks first) is refused with
+/// <see cref="RefusedError"/>, so a security-labelled or malformed Patient of an otherwise unmapped resource fails
+/// visibly rather than being skipped. A hydration that names no subject yet maps something or reports a loss is refused
+/// with <see cref="RefusedError"/>; a transport failure still stops the run, and entry bytes the Bundle cannot hold still
+/// fail.
+/// A hydrated
+/// conversion that is admitted, names the Patient and maps nothing commits nothing (no empty composition is ever
+/// committed) and has two outcomes: when it reports no loss of source data (the same test) it is
+/// <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded; when it does (the Patient's mapped data in a form the
+/// engine does not carry, the resource's own data in such a form, a limit, a reference to the Patient naming another
+/// version than the one read, say), the entry fails with <see cref="SourceDataLossError"/>, holding the checkpoint while
+/// its receipt is pending. Any other conversion is committed, and the committer's outcome
 /// counts as committed, updated or replayed. A deletion is skipped in <see cref="FhirSyncDeleteMode.Ignore"/> mode, and
 /// in <see cref="FhirSyncDeleteMode.Delete"/> mode applied to the associated composition
 /// (<see cref="FhirSourceCommitter.DeleteAsync"/>; skipped when there is none, failed with
@@ -108,7 +143,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
-/// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, content that depends on
+/// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, a Patient the engine
+/// does not admit when converted alone, a conversion that maps nothing while it reports a loss of source data,
+/// content that depends on
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
@@ -134,7 +171,13 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="PageTooLarge"/>), a Patient read
 /// fails for a reason other than 404, 410 or a response too large (the client's fixed reason) and no version stored
 /// during the read supersedes the entry, the run
-/// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
+/// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. A run
+/// converts with the engine snapshot it was admitted with (the one <see cref="FhirConnectEngineRegistry"/> held for the
+/// tenant when its refusals were checked), the probe and the hydrated conversion of every entry alike, so a reload during
+/// an entry (its Patient read, say) never mixes two engines in one entry; an entry about to be converted while the
+/// registry holds another snapshot (a reload or a removal installed meanwhile) stops the run with
+/// <see cref="ConfigurationChanged"/> before anything is converted, read or recorded for it, and the next run converts
+/// it with the new engine. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
 /// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
 /// a view rather than a problem: no problem kind fits a source that misbehaves (there is no 502).
@@ -175,6 +218,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
     public const string PatientMissingError = "The FHIR source has no Patient the resource names (404 or 410).";
     public const string NotThePatientError = "The FHIR source's answer to the Patient read is not that Patient.";
+    public const string PatientNotAdmittedError = "The FHIR Connect engine did not admit the FHIR source's Patient.";
     public const string PatientTooLargeError = "The FHIR source's response is larger than the sync job reads (MaxResponseBytes).";
     public const string RefusedError = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
     public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
@@ -183,6 +227,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string PatientRelinkedError = "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.";
     public const string DeletionOvertakenError = "The deleted FHIR resource's composition got a newer version after the deletion was planned.";
     public const string UnreadSubjectError = "The FHIR resource's content depends on a subject the sync job does not read from its source.";
+    public const string SourceDataLossError = "The FHIR resource version maps nothing, and its conversion reports source data it did not carry.";
     public const string ForeignFullUrlError = "The history entry's fullUrl is not the FHIR source's URL of its resource.";
     public const string UnorderedError = FhirSourceCommitter.UnorderedSourceVersion;
     public const string NoSourceVersionError = FhirSourceCommitter.NoStoredSourceVersion;
@@ -230,13 +275,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public async Task<OpenEhrResult<FhirSyncRunView>> HandleAsync(RunFhirSyncCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (Refusal(request.TenantId, out FhirSyncTenant? tenant) is { } refusal)
+        if (Refusal(request.TenantId, out FhirSyncTenant? tenant, out FhirConnectTenantEngine? engine) is { } refusal)
         {
             return refusal;
         }
 
         long started = _timeProvider.GetTimestamp();
-        var run = new Run(tenant!, _metrics);
+        var run = new Run(tenant!, engine!, _metrics);
         try
         {
             using var timeout = new CancellationTokenSource(tenant!.RunTimeout, _timeProvider);
@@ -263,6 +308,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private static bool IsUnresolvedReference(FhirConnectIssue issue) =>
         string.Equals(issue.Code, FhirConnectIssueCodes.UnresolvedReference, StringComparison.Ordinal);
 
+    // Whether an issue says source content a mapping reads was lost, so a conversion that maps nothing while reporting it is
+    // not unmapped (F215). Not a loss: a Configuration issue (the mappings or template, never the source's content: F130),
+    // unmapped-source (admitted content no mapping covers, which is what an unmapped resource reports), and a SourceData
+    // issue no mapping raised (F219: no MappingName; the engine's whole-resource scan of an element without its R4 JSON
+    // form or of a member R4 does not define, an entry that is not read, an invalid fullUrl; a mapping that reads such a
+    // position reports it again under its own name). Every other issue is: a SourceData issue a mapping raised (an
+    // invalid value, a party reference of another type, a withheld resource, ...), an unresolved reference whoever raised
+    // it, every Limit, the scan's included (its rejected-position cap reads none of the source, and the list's truncation
+    // summary may hide a mapping's issue), and an Unclassified one (FHIR → openEHR classifies every issue: fails closed).
+    private static bool IsLoss(FhirConnectIssue issue) =>
+        issue.Category != FhirConnectIssueCategory.Configuration
+        && !string.Equals(issue.Code, FhirConnectIssueCodes.UnmappedSource, StringComparison.Ordinal)
+        && (issue.Category != FhirConnectIssueCategory.SourceData || issue.MappingName is not null || IsUnresolvedReference(issue));
+
     // An admitted conversion without a refusal whose composition has no content: the template maps nothing of the source.
     private static bool IsEmpty(FhirConnectResult<Composition> result) =>
         result.SourceAdmitted && !result.Issues.Any(IsRefusal) && result.Value is { Content: null or [] };
@@ -276,7 +335,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
     private static Step ProblemStep(OpenEhrProblem problem) => problem switch
     {
-        // The refusals were checked before the run; met now, the tenant's engine or template changed under it.
+        // The refusals were checked before the run, and the run converts with the engine it was admitted with; met now,
+        // the tenant's configuration changed under it.
         OpenEhrProblem.NotSupported or OpenEhrProblem.Invalid => Step.Stop(ConfigurationChanged),
 
         // The committer's ordering refusals (FhirSourceCommitter's remarks), each with its fixed text.
@@ -288,9 +348,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         _ => Step.Fail(NotCommittedError),
     };
 
-    private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant)
+    // engine: the tenant's engine snapshot the run is admitted with, which converts every entry of the run.
+    private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant, out FhirConnectTenantEngine? engine)
     {
         tenant = null;
+        engine = null;
         if (!_committer.StorageEnforcesPreconditions || _checkpoints is null || _ingestion is not IIngestionReceiptQuery)
         {
             return new OpenEhrProblem.NotSupported(UnsafeStorage);
@@ -301,7 +363,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return new OpenEhrProblem.NotSupported(NotEnabled);
         }
 
-        if (!_engines.TryGet(tenantId, out FhirConnectTenantEngine? engine))
+        if (!_engines.TryGet(tenantId, out engine))
         {
             return new OpenEhrProblem.NotSupported(FhirSourceConverter.NotConfigured);
         }
@@ -586,12 +648,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     }
 
     // Converts the entry (hydrating it with its Patient when the engine names one) and commits it, ordered; the step to
-    // take, before UpsertAsync orders a failure again.
+    // take, before UpsertAsync orders a failure again. Every conversion is the run's engine's (run.Engine), so a reload
+    // during the entry (its Patient read, say) never mixes two engines in one entry; an entry about to be converted while
+    // the registry holds another engine than the run's stops the run instead (ConfigurationChanged), before anything is
+    // converted, read or recorded for it, so no entry is converted with an engine already replaced when it started.
     private async Task<Step> ConvertAndCommitAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
+        if (!_engines.TryGet(tenant.TenantId, out FhirConnectTenantEngine? current) || !ReferenceEquals(current, run.Engine))
+        {
+            return Step.Stop(ConfigurationChanged);
+        }
+
         OpenEhrResult<FhirConversion> probe = await _committer
-            .ConvertAsync(tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+            .ConvertAsync(run.Engine, tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
             .ConfigureAwait(false);
         if (!probe.IsSuccess)
         {
@@ -604,35 +674,56 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return Step.Fail(IdentityMismatchError);
         }
 
-        // Unmapped for sure only when the probe maps nothing and no reference went unresolved: hydration then cannot add
-        // anything, so no Patient is read.
-        if (IsEmpty(result) && !result.Issues.Any(IsUnresolvedReference))
-        {
-            return Step.Done(FhirSyncItemOutcome.Skipped);
-        }
-
         FhirConversion conversion = probe.Value;
         if (HydrationPatient(tenant, entry, result) is { } patientId)
         {
-            var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{PatientType}/{patientId}", UriKind.Absolute);
+            // F215b: whenever the engine names a readable Patient of the source, the entry is decided on its hydrated
+            // conversion, never on the probe's emptiness: a mapping can read the hydration Bundle's Patient entry directly
+            // (entry.resource.ofType(Patient)...), following no reference, so a probe that maps nothing and reports no
+            // unresolved reference does not show that hydration cannot add content. The cost is one Patient read for
+            // every such resource, mapped or not.
+            //
+            // F220: when the probe maps nothing and reports no loss, the Patient can matter only to a mapping that reads the
+            // Bundle's Patient entry, and a Patient read that gives no usable bytes of it (404 or 410, too large, or not that
+            // Patient, each known before anything is converted with it) has nothing to add: the entry is skipped, as it was
+            // before every named Patient was read, rather than failed for a read nothing needs. F220-r2: a Patient that is
+            // read is always converted with the resource, and every admission refusal fails closed as before F220 (not
+            // admitted alone -> PatientNotAdmittedError; withheld, or a hydration not admitted -> RefusedError): an
+            // admission refusal does not show that the Patient adds nothing, since the engine may refuse the Bundle for a
+            // limit before it looks at the Patient, or drop only the Patient's entry and map the rest. Otherwise (the probe
+            // maps something or reports a loss) each read failure fails the entry. A transport failure stops the run either
+            // way: it is retryable, and says nothing about the Patient.
+            bool unmappedAlone = IsEmpty(result) && !result.Issues.Any(IsLoss);
+            Step PatientUnreadable(string error) => unmappedAlone ? Step.Done(FhirSyncItemOutcome.Skipped) : Step.Fail(error);
+
+            // A versioned subject reference resolves only to the version it names, so when every reference to the Patient in
+            // the resource's own top-level subject elements names one version, it is read (its history URL, built from the
+            // configured base and the validated id and version) and must be the one answered; otherwise the current Patient.
+            string? patientVersion = FhirHydrationBundle.SubjectVersion(tenant.Source.SourceBaseUrl, entry, patientId);
+            string patientPath = patientVersion is null ? $"{PatientType}/{patientId}" : $"{PatientType}/{patientId}/_history/{patientVersion}";
+            var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
             byte[]? bundle;
+            byte[]? patientValue;
             switch (read)
             {
                 case FhirSourceRead.Succeeded succeeded:
-                    bundle = FhirHydrationBundle.Create(tenant.Source.SourceBaseUrl, entry, patientId, succeeded.Body);
-                    if (bundle is null)
+                    if (!FhirHydrationBundle.TryCreate(
+                        tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body, out bundle, out patientValue, out FhirHydrationBundle.Refusal refusal))
                     {
-                        return Step.Fail(NotThePatientError);
+                        // Not the Patient requested; or the entry's resource bytes are not one JSON value the Bundle can
+                        // hold, so it cannot be converted with its Patient, whatever the Patient read (never thrown): the
+                        // entry's own failure, not the Patient's.
+                        return refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? Step.Fail(NotAdmittedError) : PatientUnreadable(NotThePatientError);
                     }
 
                     break;
                 case FhirSourceRead.NotFound or FhirSourceRead.Gone:
-                    return Step.Fail(PatientMissingError);
+                    return PatientUnreadable(PatientMissingError);
                 case FhirSourceRead.TooLarge:
                     // This Patient's answer is over the response bound every time, not a failure of the source or the
                     // network: the entry fails (and holds the checkpoint until it is poison), not the run.
-                    return Step.Fail(PatientTooLargeError);
+                    return PatientUnreadable(PatientTooLargeError);
                 case FhirSourceRead.Failed failed:
                     // The source or the network failed, not the entry: nothing is recorded against it, and the run stops
                     // regardless of whether a version stored during the read supersedes it.
@@ -642,7 +733,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             OpenEhrResult<FhirConversion> hydrated = await _committer
-                .ConvertAsync(tenant.TenantId, bundle, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                .ConvertAsync(run.Engine, tenant.TenantId, bundle, FhirVersion.R4, tenant.TemplateId, cancellationToken)
                 .ConfigureAwait(false);
             if (!hydrated.IsSuccess)
             {
@@ -651,19 +742,76 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
             conversion = hydrated.Value;
 
+            // Whether the engine admitted the Patient entry is decided on the Patient read alone, not on the hydrated
+            // result. The engine reads a resource only whole (FhirConnect's SourceAdmission): one whose id, meta or
+            // contained resources lack their R4 JSON form (an empty object, a duplicate member) is not read, and a Bundle
+            // entry it does not read is dropped with an ordinary source-data warning that no structured field tells from a
+            // lossy one at the same path, and that a full issue list may only count. Nor does the subject tell: a
+            // reference elsewhere in the resource (an absolute one in a contained Bundle) can still name that Patient once
+            // its entry is dropped. Converted alone, the same bytes are the root, and the engine reports an admitted root
+            // (SourceRoot) only when it read it; so an admitted hydration whose Patient is not admitted alone fails,
+            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below, whatever the
+            // probe gave (F220-r2): the refusal may be the Bundle's own (past the engine's compact-input cap, a limit the
+            // engine checks before a Patient's security label), so it is never attributed to the Patient. The probe is
+            // the Patient's JSON value exactly as the Bundle embeds it, not the response: the engine bounds its raw input
+            // including formatting, and a tenant may raise MaxResponseBytes past that bound, so a valid Patient padded with
+            // whitespace is admitted in the Bundle yet would not be alone.
+            if (conversion.Result.SourceAdmitted)
+            {
+                OpenEhrResult<FhirConversion> patient = await _committer
+                    .ConvertAsync(run.Engine, tenant.TenantId, patientValue, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!patient.IsSuccess)
+                {
+                    return ProblemStep(patient.Problem);
+                }
+
+                // F220-r2: whatever the probe gave. The engine may have dropped only the Patient's entry and mapped the rest
+                // of the Bundle (a mapping of the resource's own entry, say), so this is never taken as an unmapped entry.
+                if (!patient.Value.Result.SourceAdmitted)
+                {
+                    return Step.Fail(PatientNotAdmittedError);
+                }
+
+                // The Patient is admitted, yet the engine does not name it as the subject (a reference to it names another
+                // version than the one read, so it establishes none): the committer's refusal for want of a subject of
+                // this source, whatever it maps, rather than a skip as unmapped. F220-r1: skipped only when the probe and
+                // the hydration both map nothing and report no loss (IsEmpty: and no fatal or error issue), so that the
+                // Patient it did not resolve to added nothing; content or lost data from a Patient version the resource does
+                // not name is refused, never committed or skipped.
+                if (HydrationPatient(tenant, entry, conversion.Result) != patientId)
+                {
+                    return unmappedAlone && IsEmpty(conversion.Result) && !conversion.Result.Issues.Any(IsLoss)
+                        ? Step.Done(FhirSyncItemOutcome.Skipped)
+                        : Step.Fail(RefusedError);
+                }
+            }
+
             // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran
-            // with the Patient, so nothing more can be resolved: the resource is unmapped.
+            // with the Patient, so nothing more can be resolved: when it reports no loss (IsLoss, as for a probe without a
+            // readable Patient) the resource is unmapped. When it reports one (the Patient's mapped data in a form the
+            // engine does not carry, the resource's own, a limit, a reference to the Patient naming another version than
+            // the one read, say), it fails and holds the checkpoint rather than being skipped past lost data with no
+            // receipt.
             if (IsEmpty(conversion.Result))
             {
-                return Step.Done(FhirSyncItemOutcome.Skipped);
+                return conversion.Result.Issues.Any(IsLoss)
+                    ? Step.Fail(SourceDataLossError)
+                    : Step.Done(FhirSyncItemOutcome.Skipped);
             }
         }
         else if (IsEmpty(result))
         {
-            // The probe maps nothing but a reference went unresolved, so hydration could give it content, yet the engine
-            // names no Patient of this source to read: whether it is unmapped cannot be decided, so it fails (and holds the
-            // checkpoint) rather than being skipped past it.
-            return Step.Fail(UnreadSubjectError);
+            // No readable Patient of this source is named, so the probe is the only conversion and decides: maps nothing
+            // and reports no loss -> unmapped; an unresolved reference -> hydration could give it content, yet there is no
+            // Patient of this source to read, so whether it is unmapped cannot be decided; any other loss -> lost data.
+            // Either failure holds the checkpoint rather than skipping past it.
+            if (!result.Issues.Any(IsLoss))
+            {
+                return Step.Done(FhirSyncItemOutcome.Skipped);
+            }
+
+            return Step.Fail(result.Issues.Any(IsUnresolvedReference) ? UnreadSubjectError : SourceDataLossError);
         }
 
         var identity = new FhirSourceRoot(entry.ResourceType, entry.LogicalId, entry.VersionId);
@@ -703,12 +851,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             ? patient.LogicalId
             : null;
 
-    private sealed class Run(FhirSyncTenant tenant, FhirSyncMetrics metrics)
+    private sealed class Run(FhirSyncTenant tenant, FhirConnectTenantEngine engine, FhirSyncMetrics metrics)
     {
         private FhirSyncCounts _counts = FhirSyncCounts.None;
         private FhirSyncIssueCategories _issueCategories = FhirSyncIssueCategories.None;
 
         public FhirSyncTenant Tenant { get; } = tenant;
+
+        // The tenant's engine snapshot the run was admitted with: it converts every entry of the run.
+        public FhirConnectTenantEngine Engine { get; } = engine;
 
         public FhirSyncWindow Window { get; set; } = new(tenant.InitialStart, tenant.InitialStart);
 

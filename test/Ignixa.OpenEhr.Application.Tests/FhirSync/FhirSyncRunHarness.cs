@@ -91,9 +91,10 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// Bootstraps the tenant again with the blood pressure observation model's mappings replaced by one: the resource's
     /// <c>subject</c> followed as a Patient reference, whose <c>name.family</c> is the description. With its Patient in
     /// the source, <see cref="ObservationOfPatient"/> then converts losslessly (no issue): the engine consumes every one of
-    /// its elements and the Patient's name.
+    /// its elements and the Patient's name. With <paramref name="element"/> the Patient is followed through that element
+    /// of the resource instead (<c>focus</c>, which is not a subject element).
     /// </summary>
-    public async Task MapOnlyTheSubjectsFamilyNameAsync()
+    public async Task MapOnlyTheSubjectsFamilyNameAsync(string element = "subject")
     {
         string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure.model.yml");
         string text = await File.ReadAllTextAsync(model, CancellationToken.None);
@@ -106,7 +107,7 @@ internal sealed class FhirSyncRunHarness : IDisposable
             "  - name: \"subjectFamily\"",
             "    unidirectional: \"fhir->openehr\"",
             "    with:",
-            "      fhir: \"$resource.subject\"",
+            $"      fhir: \"$resource.{element}\"",
             "      openehr: \"$archetype/data[at0001]/events[at0006]/data[at0003]\"",
             "    reference:",
             "      resourceType: \"Patient\"",
@@ -117,6 +118,82 @@ internal sealed class FhirSyncRunHarness : IDisposable
             "            openehr: \"items[at0033]\"",
         ];
         await File.WriteAllTextAsync(model, text[..(mappings + newLine.Length)] + string.Join(newLine, lines) + newLine, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
+    /// <summary>
+    /// Bootstraps the tenant again with three more mappings in the blood pressure composition model, whose start is the
+    /// source Bundle, each reading the Bundle's Patient entry directly: its family name
+    /// (<c>$resource.entry.resource.ofType(Patient).name.family</c>, one-way) as the description, and its
+    /// <c>meta.lastUpdated</c> as the observation's mandatory history origin and event time (which a mapping of the
+    /// Bundle cannot take from an Observation's <c>effective</c>). They follow no reference, so a resource alone reports
+    /// no <c>unresolved-reference</c> issue for them, yet the Bundle it is hydrated into gains that content from its
+    /// Patient entry: <see cref="OtherObservation"/> maps nothing alone and its Patient's name when hydrated.
+    /// </summary>
+    public async Task MapTheBundlesPatientFamilyNameAsync()
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure-parent.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        text.ShouldContain("structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle");
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string[] lines =
+        [
+            "  - name: \"bundlePatientFamily\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).name.family\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0033]\"",
+            "  - name: \"bundlePatientOrigin\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/origin\"",
+            "  - name: \"bundlePatientTime\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.entry.resource.ofType(Patient).meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/time\"",
+        ];
+        await File.WriteAllTextAsync(model, text.TrimEnd() + newLine + newLine + string.Join(newLine, lines) + newLine, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
+    /// <summary>
+    /// Bootstraps the tenant again with three more mappings in the blood pressure composition model, whose start is the
+    /// source Bundle, each reading the Bundle entry whose <c>fullUrl</c> is <paramref name="fullUrl"/> (the resource's own
+    /// entry in the sync job's hydration Bundle): its <c>id</c> (one-way) as the description, and its
+    /// <c>meta.lastUpdated</c> as the observation's history origin and event time. None reads the Patient, and none maps
+    /// anything of a resource converted alone, which has no entries: <see cref="OtherObservation"/> maps nothing alone and
+    /// its own id and time in the hydration Bundle, whatever the Patient entry holds.
+    /// </summary>
+    public async Task MapTheBundlesEntryAsync(string fullUrl)
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure-parent.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        text.ShouldContain("structureDefinition: http://hl7.org/fhir/StructureDefinition/Bundle");
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string entry = $"$resource.entry.where(fullUrl = '{fullUrl}').resource";
+        string[] lines =
+        [
+            "  - name: \"bundleEntryId\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.id\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/data[at0003]/items[at0033]\"",
+            "  - name: \"bundleEntryOrigin\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/origin\"",
+            "  - name: \"bundleEntryTime\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            $"      fhir: \"{entry}.meta.lastUpdated\"",
+            "      openehr: \"$composition/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at0006]/time\"",
+        ];
+        await File.WriteAllTextAsync(model, text.TrimEnd() + newLine + newLine + string.Join(newLine, lines) + newLine, CancellationToken.None);
         OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
         bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
     }
@@ -201,6 +278,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
                 Namespace = Base,
                 Type = FhirSubjectReference.PartyType,
                 Id = new GenericId { Value = patient, Scheme = scheme },
+            },
+        });
+
+    /// <summary>
+    /// Changes the party type of the subject of the EHR of the Patient <paramref name="patient"/> to
+    /// <paramref name="partyType"/>, keeping its key (the source base URL and the Patient's id) and its id scheme, by an
+    /// EHR_STATUS update straight to the store (as another writer would): the EHR is still found by the Patient's key, but
+    /// its subject is no longer a FHIR Patient link.
+    /// </summary>
+    public Task ChangeSubjectPartyTypeAsync(string patient, string partyType) =>
+        UpdateEhrStatusAsync(patient, status => status.Subject = new PartySelf
+        {
+            ExternalRef = new PartyRef
+            {
+                Namespace = Base,
+                Type = partyType,
+                Id = new GenericId { Value = patient, Scheme = FhirSubjectReference.Scheme },
             },
         });
 
@@ -353,11 +447,21 @@ internal sealed class FhirSyncRunHarness : IDisposable
     public static string Observation(string id, string version, string patient = "p1", int minutes = 0) =>
         WithLastUpdated(FhirIntegrationHarness.BloodPressureObservationWith(id, version, $"Patient/{patient}"), minutes);
 
-    /// <summary>An Observation of a code the blood pressure mappings do not cover.</summary>
-    public static string OtherObservation(string id, string version) =>
-        WithLastUpdated(
-            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]},"subject":{"reference":"Patient/p1"}}""",
-            minutes: 0);
+    /// <summary>
+    /// An Observation of a code the blood pressure mappings do not cover, whose subject is <paramref name="subject"/> (none
+    /// when null).
+    /// </summary>
+    public static string OtherObservation(string id, string version, string? subject = "Patient/p1")
+    {
+        JsonObject observation = JsonNode.Parse(
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]}}""")!.AsObject();
+        if (subject is not null)
+        {
+            observation["subject"] = new JsonObject { ["reference"] = subject };
+        }
+
+        return WithLastUpdated(observation.ToJsonString(), minutes: 0);
+    }
 
     /// <summary>
     /// An Observation <paramref name="id"/> version <paramref name="version"/> of Patient <paramref name="patient"/> that
@@ -365,8 +469,15 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// and its Patient in the source, it converts losslessly.
     /// </summary>
     public static string ObservationOfPatient(string id, string version, string patient = "p1") =>
+        ObservationOfSubject(id, version, $"Patient/{patient}");
+
+    /// <summary>
+    /// <see cref="ObservationOfPatient"/> with <paramref name="reference"/> as its subject's reference as written (a
+    /// versioned one, <c>Patient/p1/_history/1</c>, say).
+    /// </summary>
+    public static string ObservationOfSubject(string id, string version, string reference) =>
         WithLastUpdated(
-            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"effectiveDateTime":"2024-05-01T09:30:00+02:00","subject":{"reference":"Patient/{{{patient}}}"}}""",
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"effectiveDateTime":"2024-05-01T09:30:00+02:00","subject":{"reference":"{{{reference}}}"}}""",
             minutes: 0);
 
     /// <summary>
@@ -382,11 +493,11 @@ internal sealed class FhirSyncRunHarness : IDisposable
         return observation.ToJsonString();
     }
 
-    public static string Patient(string id, string? servedId = null, string? family = "Example") =>
+    public static string Patient(string id, string? servedId = null, string? family = "Example", string version = "1") =>
         WithLastUpdated(
             family is null
-                ? $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"}}"""
-                : $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"},"name":[{"family":"{{{family}}}"}]}""",
+                ? $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"{{{version}}}"}}"""
+                : $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"{{{version}}}"},"name":[{"family":"{{{family}}}"}]}""",
             minutes: 0);
 
     /// <summary>A history entry that creates or updates <paramref name="resource"/>.</summary>

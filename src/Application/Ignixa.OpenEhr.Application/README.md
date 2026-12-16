@@ -79,7 +79,7 @@ an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the resul
 | `$toopenehr` | `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | `ToOpenEhrCommand` | 200 | `FhirConnectParametersJson.Write(writer, ToOpenEhrView)` |
 | `$commit` | `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | `CommitFhirCommand` | 201 (`Created`), 200 (`Updated`, `Replayed`) | `FhirConnectParametersJson.Write(writer, CommitFhirView)` |
 | `$tofhir` | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200 | `FhirConnectBundleJson.Write(writer, ToFhirView)` |
-| reload | the admin endpoint (Bison's route) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) |
+| reload | `POST /tenant/{tenantId}/admin/fhir-connect/$reload` (`OpenEhrAdmin` policy; the Api README, [FHIR Connect](../Ignixa.OpenEhr.Api/README.md#fhir-connect)) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) as a JSON object with camelCase members |
 
 Success answers are `application/fhir+json; charset=utf-8` (FHIR R4) when the request's `Accept` allows
 `application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and
@@ -137,7 +137,8 @@ answers to an inconsistent one (`EhrNotFound`, `NotFound`, `Invalid` for a kind 
 
 ### Configuration (`OpenEhr:FhirIntegration`)
 
-Bison binds the section to `FhirIntegrationOptions`; `OpenEhrApplicationModule` snapshots and validates it into
+The Web host binds the section to `FhirIntegrationOptions` (`FhirIntegrationOptionsSetup`, setting by setting; the key
+rules are in the Api README, [Configuration](../Ignixa.OpenEhr.Api/README.md#configuration)); `OpenEhrApplicationModule` snapshots and validates it into
 `FhirIntegrationSettings` when the container is built, so malformed configuration fails `Build()` with an
 `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
 `Tenants[i].CarriedSecurityLabels[k]`) and rule, never a configured value. The defaults serve no tenant.
@@ -331,17 +332,22 @@ In order:
    `IngestionAssociationClaimContractTests` and `SubjectLinkPreconditionContractTests` suites) and the whole link by
    implementing `IEnforcesSubjectLinkIdentity`, which extends it (it subscribes to
    `SubjectLinkIdentityPreconditionContractTests` too); every suite checks its declaration. `$commit` requires
-   `IEnforcesSubjectLinkIdentity`, which the in-memory store declares. The SQL Server store declares only
-   `IEnforcesCommitPreconditions` until p24b implements the whole link, so with it every `$commit` is 501.
+   `IEnforcesSubjectLinkIdentity`, which the in-memory store and the SQL Server store both declare (p24b), so `$commit`
+   works on SQL Server.
    `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
+
+An admitted conversion that maps nothing (a composition without content) is not refused: when the normal commit checks
+pass, `$commit` persists it as an empty composition (201 when it creates the composition, 200 when it updates or
+replays one), and the response carries the engine's `fidelity` and every issue in `outcome`; the sync job never
+commits one (**Entries**). Recorded as F218.
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
 | Updated, or replayed | (none: `Outcome` `Updated` or `Replayed`) | 200 | Parameters |
-| The storage does not enforce the commit preconditions (its unit of work is not `IEnforcesSubjectLinkIdentity`, which the SQL Server store is not until p24b; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
+| The storage does not enforce the commit preconditions (a store whose unit of work does not declare `IEnforcesSubjectLinkIdentity`; checked first) | `NotSupported` | 501 | `This server's storage cannot commit FHIR sources safely.` |
 | Tenant not configured, or without an engine | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | No `templateId`, or one the engine does not map to | `Invalid` | 400 | as for `$toopenehr` |
 | The associated composition's latest version is the last version number (`int.MaxValue`) | `Invalid` | 400 | as for the composition routes |
@@ -438,12 +444,17 @@ the engine produced no Bundle (an engine-level fatal issue) the response is stil
 
 The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
 its system-level history and commits every resource version through the same committer as `$commit`
-(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`; the host schedules
-runs, exports the metrics and serves the failed-receipts listing.
+(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`. The hosts implement the
+rest (p23b), and the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#fhir-sync-job), is the reference for it:
+the Web host schedules the runs (`FhirSyncHostedService`, a `BackgroundService`) and exports the metrics, and the Api
+serves the failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`, `FhirSyncAdminEndpoints`).
+The heading's "contract for Bison" is kept only so that links to its anchor still work.
 
 ### Configuration (`OpenEhr:FhirSync`)
 
-The host binds the section to `FhirSyncOptions`; `OpenEhrApplicationModule` validates it against the FHIR integration
+The Web host binds the section to `FhirSyncOptions` (`FhirSyncOptionsSetup`, setting by setting and strictly: the Api
+README, [Configuration](../Ignixa.OpenEhr.Api/README.md#configuration), has the accepted forms of each value);
+`OpenEhrApplicationModule` validates it against the FHIR integration
 settings and snapshots it into `FhirSyncSettings` when the container is built, so malformed configuration fails
 `Build()` with an `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
 `Tenants[i].Auth.Field`) and rule, never a configured value (tokens and secrets included). The defaults sync no
@@ -452,8 +463,8 @@ tenant. A disabled entry is validated like any other.
 | Field | Default | Rule |
 | --- | --- | --- |
 | `Tenants[i].TenantId` | | positive, at most once, and a tenant of `OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must use `https` unless its host is loopback (`localhost` or a loopback IP address) |
-| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant |
-| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days |
+| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant (the Web host starts one loop for each enabled tenant and none for a disabled one) |
+| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days; the Web host also requires at least one second (`OpenEhr:FhirSync:Tenants[i].Interval: the interval must be at least 00:00:01.`), and waits it after a run **ends** |
 | `Tenants[i].Overlap` | `00:05:00` | 0 to 1 day: a window starts this long before the checkpoint, and receipts make the re-read a no-op; a start that would fall before the earliest representable instant is that instant |
 | `Tenants[i].Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now (the end itself is excluded: a version at it belongs to the next window) |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
@@ -566,8 +577,8 @@ caller's token is thrown). The caller builds the URI and parses the body.
   `urn:uuid:` such as the error entry's, `/{type}/{id}`) the entry is kept but marked, and the run **fails** it as an
   item (**Entries** below), not the walk: the rest of the window is the source's own and is still applied. An absent
   `fullUrl` is accepted. The resource is passed on as the exact UTF-8 bytes
-  of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
-  ingress.
+  of its JSON value; nothing of it beyond its identity is interpreted by the walk (hydration reads the version its
+  subject reference names, **Entries** below), and the engine measures it again through its raw ingress.
 - **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
   `MaxWindowBytes`) and sorted oldest first: by instant,   then version id (ids whose digit value fits `Int64`
     numerically and before every other id; all other ids ordinally), stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
@@ -575,10 +586,16 @@ caller's token is thrown). The caller builds the URI and parses the body.
 
 ### Running the job (`RunFhirSyncCommand`)
 
-`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. Bison's
-`BackgroundService` sends it for every tenant of `FhirSyncSettings.Tenants` whose `Enabled` is true, every `Interval`,
-and **must run at most one sync run per tenant at a time, across every instance of the server** (with several
-instances, a lease or a single scheduling instance per tenant): the Application does not serialise runs. The ordering
+`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. The Web host's
+`FhirSyncHostedService` (a `BackgroundService`) sends it, in a fresh DI scope, for every tenant of
+`FhirSyncSettings.Tenants` whose `Enabled` is true: once the host has started (after the schema deployment and the FHIR
+Connect bootstrap), one loop per tenant, the first run at once and each next run `Interval` after the previous one
+**ended** (the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#scheduling), has the scheduling, the logging
+and the HTTP EventSource guard). The Application requires **at most one sync run per tenant at a time, across every
+instance of the server**, and does not serialise runs; the host enforces it only within its process (the loop above, so
+the runs of one tenant never overlap there) and has no cross-instance lease. Across instances it is the operator's rule
+([Operator rules](../Ignixa.OpenEhr.Api/README.md#operator-rules)): run the job for a tenant on exactly one instance and
+set `OpenEhr:FhirSync:Tenants:{i}:Enabled` to `false` for that tenant on the others. The ordering
 guarantees below (a resource's versions are applied in the order they were made: deferral and superseded skips) rely
 on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
 one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
@@ -594,13 +611,13 @@ committed and the checkpoint does not move:
 
 | Problem | HTTP | When | Message |
 | --- | --- | --- | --- |
-| `NotSupported` | 501 | the unit of work does not declare `IEnforcesSubjectLinkIdentity` (the SQL Server store until p24b), or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
+| `NotSupported` | 501 | the unit of work does not declare `IEnforcesSubjectLinkIdentity`, or the ingestion store does not implement both `IIngestionCheckpointStore` and `IIngestionReceiptQuery` (without the receipt query the failed receipts a run leaves behind could not be listed for an operator) | `This server's storage cannot run the FHIR sync job safely.` |
 | `NotSupported` | 501 | the tenant has no sync entry, or its entry is disabled | `The FHIR sync job is not configured or not enabled for this tenant.` |
 | `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
 | `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
 
-A refused run records no metrics. The host logs the message and tries again on the next interval (a bootstrap or a
-reload may fix the last two).
+A refused run records no metrics. The Web host logs the message at Warning and tries again on the next interval (a bootstrap or a
+reload may fix the last two). A disabled tenant is never sent, so the second refusal comes only from a caller other than the host's loop.
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
 `PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
@@ -633,10 +650,22 @@ refused conversion's reason is on its receipt). No issue code, message, path or 
   MaxResponseBytes.`), a Patient read's transport
   failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, and a concurrent
   supersession does not suppress the transport failure), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
-  configuration changed during the run.`
+  configuration changed during the run.` (below)
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
 - Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
   moved (it moves last), and receipts make the next run's re-read a no-op.
+
+**The run's engine (F192).** A run converts with the tenant's FHIR Connect engine as the registry held it when the run
+was admitted (the snapshot whose templates the refusals above checked), for every conversion of the run: an entry's
+probe and its hydrated conversion are always the same engine's, so a reload (`BootstrapFhirConnectHandler`) landing
+during an entry, while its Patient is read, say, never mixes two mapping sets in one entry; that entry is converted
+and committed with the run's engine. Before each entry is converted, the run checks that the registry still holds that
+snapshot (by reference: every bootstrap installs a new one, even from unchanged files); when a reload or a removal has
+installed another, the run stops as `Failed` with `The tenant's FHIR Connect configuration changed during the run.`
+before anything is converted, read from the source or recorded for that entry, the checkpoint unchanged, and the next
+run (admitted with the new engine) reads the window again: entries already committed are replayed, and the rest are
+converted with the new engine. Entries that convert nothing (replayed, skipped before conversion, deletions) do not
+check.
 
 ### Entries
 
@@ -716,26 +745,147 @@ Entries are handled oldest first.
   the job does not read, a refusal for its subject) is **skipped** instead (**replayed** when the stored version is this
   very one, which `$commit` committed meanwhile), with nothing recorded, if a stored version supersedes it by then. A
   Patient read's transport failure always stops the run with the client's reason, without a supersession re-check.
-- Otherwise it is converted on its own (a probe). When the engine admits it, the template maps nothing of
-  it (a composition without content) and the conversion reports no `unresolved-reference` issue, reading its Patient
-  could not change that (a resource type or code the mappings do not cover, such as the Patients themselves), so it is
-  **skipped** with nothing read or recorded.
+- Otherwise it is converted on its own (a probe), which establishes its subject. When the engine names a Patient of
+  the tenant's source as that subject, the entry is always hydrated (next item) and decided on the hydrated
+  conversion, whatever the probe maps (F215b): a mapping can read the hydration Bundle's Patient entry directly
+  (`$resource.entry.resource.ofType(Patient).name.family` in a model that starts at the Bundle), following no
+  reference, so a probe that maps nothing and reports no `unresolved-reference` issue does not show that the Patient
+  cannot add content. The cost: every resource that names a readable Patient costs one Patient read, even one the
+  mappings do not cover. When such a probe maps nothing and reports no loss (the test below), the job's policy is that a
+  Patient read giving no usable bytes (404 or 410, too large, or not that Patient: an identity or version mismatch,
+  a duplicate `meta.versionId` included, checked before any conversion) **skips** the entry, as before F215b, rather
+  than failing it (F220, table below): there is no Patient for the hydration to add. This is a policy, not a proof:
+  a mapping can need the hydration Bundle without reading the Patient entry (one gated on the resource entry's
+  `fullUrl`, say), and such a resource is skipped too when its Patient cannot be read. A Patient that is read is always converted with the resource, and every
+  admission refusal (a Patient not admitted alone, one withheld for a security label, a hydration Bundle not admitted)
+  **fails** the entry as before F220, whatever the probe maps (F220-r2: **Known limits**); a hydration that names no
+  subject yet carries something (content, a loss) is refused (F220-r1). The read's own failures decide only when the
+  probe maps something or reports a loss. Only when the engine names no
+  Patient of the source to read (no subject, another server's
+  Patient, a subject of another type, or the Patient itself) does the probe decide. When the engine admits it and the
+  template maps nothing of it (a composition without content), it is **skipped** with nothing read or recorded if the
+  conversion reports no loss of source data (F215: every issue is a `Configuration` one, which concerns the mappings
+  or the template and never the source's content, or `unmapped-source`, the admitted content no mapping covers; a
+  resource type or code the mappings do not cover, such as the Patients themselves; or, F219, a `SourceData` issue
+  without a `MappingName`, which the engine's whole-resource admission scan reports for an element without its R4 JSON
+  form or a member R4 does not define, such as an undeclared `fooBar`, `valueQuantity.value` `"abc"`, `issued`
+  `"yesterday"` or `note[0].text` `5` on an Observation no mapping covers: no mapping read it, and a mapping that does
+  read such an element reports it again under its own name). Any other issue is a loss: a `SourceData` issue a
+  mapping raised (an invalid value such as a mapped `code.text` that is a number or empty, a withheld resource, a
+  party reference to a resource of another type, ...), an unresolved reference, or a `Limit` (the scan's too: past
+  its cap of rejected positions none of the source is read, and the issue list's truncation summary can hide a
+  mapping's issue). When it reports an
+  `unresolved-reference` issue, the subject could add content but the job does not read it, so whether it is unmapped
+  cannot be decided and the entry **fails** (`The FHIR resource's content depends on a subject the sync job does not
+  read from its source.`); when it reports any other loss the entry **fails** (`The FHIR resource version maps
+  nothing, and its conversion reports source data it did not carry.`). Either failure holds the checkpoint while its
+  receipt is pending.
 - When the engine names a Patient of the tenant's source as the resource's subject, `{SourceBaseUrl}/Patient/{id}` is
   read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
-  JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
+  JSON object of type `Patient` with that id (its `resourceType` and `id` each present once, as strings that decode,
+  among member names that all decode: a duplicate or undecodable identity field fails the entry as not the Patient,
+  never the run). A `meta` or `meta.versionId` the answer supplies is read as strictly on every read, the current
+  Patient's too (F196-r2): `meta` once and an object, its `versionId` once, a string that decodes and a FHIR id; a
+  duplicate, undecodable or malformed one fails the entry as not the Patient rather than bundling a Patient the engine
+  would drop. A current-version read requires no version. When the entry's resource bytes are not one JSON value the
+  Bundle can hold, the entry fails with `The FHIR resource version was not admitted or could not be converted.`
+  (never an exception out of the run).
+  Which version is read is the sync job's read policy, not the engine's: the engine names the subject without its
+  version, resolves a versioned reference only to the version it names, and may resolve an unversioned reference
+  against whatever version of the Patient the Bundle supplies, a historical one included. The job reads the current
+  Patient, `{SourceBaseUrl}/Patient/{id}`, unless the resource's own top-level subject elements name exactly one
+  version of that Patient and none of them names it without a version (F196); then it reads that version,
+  `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base, the validated id and `vid`, never
+  from the reference's text; under the source's base like any read), and the answer must also have that
+  `meta.versionId`, else the entry fails as not the Patient (below); a 404 or 410 fails it as a Patient the source
+  does not have, as for the current version. The subject elements are the R4 elements `subject` and `patient` **of the
+  entry resource's type** that allow a Reference (every repetition of a repeating one, mirroring FhirConnect's
+  `FhirSource.CheckSubjects`), so a member the type does not have, such as `Observation.patient`, is ignored as the
+  engine ignores it. Only the entry's resource itself is read (F196-r2): references in the resources it holds
+  (`contained`, `Bundle.entry.resource`, `Parameters.parameter.resource`) do not affect the version read, since which
+  of those the engine admits is its own decision (it drops a `Parameters` group with a `null` item, say); whether a
+  nested reference is satisfied by the version read is the engine's to resolve or report. In those elements a
+  reference names the Patient when it is `Patient/{id}` or `{base}Patient/{id}`, optionally followed by
+  `/_history/{vid}` (`vid` a FHIR id other than `.` or `..`), with a written base that is the source's when compared
+  canonically, as the configured base is validated and the engine reports a base (`FhirIntegrationTenant.RestBase`:
+  scheme and host case-insensitive, no default port, so `https://fhir.example.org:443/r4/Patient/p1/_history/1` is the
+  source's); a base with a dot segment, user information, or a character outside the engine's reference grammar (`%`,
+  `\`, white space) names no Patient. One that names no version, two different versions, or a subject element that
+  cannot be read for certain (a duplicate or undecodable member) reads the current Patient, and the engine reports
+  what it then cannot resolve. That canonical comparison is the job's, and only chooses the version once the engine
+  has named the Patient; whether a written reference establishes the subject at all is the engine's rule
+  (FhirConnect's `SubjectLiteral`), which takes a lower-case scheme and host only. So for
+  `HTTPS://FHIR.EXAMPLE.ORG/r4/Patient/p1/_history/1` the engine names no Patient of the source and nothing is read
+  or hydrated: the resource is converted alone (and fails as depending on a subject the job does not read when that
+  maps nothing, below). The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
   **Order**; `$commit` records none, so its compositions are unchanged.
-  Otherwise the resource alone is converted. A hydrated conversion that is admitted but maps nothing (no content, for
-  example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
-  so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
-  Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
-  is unmapped cannot be decided, so the entry **fails** (`The FHIR resource's content depends on a subject the sync job
-  does not read from its source.`) rather than being skipped past the checkpoint. Any other conversion is committed, and the committer's outcome
+  Otherwise the resource alone is converted. When the hydrated conversion is admitted, the Patient read is also
+  converted alone, as the root: its JSON value exactly as the hydration Bundle embeds it (without the whitespace around
+  it in the response, which the engine's raw input bound counts, so a valid Patient padded past that bound by a raised
+  `MaxResponseBytes` is admitted in the Bundle and alone alike), so the engine reports it as the admitted root exactly
+  when it read it. A refusal means the engine does not admit that resource (as root, with the same admission rules an
+  entry gets). A
+  Patient the engine does not admit alone **fails** the entry (`The FHIR Connect engine did not admit the FHIR source's
+  Patient.`), whatever it maps and whatever subject the Bundle names (F201): the engine reads a resource only whole, and
+  drops from the Bundle a Patient whose `id`, `meta` or `contained` resources lack their R4 JSON form (an empty object, a
+  duplicate member such as two `meta.source`, which the job's identity checks do not refuse), reporting it with an
+  ordinary source-data warning that no structured field tells from a lossy one at the same path. The subject cannot
+  tell either: a reference elsewhere in the resource (an absolute one in a contained Bundle, say) can still name that
+  Patient once its entry is dropped. This text is used only for that confirmed admission failure. A hydrated
+  conversion whose Patient is admitted but which does not name it as the subject (no subject is established, for
+  example when a reference to the Patient names another version than the one read, which it does not resolve to) also
+  **fails**, whatever it maps, with the committer's refusal for want of a subject of the source (`The FHIR resource
+  version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
+  skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
+  committer with the same text (a Patient with a security label the engine withholds, say, which refuses the whole
+  Bundle: one subject cannot be established without withheld evidence; or a resource within the engine's 4 MiB
+  compact-input cap alone whose Bundle with its Patient is past it: the engine checks that limit before a Patient's
+  security label). When the probe maps nothing and reports no loss (F220, the table below), the read's own failures
+  (404 or 410, too large, not that Patient) **skip** the entry instead, and so does a hydration that names no subject
+  when it too maps nothing and reports no loss and no fatal or error issue (F220-r1). Every admission refusal still
+  **fails** (F220-r2): a Patient not admitted alone, since the engine may drop only that entry and map the rest of the
+  Bundle (a mapping of the resource's own entry, say); and a hydration Bundle not admitted, since its refusal may be the
+  Bundle's own rather than the Patient's. One that names no subject yet has content or a loss is from a Patient
+  version the resource does not name, and also **fails** with the committer's refusal.
+  A hydrated conversion that is admitted, names the Patient and maps nothing (no content) never files an empty
+  composition, and has two outcomes. When it reports no loss of source data (the same test as above; for example a
+  resource the mappings do not cover, or a mapping that reads only the Patient and a Patient without that data) it is
+  **skipped** with nothing recorded. When it
+  reports one (the Patient's mapped `name.family` a number, empty, duplicated, an array or an unpaired surrogate, a
+  `name` that is `[{}]` or an object, more names than one read may match, the resource's own mapped `code.text` a
+  number or empty, or a reference to the Patient naming another
+  version than the one read, say `focus` = `Patient/p1/_history/2` beside a subject naming version 1) it is not
+  unmapped, so the entry **fails** (`The FHIR resource version maps nothing, and its conversion reports source data it
+  did not carry.`) and,
+  like any item failure, holds the checkpoint while its receipt is pending (a poison receipt no longer does). When no
+  Patient is read, the probe decides as above. Any other conversion is committed, and the committer's outcome
   is **committed** (a new composition), **updated** (the next version of the resource's composition) or **replayed**.
+
+  The outcome of an entry whose engine names a readable Patient of the source, by what its probe (the resource alone)
+  found and what its Patient read gave (F220, F220-r2). "Maps nothing, no loss" is the probe's test above; the hydrated
+  conversion's outcome is the same in both columns once the Patient is read and admitted and named as the subject.
+
+  | Patient read or hydration | Probe maps something, or maps nothing with a loss | Probe maps nothing, no loss |
+  | --- | --- | --- |
+  | 404 or 410 | **fails**: `The FHIR source has no Patient the resource names (404 or 410).` | **skipped** |
+  | Larger than `MaxResponseBytes` | **fails**: `The FHIR source's response is larger than the sync job reads (MaxResponseBytes).` | **skipped** |
+  | Not that Patient (another id or version, an identity that cannot be read for certain) | **fails**: `The FHIR source's answer to the Patient read is not that Patient.` | **skipped** |
+  | Not admitted alone (a `meta` holding an empty object or a duplicate member, say) | **fails**: `The FHIR Connect engine did not admit the FHIR source's Patient.` | **fails** with the same text (F220-r2) |
+  | Admitted, but not the hydrated subject (a reference naming another version) | **fails**: `The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.` | **skipped** when the hydrated conversion too maps nothing and reports no loss and no fatal or error issue; else **fails** with the same text (F220-r1) |
+  | The hydration Bundle not admitted (a security label the engine withholds, the Bundle past the engine's 4 MiB compact-input cap, say) | **fails** with the committer's refusal: `The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.` | **fails** with the same text (F220-r2) |
+  | Transport failure | the run stops with the client's reason, nothing recorded | the same |
+  | Read, admitted and the subject: the hydrated conversion has content | committed (or updated, replayed, refused by the committer) | the same |
+  | Read, admitted and the subject: maps nothing, with a loss | **fails**: `The FHIR resource version maps nothing, and its conversion reports source data it did not carry.` | the same |
+  | Read, admitted and the subject: maps nothing, no loss | **skipped** | the same |
+
+  The entry's own failures are not the Patient's and are unchanged in both columns: entry bytes the Bundle cannot hold
+  (`The FHIR resource version was not admitted or could not be converted.`), and a hydrated conversion that is admitted
+  but carries a fatal or error issue (refused by the committer).
 - A deletion is **skipped** in `Ignore` mode. In `Delete` mode the resource's associated composition gets a deleted
   version, committed with the deletion's receipt, the association unchanged as its precondition, the FHIR Patient link
   of the Patient the composition was committed for (key, scheme and party type) as its subject precondition, and the
@@ -763,7 +913,8 @@ Entries are handled oldest first.
   deletion checked the link and before planning read the EHR_STATUS again (planning refuses the locked EHR before the
   store's atomic subject check can refuse the relink), records the relink refusal, which stands, not a problem after
   which a later run, once the EHR is unlocked and `$commit` has stored an older version for the new Patient, would
-  plan afresh and delete that Patient's composition. The retry is pinned to the
+  plan afresh and delete that Patient's composition (unless the link is reverted to the pinned Patient before that
+  re-read: **Known limits**, F194). The retry is pinned to the
   composition version the first attempt planned against as well: when the Patient still matches but the composition
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
@@ -790,11 +941,13 @@ Entries are handled oldest first.
   one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
+  FHIR Connect engine did not admit the FHIR source's Patient.`, `The
   FHIR source's response is larger than the sync job reads (MaxResponseBytes).` (the Patient read), `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
   not modifiable.`, `The FHIR resource version could not be committed.`, `The FHIR resource's content depends on a
-  subject the sync job does not read from its source.`, `The stored composition's FHIR source version cannot be
+  subject the sync job does not read from its source.`, `The FHIR resource version maps nothing, and its conversion
+  reports source data it did not carry.`, `The stored composition's FHIR source version cannot be
   ordered against this one.`, `The stored composition names no FHIR source version of this resource to order this one
   against.` or (a deletion) `The deleted FHIR resource's
   EHR is no longer linked to the Patient its composition was committed for.` or `The deleted FHIR resource's
@@ -806,7 +959,9 @@ Entries are handled oldest first.
 ### Metrics (`FhirSyncMetrics`)
 
 One `System.Diagnostics.Metrics.Meter` named `Ignixa.OpenEhr.FhirSync` (`FhirSyncMetrics.MeterName`), registered as a
-single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemetry, `AddMeter("Ignixa.OpenEhr.FhirSync")`).
+single instance by `OpenEhrApplicationModule`; the Web host exports it: `Program.cs` adds it to the OpenTelemetry metrics
+pipeline (`AddMeter(FhirSyncMetrics.MeterName)`, exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; the Api
+README, [Metrics](../Ignixa.OpenEhr.Api/README.md#metrics)). A run the host skips (its EventSource guard) records nothing either.
 
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
@@ -833,7 +988,10 @@ failed, or ended by an exception) records its duration.
 
 ### Failed receipts (`ListFailedFhirReceiptsQuery`)
 
-For Bison's admin endpoint (its route and JSON are the Api's to choose). `ListFailedFhirReceiptsQuery(TenantId,
+The Api serves it as `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts?limit=&after=` (`FhirSyncAdminEndpoints`,
+`OpenEhrAdmin` policy) and writes the JSON itself; the route, the parameters, the answer
+(`{"receipts":[{"resourceType","id","versionId","attempts","lastError"}],"next":"Type/id/_history/version"|null}`) and its
+problems are in the Api README, [Failed receipts](../Ignixa.OpenEhr.Api/README.md#failed-receipts). `ListFailedFhirReceiptsQuery(TenantId,
 Limit, After)` → `OpenEhrResult<FailedFhirReceiptsView>` lists the tenant's `Failed` receipts of its FHIR source in key
 order (resource type, logical id, version id, each ordinal), one keyset page at a time.
 
@@ -849,8 +1007,7 @@ order (resource type, logical id, version id, each ordinal), one keyset page at 
 ### Storage
 
 The job needs three things of the store: the commit preconditions with the whole subject link
-(`IEnforcesSubjectLinkIdentity`, as `$commit`; the SQL Server store declares only `IEnforcesCommitPreconditions` until
-p24b, so the job refuses to run on it), and
+(`IEnforcesSubjectLinkIdentity`, as `$commit`), and
 two optional ports in the `Ignixa.OpenEhr.Domain` namespace, which the Application finds on the `IIngestionStore`
 instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterfaces`):
 
@@ -863,10 +1020,14 @@ instance (`ingestion as ...`; the in-memory store registers `AsImplementedInterf
 
 They are not in `Ignixa.OpenEhr.Domain.Storage`, whose interfaces every provider must register. The in-memory store
 implements both. A run needs both ports (and the preconditions) or is refused (501): the checkpoint port to advance,
-and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements neither
-yet** (it declares the key-only preconditions, `IEnforcesCommitPreconditions`, but not `IEnforcesSubjectLinkIdentity`),
-so with SQL Server every run and every `$commit` is refused (501) and the failed-receipts listing answers 501 until p24b
-(both ports and the whole subject link, each subscribing to its contract suite) lands.
+and the receipt query so the failed receipts it leaves behind can be listed. **The SQL Server store implements both
+ports and declares `IEnforcesSubjectLinkIdentity` (p24b), so `$commit`, the sync run and the failed-receipts listing work
+on SQL Server.** These are capabilities of the provider, not of the installed schema: the receipt query additionally
+needs schema v4 (migration `0004`, which adds the index and the ordinal sort-key function it pages by; see the SQL Server
+README, "Ingestion receipt paging"). Apply `0004` before the receipt listing is used; on an older schema the listing
+fails in the database rather than answering 501.
+A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implement both ports, is refused as above
+(501).
 
 ### Outbound security (summary)
 
@@ -874,7 +1035,8 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   each `next` link (absolute, same origin compared canonically, no user information, and with exactly the path
   `{SourceBaseUrl}/_history` as written, so only its query differs from the first page's: `;` parameters,
   percent-encoding, dot segments, backslashes and empty segments are refused before anything is sent) and
-  `Patient/{id}` reads with a validated FHIR id. Redirects are never followed.
+  `Patient/{id}` reads with a validated FHIR id (and `Patient/{id}/_history/{vid}` for a versioned subject reference,
+  `vid` a validated FHIR id other than a dot segment). Redirects are never followed.
 - Proxies: a plaintext request (an `http` source or token endpoint, loopback only) never goes through a proxy, so its
   credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
   it.
@@ -885,7 +1047,8 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   the query is redacted) and, at Verbose, `Private.InternalDiagnostics.System.Net.Http` (the full URL and headers,
   the bearer token included) with `Private.InternalDiagnostics.System.Net.Sockets` (the raw bytes sent). **The host
   must not enable those EventSources** (an in-process `EventListener`, or EventPipe/`dotnet-trace` providers) where
-  the sync job runs, or must filter them.
+  the sync job runs, or must filter them. The Web host registers no listener, and its job checks them before every run
+  and pauses (failing closed) while one is enabled (the Api README, [HTTP EventSource guard](../Ignixa.OpenEhr.Api/README.md#http-eventsource-guard-f172)).
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun` per walk, at most
   `1 + ceil(log2(span / 5 s))` walks per run (**Shrinking**), `MaxResponseBytes` per response (streamed, abandoned over the
   bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per walk, at most `MaxPagesPerRun × PageSize` Patient reads per run (one per walked entry at most), `RequestTimeout` per request
@@ -964,15 +1127,15 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   too); and one that keeps the audit as it was is
   overwritten by the next source version. The openEHR API cannot tell such compositions apart, so this is the
   operator's rule to keep (and a native deletion is the limit above).
-- **The SQL Server store cannot run the job until p24b (F163).** An upsert and a deletion state the Patient's whole
+- **The job needs a store that compares the whole subject link (F163).** An upsert and a deletion state the Patient's whole
   FHIR Patient link (scheme `fhir`, party type `PERSON`, namespace the `SourceBaseUrl`, the Patient's id) as the subject
   precondition the store checks atomically with the write (`ContributionWrite.ExpectedSubjectLink`, C-DOMAIN@2), so an
   EHR_STATUS update that keeps the namespace and id but changes the link's scheme or party type between the job's check
   and the write (a `fhir` Patient link replaced by an `mrn` identifier, say) refuses the write; the retry fails the
   upsert as refused and the deletion with the relink refusal, and the composition stays. A store that compares the key
-  alone would let that change through, so the job (and `$commit`) requires `IEnforcesSubjectLinkIdentity`; the SQL
-  Server store declares only `IEnforcesCommitPreconditions` until p24b implements the whole link, and the job answers
-  501 `This server's storage cannot run the FHIR sync job safely.` on it.
+  alone would let that change through, so the job (and `$commit`) requires `IEnforcesSubjectLinkIdentity`, which the
+  in-memory and SQL Server stores declare; on a store that declares only
+  `IEnforcesCommitPreconditions` the job answers 501 `This server's storage cannot run the FHIR sync job safely.`
 - **Entries with a foreign `fullUrl` leave no record.** Such an entry touches no receipt (**Entries** above), so it is
   not in the failed-receipts listing and does not hold the checkpoint: it is visible only as the run view's
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
@@ -984,9 +1147,24 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   for.`) only when the attempt's failure is written to the receipt (`RecordFailureAsync`, **Entries** above). An
   interruption between the store's refusal and that write (the run's `RunTimeout`, the host's cancellation, a crash)
   leaves no standing refusal, so a later run, after a relink and a newer `$commit` have made the composition's audit
-  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. Closing it needs a
-  standing refusal the store records atomically with its refusal, or a receipt-carried pin of the Patient the first
-  attempt planned for (a C-DOMAIN@3 candidate).
+  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. The same holds for a
+  relink the deletion detects itself rather than through the store: its own link check when it plans, a retry's pin
+  check, or the settlement (the link read again after a problem, once the Patient is pinned) answers the relink refusal
+  only in memory, and it stands only once `RecordFailureAsync` has written it. So recording the store's subject refusal
+  atomically would not close this alone: an interruption before the receipt write loses a relink detected on either
+  path (the store's mismatch, or the planning and settlement checks). Closing it needs a
+  standing refusal recorded atomically with the attempt that detected the relink, whichever detected it, or a
+  receipt-carried pin of the Patient the first attempt planned for (a C-DOMAIN@3 candidate).
+- **A transient relink the settlement does not see (F194).** A deletion that pinned the Patient can have its plan
+  refused because the EHR is not modifiable, when one EHR_STATUS update relinked the EHR to another Patient and locked
+  it after the deletion's link check. The settlement reads the link again after that problem; when the link has been
+  reverted to the pinned Patient by then (the EHR still locked or not), it finds exactly that Patient's link and the
+  attempt records the ordinary failure (`The Patient's EHR is not modifiable.`), which does not stand. The store never
+  saw a write, so no subject refusal is recorded either. A later relink of the EHR to the other Patient, with a
+  `$commit` storing for that Patient a version still older than the deletion, then makes the audit and the link agree on
+  that Patient, and a later run plans the deletion afresh and deletes that Patient's composition (still in the source's
+  order: the deletion is newer than what it deletes). Closing it means checking the pinned link against the EHR_STATUS
+  the plan was made from (the planning snapshot), or the atomic standing refusal of F189 (C-DOMAIN@3, with F189).
 - **Operator action: a backlog whose overflow and shrunk walk exceed `RunTimeout` (F190).** Each run plans the full
   window, from the checkpoint less `Overlap` (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
   (**Shrinking** above), so every run first pays for discovering the overflow (up to `MaxPagesPerRun` pages or
@@ -996,3 +1174,40 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   the shortest window a run reads (the overlap plus the minimum span) still fits within it; otherwise every run fails
   as too dense instead. A per-tenant
   hint of the span a run last fitted, to start the next run's window from, is follow-up F190.
+- **A mapping whose target cannot be written makes an entry look unmapped (F217).** When the only mapping that would
+  carry a resource's data targets a node the engine cannot construct, the engine writes nothing for it and reports
+  only `Configuration`/`unsupported-construct` (for the mapping) and `SourceData`/`unmapped-source` (for the content
+  no mapping converted). Neither is a loss of source data (F215), so the sync job **skips** the entry as unmapped,
+  with nothing recorded, and the checkpoint moves past it. Example: a mapping whose target is an `INTERVAL_EVENT` (the
+  vendored blood pressure model's `position` and `confoundingFactors`, at `events[at1042]`): an `INTERVAL_EVENT` needs a
+  width, a math function and period semantics that no FHIR source supplies, so it is never constructed. The operator
+  verifies the mappings before syncing with the read-only `$toopenehr` over a representative resource (and, where the
+  mapping reads the Patient, a collection Bundle holding it and its Patient, as the job hydrates), inspecting its
+  `fidelity` and `outcome`. Not with `$commit`: that persists what it converts and records a receipt the job then
+  replays. Refusing such a mapping belongs in bootstrap (load-time) validation, follow-up F217.
+- **Every resource that names a readable Patient costs a Patient read, and its read failures count only where the
+  resource maps something or reports a loss (F215b, F220, F220-r1, F220-r2).** The job reads the Patient for every
+  resource whose engine-named subject is a Patient of the source, mapped or not (F215b: a mapping can read the
+  hydration Bundle's Patient entry directly), so a window of resources the mappings do not cover costs one Patient read
+  each, at most `MaxPagesPerRun × PageSize` per run, the same Patient read again for each of its resources. A read that
+  gives no usable bytes of the Patient (404 or 410, too large, not that Patient) fails the entry with its text when the
+  resource alone (the probe) maps something or reports a loss. When the probe maps nothing and reports no loss, it is
+  ignored: the entry is **skipped** with nothing recorded, as before F215b, and a skipped entry does not hold the
+  checkpoint (whether the run advances it is decided by the run's other entries, as for any skip). So such a read
+  failure is not reported for those resources, including a resource whose only mapping reads the Bundle's Patient
+  entry: with no Patient to read it has nothing to map. Not ignored (F220-r1): a hydration that names no subject yet has
+  content, a loss or a fatal or error issue fails with the committer's refusal. A transport failure still stops the
+  run. Reading each Patient once per run (a per-run Patient-read cache, keyed by the Patient's URL and version,
+  discarded with the run) is follow-up F220b.
+- **Known behaviour: a Patient the engine withholds or rejects at admission fails an otherwise unmapped resource
+  (F220-r2, by design: fail-closed).** (A Patient rejected before any conversion, as not that Patient, for example a
+  duplicate `meta.versionId`, is a read failure and skips, above.) A Patient that is read is always converted with the resource, and an admission refusal is never taken
+  as "the Patient adds nothing": the engine may refuse the hydration Bundle for a limit (its 4 MiB compact-input cap)
+  before it looks at the Patient's security label, or drop only a malformed Patient's entry (a `meta` with a duplicate
+  member, say) and still map the resource's own entry. So a resource the mappings do not cover, whose Patient the engine
+  withholds for a security label or does not admit alone, **fails** rather than being skipped: with the committer's
+  refusal (`The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the
+  template.`) for a hydration not admitted, or `The FHIR Connect engine did not admit the FHIR source's Patient.` for a
+  Patient not admitted alone. Its receipt is `Pending` and holds the checkpoint while it is retried, then `Failed`
+    (poison) after `MaxAttempts`, which no longer holds it, and listed in the failed receipts (`ListFailedFhirReceiptsQuery`). The over-fail is
+  accepted: it is visible and closes fail-safe, where a skip could hide content or a limit.
