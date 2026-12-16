@@ -467,6 +467,34 @@ describe('checkDist', () => {
     assert.doesNotMatch(result.problems.join('\n'), /MARKER|example|pw/);
   });
 
+  // CSS Syntax decodes a stylesheet by its bytes: a BOM (UTF-8, UTF-16LE, UTF-16BE) wins; else an `@charset "…";` at
+  // byte 0 names the encoding, a UTF-16 label there meaning UTF-8 (the rule itself is ASCII); else UTF-8. An unknown
+  // label falls back to UTF-8, as a browser does on a UTF-8 page. ISO-2022-JP's `ESC ( B` decodes to nothing, so only
+  // that reading spells `//` in `https:/<ESC>(B/MARKER:pw@h/`.
+  it('decodes a stylesheet by its BOM, then its @charset rule, then as UTF-8, before reading it', async () => {
+    const css = '.a{background:url(https://MARKER:pw@example.org/a.png)}';
+    const hidden = '.a{background:url("https:/\u001B(B/MARKER:pw@h/a.png")}';
+    const result = await checkPages({
+      'index.html': '<p>a</p>',
+      'utf16le.css': Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(css, 'utf16le')]),
+      'utf16be.css': Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(css, 'utf16le').swap16()]),
+      'utf8bom.css': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(css)]),
+      'charset.css': `@charset "iso-2022-jp";\n${hidden}`,
+      'charset-utf16.css': `@charset "UTF-16";\n${css}`,
+      'charset-unknown.css': `@charset "x-no-such-charset";\n${css}`,
+      'charset-not-first.css': ` @charset "iso-2022-jp";\n${hidden}`,
+    });
+    assert.deepEqual(result.problems, [
+      'dist/charset-unknown.css:2:15: CSS URL or string has userinfo',
+      'dist/charset-utf16.css:2:15: CSS URL or string has userinfo',
+      'dist/charset.css:2:15: CSS URL or string has userinfo',
+      'dist/utf16be.css:1:15: CSS URL or string has userinfo',
+      'dist/utf16le.css:1:15: CSS URL or string has userinfo',
+      'dist/utf8bom.css:1:15: CSS URL or string has userinfo',
+    ]);
+    assert.equal(result.stylesheetCount, 7);
+  });
+
   it('reports nothing for a dist of clean pages', async () => {
     const result = await checkPages({ 'a/index.html': '<p>a</p>', 'b/index.html': '<a href="https://example.org/a@b">b</a>' });
     assert.deepEqual(result, { problems: [], pageCount: 2, stylesheetCount: 0, repoLinkCount: 0 });

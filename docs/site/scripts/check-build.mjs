@@ -168,7 +168,7 @@ export function userinfoProblems(page, html) {
  * judged the same way (cssUserinfo). One problem at most, where the first one with userinfo starts (its line:column in
  * the CSS as the tokenizer reads it, so CR LF and CR are one line break), with a fixed reason, never the URL.
  * @param {string} file the stylesheet's path, for messages, e.g. `dist/_astro/x.css`
- * @param {string} css the stylesheet
+ * @param {string} css the stylesheet's text, decoded (decodeStylesheet)
  */
 export function stylesheetProblems(file, css) {
   const found = cssUserinfo(css);
@@ -176,10 +176,37 @@ export function stylesheetProblems(file, css) {
 }
 
 /**
+ * The text of a stylesheet's bytes, decoded as CSS Syntax decodes a stylesheet with no protocol encoding: a byte order
+ * mark (UTF-8, UTF-16LE, UTF-16BE) wins; else an `@charset "<label>";` at byte 0, within its first 1024 bytes, names the
+ * encoding, a label for UTF-16LE or UTF-16BE meaning UTF-8 (the rule is ASCII, so the bytes are not UTF-16); else UTF-8.
+ * A label TextDecoder does not know falls back to UTF-8, as the spec has it: a browser reading the stylesheet from a
+ * UTF-8 page does the same. What an encoding cannot decode becomes U+FFFD, as a browser replaces it.
+ * @param {Uint8Array} bytes
+ */
+function decodeStylesheet(bytes) {
+  return new TextDecoder(stylesheetEncoding(bytes)).decode(bytes);
+}
+
+function stylesheetEncoding(bytes) {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'utf-8';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  const rule = /^@charset "([^";]*)";/.exec(Buffer.from(bytes.subarray(0, 1024)).toString('latin1'));
+  if (rule === null) return 'utf-8';
+  let encoding;
+  try {
+    ({ encoding } = new TextDecoder(rule[1]));
+  } catch {
+    return 'utf-8'; // an unknown label
+  }
+  return encoding === 'utf-16le' || encoding === 'utf-16be' ? 'utf-8' : encoding;
+}
+
+/**
  * The checks that run on every HTML page and stylesheet under `distDir`, in path order: a page's links to this
  * repository on GitHub (repoLinkProblems) and its URLs with userinfo (userinfoProblems), and a stylesheet's
- * (stylesheetProblems). A file is named `dist/<path>`, `/`-separated, whatever `distDir` is called, as the build log
- * shows it.
+ * (stylesheetProblems), its bytes decoded by the CSS encoding rules (decodeStylesheet). A file is named `dist/<path>`,
+ * `/`-separated, whatever `distDir` is called, as the build log shows it.
  * @param {string} distDir the build output folder
  * @param {{ tracked: { files: Set<string>, directories: Set<string> } }} options `tracked`, from listTrackedPaths
  * @returns {Promise<{ problems: string[], pageCount: number, stylesheetCount: number, repoLinkCount: number }>}
@@ -194,12 +221,13 @@ export async function checkDist(distDir, { tracked }) {
   let stylesheetCount = 0;
   let repoLinkCount = 0;
   for (const { file, shown } of files) {
-    const text = await readFile(path.join(distDir, file), 'utf8');
+    const bytes = await readFile(path.join(distDir, file));
     if (file.endsWith('.css')) {
       stylesheetCount += 1;
-      problems.push(...stylesheetProblems(shown, text));
+      problems.push(...stylesheetProblems(shown, decodeStylesheet(bytes)));
       continue;
     }
+    const text = bytes.toString('utf8');
     pageCount += 1;
     const { problems: broken, count } = repoLinkProblems(shown, text, tracked);
     repoLinkCount += count;
