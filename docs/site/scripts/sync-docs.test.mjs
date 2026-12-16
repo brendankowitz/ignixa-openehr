@@ -1197,6 +1197,22 @@ describe('transformMarkdown links', () => {
         }
       });
 
+      // The page drops the H1, so an unclosed <style> in it must not change what the body's <style> reads: the H1's HTML
+      // is still checked, reading on only to the end of the H1, and the body reads on in the source without the H1.
+      it('keeps the body verdict on an unclosed <style> the same whether or not the H1 has an unclosed <style>', () => {
+        const rejected = 'x <style> y\n\np{background:url(MARKER.png)}\n';
+        const accepted = 'url(other.png) outside any style\n';
+        for (const h1 of ['# T\n\n', '# T <style> /*\n\n', '# T <style>\n\n']) {
+          assert.throws(() => transform(`${h1}${rejected}`), rejectedAs('style URL', 'MARKER', RELATIVE), h1);
+          assert.ok(transform(`${h1}${accepted}`).endsWith(accepted), h1);
+        }
+        // The body reads on past the dropped H1, which the published page does not have, and not up to an end tag in it.
+        const around = 'x <style> y\n\n# T </style>\n\np{background:url(MARKER.png)}\n';
+        assert.throws(() => transform(around), rejectedAs('style URL', 'MARKER', RELATIVE));
+        // The H1's own CSS is still checked.
+        assert.throws(() => transform('# T <style>p{background:url(MARKER.png)}\n\nBody\n'), rejectedAs('style URL', 'MARKER', RELATIVE));
+      });
+
       it('accepts attribute-like text that is not an attribute', () => {
         const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));

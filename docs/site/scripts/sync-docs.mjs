@@ -510,7 +510,7 @@ function styleContinuations(text) {
  * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
  * `<style>` this fragment leaves unclosed reads on in the Markdown source after the node, up to the first `</style>`
  * (or the end of the document), as `styleContinuation` gives it (styleContinuations): the CSS the browser reads however
- * mdast split the nodes.
+ * mdast split the nodes. The caller gives the H1 and the body separate sources (see transformWithTitle).
  * After the URL rules have judged every element, every attribute of every element is scanned for userinfo anywhere in
  * its value, as the parser gives it rather than as hast coerces it, with the CSS urls and strings in it and its data:
  * payloads decoded (attributeUserinfo): a URL loads from attributes these rules do not know (`srcdoc`, SVG `fill`,
@@ -648,9 +648,15 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   // Raw HTML is checked everywhere in the source, the H1 included although the page drops it, so the rule does not
   // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
   // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
-  const continuationAt = styleContinuations(text);
+  // The H1 and the body read an unclosed <style>'s CSS from separate sources, so neither changes what the other reads:
+  // the H1 reads on only to its own end, and the body reads on in the source without the H1, as the published page has it.
+  const h1ContinuationAt = styleContinuations(text.slice(0, h1End));
+  const bodyContinuationAt = styleContinuations(text.slice(0, h1Start) + text.slice(h1End));
+  const bodyOffset = (offset) => (offset >= h1End ? offset - (h1End - h1Start) : offset);
   for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), () => continuationAt(node.position.end.offset));
+    const end = node.position.end.offset;
+    const continuation = node.position.start.offset >= h1Start && end <= h1End ? () => h1ContinuationAt(end) : () => bodyContinuationAt(bodyOffset(end));
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), continuation);
   }
 
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from
