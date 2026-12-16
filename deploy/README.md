@@ -4,15 +4,17 @@ A single-host stack for trying the server, running the E2E tests and developing 
 
 | Service | What it is |
 | --- | --- |
-| `config-check` | One-shot, runs first with no network: validates `OPENEHR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. |
+| `config-check` | One-shot, runs first with no network: validates `OPENEHR_SQL_DATABASE`, `IGNIXA_FHIR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. |
 | `sqlserver` | SQL Server 2022 (`mcr.microsoft.com/mssql/server:2022-latest`), data in the named volume `sqlserver-data`. |
-| `db-init` | One-shot: creates the database if it does not exist (the server never creates it) and waits until it accepts logins. |
-| `openehr` | `Ignixa.OpenEhr.Web`, built from [`Dockerfile`](Dockerfile), image `ignixa-openehr:local`. SQL Server storage, tenants 1 and 2, AQL enabled, schema applied on startup. |
+| `db-init` | One-shot: creates both servers' databases if they do not exist (the openEHR server never creates its own) and waits until each accepts logins. |
+| `fhir` | The Ignixa FHIR server (`ghcr.io/brendankowitz/ignixa-fhir`, pinned by digest), tenant 1 on SQL Server, listening on 8081. Its network namespace is shared with `openehr`, so it publishes both servers' ports (see [FHIR server, integration and sync](#fhir-server-integration-and-sync)). |
+| `openehr` | `Ignixa.OpenEhr.Web`, built from [`Dockerfile`](Dockerfile), image `ignixa-openehr:local`. SQL Server storage, tenants 1 and 2, AQL enabled, schema applied on startup; tenant 1 has the FHIR integration and the FHIR sync job, polling `fhir`. |
 
 > **Development and local use only.** The stack runs with `OpenEhr__Authentication__Mode=LocalDemo`: **there is no
-> authentication**, and every request runs as a fixed `local-demo` principal. It also uses the SQL Server `sa` login
-> with a password from an env file. Both ports are bound to `127.0.0.1`, but do not expose this stack to a network
-> and do not use it for real data. See [Authentication](#authentication-and-going-to-production).
+> authentication**, and every request runs as a fixed `local-demo` principal. The FHIR server runs with its
+> authorization off, so it admits every request too. Both use the SQL Server `sa` login with a password from an env
+> file. Every port is bound to `127.0.0.1`, but do not expose this stack to a network and do not use it for real data.
+> See [Authentication](#authentication-and-going-to-production).
 
 ## Prerequisites
 
@@ -47,13 +49,14 @@ until everything is healthy:
 
 ```powershell
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait   # waits for health (the one-shot services exit 0)
-docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver and openehr: healthy; config-check, db-init: Exited (0)
+docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a                  # sqlserver, fhir, openehr: healthy; config-check, db-init: Exited (0)
 curl http://localhost:18080/health/live                                              # Healthy
+curl http://localhost:18081/tenant/1/metadata                                        # the FHIR server's CapabilityStatement
 ```
 
 On first start the server applies its schema (`ApplySchemaOnStartup=true`); the log says
-`The SQL Server schema is at version 3.` (the number grows as migrations are added). A restart finds nothing pending and
-changes nothing.
+`The SQL Server schema is at version 4.` (the number grows as migrations are added). A restart finds nothing pending and
+changes nothing. The FHIR server deploys its own schema into its database on first use (Development only).
 
 ## Use the API
 
@@ -68,6 +71,38 @@ Tenants share the one database but never see each other's data: an EHR created u
 
 The SQL Server instance is published on `127.0.0.1:14333` (user `sa`, the password from `deploy/.env`).
 
+## FHIR server, integration and sync
+
+`fhir` is the FHIR system of record; `openehr` tenant 1 reads it. FHIR base for clients on the host:
+`http://localhost:18081/tenant/1/` (for example `PUT /tenant/1/Patient/{id}`, `POST /tenant/1/Observation`,
+`GET /tenant/1/_history`). The FHIR server's tenant 1 is the openEHR server's tenant 1; openEHR tenant 2 has no FHIR
+integration, so its FHIR Connect routes answer 501.
+
+- **FHIR Connect.** The engine is bootstrapped at startup from `/bootstrap` inside `openehr`, which holds read-only bind
+  mounts of the vendored blood pressure fixtures (never copies): `vendor/openfhir-fixtures/blood_pressure/Blood
+  Pressure.opt` at `/bootstrap/1/templates/` and `vendor/openfhir-fixtures/ported/blood_pressure` at
+  `/bootstrap/1/mappings`. `POST http://localhost:18080/tenant/1/admin/fhir-connect/$reload` rebuilds it and answers
+  the counts (`"mappableTemplates":1`). `$toopenehr`, `$commit` and `$tofhir` are under
+  `http://localhost:18080/tenant/1/fhir-connect/` (Api README, "FHIR Connect").
+- **Sync job.** Every 5 s the job reads tenant 1's FHIR history (up to 2 s before now; the first run from
+  `2020-01-01T00:00:00Z`) and commits what the `Blood Pressure` template maps: a blood pressure Observation whose
+  subject is a Patient of the FHIR server lands as a composition in that Patient's EHR, found with
+  `GET /tenant/1/openehr/v1/ehr?subject_id={patient id}&subject_namespace=http://localhost:8081/tenant/1`. A version
+  that fails twice (`MaxAttempts` 2), such as an Observation whose Patient the FHIR server does not have, is failed for
+  good and listed at `GET /tenant/1/admin/fhir-sync/failed-receipts`. Deletions are ignored. Each run logs one
+  `FHIR sync run of tenant 1: ...` line (Api README, "FHIR sync job").
+- **Why the two servers share a network namespace.** The sync job refuses a plain `http` FHIR source unless its host is
+  loopback (Application README, "Configuration (`OpenEhr:FhirSync`)"), and a dev stack has no TLS. So `openehr` runs in
+  the `fhir` service's network namespace (`network_mode: "service:fhir"`) and reads the source at
+  `http://localhost:8081/tenant/1`, which is also the namespace of the EHR subjects it creates. The FHIR server listens
+  on 8081 there and openEHR keeps 8080; both host ports (`OPENEHR_HTTP_PORT`, `FHIR_HTTP_PORT`) are published by the
+  `fhir` service, since a service in another's namespace cannot publish ports. **In production the FHIR source is
+  `https` on its own host** (with `Bearer` or `ClientCredentials` auth), and the two servers need no shared namespace.
+- **Image.** Pinned by digest in [`compose.yaml`](compose.yaml) (tag `release`, OCI revision
+  `e6d85eb379ea251fa039e27e4f586d630f3d87c0` of [ignixa-fhir](https://github.com/brendankowitz/ignixa-fhir)). It runs in
+  `Development`, which lets it use the `sa` password connection string and deploy its schema; its health check probes
+  `/tenant/1/metadata` (the image has no health endpoint).
+
 ## Configuration
 
 Everything is in [`.env.example`](.env.example):
@@ -76,12 +111,15 @@ Everything is in [`.env.example`](.env.example):
 | --- | --- | --- |
 | `MSSQL_SA_PASSWORD` | none, required; empty in `.env.example` | SQL Server `sa` password (dev only). You must set it before the first start: compose refuses an empty value. 8 to 128 characters of printable ASCII without spaces, excluding `;` `'` `"` `{` `}` `$`, and SQL Server's complexity policy. The first five break the connection string; whitespace (Unicode spaces such as U+00A0 included) is trimmed by its parser; compose interpolates `$` (a bare `$name` is expanded before the check, so do not use `$` at all). `config-check` refuses a bad value and the stack stops before SQL Server starts. Set once: SQL Server keeps the password it first initialised the volume with. |
 | `OPENEHR_SQL_DATABASE` | `IgnixaOpenEhr` | Database name, `^[A-Za-z][A-Za-z0-9_]{0,63}$`: 1 to 64 letters, digits or underscores, starting with a letter. Enforced by `config-check`. |
-| `OPENEHR_HTTP_PORT` | `18080` | Host port for the server (127.0.0.1). |
+| `IGNIXA_FHIR_SQL_DATABASE` | `IgnixaFhir` | The FHIR server's database on the same SQL Server. Same rule, and it must differ from `OPENEHR_SQL_DATABASE` (ignoring case): each server deploys its own schema. Enforced by `config-check`. |
+| `OPENEHR_HTTP_PORT` | `18080` | Host port for the openEHR server (127.0.0.1), published by the `fhir` service. |
+| `FHIR_HTTP_PORT` | `18081` | Host port for the FHIR server (127.0.0.1). |
 | `OPENEHR_SQL_PORT` | `14333` | Host port for SQL Server (127.0.0.1). |
 | `NUGET_SOURCE` | `https://api.nuget.org/v3/index.json` | NuGet feed for the image build. |
 
-The server settings (tenancy, storage, AQL) are environment variables in [`compose.yaml`](compose.yaml); their meaning
-is in [`src/Application/Ignixa.OpenEhr.Api/README.md`](../src/Application/Ignixa.OpenEhr.Api/README.md). AQL is enabled so
+The server settings (tenancy, storage, AQL, FHIR integration, FHIR sync) are environment variables in
+[`compose.yaml`](compose.yaml); their meaning is in
+[`src/Application/Ignixa.OpenEhr.Api/README.md`](../src/Application/Ignixa.OpenEhr.Api/README.md). AQL is enabled so
 the stack exercises `/query`: read its "SQL workload isolation" section before enabling AQL for tenants that do not
 trust each other.
 
@@ -94,8 +132,9 @@ is deliberately not used: it would add setup for a stack that already trusts `sa
   through the `SQLCMDPASSWORD` environment variable (expanded inside the container from `MSSQL_SA_PASSWORD`), not as a
   `-P` argument, so it does not show up in the host's process list. A test (`DeployCredentialArgumentTests`) fails if a
   file under `deploy/` passes a password argument.
-- The password does live in `deploy/.env` and in the containers' environment, and the server's connection string carries
-  it too, so `docker inspect` and `docker compose config` show it. Protect `deploy/.env` and access to the Docker daemon
+- The password does live in `deploy/.env` and in the containers' environment, and both servers' connection strings
+  carry it too (environment values, never arguments), so `docker inspect` and `docker compose config` show it. Protect
+  `deploy/.env` and access to the Docker daemon
   like any secret: keep the file out of version control and out of shared locations, and do not give other users access
   to the Docker socket.
 
@@ -115,7 +154,10 @@ OpenEhr__Authentication__TenantClaim: tenant_id                             # cl
 
 and put TLS in front of the server (`RequireHttpsMetadata` must be `true` outside Development). Also replace the `sa`
 connection string with a least-privilege login (or Managed Identity) taken from a secret store, and see the Api README
-for the rest ("Authentication and tenant authorization", "Storage").
+for the rest ("Authentication and tenant authorization", "Storage"). For the FHIR side, run the FHIR server with its
+own production configuration (authentication on, its Managed Identity storage; see the ignixa-fhir repository), point
+`OpenEhr__FhirIntegration__Tenants__0__SourceBaseUrl` at its `https` tenant base, set
+`OpenEhr__FhirSync__Tenants__0__Auth__*` to `Bearer` or `ClientCredentials`, and drop `network_mode`.
 
 ## Stop
 
@@ -143,12 +185,20 @@ mind writing to.
   `api.nuget.org`, often behind a TLS-intercepting proxy. Set `NUGET_SOURCE` in `deploy/.env` to a feed that is
   reachable from containers and carries every package in `Directory.Packages.props` (a corporate NuGet proxy or
   mirror), then `up -d --build` again.
-- **Port already in use**: change `OPENEHR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
+- **Port already in use**: change `OPENEHR_HTTP_PORT`, `FHIR_HTTP_PORT` or `OPENEHR_SQL_PORT` in `deploy/.env`.
+- **`openehr` cannot reach anything after `fhir` was restarted or recreated**: `openehr` lives in the `fhir`
+  container's network namespace, which goes away with that container. Recreate `openehr` too
+  (`up -d --force-recreate openehr`), or `down` and `up` the stack.
+- **`openehr` exits at startup with `FHIR Connect bootstrap of tenant 1 failed`**: the bootstrap refused the mounted
+  tree or could not load a mapping; the lines before it name the file relative to `/bootstrap/1`. An image built
+  without the vendored FHIR Connect schemas fails the same way (`FhirConnectSchema.Load` in the stack frames): the
+  Dockerfile copies them from `vendor/fhirconnect-spec/schemas`, and `DeployDockerBuildContextTests` checks it does.
 - **`MSSQL_SA_PASSWORD` is required** (compose stops at once): `deploy/.env` is missing, or the variable is empty, which is
   how `.env.example` ships it. Set a value of your own in `deploy/.env` (create the file as in [Start](#start) if it
   does not exist). Edit an existing file rather than copying the example over it: SQL Server keeps the password it first
   initialised the volume with, so replacing the file can lock you out.
-- **`config-check` exits 1 with "... is invalid"**: `OPENEHR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env`
+- **`config-check` exits 1 with "... is invalid"** (or "... must name different databases"): `OPENEHR_SQL_DATABASE`,
+  `IGNIXA_FHIR_SQL_DATABASE` or `MSSQL_SA_PASSWORD` in `deploy/.env`
   breaks the rules above. The message names the variable and never prints its value. `config-check` runs before SQL
   Server, so a rejected value stops the stack before SQL Server initialises its volume; fix `deploy/.env` and `up`
   again.
@@ -163,6 +213,7 @@ mind writing to.
 - **Rebuild after changing the server**: `up -d --build`. The build runs the repository's own policy (warnings are
   errors, analyzers on).
 - **Image and build context**: the context is the repository root, filtered by
-  [`Dockerfile.dockerignore`](Dockerfile.dockerignore) to `src/` and the build policy files (about 4.4 MB).
+  [`Dockerfile.dockerignore`](Dockerfile.dockerignore) to `src/`, the vendored FHIR Connect schemas and the build
+  policy files.
   The container runs as the image's non-root `app` user; its health probe is bash `/dev/tcp` (the base image has no
   `curl`).
