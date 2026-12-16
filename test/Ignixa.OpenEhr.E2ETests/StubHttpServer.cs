@@ -50,6 +50,14 @@ internal sealed class StubHttpServer : IDisposable
         await WriteAsync(stream, $"HTTP/1.1 302 Found\r\nLocation: {location.AbsoluteUri}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", stop);
     });
 
+    /// <summary>Answers 200 to a request for exactly <paramref name="path"/> (no query) and 404 to any other.</summary>
+    public static StubHttpServer AnsweringOkOnlyAt(string path) => new(async (stream, stop) =>
+    {
+        string requestLine = await ReadRequestAsync(stream, stop);
+        bool matches = requestLine.Split(' ') is [_, string target, _] && target == path;
+        await WriteAsync(stream, $"HTTP/1.1 {(matches ? "200 OK" : "404 Not Found")}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", stop);
+    });
+
     /// <summary>Reads the first bytes sent, writes <paramref name="response"/> as is (it need not be HTTP) and closes.</summary>
     public static StubHttpServer SendingRaw(string response) => new(async (stream, stop) =>
     {
@@ -83,13 +91,17 @@ internal sealed class StubHttpServer : IDisposable
         _stop.Dispose();
     }
 
-    private static async Task ReadRequestAsync(NetworkStream stream, CancellationToken stop)
+    // Reads the request line and the headers up to the blank line, and returns the request line.
+    private static async Task<string> ReadRequestAsync(NetworkStream stream, CancellationToken stop)
     {
         using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        string requestLine = await reader.ReadLineAsync(stop) ?? string.Empty;
         while (await reader.ReadLineAsync(stop) is { Length: > 0 })
         {
-            // Skip the request line and headers up to the blank line.
+            // Skip the headers.
         }
+
+        return requestLine;
     }
 
     private static Task WriteAsync(NetworkStream stream, string text, CancellationToken stop)
