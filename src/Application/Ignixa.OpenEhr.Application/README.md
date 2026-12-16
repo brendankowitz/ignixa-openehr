@@ -777,7 +777,11 @@ Entries are handled oldest first.
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
   **Order**; `$commit` records none, so its compositions are unchanged.
   Otherwise the resource alone is converted. When the hydrated conversion is admitted, the Patient read is also
-  converted alone (where it is the root, so the engine reports it as the admitted root exactly when it read it). A
+  converted alone, as the root: its JSON value exactly as the hydration Bundle embeds it (without the whitespace around
+  it in the response, which the engine's raw input bound counts, so a valid Patient padded past that bound by a raised
+  `MaxResponseBytes` is admitted in the Bundle and alone alike), so the engine reports it as the admitted root exactly
+  when it read it. A refusal means the engine does not admit that resource (as root, with the same admission rules an
+  entry gets). A
   Patient the engine does not admit alone **fails** the entry (`The FHIR Connect engine did not admit the FHIR source's
   Patient.`), whatever it maps and whatever subject the Bundle names (F201): the engine reads a resource only whole, and
   drops from the Bundle a Patient whose `id`, `meta` or `contained` resources lack their R4 JSON form (an empty object, a

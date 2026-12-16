@@ -70,8 +70,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// affect the choice: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
 /// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. When the
-/// hydrated conversion is admitted, the Patient read is also converted alone, where it is the root: if the engine does not
-/// admit it (it drops such a Patient from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say),
+/// hydrated conversion is admitted, the Patient read is also converted alone, where it is the root, as the JSON value
+/// the Bundle embeds (<see cref="FhirHydrationBundle.TryCreate"/>'s <c>patientValue</c>, not the response with its
+/// surrounding whitespace): if the engine does not admit it (it drops such a Patient from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say),
 /// the entry fails with <see cref="PatientNotAdmittedError"/>, whatever it maps and whatever subject the Bundle names (a
 /// reference elsewhere in the resource can still name that Patient), so it is never skipped as unmapped. If the engine
 /// admits it but the hydrated conversion does not name it as the subject (a reference to it names another version than
@@ -651,19 +652,18 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
             byte[]? bundle;
-            ReadOnlyMemory<byte> patientBody;
+            byte[]? patientValue;
             switch (read)
             {
                 case FhirSourceRead.Succeeded succeeded:
                     if (!FhirHydrationBundle.TryCreate(
-                        tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body, out bundle, out FhirHydrationBundle.Refusal refusal))
+                        tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body, out bundle, out patientValue, out FhirHydrationBundle.Refusal refusal))
                     {
                         // Not the Patient requested; or the entry's resource bytes are not one JSON value the Bundle can
                         // hold, so it cannot be converted with its Patient, whatever the Patient read (never thrown).
                         return Step.Fail(refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? NotAdmittedError : NotThePatientError);
                     }
 
-                    patientBody = succeeded.Body;
                     break;
                 case FhirSourceRead.NotFound or FhirSourceRead.Gone:
                     return Step.Fail(PatientMissingError);
@@ -697,11 +697,14 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             // reference elsewhere in the resource (an absolute one in a contained Bundle) can still name that Patient once
             // its entry is dropped. Converted alone, the same bytes are the root, and the engine reports an admitted root
             // (SourceRoot) only when it read it; so an admitted hydration whose Patient is not admitted alone fails,
-            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below.
+            // whatever it maps. A hydration the engine does not admit at all is refused by the committer below. The probe is
+            // the Patient's JSON value exactly as the Bundle embeds it, not the response: the engine bounds its raw input
+            // including formatting, and a tenant may raise MaxResponseBytes past that bound, so a valid Patient padded with
+            // whitespace is admitted in the Bundle yet would not be alone.
             if (conversion.Result.SourceAdmitted)
             {
                 OpenEhrResult<FhirConversion> patient = await _committer
-                    .ConvertAsync(run.Engine, tenant.TenantId, patientBody, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                    .ConvertAsync(run.Engine, tenant.TenantId, patientValue, FhirVersion.R4, tenant.TemplateId, cancellationToken)
                     .ConfigureAwait(false);
                 if (!patient.IsSuccess)
                 {

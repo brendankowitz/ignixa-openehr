@@ -26,7 +26,7 @@ public sealed class FhirHydrationBundleTests
     [Fact]
     public void GivenThePatientRead_WhenCreating_ThenTheBundleHoldsTheResourceAndThePatientWithTheirSourceUrls()
     {
-        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes("""{"resourceType":"Patient","id":"p1"}"""), out byte[]? bundle, out _).ShouldBeTrue();
+        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes("""{"resourceType":"Patient","id":"p1"}"""), out byte[]? bundle, out _, out _).ShouldBeTrue();
 
         JsonNode json = JsonNode.Parse(bundle.ShouldNotBeNull())!;
         json["type"]!.GetValue<string>().ShouldBe("collection");
@@ -60,11 +60,24 @@ public sealed class FhirHydrationBundleTests
     {
         // F196-r2: a latest read requires no version, but a meta or versionId it supplies is read as strictly as a
         // versioned read's (once, decodable, a FHIR id), since the engine drops a Patient whose version it cannot read.
-        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes(body), out byte[]? bundle, out FhirHydrationBundle.Refusal refusal)
+        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes(body), out byte[]? bundle, out byte[]? patientValue, out FhirHydrationBundle.Refusal refusal)
             .ShouldBeFalse();
 
         bundle.ShouldBeNull();
+        patientValue.ShouldBeNull();
         refusal.ShouldBe(FhirHydrationBundle.Refusal.NotThePatient);
+    }
+
+    [Theory]
+    [InlineData("  \n\t{\"resourceType\":\"Patient\",\"id\":\"p1\",\"name\":[ {\"family\": \"A  B\"} ]}\r\n  ")]
+    [InlineData("""{"resourceType":"Patient","id":"p1"}""")]
+    public void GivenThePatientRead_WhenCreating_ThenThePatientValueIsExactlyTheBytesTheBundleEmbedsWithoutTheWhitespaceAroundIt(string body)
+    {
+        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes(body), out byte[]? bundle, out byte[]? patientValue, out _).ShouldBeTrue();
+
+        string value = Encoding.UTF8.GetString(patientValue.ShouldNotBeNull());
+        value.ShouldBe(body.Trim());
+        Encoding.UTF8.GetString(bundle.ShouldNotBeNull()).ShouldEndWith($"\"resource\":{value}}}]}}");
     }
 
     [Theory]
@@ -74,7 +87,7 @@ public sealed class FhirHydrationBundleTests
     [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"v-2.a","source":"\ud800"}}""")]
     public void GivenALatestRead_WhenCreating_ThenThereIsABundleWhateverVersionIsSuppliedOrNone(string body)
     {
-        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes(body), out byte[]? bundle, out _).ShouldBeTrue();
+        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes(body), out byte[]? bundle, out _, out _).ShouldBeTrue();
 
         bundle.ShouldNotBeNull();
     }
@@ -94,7 +107,7 @@ public sealed class FhirHydrationBundleTests
         byte[]? bundle = null;
         FhirHydrationBundle.Refusal refusal = FhirHydrationBundle.Refusal.NotThePatient;
         bool built = Should.NotThrow(() => FhirHydrationBundle.TryCreate(
-            Base, entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes("""{"resourceType":"Patient","id":"p1"}"""), out bundle, out refusal));
+            Base, entry, "p1", patientVersion: null, Encoding.UTF8.GetBytes("""{"resourceType":"Patient","id":"p1"}"""), out bundle, out _, out refusal));
 
         built.ShouldBeFalse();
         bundle.ShouldBeNull();
@@ -115,7 +128,7 @@ public sealed class FhirHydrationBundleTests
     [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","source":"\ud800"}}""", true)]
     public void GivenAVersionedRead_WhenCreating_ThenThereIsABundleOnlyWhenThePatientIsThatVersion(string body, bool bundled)
     {
-        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: "1", Encoding.UTF8.GetBytes(body), out byte[]? bundle, out _).ShouldBe(bundled);
+        FhirHydrationBundle.TryCreate(Base, Entry, "p1", patientVersion: "1", Encoding.UTF8.GetBytes(body), out byte[]? bundle, out _, out _).ShouldBe(bundled);
 
         (bundle is not null).ShouldBe(bundled);
     }

@@ -2724,6 +2724,31 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>()).ShouldContain("\"Current\"");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAValidPatientPaddedWithWhitespacePastTheEnginesRawLimitUnderARaisedMaxResponseBytes_WhenRun_ThenTheEntryCommits(bool leading)
+    {
+        // F201-r2: MaxResponseBytes has no upper bound (the validator only requires it positive), so a tenant may read a
+        // body past the engine's 8 MiB raw input limit (SourceLimits.MaxRawBytes), formatting included. Only the Patient's
+        // JSON value, without that whitespace, is embedded in the hydration Bundle, so the engine admits it there; probing
+        // the whole response alone hit the raw limit and failed the entry (and held the checkpoint) as not admitted.
+        const int Padding = 8 * 1024 * 1024 + 1024;
+        const string Json = """{"resourceType":"Patient","id":"p1","name":[{"family":"Current"}]}""";
+        string padded = leading ? new string(' ', Padding) + Json : Json + new string(' ', Padding);
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Options.MaxResponseBytes = 16 * 1024 * 1024;
+        _harness.Source.Serve($"{Base}/Patient/p1", padded);
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfPatient("obs", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("obs", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>()).ShouldContain("\"Current\"");
+    }
+
     [Fact]
     public async Task GivenAPatientTheEngineDropsWhileANestedReferenceStillNamesItAsTheSubject_WhenRun_ThenTheEntryFailsAsNotAdmittedAndHoldsTheCheckpoint()
     {

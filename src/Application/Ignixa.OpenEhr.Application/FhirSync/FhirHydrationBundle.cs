@@ -132,7 +132,9 @@ internal static class FhirHydrationBundle
     /// object whose member names can all be decoded (never the last of two, never an exception). A latest read
     /// (<paramref name="patientVersion"/> null) requires no version, but reads one it supplies as strictly. False with
     /// <see cref="Refusal.UnreadableEntry"/> when the entry's resource bytes are not one JSON value. Never throws for
-    /// either's content.
+    /// either's content. <paramref name="patientValue"/> is the Patient's JSON value exactly as the Bundle embeds it,
+    /// without the whitespace around it in <paramref name="patientBody"/>: what a caller that converts the Patient
+    /// alone must use, since the engine bounds its input including formatting.
     /// </summary>
     public static bool TryCreate(
         string sourceBaseUrl,
@@ -141,9 +143,11 @@ internal static class FhirHydrationBundle
         string? patientVersion,
         ReadOnlyMemory<byte> patientBody,
         [NotNullWhen(true)] out byte[]? bundle,
+        [NotNullWhen(true)] out byte[]? patientValue,
         out Refusal refusal)
     {
         bundle = null;
+        patientValue = null;
         refusal = Refusal.NotThePatient;
         JsonDocument document;
         try
@@ -186,7 +190,9 @@ internal static class FhirHydrationBundle
                     return false;
                 }
 
-                WriteEntry(writer, $"{sourceBaseUrl}/{PatientType}/{patientId}", JsonMarshal.GetRawUtf8Value(patient));
+                // The raw value is a view into the document, which is disposed below: copied once, embedded and returned.
+                patientValue = JsonMarshal.GetRawUtf8Value(patient).ToArray();
+                WriteEntry(writer, $"{sourceBaseUrl}/{PatientType}/{patientId}", patientValue);
                 writer.WriteEndArray();
                 writer.WriteEndObject();
             }
