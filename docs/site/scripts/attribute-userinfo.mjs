@@ -3,7 +3,7 @@
 // they do not know (`srcdoc`, SVG `fill="url(...)"`, `manifest`) or inside a data: URL (`data:text/css,@import ...`),
 // so this scans every attribute value as text, and every data: payload in it, decoded. It is defense in depth.
 import { parse, parseFragment } from 'parse5';
-import { containsUserinfoUrl, hasUserinfo } from '../src/lib/url-userinfo.mjs';
+import { containsUserinfoUrl } from '../src/lib/url-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 
 const USERINFO = 'has userinfo';
@@ -125,9 +125,7 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * undecoded, as is one the budget cannot take.
  */
 function scanText(text, depth, budget, decode = true) {
-  // hasUserinfo reads `text` as one URL, which containsUserinfoUrl's boundary at DEL and C0 controls cannot: a browser
-  // percent-encodes such a control in userinfo, so `https://u<DEL>:p@host/` is a URL with userinfo that only this finds.
-  if (containsUserinfoUrl(text) || hasUserinfo(text)) {
+  if (containsUserinfoUrl(text)) {
     return depth === 0 ? USERINFO : DATA_USERINFO;
   }
   if (!decode) {
@@ -200,14 +198,43 @@ function scan(text, depth, budget) {
 
 /**
  * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
- * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl, and hasUserinfo on the
- * whole value, which catches a DEL or C0 control inside the userinfo); or a data: payload in
+ * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
  * either does, at any depth; or its data: payloads come to more than 1 MiB in all, or nest more than 4 deep, which fails
  * closed. A payload is scanned as text, never parsed as HTML. The reason is fixed: it never quotes the text.
  * @param {string} text
  */
 export function textUserinfo(text) {
   return scan(text, 0, new Budget());
+}
+
+/** Expressive Code's generated attribute (case-insensitive): a code block, its lines joined by DEL. */
+const CODE_ATTRIBUTE = 'data-code';
+const CODE_LINE_SEPARATOR = '\u007F';
+
+/**
+ * The reason the value of the attribute `written` is refused (textUserinfo), or undefined. The value of `data-code`, and
+ * of no other attribute, is read line by line: Expressive Code's copy button stores a code block there with its lines
+ * joined by DEL, and a URL on one line (`"system":"http://loinc.org"`) must not read as one authority with a later
+ * line's `"@`, which ends a PowerShell here-string. Each line goes through the same scan as any value (the URL search, the
+ * CSS pass, data: decoding), and the lines share one decoding budget, as one attribute.
+ *
+ * The limit: a line is judged alone, so a URL deliberately split across DEL-joined lines (`x https://u` | `:p@host/`) is
+ * not read as one URL; and a line's own control characters other than DEL are read by the normal scan, as in any value.
+ * Everywhere else a DEL or C0 control is no boundary: `title="x https://u<DEL>:p@host/"` is refused, as a browser percent-encodes the control
+ * into the userinfo.
+ */
+function valueUserinfo(written, value) {
+  if (written.toLowerCase() !== CODE_ATTRIBUTE) {
+    return textUserinfo(value);
+  }
+  const budget = new Budget();
+  for (const line of value.split(CODE_LINE_SEPARATOR)) {
+    const reason = scan(line, 0, budget);
+    if (reason !== undefined) {
+      return reason;
+    }
+  }
+  return undefined;
 }
 
 // The scan reads the HTML parser's own tree (parse5, which hast is built from), not hast: hast coerces attributes into
@@ -252,11 +279,11 @@ export function* rawElements(root) {
  */
 export function attributeUserinfo(element) {
   return element.attrs.flatMap(({ name, prefix, value }) => {
-    const reason = textUserinfo(value);
+    const written = prefix === undefined ? name : `${prefix}:${name}`;
+    const reason = valueUserinfo(written, value);
     if (reason === undefined) {
       return [];
     }
-    const written = prefix === undefined ? name : `${prefix}:${name}`;
     return [{ attribute: PRINTABLE_NAME.test(written) ? written : '(unprintable name)', reason }];
   });
 }

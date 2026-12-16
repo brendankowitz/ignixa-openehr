@@ -278,12 +278,18 @@ describe('userinfoProblems', () => {
     });
   });
 
-  // A browser percent-encodes a DEL or C0 control in userinfo, so `https://u<DEL>:p@host/` is a URL with userinfo,
-  // though the DEL ends an authority in a text scan: the value as a whole URL is judged too.
-  it('reports an href with a DEL or a C0 control inside its userinfo', () => {
+  // A DEL or C0 control is no boundary of an authority (a browser percent-encodes one into userinfo), so such a URL is
+  // reported wherever it sits in a larger value of any attribute but `data-code`, which is split into lines.
+  it('reports a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
     for (const control of ['\u007F', '\u0001', '\u001F']) {
       assert.deepEqual(userinfoProblems(PAGE_PATH, `<a href="https://u${control}:p@host/">x</a>`), [at('1:1', 'href')], JSON.stringify(control));
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<p title="x https://u${control}:p@host/">x</p>`), [at('1:1', 'title')], JSON.stringify(control));
     }
+  });
+
+  it('splits no attribute but data-code at a DEL', () => {
+    assert.deepEqual(userinfoProblems(PAGE_PATH, '<p data-src="x https://u\u007F:p@host/">x</p>'), [at('1:1', 'data-src')]);
+    assert.deepEqual(userinfoProblems(PAGE_PATH, '<p data-code-x="x https://u\u007F:p@host/">x</p>'), [at('1:1', 'data-code-x')]);
   });
 
   // The parser merges a stray <body> tag's attributes into the body it implied, which has no source position.

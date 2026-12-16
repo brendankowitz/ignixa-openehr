@@ -1249,10 +1249,12 @@ describe('transformMarkdown links', () => {
             assert.throws(() => transform(`# T\n\n${among}\n`), refusedAs('data-code', HAS));
           });
 
-          // A browser percent-encodes a DEL or C0 control in userinfo, so the value as a whole URL is judged as well.
-          it('refuses a DEL or a C0 control inside the userinfo of a URL, the value judged as a whole', () => {
+          // A DEL or C0 control is no boundary of an authority: a browser percent-encodes it into userinfo, so the URL is
+          // refused wherever it sits in a larger value of any attribute but `data-code`.
+          it('refuses a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
             for (const control of ['\u007F', '\u0001', '\u001F']) {
               assert.throws(() => transform(`# T\n\n<div data-src="https://u${control}:p@host/">x</div>\n`), refusedAs('data-src', HAS), JSON.stringify(control));
+              assert.throws(() => transform(`# T\n\n<p title="x https://u${control}:p@host/">x</p>\n`), refusedAs('title', HAS), JSON.stringify(control));
             }
           });
         });

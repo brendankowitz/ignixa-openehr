@@ -37,19 +37,17 @@ export function hasUserinfo(value) {
 }
 
 const isSlash = (code) => code === 0x2f || code === 0x5c; // `/` or `\`
-// Where an authority ends in a text: `/`, `\`, `?` or `#`, as WHATWG ends it; and DEL or a C0 control, which it does
-// not, since a browser percent-encodes one into the userinfo. Text holds more than one URL, though, and code joins its
-// lines with DEL (Expressive Code's `data-code`) where a here-string closes with `"@`: reading across the line would flag
-// that `@`. A control is no URL character, so it ends the authority of the URL before it, and a URL with a control in its
-// userinfo is judged as a whole by the caller (hasUserinfo, which has no boundary). A space, `"`, `<` and `>` are not
-// boundaries: WHATWG percent-encodes them into the userinfo too, and prose such as `https://a b@host/` must still fail.
-const ends = (code) => isSlash(code) || code === 0x3f || code === 0x23 || code <= 0x1f || code === 0x7f;
+// Where an authority ends in a text: `/`, `\`, `?` or `#`, as WHATWG ends it, and nothing else. A DEL, a C0 control, a
+// space, `"`, `<` and `>` are no boundary: WHATWG percent-encodes each into the userinfo, so `https://u<DEL>:p@host/` and
+// prose such as `https://a b@host/` are URLs with userinfo and must fail wherever they sit in a larger value. (Code that
+// joins its lines with DEL, Expressive Code's `data-code`, is split into lines by the attribute scan, not here.)
+const ends = (code) => isSlash(code) || code === 0x3f || code === 0x23;
 const SCHEME_AT = /https?:/iy;
 
 /**
  * Whether any substring of `text` is a URL hasUserinfo refuses: wherever `http:` or `https:` (any case), or two `/` or
- * `\` in any mix, starts, the authority after the run of slashes that follows (up to the next `/`, `\`, `?`, `#`, DEL or
- * C0 control) holds an `@`. Tabs and line breaks are dropped first, as the URL parser drops them. Text is not parsed, so prose that
+ *  `\` in any mix, starts, the authority after the run of slashes that follows (up to the next `/`, `\`, `?` or `#`)
+  * holds an `@`. Tabs and line breaks are dropped first, as the URL parser drops them. Text is not parsed, so prose that
  * reads as such a URL (`//user@host`) is refused too; an `@` after the host (`https://example.org/a@b`) or in another
  * scheme (`mailto:a@b`) is not. Linear in the length of `text`.
  * @param {string} text any text: an attribute value, a CSS value, a decoded data: payload
