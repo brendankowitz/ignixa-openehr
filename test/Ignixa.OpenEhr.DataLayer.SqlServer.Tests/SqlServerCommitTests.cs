@@ -139,6 +139,31 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenSourceDeletionWithAuditProvenance_WhenReloadingTheTombstone_ThenItsAuditAndReceiptNameTheSameDeletion()
+    {
+        const string Description = "FHIR source deletion Observation/obs-1/_history/2 lastUpdated 2026-01-01T00:00:02.1234567+00:00";
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+        ContributionWrite deletion = TestWrites.DeleteComposition(ehrId, compositionUid, 2, TestRm.At(2));
+        deletion.Versions[0].CommitAudit.Description = new DvText { Value = Description };
+        SourceVersionKey key = TestWrites.SourceVersion(logicalId: "obs-1", versionId: "2");
+        await CommitAsync(store, Tenant, deletion, TestWrites.Ingestion(key));
+
+        var reader = new SqlServerOpenEhrStore(_ => database);
+        VersionRecord latest = (await reader.GetLatestVersionAsync(Tenant, ehrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+        SourceReceipt receipt = (await reader.GetReceiptAsync(Tenant, key, CancellationToken.None)).ShouldNotBeNull();
+
+        latest.Data.ShouldBeNull();
+        latest.CommitAudit.Description.ShouldNotBeNull().Value.ShouldBe(Description);
+        latest.ContributionUid.ShouldBe(deletion.Uid);
+        receipt.State.ShouldBe(ReceiptState.Committed);
+        receipt.ContributionUid.ShouldBe(deletion.Uid);
+    }
+
+    [SqlServerFact]
     public async Task GivenCoincidingEhrObjectAndContributionIdsInTwoTenants_WhenCommitted_ThenEachTenantHasOnlyItsOwnNodeRowsAndVersions()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
