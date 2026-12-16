@@ -365,8 +365,15 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// and its Patient in the source, it converts losslessly.
     /// </summary>
     public static string ObservationOfPatient(string id, string version, string patient = "p1") =>
+        ObservationOfSubject(id, version, $"Patient/{patient}");
+
+    /// <summary>
+    /// <see cref="ObservationOfPatient"/> with <paramref name="reference"/> as its subject's reference as written (a
+    /// versioned one, <c>Patient/p1/_history/1</c>, say).
+    /// </summary>
+    public static string ObservationOfSubject(string id, string version, string reference) =>
         WithLastUpdated(
-            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"effectiveDateTime":"2024-05-01T09:30:00+02:00","subject":{"reference":"Patient/{{{patient}}}"}}""",
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"effectiveDateTime":"2024-05-01T09:30:00+02:00","subject":{"reference":"{{{reference}}}"}}""",
             minutes: 0);
 
     /// <summary>
@@ -382,11 +389,11 @@ internal sealed class FhirSyncRunHarness : IDisposable
         return observation.ToJsonString();
     }
 
-    public static string Patient(string id, string? servedId = null, string? family = "Example") =>
+    public static string Patient(string id, string? servedId = null, string? family = "Example", string version = "1") =>
         WithLastUpdated(
             family is null
-                ? $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"}}"""
-                : $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"1"},"name":[{"family":"{{{family}}}"}]}""",
+                ? $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"{{{version}}}"}}"""
+                : $$$"""{"resourceType":"Patient","id":"{{{servedId ?? id}}}","meta":{"versionId":"{{{version}}}"},"name":[{"family":"{{{family}}}"}]}""",
             minutes: 0);
 
     /// <summary>A history entry that creates or updates <paramref name="resource"/>.</summary>

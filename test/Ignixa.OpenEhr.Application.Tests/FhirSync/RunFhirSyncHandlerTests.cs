@@ -14,6 +14,7 @@ using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.FhirConnect;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 using NSubstitute;
 using static Ignixa.OpenEhr.Application.Tests.FhirSync.FhirSyncRunHarness;
 
@@ -2422,6 +2423,71 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
         view.IssueCategories.ShouldBe(FhirSyncIssueCategories.None);
         view.IssueCategories.Count.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("Patient/p1/_history/1")]
+    [InlineData(Base + "/Patient/p1/_history/1")]
+    public async Task GivenAVersionedSubjectReferenceAndANewerCurrentPatient_WhenRun_ThenThatVersionIsReadAndItsContentIsCommitted(string reference)
+    {
+        // F196: the reference names version 1; the source's current Patient is version 2. The mapping follows the
+        // reference, which resolves only to the version it names, so hydrating with the current Patient maps nothing.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfSubject("obs", "1", reference))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1/_history/1");
+        _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
+        string composition = OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>());
+        composition.ShouldContain("\"Original\"");
+        composition.ShouldNotContain("Current");
+        (await ReceiptAsync("obs", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData(null)]
+    public async Task GivenAVersionedSubjectReference_WhenTheVersionedReadAnswersAnotherVersion_ThenTheEntryFailsAsNotThePatient(string? servedVersion)
+    {
+        // The source answers the versioned read with another version (or none): it is not the Patient the reference names.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        string served = Patient("p1", family: "Original", version: servedVersion ?? "1");
+        JsonObject patient = JsonNode.Parse(served)!.AsObject();
+        if (servedVersion is null)
+        {
+            patient["meta"]!.AsObject().Remove("versionId");
+        }
+
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", patient.ToJsonString());
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfSubject("obs", "1", "Patient/p1/_history/1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.NotThePatientError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAnUnversionedSubjectReference_WhenRun_ThenTheCurrentPatientIsReadWhateverItsVersion()
+    {
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfPatient("obs", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/_history/", StringComparison.Ordinal));
+        OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>()).ShouldContain("\"Current\"");
     }
 
     [Fact]

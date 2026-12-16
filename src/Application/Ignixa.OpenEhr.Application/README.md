@@ -566,8 +566,8 @@ caller's token is thrown). The caller builds the URI and parses the body.
   `urn:uuid:` such as the error entry's, `/{type}/{id}`) the entry is kept but marked, and the run **fails** it as an
   item (**Entries** below), not the walk: the rest of the window is the source's own and is still applied. An absent
   `fullUrl` is accepted. The resource is passed on as the exact UTF-8 bytes
-  of its JSON value; nothing of it beyond its identity is interpreted, and the engine measures it again through its raw
-  ingress.
+  of its JSON value; nothing of it beyond its identity is interpreted by the walk (hydration reads the version its
+  subject reference names, **Entries** below), and the engine measures it again through its raw ingress.
 - **Order.** History lists the newest version first, so the whole window is held (its pages add up to at most
   `MaxWindowBytes`) and sorted oldest first: by instant,   then version id (ids whose digit value fits `Int64`
     numerically and before every other id; all other ids ordinally), stably. A resource's versions therefore commit in the order they were made, and its latest version is the latest
@@ -736,7 +736,18 @@ Entries are handled oldest first.
   read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
-  JSON object of type `Patient` with that id. The receipt, association and `FEEDER_AUDIT` are those of the history
+  JSON object of type `Patient` with that id. When the resource's subject reference names a version of that Patient
+  (F196: the engine names the subject without its version, but resolves a versioned reference only to the version it
+  names), that version is read instead, `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (under the source's base like any
+  read), and the answer must also have that `meta.versionId`, else the entry fails as not the Patient (below); a 404 or
+  410 fails it as a Patient the source does not have, as for the current version. The version is taken from the
+  resource's subject positions as the engine reads them (its top-level `subject` and `patient`, each one Reference or an
+  array of them), from a reference written exactly `Patient/{id}/_history/{vid}` or
+  `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (compared ordinally, as a `fullUrl`) whose `vid` is a FHIR id other than
+  `.` or `..`; another spelling of the same Patient names no version. When those references name one version, it is
+  read (a reference to the Patient without a version resolves to any version, so it does not conflict); when they name
+  none (every unversioned reference, as before), or two different versions no single read can satisfy, the current
+  Patient is read, and the engine reports what it then cannot resolve. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
@@ -887,7 +898,8 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   each `next` link (absolute, same origin compared canonically, no user information, and with exactly the path
   `{SourceBaseUrl}/_history` as written, so only its query differs from the first page's: `;` parameters,
   percent-encoding, dot segments, backslashes and empty segments are refused before anything is sent) and
-  `Patient/{id}` reads with a validated FHIR id. Redirects are never followed.
+  `Patient/{id}` reads with a validated FHIR id (and `Patient/{id}/_history/{vid}` for a versioned subject reference,
+  `vid` a validated FHIR id other than a dot segment). Redirects are never followed.
 - Proxies: a plaintext request (an `http` source or token endpoint, loopback only) never goes through a proxy, so its
   credentials never leave the machine unencrypted; an `https` request may use the system's proxy, which only tunnels
   it.

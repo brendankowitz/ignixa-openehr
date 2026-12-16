@@ -64,7 +64,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
-/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>) and
+/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>, or
+/// <c>{base}/Patient/{id}/_history/{vid}</c> when the resource's subject reference names that version, which the answer
+/// must then be: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
 /// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
 /// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
@@ -631,13 +633,17 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         FhirConversion conversion = probe.Value;
         if (HydrationPatient(tenant, entry, result) is { } patientId)
         {
-            var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{PatientType}/{patientId}", UriKind.Absolute);
+            // A versioned subject reference resolves only to the version it names, so that version is read (its history
+            // URL, under the source base as the Patient's) and must be the one answered; otherwise the current Patient.
+            string? patientVersion = FhirHydrationBundle.SubjectVersion(tenant.Source.SourceBaseUrl, entry, patientId);
+            string patientPath = patientVersion is null ? $"{PatientType}/{patientId}" : $"{PatientType}/{patientId}/_history/{patientVersion}";
+            var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);
             FhirSourceRead read = await _client.GetAsync(tenant.TenantId, patientUri, cancellationToken).ConfigureAwait(false);
             byte[]? bundle;
             switch (read)
             {
                 case FhirSourceRead.Succeeded succeeded:
-                    bundle = FhirHydrationBundle.Create(tenant.Source.SourceBaseUrl, entry, patientId, succeeded.Body);
+                    bundle = FhirHydrationBundle.Create(tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body);
                     if (bundle is null)
                     {
                         return Step.Fail(NotThePatientError);
