@@ -472,11 +472,28 @@ function attributeUrls(attribute, value) {
   return [value];
 }
 
-/** `rest` up to its first `</style` end tag (any case), or all of it when there is none. */
-const untilStyleEnd = (rest) => {
-  const end = rest.search(/<\/style[\t\n\f\r />]/i);
-  return end === -1 ? rest : rest.slice(0, end);
-};
+/**
+ * The CSS that an unclosed `<style>` ending at an offset of the Markdown source `text` reads on in it: up to the next
+ * `</style` end tag (any case), or to the end of the document when there is none. A browser reads a `<style>` tag that
+ * comes before that end tag as CSS of the first, not as an element, so only the first unclosed `<style>` reads the CSS
+ * and a later one reads nothing more. Asked in document order; every `</style` is found once, by one search of `text`,
+ * so the reads together are linear in its length however many unclosed `<style>` nodes there are.
+ * @param {string} text
+ * @returns {(offset: number) => string}
+ */
+function styleContinuations(text) {
+  const ends = Array.from(text.matchAll(/<\/style[\t\n\f\r />]/gi), (match) => match.index);
+  let next = 0; // the first end tag at or after the last offset asked
+  let readUntil = -1; // where the CSS read last ends: an offset before it is CSS already read
+  return (offset) => {
+    if (offset < readUntil) {
+      return '';
+    }
+    while (next < ends.length && ends[next] < offset) next += 1;
+    readUntil = ends[next] ?? text.length;
+    return text.slice(offset, readUntil);
+  };
+}
 
 /**
  * Raw HTML is copied verbatim and its URLs are not rewritten, so a relative URL attribute (`href`, `src`, `srcset`,
@@ -490,14 +507,15 @@ const untilStyleEnd = (rest) => {
  * The HTML is parsed (as a fragment, since mdast may split an element's opening and closing tags into separate
  * nodes), so only real element attributes and <style> text are checked, with entities decoded in attributes; comments and other text are ignored.
  * mdast can also split a `<style>` from its CSS (inline in a paragraph, or `<style/>` followed by a blank line), so a
- * `<style>` this fragment leaves unclosed reads on in `rest`, the Markdown source after the node, up to the first
- * `</style>` (or the end of the document): the CSS the browser reads however mdast split the nodes.
+ * `<style>` this fragment leaves unclosed reads on in the Markdown source after the node, up to the first `</style>`
+ * (or the end of the document), as `styleContinuation` gives it (styleContinuations): the CSS the browser reads however
+ * mdast split the nodes.
  * After the URL rules have judged every element, every attribute of every element is scanned for userinfo anywhere in
  * its value, as the parser gives it rather than as hast coerces it, with the CSS urls and strings in it and its data:
  * payloads decoded (attributeUserinfo): a URL loads from attributes these rules do not know (`srcdoc`, SVG `fill`,
  * `manifest`) and from inside a data: URL. That scan adds userinfo refusal only.
  */
-function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
+function assertNoRelativeHtmlUrls(html, repoRelativePath, where, styleContinuation = () => '') {
   const visit = (node) => {
     if (node.type === 'element') {
       for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
@@ -513,7 +531,7 @@ function assertNoRelativeHtmlUrls(html, repoRelativePath, where, rest = '') {
         }
       }
       const unclosedStyle = node.tagName === 'style' && node.data.position.closing === undefined;
-      for (const { subject, values } of embeddedUrls(node, unclosedStyle ? untilStyleEnd(rest) : '')) {
+      for (const { subject, values } of embeddedUrls(node, unclosedStyle ? styleContinuation() : '')) {
         for (const { value, kind } of values) {
           const problem = kind === 'url' ? urlProblem(trimAsciiWhitespace(value), subject) : cssStringProblem(value);
           if (problem !== undefined) {
@@ -629,8 +647,9 @@ function transformWithTitle(source, { repoRelativePath, routes, exists, isDirect
   // Raw HTML is checked everywhere in the source, the H1 included although the page drops it, so the rule does not
   // depend on where the sync happens to copy the HTML. Links in the H1 are not rewritten: nothing publishes them.
   // It runs before the title checks so an H1 of only HTML reports its relative URL too, not just its missing text.
+  const continuationAt = styleContinuations(text);
   for (const node of collectNodes(tree).filter((n) => n.type === 'html')) {
-    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), text.slice(node.position.end.offset));
+    assertNoRelativeHtmlUrls(node.value, repoRelativePath, locate(repoRelativePath, node), () => continuationAt(node.position.end.offset));
   }
 
   // The title is plain text: it is written to the frontmatter and to the indexes, where Markdown or HTML copied from

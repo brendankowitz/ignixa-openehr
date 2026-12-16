@@ -1169,6 +1169,26 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
+      // Each unclosed <style> reads on to the next `</style`. A browser reads a later `<style>` before that end tag as CSS
+      // of the first, so the first reads the CSS once; reading it again for every later one is quadratic.
+      it('reads the CSS after many unclosed <style> nodes in linear time', () => {
+        const body = 'x <style> y\n\n'.repeat(5_000);
+        const started = performance.now();
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        assert.throws(() => transform(`# T\n\n${body}p{background:url(MARKER.png)}\n`), rejectedAs('style URL', 'MARKER', RELATIVE));
+        assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+      });
+
+      it('reads on from the first unclosed <style> past later ones, and from an unclosed <style> after an end tag', () => {
+        for (const html of [
+          'a <style> b\n\nc <style> d\n\np{background:url(MARKER.png)}',
+          'a <style> b </style> c <style> d\n\np{background:url(MARKER.png)}',
+          'a <style> b </style> c\n\n<style/>\n\np{background:url(MARKER.png)}\n\n</style>',
+        ]) {
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejectedAs('style URL', 'MARKER', RELATIVE), html);
+        }
+      });
+
       it('accepts attribute-like text that is not an attribute', () => {
         const body = '<pre>example href="manual.md"</pre>\n\nInline <code>src=x.png</code> too.\n';
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
