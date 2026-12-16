@@ -40,8 +40,39 @@ internal sealed class FhirSourceConverter
     }
 
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public async Task<OpenEhrResult<FhirConversion>> ConvertAsync(
-        TenantId tenantId, ReadOnlyMemory<byte> body, FhirVersion? fhirVersion, string templateId, CancellationToken cancellationToken)
+    public Task<OpenEhrResult<FhirConversion>> ConvertAsync(
+        TenantId tenantId, ReadOnlyMemory<byte> body, FhirVersion? fhirVersion, string templateId, CancellationToken cancellationToken) =>
+        ConvertAsync(
+            tenantId,
+            templateId,
+            context => _transformer.TransformAsync(tenantId, body, fhirVersion, templateId, context, cancellationToken),
+            cancellationToken);
+
+    /// <summary>
+    /// Converts as <see cref="ConvertAsync(TenantId, ReadOnlyMemory{byte}, FhirVersion?, string, CancellationToken)"/> does,
+    /// but with <paramref name="engine"/>, a snapshot of the tenant's engine the caller read from the
+    /// <see cref="FhirConnectEngineRegistry"/> (the FHIR sync job's, pinned for its run), not through the transformer: a
+    /// reload installing another snapshot meanwhile changes nothing of this conversion.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public Task<OpenEhrResult<FhirConversion>> ConvertAsync(
+        FhirConnectTenantEngine engine,
+        TenantId tenantId,
+        ReadOnlyMemory<byte> body,
+        FhirVersion? fhirVersion,
+        string templateId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        return ConvertAsync(
+            tenantId,
+            templateId,
+            context => Task.FromResult(FhirConnectToOpenEhrTransformer.Transform(engine, body, fhirVersion, templateId, context, cancellationToken)),
+            cancellationToken);
+    }
+
+    private async Task<OpenEhrResult<FhirConversion>> ConvertAsync(
+        TenantId tenantId, string templateId, Func<ConstructionContext, Task<FhirToOpenEhrOutcome>> transform, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_settings.TryGetTenant(tenantId, out FhirIntegrationTenant? tenant))
@@ -56,9 +87,7 @@ internal sealed class FhirSourceConverter
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
         ConstructionContext context = tenant.CreateConstructionContext(templateId, now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond)));
-        FhirToOpenEhrOutcome outcome = await _transformer
-            .TransformAsync(tenantId, body, fhirVersion, templateId, context, cancellationToken)
-            .ConfigureAwait(false);
+        FhirToOpenEhrOutcome outcome = await transform(context).ConfigureAwait(false);
         return outcome switch
         {
             FhirToOpenEhrOutcome.Transformed transformed => new FhirConversion(tenant, transformed.Result),

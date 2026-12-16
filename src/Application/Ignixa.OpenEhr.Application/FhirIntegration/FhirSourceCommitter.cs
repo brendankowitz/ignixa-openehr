@@ -217,6 +217,21 @@ internal sealed class FhirSourceCommitter(
         _converter.ConvertAsync(tenantId, body, fhirVersion, templateId, cancellationToken);
 
     /// <summary>
+    /// Converts <paramref name="body"/> as <see cref="ConvertAsync(TenantId, ReadOnlyMemory{byte}, FhirVersion?, string, CancellationToken)"/>
+    /// does, with <paramref name="engine"/>, the snapshot of the tenant's engine the caller holds (the FHIR sync job pins
+    /// the one its run was admitted with), whatever the registry holds now.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public Task<OpenEhrResult<FhirConversion>> ConvertAsync(
+        FhirConnectTenantEngine engine,
+        TenantId tenantId,
+        ReadOnlyMemory<byte> body,
+        FhirVersion? fhirVersion,
+        string templateId,
+        CancellationToken cancellationToken) =>
+        _converter.ConvertAsync(engine, tenantId, body, fhirVersion, templateId, cancellationToken);
+
+    /// <summary>
     /// Commits <paramref name="conversion"/> as <see cref="CommitAsync"/> commits its own. With
     /// <paramref name="identity"/>, the receipt, association and <c>FEEDER_AUDIT</c> are of that source version rather
     /// than of the engine's root: the FHIR sync job converts a collection Bundle that holds the history entry's resource

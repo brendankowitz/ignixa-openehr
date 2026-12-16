@@ -134,7 +134,13 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <see cref="PageTooLarge"/>), a Patient read
 /// fails for a reason other than 404, 410 or a response too large (the client's fixed reason) and no version stored
 /// during the read supersedes the entry, the run
-/// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. Patient
+/// exceeds <see cref="FhirSyncTenant.RunTimeout"/>, or the tenant's FHIR Connect configuration changed under it. A run
+/// converts with the engine snapshot it was admitted with (the one <see cref="FhirConnectEngineRegistry"/> held for the
+/// tenant when its refusals were checked), the probe and the hydrated conversion of every entry alike, so a reload during
+/// an entry (its Patient read, say) never mixes two engines in one entry; an entry about to be converted while the
+/// registry holds another snapshot (a reload or a removal installed meanwhile) stops the run with
+/// <see cref="ConfigurationChanged"/> before anything is converted, read or recorded for it, and the next run converts
+/// it with the new engine. Patient
 /// reads need no budget of their own: an entry reads at most one Patient, and a completed walk holds at most
 /// <c>MaxPagesPerRun × PageSize</c> entries. A failed run is
 /// a view rather than a problem: no problem kind fits a source that misbehaves (there is no 502).
@@ -230,13 +236,13 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public async Task<OpenEhrResult<FhirSyncRunView>> HandleAsync(RunFhirSyncCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (Refusal(request.TenantId, out FhirSyncTenant? tenant) is { } refusal)
+        if (Refusal(request.TenantId, out FhirSyncTenant? tenant, out FhirConnectTenantEngine? engine) is { } refusal)
         {
             return refusal;
         }
 
         long started = _timeProvider.GetTimestamp();
-        var run = new Run(tenant!, _metrics);
+        var run = new Run(tenant!, engine!, _metrics);
         try
         {
             using var timeout = new CancellationTokenSource(tenant!.RunTimeout, _timeProvider);
@@ -276,7 +282,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
 
     private static Step ProblemStep(OpenEhrProblem problem) => problem switch
     {
-        // The refusals were checked before the run; met now, the tenant's engine or template changed under it.
+        // The refusals were checked before the run, and the run converts with the engine it was admitted with; met now,
+        // the tenant's configuration changed under it.
         OpenEhrProblem.NotSupported or OpenEhrProblem.Invalid => Step.Stop(ConfigurationChanged),
 
         // The committer's ordering refusals (FhirSourceCommitter's remarks), each with its fixed text.
@@ -288,9 +295,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         _ => Step.Fail(NotCommittedError),
     };
 
-    private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant)
+    // engine: the tenant's engine snapshot the run is admitted with, which converts every entry of the run.
+    private OpenEhrProblem? Refusal(TenantId tenantId, out FhirSyncTenant? tenant, out FhirConnectTenantEngine? engine)
     {
         tenant = null;
+        engine = null;
         if (!_committer.StorageEnforcesPreconditions || _checkpoints is null || _ingestion is not IIngestionReceiptQuery)
         {
             return new OpenEhrProblem.NotSupported(UnsafeStorage);
@@ -301,7 +310,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return new OpenEhrProblem.NotSupported(NotEnabled);
         }
 
-        if (!_engines.TryGet(tenantId, out FhirConnectTenantEngine? engine))
+        if (!_engines.TryGet(tenantId, out engine))
         {
             return new OpenEhrProblem.NotSupported(FhirSourceConverter.NotConfigured);
         }
@@ -586,12 +595,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     }
 
     // Converts the entry (hydrating it with its Patient when the engine names one) and commits it, ordered; the step to
-    // take, before UpsertAsync orders a failure again.
+    // take, before UpsertAsync orders a failure again. Every conversion is the run's engine's (run.Engine), so a reload
+    // during the entry (its Patient read, say) never mixes two engines in one entry; an entry about to be converted while
+    // the registry holds another engine than the run's stops the run instead (ConfigurationChanged), before anything is
+    // converted, read or recorded for it, so no entry is converted with an engine already replaced when it started.
     private async Task<Step> ConvertAndCommitAsync(Run run, FhirHistoryEntry entry, CancellationToken cancellationToken)
     {
         FhirSyncTenant tenant = run.Tenant;
+        if (!_engines.TryGet(tenant.TenantId, out FhirConnectTenantEngine? current) || !ReferenceEquals(current, run.Engine))
+        {
+            return Step.Stop(ConfigurationChanged);
+        }
+
         OpenEhrResult<FhirConversion> probe = await _committer
-            .ConvertAsync(tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+            .ConvertAsync(run.Engine, tenant.TenantId, entry.Resource, FhirVersion.R4, tenant.TemplateId, cancellationToken)
             .ConfigureAwait(false);
         if (!probe.IsSuccess)
         {
@@ -642,7 +659,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             OpenEhrResult<FhirConversion> hydrated = await _committer
-                .ConvertAsync(tenant.TenantId, bundle, FhirVersion.R4, tenant.TemplateId, cancellationToken)
+                .ConvertAsync(run.Engine, tenant.TenantId, bundle, FhirVersion.R4, tenant.TemplateId, cancellationToken)
                 .ConfigureAwait(false);
             if (!hydrated.IsSuccess)
             {
@@ -703,12 +720,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             ? patient.LogicalId
             : null;
 
-    private sealed class Run(FhirSyncTenant tenant, FhirSyncMetrics metrics)
+    private sealed class Run(FhirSyncTenant tenant, FhirConnectTenantEngine engine, FhirSyncMetrics metrics)
     {
         private FhirSyncCounts _counts = FhirSyncCounts.None;
         private FhirSyncIssueCategories _issueCategories = FhirSyncIssueCategories.None;
 
         public FhirSyncTenant Tenant { get; } = tenant;
+
+        // The tenant's engine snapshot the run was admitted with: it converts every entry of the run.
+        public FhirConnectTenantEngine Engine { get; } = engine;
 
         public FhirSyncWindow Window { get; set; } = new(tenant.InitialStart, tenant.InitialStart);
 

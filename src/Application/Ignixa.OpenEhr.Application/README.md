@@ -633,10 +633,22 @@ refused conversion's reason is on its receipt). No issue code, message, path or 
   MaxResponseBytes.`), a Patient read's transport
   failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, and a concurrent
   supersession does not suppress the transport failure), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
-  configuration changed during the run.`
+  configuration changed during the run.` (below)
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
 - Any other exception (a store failure, a bug) propagates, as does the caller's cancellation; the checkpoint has not
   moved (it moves last), and receipts make the next run's re-read a no-op.
+
+**The run's engine (F192).** A run converts with the tenant's FHIR Connect engine as the registry held it when the run
+was admitted (the snapshot whose templates the refusals above checked), for every conversion of the run: an entry's
+probe and its hydrated conversion are always the same engine's, so a reload (`BootstrapFhirConnectHandler`) landing
+during an entry, while its Patient is read, say, never mixes two mapping sets in one entry; that entry is converted
+and committed with the run's engine. Before each entry is converted, the run checks that the registry still holds that
+snapshot (by reference: every bootstrap installs a new one, even from unchanged files); when a reload or a removal has
+installed another, the run stops as `Failed` with `The tenant's FHIR Connect configuration changed during the run.`
+before anything is converted, read from the source or recorded for that entry, the checkpoint unchanged, and the next
+run (admitted with the new engine) reads the window again: entries already committed are replayed, and the rest are
+converted with the new engine. Entries that convert nothing (replayed, skipped before conversion, deletions) do not
+check.
 
 ### Entries
 

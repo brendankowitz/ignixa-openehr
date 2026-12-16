@@ -1687,6 +1687,41 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenTheEngineReloadedDuringAnEntrysPatientRead_WhenRun_ThenTheEntryIsConvertedOnlyByTheRunsEngineAndTheRunStopsBeforeTheNextEntry()
+    {
+        // F192: a run converts with the engine it was admitted with. The reload during po's Patient read reads po's
+        // description from its Patient's family name, which this Patient has none of: a hydrated conversion with the new
+        // engine would map nothing (skipped), while the run's engine maps code.text into it, so po committed with content
+        // shows that its probe and its hydrated conversion used the same engine. bp is about to be converted while the
+        // registry holds another engine, so the run stops before it with nothing converted, read or recorded for it.
+        int patientReads = 0;
+        _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/p1"), async () =>
+        {
+            if (patientReads++ == 0)
+            {
+                await _harness.MapDescriptionFromPatientAsync();
+            }
+
+            return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1", family: null)));
+        });
+        await _harness.ServeHistoryAsync([Upsert(ObservationWithoutReadings("po", "1")), Upsert(Observation("bp", "1", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(RunFhirSyncHandler.ConfigurationChanged),
+            v => v.CheckpointAdvanced.ShouldBeFalse(),
+            v => (v.Counts with { Lossy = 0 }).ShouldBe(FhirSyncCounts.None with { Committed = 1 }));
+        patientReads.ShouldBe(1);
+        (await VersionsAsync("po")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>().Content.ShouldNotBeNull().ShouldNotBeEmpty();
+        (await ReceiptAsync("po", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+        (await ReceiptAsync("bp", "1")).ShouldBeNull();
+        (await AssociationAsync("bp")).ShouldBeNull();
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAResourceWhoseContentComesFromItsPatientAndAPatientWithoutIt_WhenRun_ThenItIsSkippedAfterThePatientReadWithNothingStored()
     {
         await _harness.MapDescriptionFromPatientAsync();
