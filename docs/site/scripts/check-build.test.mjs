@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { checkDist, conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
+import { agentNameProblems, checkDist, conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
 
 // check-build prints to the public build log, so a message gives a location (the page, and line:column where there is an
 // element) and a fixed reason, never text read from the page or its source: a title, a cell, a link.
@@ -263,18 +263,44 @@ describe('userinfoProblems', () => {
   // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL). The getting-started
   // guide's PowerShell block holds `"system":"http://loinc.org"` on one line and a here-string terminator `"@` on a later
   // one; read as one authority, the `@` is a false positive. A real URL with userinfo in a code line is still refused.
+  // Only Expressive Code's own attribute is split: a <button> in a `copy` <div> inside an `expressive-code` container,
+  // as dist/ holds it; a data-code anywhere else is a hand-written value like any other.
   describe('a data-code attribute of Expressive Code, its lines joined by DEL', () => {
     const DEL = '\u007F';
-    const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
+    const encode = (lines) => lines.join(DEL).replaceAll('"', '&quot;');
+    const codeBlock = (...lines) => `<div data-code="${encode(lines)}">x</div>`;
+    // The structure of a code block in dist/ (dist/index.html, Expressive Code under Starlight).
+    const expressiveCode = (...lines) =>
+      `<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="powershell"><code><div class="ec-line"><div class="code">x</div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="${encode(lines)}"><div></div></button></div></figure></div>`;
     const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+    const BUTTON_AT = '1:255';
 
-    it('reports nothing for a URL on one line and a `"@` on a later one', () => {
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET)), []);
+    it("reports nothing for a URL on one line and a `\"@` on a later one in Expressive Code's copy button", () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode(...SNIPPET)), []);
     });
 
-    it('still reports real userinfo on a single code line, alone or among DEL-joined lines', () => {
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock('curl https://user:pw@host/')), [at('1:1', 'data-code')]);
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2))), [at('1:1', 'data-code')]);
+    it("still reports real userinfo on a single code line of Expressive Code's button, alone or among DEL-joined lines", () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode('curl https://user:pw@host/')), [at(BUTTON_AT, 'data-code')]);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2))), [at(BUTTON_AT, 'data-code')]);
+    });
+
+    it('does not split a data-code outside that structure: it is read whole, a DEL no boundary', () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET)), [at('1:1', 'data-code')]);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<button data-code="${encode(SNIPPET)}">c</button>`), [at('1:1', 'data-code')], 'a button outside Expressive Code');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>`), [at('1:19', 'data-code')], 'a copy div outside Expressive Code');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="frame"><button data-code="${encode(SNIPPET)}">c</button></div></div>`), [at('1:49', 'data-code')], 'a button not in a copy div');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="copy"><p data-code="${encode(SNIPPET)}">c</p></div></div>`), [at('1:48', 'data-code')], 'not a button');
+    });
+
+    // Whether an element is inside Expressive Code is carried down the tree walk, not found by walking each copy
+    // button's ancestors again, which is quadratic in a chain of copy buttons each nested in the last.
+    it('decides Expressive Code for many nested copy buttons under one deep chain in linear time', () => {
+      const depth = 10_000;
+      const chain = '<div class="a b c d"><div class="copy"><button>b</button></div>'.repeat(depth);
+      const html = `<div class="expressive-code">${chain}<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>${'</div>'.repeat(depth)}</div>`;
+      const started = performance.now();
+      assert.deepEqual(userinfoProblems(PAGE_PATH, html), []);
+      assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
     });
   });
 
@@ -328,6 +354,10 @@ describe('userinfoProblems', () => {
     for (const [channel, html, where, attribute, reason] of [
       ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, ':1:1', 'srcdoc', HAS],
       ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', ':1:1', 'srcdoc', HAS],
+      // The srcdoc document's own character references are decoded when it is read as HTML.
+      ['iframe srcdoc, references in the document', '<iframe srcdoc="&lt;img src=&apos;https:&amp;#47;&amp;#47;MARKER&amp;#64;example.org/a.png&apos;&gt;"></iframe>', ':1:1', 'srcdoc', HAS],
+      ['object data data:text/html, a reference in the payload', '<object data="data:text/html,<img src=\'https://MARKER&amp;#64;example.org/a.png\'>"></object>', ':1:1', 'data', DATA],
+      ['img src data: in a declared UTF-16 charset', `<img src="data:text/plain;charset=utf-16le;base64,${Buffer.from(URL, 'utf16le').toString('base64')}">`, ':1:1', 'src', DATA],
       ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, ':1:1', 'href', HAS],
       // The CSS escape is read in the data: URL's payload, which is scanned a level down, plain as it is.
       ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", ':1:1', 'href', DATA],
@@ -395,6 +425,74 @@ describe('userinfoProblems', () => {
   });
 });
 
+// F211: published pages name no agent. A name is matched in visible text only, as a whole capitalised word; the report
+// gives where it starts and the name, which is from the fixed list, never the text around it.
+describe('agentNameProblems', () => {
+  const PAGE_PATH = 'dist/guides/x/index.html';
+  const NAMES = ['Anvil', 'Auk', 'Bison', 'Cormorant', 'Falcon', 'Gannet', 'Heron', 'Ibis', 'Kite', 'Merlin', 'Petrel', 'Rook', 'Tern', 'Wren'];
+  const at = (where, name) => `${PAGE_PATH}:${where}: names agent ${name}`;
+
+  it('reports a name in text by page, line:column of the name and the name, never the text around it', () => {
+    const problems = agentNameProblems(PAGE_PATH, '<p>Owner: Tern</p>\n<ul>\n  <li>reviewed by\n  Wren, and Tern\'s notes</li></ul>');
+    assert.deepEqual(problems, [at('1:11', 'Tern'), at('4:3', 'Wren'), at('4:13', 'Tern')]);
+    assert.doesNotMatch(problems.join('\n'), /Owner|reviewed|notes/);
+  });
+
+  it('reports each of the fourteen names', () => {
+    for (const name of NAMES) {
+      assert.deepEqual(agentNameProblems(PAGE_PATH, `<p>${name}</p>`), [at('1:4', name)], name);
+    }
+  });
+
+  // Text is read as a browser shows it, so a name spelled with a character reference is found; its position in the
+  // source is not the decoded one, so it is given where its text starts.
+  it('reports a name spelled with a character reference, where its text starts', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>a &amp; T&#101;rn</p>'), [at('1:4', 'Tern')]);
+  });
+
+  // Within one text node written as shown, a name's line and column follow the source's line feeds; after a CR LF the
+  // parser's text no longer matches the source, so each name is given where the text starts.
+  it('reports each of several names in one text node by its own line and column', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>Tern Wren\n  Kite\n\nIbis, Rook Auk\n</p>'), [
+      at('1:4', 'Tern'), at('1:9', 'Wren'), at('2:3', 'Kite'), at('4:1', 'Ibis'), at('4:7', 'Rook'), at('4:12', 'Auk'),
+    ]);
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>Tern\r\n  Wren\r\nKite</p>'), [at('1:4', 'Tern'), at('1:4', 'Wren'), at('1:4', 'Kite')]);
+  });
+
+  // One pass over the text: a name's position is found by advancing from the one before, not by rescanning from the
+  // start (20,000 names in a node took 0.7 s, 40,000 took 2.8 s).
+  it('reports 40,000 names in one text node in linear time', () => {
+    const html = `<p>${'Tern Wren\n'.repeat(20_000)}</p>`;
+    const started = performance.now();
+    const problems = agentNameProblems(PAGE_PATH, html);
+    const took = performance.now() - started;
+    assert.equal(problems.length, 40_000);
+    assert.deepEqual([problems[0], problems[1], problems[2], problems[39_999]], [at('1:4', 'Tern'), at('1:9', 'Wren'), at('2:1', 'Tern'), at('20000:6', 'Wren')]);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+
+  // The title is shown in the tab and in search results; <noscript> text is shown without JavaScript.
+  it('reports a name in the title and in <noscript> text', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<head><title>Kite</title></head><body><noscript><p>Ibis</p></noscript></body>'), [at('1:14', 'Kite'), at('1:52', 'Ibis')]);
+  });
+
+  it('does not match a name in an attribute, script, style, template or comment, in lowercase, plural or inside a word', () => {
+    const html = [
+      '<h2 id="fhir-connect-operations-api-contract-for-bison-task-23">FHIR Connect operations</h2>',
+      '<a href="#fhir-connect-operations-api-contract-for-bison-task-23">the contract</a>',
+      '<abbr title="Kite">k</abbr> <p data-agent="Heron" aria-label="Rook" class="Wren">x</p> <img alt="Merlin" src="x.png">',
+      '<p>Bisons and Kites, a lowercase kite and bison, Ternary, KiteProbe, MerlinX</p>',
+      '<script>const Tern = "Wren";</script> <style>.Wren::after { content: "Tern" }</style>',
+      '<template><p>Owner: Tern</p></template> <!-- Owner: Tern --> <noscript><style>.Ibis{}</style></noscript>',
+    ].join('\n');
+    assert.deepEqual(agentNameProblems(PAGE_PATH, html), []);
+  });
+
+  it('escapes the page path', () => {
+    assert.deepEqual(agentNameProblems('dist/a\x1b[2J/index.html', '<p>Tern</p>'), ['dist/a\\x1b[2J/index.html:1:4: names agent Tern']);
+  });
+});
+
 // main() runs this over dist/; it is tested on a temporary folder so the per-page wiring is covered, not only the
 // per-page checks.
 describe('checkDist', () => {
@@ -413,17 +511,84 @@ describe('checkDist', () => {
     }
   };
 
+  // Spreading a page's problems into one push() passes each as an argument, so a page with more than the engine's
+  // argument limit threw a RangeError instead of reporting them.
+  it('reports every problem of a page that has more than a call can take as arguments', async () => {
+    const result = await checkPages({ 'index.html': `<!doctype html>\n<p>${'Wren '.repeat(200_000)}</p>` });
+    assert.equal(result.problems.length, 200_000);
+    assert.equal(result.problems[0], 'dist/index.html:2:4: names agent Wren');
+  });
+
   it('walks every HTML page of dist, reports a userinfo URL by dist/ page, line:column and a fixed reason, and counts pages and repository links', async () => {
     const result = await checkPages({
       'index.html': `<!doctype html>\n<p>Clean <a href="${REPO}/blob/main/README.md">readme</a></p>`,
       'guides/bad/index.html': '<!doctype html>\n<p>x</p>\n  <a href="https://u@example.org/">x</a>',
       'assets/site.css': 'a { background: url(https://u@example.org/not-html.png) }',
     });
-    assert.deepEqual(result, { problems: ['dist/guides/bad/index.html:3:3: href attribute has userinfo'], pageCount: 2, repoLinkCount: 1 });
+    assert.deepEqual(result, {
+      problems: ['dist/assets/site.css:1:17: CSS URL or string has userinfo', 'dist/guides/bad/index.html:3:3: href attribute has userinfo'],
+      pageCount: 2,
+      stylesheetCount: 1,
+      repoLinkCount: 1,
+    });
+  });
+
+  // A stylesheet in dist (Starlight's, Expressive Code's, a hand-written one) loads its url()s and strings as a <style>
+  // element's would, so each is read by the CSS tokenizer and judged the same way; one problem per file, where the
+  // first URL or string with userinfo starts (CR LF and CR count as one line break), never the URL.
+  it('reads every CSS file in dist as a <style> is read, reporting the first URL or string with userinfo by file and line:column', async () => {
+    const result = await checkPages({
+      'index.html': '<p>a</p>',
+      '_astro/a.css': '.a{background:url("data:image/png;base64,AA")}\r\n.b{background:image-set("https://MARKER:pw@example.org/a.png" 1x)}\r\n.c{x:url(//MARKER@example.org/)}',
+      '_astro/nested/b.css': '/* https://MARKER@example.org/ in a comment */\r.b{mask:URL( \'//MARKER\\40 example.org/m.svg\' )}',
+      'c.css': '@import "https://MARKER@example.org/x.css";',
+      'clean.css': '.a{background:url(https://example.org/a@b.png)} .b::after{content:"mail a@b"} .c{font-family:"Segoe UI"}',
+      'not-css.css.map': '{"x":"https://MARKER@example.org/"}',
+    });
+    assert.deepEqual(result.problems, [
+      'dist/_astro/a.css:2:25: CSS URL or string has userinfo',
+      'dist/_astro/nested/b.css:2:9: CSS URL or string has userinfo',
+      'dist/c.css:1:9: CSS URL or string has userinfo',
+    ]);
+    assert.equal(result.stylesheetCount, 4);
+    assert.doesNotMatch(result.problems.join('\n'), /MARKER|example|pw/);
+  });
+
+  // CSS Syntax decodes a stylesheet by its bytes: a BOM (UTF-8, UTF-16LE, UTF-16BE) wins; else an `@charset "…";` at
+  // byte 0 names the encoding, a UTF-16 label there meaning UTF-8 (the rule itself is ASCII); else UTF-8. An unknown
+  // label falls back to UTF-8, as a browser does on a UTF-8 page. ISO-2022-JP's `ESC ( B` decodes to nothing, so only
+  // that reading spells `//` in `https:/<ESC>(B/MARKER:pw@h/`.
+  it('decodes a stylesheet by its BOM, then its @charset rule, then as UTF-8, before reading it', async () => {
+    const css = '.a{background:url(https://MARKER:pw@example.org/a.png)}';
+    const hidden = '.a{background:url("https:/\u001B(B/MARKER:pw@h/a.png")}';
+    const result = await checkPages({
+      'index.html': '<p>a</p>',
+      'utf16le.css': Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(css, 'utf16le')]),
+      'utf16be.css': Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(css, 'utf16le').swap16()]),
+      'utf8bom.css': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(css)]),
+      'charset.css': `@charset "iso-2022-jp";\n${hidden}`,
+      'charset-utf16.css': `@charset "UTF-16";\n${css}`,
+      'charset-unknown.css': `@charset "x-no-such-charset";\n${css}`,
+      'charset-not-first.css': ` @charset "iso-2022-jp";\n${hidden}`,
+    });
+    assert.deepEqual(result.problems, [
+      'dist/charset-unknown.css:2:15: CSS URL or string has userinfo',
+      'dist/charset-utf16.css:2:15: CSS URL or string has userinfo',
+      'dist/charset.css:2:15: CSS URL or string has userinfo',
+      'dist/utf16be.css:1:15: CSS URL or string has userinfo',
+      'dist/utf16le.css:1:15: CSS URL or string has userinfo',
+      'dist/utf8bom.css:1:15: CSS URL or string has userinfo',
+    ]);
+    assert.equal(result.stylesheetCount, 7);
+  });
+
+  it('reports a page whose text names an agent, by dist/ page, line:column and the name', async () => {
+    const result = await checkPages({ 'a/index.html': '<p id="bison">clean</p>', 'b/index.html': '<main>\n<p>Owner: Tern</p></main>' });
+    assert.deepEqual(result.problems, ['dist/b/index.html:2:11: names agent Tern']);
   });
 
   it('reports nothing for a dist of clean pages', async () => {
     const result = await checkPages({ 'a/index.html': '<p>a</p>', 'b/index.html': '<a href="https://example.org/a@b">b</a>' });
-    assert.deepEqual(result, { problems: [], pageCount: 2, repoLinkCount: 0 });
+    assert.deepEqual(result, { problems: [], pageCount: 2, stylesheetCount: 0, repoLinkCount: 0 });
   });
 });

@@ -3,12 +3,16 @@ title: Getting Started
 description: Start Ignixa openEHR with the docker compose reference deployment, or build and run it from source.
 ---
 
-The quickest way to try the server is the docker compose reference deployment in `deploy/`: SQL Server and the Ignixa
-openEHR server, with tenants 1 and 2 and AQL enabled.
+The quickest way to try the server is the docker compose reference deployment in `deploy/`: SQL Server, an Ignixa FHIR
+server and the Ignixa openEHR server, with tenants 1 and 2 and AQL enabled. Tenant 1 has the FHIR integration and the
+sync job, polling the FHIR server.
 
 - **[Getting started with the compose stack](/ignixa-openehr/guides/getting-started/)** starts the stack and walks
   through the first template, EHR, composition and AQL query, the same calls with the .NET client, tenants, the E2E
-  tests against the stack, and the conformance runner.
+  tests against the stack, the conformance runner and, in
+  [step 12](/ignixa-openehr/guides/getting-started/#12-fhir-integration), the FHIR integration: a Patient and a blood
+  pressure Observation written into FHIR and found as a composition in openEHR, the failed receipts, and the FHIR E2E
+  tests.
 - **[Reference deployment](/ignixa-openehr/reference/deploy/)** is the deployment's reference, rendered from
   `deploy/README.md`: its services, the `deploy/.env` [settings](/ignixa-openehr/reference/deploy/#configuration) and
   [credentials](/ignixa-openehr/reference/deploy/#credentials), the
@@ -16,14 +20,13 @@ openEHR server, with tenants 1 and 2 and AQL enabled.
   production, and [troubleshooting](/ignixa-openehr/reference/deploy/#troubleshooting).
 
 :::caution
-The stack runs with `LocalDemo` authentication, so there is no token, and uses the SQL Server `sa` login. It is for
-development and local use only.
+The stack runs with `LocalDemo` authentication, so there is no token, its FHIR server runs with its authorization off,
+and both servers use the SQL Server `sa` login. It is for development and local use only.
 :::
 
-:::note[Planned]
-The stack does not include Ignixa FHIR yet. The FHIR integration's end-to-end setup is planned; until then the FHIR
-Connect operations are described under [Operations](/ignixa-openehr/fhir-integration/operations/).
-:::
+The FHIR server, the integration and the sync job in the stack are described in the
+[reference deployment](/ignixa-openehr/reference/deploy/#fhir-server-integration-and-sync); the operations and the
+sync job themselves are under [Operations](/ignixa-openehr/fhir-integration/operations/).
 
 ## Without Docker
 

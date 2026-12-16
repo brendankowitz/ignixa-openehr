@@ -1,6 +1,6 @@
 ---
 title: Operations
-description: The FHIR Connect operations ($toopenehr, $commit, $tofhir), subject linkage, receipts, per-tenant bootstrap and reload, and the planned sync job.
+description: The FHIR Connect operations ($toopenehr, $commit, $tofhir), subject linkage, receipts, per-tenant bootstrap and reload, and the sync job.
 ---
 
 The server converts between FHIR R4 and openEHR per tenant with the tenant's FHIR Connect engine. This page summarizes
@@ -13,7 +13,7 @@ the operations; the contract (requests, outcomes, fixed texts) is the
 | `$commit` | Converts the source as `$toopenehr` does and commits the composition to the EHR of the source's Patient. | Implemented |
 | `$tofhir` | Converts one composition, sent inline or named by `ehr_id` and `uid`, to a FHIR R4 collection Bundle. Writes nothing. | Implemented |
 | Reload | Rebuilds the tenant's engine from its bootstrap folder. | Implemented |
-| Sync job from Ignixa FHIR | Ingests FHIR data from an Ignixa FHIR server as compositions. | Planned (see [Sync job](#sync-job)) |
+| Sync job | Polls the FHIR source of each tenant it is enabled for and uses the `$commit` committer for the versions it applies, one way, FHIR to openEHR. | Implemented (see [Sync job](#sync-job)) |
 
 A conversion (`$toopenehr`, `$commit` or `$tofhir`) answers 501 `FHIR Connect is not configured for this tenant.` when
 it looks up the tenant's engine and finds none; `$tofhir` refuses a `patient` parameter (400) before that lookup. The
@@ -29,6 +29,7 @@ newer concurrent reload has already installed one (see [Bootstrap and reload](#b
 | `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | 201 with a `Location` of the composition version's openEHR URL, or 200 for an update or replay; `Parameters` |
 | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | 200, `Bundle` |
 | `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | 200, the bootstrap counts as `application/json` |
+| `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts?limit=&after=` | 200, a page of the sync job's failed receipts as `application/json`; see [Failed receipts](#failed-receipts) |
 
 - **Tenancy.** The routes are tenant-qualified only, also in `SingleTenant` mode, and use the openEHR routes' tenant
   scope: canonical tenant ids, the `OpenEhrTenantAccess` policy and 404 for a tenant the host does not serve. See
@@ -113,8 +114,11 @@ not refused. See [`$toopenehr`](/ignixa-openehr/reference/application/#toopenehr
 
 `$commit` relies on the store enforcing its commit preconditions. Both stores do; the SQL Server store checks them under
 the tenant write lock ([SQL Server reference, Commit preconditions](/ignixa-openehr/reference/sqlserver/#commit-preconditions)).
-A replacement store whose unit of work does not declare `IEnforcesCommitPreconditions` makes every `$commit` answer 501
-`This server's storage cannot commit FHIR sources safely.` After the endpoint's transport checks and request-body read,
+A replacement store whose unit of work does not declare `IEnforcesSubjectLinkIdentity` makes every `$commit` answer 501
+`This server's storage cannot commit FHIR sources safely.` That marker extends `IEnforcesCommitPreconditions` and adds
+the check of the whole FHIR Patient link (its scheme and party type, not only its key), so a store that declares only
+`IEnforcesCommitPreconditions` gets the 501 too. Both shipped stores declare `IEnforcesSubjectLinkIdentity`, and the sync
+job requires it as well. After the endpoint's transport checks and request-body read,
 this is the first check in the Application handler, before any storage reads or writes.
 The outcomes are in [`$commit`](/ignixa-openehr/reference/application/#commit-commitfhircommand).
 
@@ -172,7 +176,61 @@ See [Bootstrap and reload](/ignixa-openehr/reference/application/#bootstrap-and-
 
 ## Sync job
 
-:::note[Planned]
-The sync job, which will ingest FHIR data from an Ignixa FHIR server as compositions, is not implemented; its design is
-in [ADR 2612, Key technical decisions](/ignixa-openehr/adr/adr-2612-ignixa-openehr-architecture/#key-technical-decisions).
-:::
+The server hosts a sync job that runs one way, FHIR to openEHR. It polls the FHIR source of each tenant it is enabled
+for, reading the source's system-level history, and uses the `$commit` committer for the versions it applies, so
+receipts, replay, subject linkage and the `feeder_audit` work as for `$commit`. Not every version read is written: the
+[Entries](/ignixa-openehr/reference/application/#entries) table lists those replayed, skipped, failed or deferred.
+openEHR to FHIR stays on demand, through `$tofhir`. The job is configured per tenant under `OpenEhr:FhirSync` (see
+[Configuration](/ignixa-openehr/server/configuration/#fhir-sync-job)), and each of its tenants must also be a FHIR
+integration tenant. The compose stack runs it for tenant 1; see the
+[getting-started guide, step 12](/ignixa-openehr/guides/getting-started/#12-fhir-integration).
+
+- **Cadence.** Once the host has started, the job runs one loop for each enabled tenant: the first run at once, then
+  each next run `Interval` after the previous one ended (one minute by default). The host requires `Interval` to be at
+  least one second. See [Scheduling](/ignixa-openehr/reference/api/#scheduling).
+- **Progress.** A run reads one window of history, from `Overlap` before the tenant's checkpoint (from `InitialStart`
+  when it has none), and a `Completed` run can advance the checkpoint. A backlog is caught up over successive runs only
+  while the overlap plus the shortest window fits one run's bounds; otherwise the run fails, and its reason names the
+  bounds to change.
+- **HTTP EventSource guard.** Before each run the job checks exactly five EventSources, at any level:
+  `System.Net.Http` and `Private.InternalDiagnostics.System.Net.Http`, `.Sockets`, `.Security` and `.Quic`. Between
+  them they would record its Patient ids or credentials. While any session enables one of them, the run is skipped and
+  logged at Error (event 5). A source the check cannot find to probe cannot be shown to be disabled, so the run is
+  skipped and logged at Error too (event 6). Other `System.Net` sources are not checked. The check runs only at the
+  start of a run, so a session enabled during a run still records that run's remaining requests: keep these sources
+  disabled wherever the job runs. See
+  [HTTP EventSource guard](/ignixa-openehr/reference/api/#http-eventsource-guard-f172).
+
+### One runner per tenant
+
+Within one process, a tenant's runs never overlap. There is no lease across instances, so this is the operator's rule:
+with several instances, run the job for a tenant on exactly one of them, and set
+`OpenEhr:FhirSync:Tenants:{i}:Enabled` to `false` for that tenant on every other instance. The entry stays, so the
+configuration is validated alike everywhere. Concurrent runs of a tenant can apply a resource's versions out of order.
+See [Operator rules](/ignixa-openehr/reference/api/#operator-rules).
+
+### Failed receipts
+
+`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts?limit=&after=`, under the `OpenEhrAdmin` policy (see
+[Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints)), lists the tenant's receipts that reached
+`MaxAttempts` and failed for good; `Pending` receipts are not listed. Pass each answer's `next` as `after`, and follow
+`next` until it is null. The answer's keys are FHIR source identifiers, so treat it as the source's data. See
+[Failed receipts](/ignixa-openehr/reference/api/#failed-receipts).
+
+### Reference
+
+| Topic | Where |
+| --- | --- |
+| Settings, defaults and accepted forms | [Application reference, Configuration](/ignixa-openehr/reference/application/#configuration-openehrfhirsync); [Api reference, Configuration](/ignixa-openehr/reference/api/#configuration) |
+| Windows, the checkpoint and shrinking | [Window and history walk](/ignixa-openehr/reference/application/#window-and-history-walk-fhirsyncwindow-fhirhistorywalker) |
+| Refusals and run outcomes | [Running the job](/ignixa-openehr/reference/application/#running-the-job-runfhirsynccommand) |
+| Entry outcomes, deferral and Patient reads | [Entries](/ignixa-openehr/reference/application/#entries) |
+| Failed-receipt paging, answer and problems | [Api reference, Failed receipts](/ignixa-openehr/reference/api/#failed-receipts) |
+| Outbound requests and the token endpoint | [Outbound security](/ignixa-openehr/reference/application/#outbound-security-summary). FHIR history and Patient reads go only to URLs under the tenant's `SourceBaseUrl`; `ClientCredentials` also posts to its configured token endpoint. |
+| Logging and metrics | [Logging](/ignixa-openehr/reference/api/#logging); [Metrics](/ignixa-openehr/reference/application/#metrics-fhirsyncmetrics) |
+| Storage the job needs | [Storage](/ignixa-openehr/reference/application/#storage) |
+| Operator duties | [Operator rules](/ignixa-openehr/reference/api/#operator-rules); [Known limits and operator duties](/ignixa-openehr/reference/application/#known-limits-and-operator-duties) |
+
+The whole contract is in the
+[Application reference, FHIR sync job](/ignixa-openehr/reference/application/#fhir-sync-job-apiweb-contract-for-bison-task-24),
+and how the host runs it in the [Api reference, FHIR sync job](/ignixa-openehr/reference/api/#fhir-sync-job).

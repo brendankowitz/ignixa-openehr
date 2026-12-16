@@ -40,7 +40,7 @@ From the project files:
 | `Aql` | nothing |
 | `Client` | `Serialization` (and so `Rm`) |
 | `Fhir.DataTypes` | `Rm`, `Ignixa.Abstractions` 0.6.108 |
-| `FhirConnect` | `Rm`, `Paths`, `Fhir.DataTypes`, `YamlDotNet` 18.1.0, `JsonSchema.Net` 7.4.0, `Ignixa.Abstractions`, `Ignixa.Serialization` and `Ignixa.Specification` 0.6.108 |
+| `FhirConnect` | `Rm`, `Paths`, `Templates`, `Fhir.DataTypes`, `YamlDotNet` 18.1.0, `JsonSchema.Net` 7.4.0, `Ignixa.Abstractions`, `Ignixa.FhirPath`, `Ignixa.Serialization` and `Ignixa.Specification` 0.6.108 |
 
 The `Ignixa.*` packages are published to NuGet by [Ignixa FHIR](https://github.com/brendankowitz/ignixa-fhir):
 `Ignixa.Abstractions` supplies the `FhirVersion` type, and `Ignixa.Specification` the R4 schema the FHIR target writer

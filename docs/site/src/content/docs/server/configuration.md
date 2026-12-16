@@ -5,7 +5,7 @@ description: Every setting of the Ignixa openEHR server, with defaults and range
 
 The server reads its settings from the `OpenEhr` section of the ASP.NET Core configuration (`appsettings.json`,
 environment variables, the command line) and validates them at host start: an invalid value fails startup with an
-`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility` and `FhirIntegration` sections are read key by
+`OptionsValidationException`. The `Storage`, `Application`, `Api:Aql`, `Api:Compatibility`, `FhirIntegration` and `FhirSync` sections are read key by
 key, so an unknown key fails too, and their errors name the key, never the value. Environment variables use double underscores, for
 example `OpenEhr__Storage__Provider=SqlServer`. The [Api reference](/ignixa-openehr/reference/api/#configuration) has the
 validation rules of every key.
@@ -24,6 +24,14 @@ validation rules of every key.
     "FhirIntegration": {
       "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
       "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
+    },
+    "FhirSync": {
+      "Tenants": [
+        {
+          "TenantId": 1, "Enabled": true, "Interval": "00:01:00", "InitialStart": "2026-12-01T00:00:00Z",
+          "TemplateId": "Blood Pressure", "Auth": { "Mode": "None" }
+        }
+      ]
     },
     "Authentication": { "Mode": "JwtBearer", "Authority": null, "Audience": null, "TenantClaim": "tenant_id" }
   }
@@ -107,6 +115,19 @@ does not serve.
 
 The [Application reference](/ignixa-openehr/reference/application/#configuration-openehrfhirintegration) has the full
 `SourceBaseUrl` rule.
+
+## FHIR sync job
+
+`OpenEhr:FhirSync:Tenants` configures the [sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) per
+tenant; without the section no tenant is synced. Each entry has `TenantId`, `Enabled`, `Interval`, `Overlap`, `Skew`,
+`InitialStart`, `PageSize`, `MaxPagesPerRun`, `MaxResponseBytes`, `MaxWindowBytes`, `RequestTimeout`, `RunTimeout`,
+`MaxAttempts`, `DeleteMode`, `TemplateId` and `Auth` (`Mode`, `BearerToken`, `TokenEndpoint`, `ClientId`,
+`ClientSecret`, `Scope`). What matters most: `InitialStart` and `TemplateId` are required, `TenantId` must also be an
+`OpenEhr:FhirIntegration` tenant, and with several instances `Enabled` is `true` on exactly one of them (see
+[One runner per tenant](/ignixa-openehr/fhir-integration/operations/#one-runner-per-tenant)). A broken rule fails
+startup naming the key, never the value. The
+[Application reference](/ignixa-openehr/reference/application/#configuration-openehrfhirsync) has every default and
+rule, and the [Api reference](/ignixa-openehr/reference/api/#configuration) the accepted forms.
 
 ## Tenancy and authentication
 

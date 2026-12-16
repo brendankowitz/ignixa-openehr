@@ -1118,8 +1118,9 @@ describe('transformMarkdown links', () => {
       // A CSS string that does not start with `http:`, `https:` or `//` still gets the userinfo rule (cssStringProblem's
       // last branch), read as a browser reads a URL: a tab in the scheme (`\9`), a leading C0 control (`\1 `) or `/\`.
       // Each is refused as a style URL by that rule, before the every-attribute scan would refuse the style attribute.
+      // (A direct argument of image-set() is a URL, judged by the URL rules, so these strings are prose.)
       it('rejects a CSS string with userinfo that does not start with http(s): or //, by the CSS string rule', () => {
-        for (const css of ['image-set("ht\\9tps://MARKER:pw@example.org/a.png" 1x)', 'image-set("\\1 https://MARKER:pw@example.org/a.png" 1x)', 'image-set("/\\\\MARKER:pw@example.org/a.png" 1x)']) {
+        for (const css of ['"ht\\9tps://MARKER:pw@example.org/a.png"', '"\\1 https://MARKER:pw@example.org/a.png"', '"/\\\\MARKER:pw@example.org/a.png"']) {
           assert.throws(() => transform(`# T\n\n<div style='background:${css}'></div>\n`), (error) => rejectedAs('style URL', 'MARKER', USERINFO)(error) && !error.message.includes('example.org'), css);
         }
       });
@@ -1147,10 +1148,17 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
-      // Only url tokens, url() arguments and @import strings get the relative-URL rule; another string may be prose.
-      it('does not judge a relative string in image-set() or src() as relative (a known gap)', () => {
-        const body = '<style>.a { background: image-set("img.png" 1x) } .b { src: src("f.woff") }</style>\n';
-        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      // A string that is a direct argument of image-set(), -webkit-image-set() or src() is a URL the browser loads, so it
+      // gets the relative-URL rule as a url() does; any other string may be prose.
+      it('rejects a relative string in image-set(), -webkit-image-set() or src(), and accepts an absolute one', () => {
+        for (const css of ['.a { background: image-set("MARKER.png" 1x) }', ".a { background: -webkit-image-set('MARKER.png' 1x) }", '@font-face { src: src("MARKER.woff") }', '.a { background: IMAGE-SET("https://example.org/a.png" 1x, "MARKER.png" 2x) }']) {
+          assert.throws(() => transform(`# T\n\n<style>${css}</style>\n`), rejectedAs('style URL', 'MARKER', RELATIVE), css);
+          assert.throws(() => transform(`# T\n\n<p style="${css.replace(/^[^{]*\{|\}$/g, '').replaceAll('"', '&quot;')}">x</p>\n`), rejectedAs('style URL', 'MARKER', RELATIVE), css);
+        }
+        const body = '<style>.a { background: image-set("https://example.org/img.png" 1x, "//cdn.example.org/i.png" 2x) } .b { src: src("https://example.org/f.woff") } .c { background: image-set("img.png" type("image/png")) }</style>\n';
+        assert.throws(() => transform(`# T\n\n${body}`), rejectedAs('style URL', 'img.png', RELATIVE));
+        const portable = body.replace('image-set("img.png"', 'image-set("data:image/png;base64,AA"');
+        assert.ok(transform(`# T\n\n${portable}`).endsWith(portable));
       });
 
       it('accepts a split <style> with portable URLs, and url() text after its closing tag, leaving the source byte-identical', () => {
@@ -1167,6 +1175,42 @@ describe('transformMarkdown links', () => {
           '',
         ].join('\n');
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      });
+
+      // Each unclosed <style> reads on to the next `</style`. A browser reads a later `<style>` before that end tag as CSS
+      // of the first, so the first reads the CSS once; reading it again for every later one is quadratic.
+      it('reads the CSS after many unclosed <style> nodes in linear time', () => {
+        const body = 'x <style> y\n\n'.repeat(5_000);
+        const started = performance.now();
+        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+        assert.throws(() => transform(`# T\n\n${body}p{background:url(MARKER.png)}\n`), rejectedAs('style URL', 'MARKER', RELATIVE));
+        assert.ok(performance.now() - started < 2000, `took ${Math.round(performance.now() - started)} ms`);
+      });
+
+      it('reads on from the first unclosed <style> past later ones, and from an unclosed <style> after an end tag', () => {
+        for (const html of [
+          'a <style> b\n\nc <style> d\n\np{background:url(MARKER.png)}',
+          'a <style> b </style> c <style> d\n\np{background:url(MARKER.png)}',
+          'a <style> b </style> c\n\n<style/>\n\np{background:url(MARKER.png)}\n\n</style>',
+        ]) {
+          assert.throws(() => transform(`# T\n\n${html}\n`), rejectedAs('style URL', 'MARKER', RELATIVE), html);
+        }
+      });
+
+      // The page drops the H1, so an unclosed <style> in it must not change what the body's <style> reads: the H1's HTML
+      // is still checked, reading on only to the end of the H1, and the body reads on in the source without the H1.
+      it('keeps the body verdict on an unclosed <style> the same whether or not the H1 has an unclosed <style>', () => {
+        const rejected = 'x <style> y\n\np{background:url(MARKER.png)}\n';
+        const accepted = 'url(other.png) outside any style\n';
+        for (const h1 of ['# T\n\n', '# T <style> /*\n\n', '# T <style>\n\n']) {
+          assert.throws(() => transform(`${h1}${rejected}`), rejectedAs('style URL', 'MARKER', RELATIVE), h1);
+          assert.ok(transform(`${h1}${accepted}`).endsWith(accepted), h1);
+        }
+        // The body reads on past the dropped H1, which the published page does not have, and not up to an end tag in it.
+        const around = 'x <style> y\n\n# T </style>\n\np{background:url(MARKER.png)}\n';
+        assert.throws(() => transform(around), rejectedAs('style URL', 'MARKER', RELATIVE));
+        // The H1's own CSS is still checked.
+        assert.throws(() => transform('# T <style>p{background:url(MARKER.png)}\n\nBody\n'), rejectedAs('style URL', 'MARKER', RELATIVE));
       });
 
       it('accepts attribute-like text that is not an attribute', () => {
@@ -1196,6 +1240,10 @@ describe('transformMarkdown links', () => {
         for (const [channel, html, attribute, reason] of [
           ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, 'srcdoc', HAS],
           ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', 'srcdoc', HAS],
+          // The srcdoc document's own character references are decoded when it is read as HTML.
+          ['iframe srcdoc, references in the document', '<iframe srcdoc="&lt;img src=&apos;https:&amp;#47;&amp;#47;MARKER&amp;#64;example.org/a.png&apos;&gt;"></iframe>', 'srcdoc', HAS],
+          ['object data data:text/html, a reference in the payload', '<object data="data:text/html,<img src=\'https://MARKER&amp;#64;example.org/a.png\'>"></object>', 'data', DATA],
+          ['img src data: in a declared UTF-16 charset', `<img src="data:text/plain;charset=utf-16le;base64,${Buffer.from(URL, 'utf16le').toString('base64')}">`, 'src', DATA],
           ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, 'href', HAS],
           // The CSS escape is read in the data: URL's payload, which is scanned a level down, plain as it is.
           ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", 'href', DATA],
@@ -1231,15 +1279,25 @@ describe('transformMarkdown links', () => {
           });
         }
 
-        // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL): a URL on one
-        // line and a here-string terminator `"@` on a later one are not one authority. Real userinfo is still refused.
-        describe('a data-code attribute, its lines joined by DEL', () => {
+        // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL), and only check-build
+        // reads that split (the button exists only in built pages). Raw HTML in a Markdown source never holds Expressive
+        // Code's output, so a hand-written `data-code` is any other attribute: not split, a DEL no boundary.
+        describe('a hand-written data-code attribute, its lines joined by DEL', () => {
           const DEL = '\u007F';
           const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
           const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+          // The shape of Expressive Code's copy button in dist/ (see check-build.test.mjs), written by hand.
+          const copyButton = (...lines) =>
+            `<div class="expressive-code"><figure class="frame"><div class="copy"><button data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">c</button></div></figure></div>`;
 
-          it('accepts a URL on one line and a `"@` on a later one, leaving the HTML byte-identical', () => {
-            const body = `${codeBlock(...SNIPPET)}\n`;
+          it('reads it as one value: a URL on one line and a `"@` on a later one is refused, in any markup', () => {
+            assert.throws(() => transform(`# T\n\n${codeBlock(...SNIPPET)}\n`), refusedAs('data-code', HAS));
+            assert.throws(() => transform(`# T\n\n${codeBlock('x http://x', '"@')}\n`), refusedAs('data-code', HAS));
+            assert.throws(() => transform(`# T\n\n${copyButton(...SNIPPET)}\n`), refusedAs('data-code', HAS));
+          });
+
+          it('accepts a data-code with no URL before an @, leaving the HTML byte-identical', () => {
+            const body = `${codeBlock('$body = @"', '{"code":"1234-5"}', '"@', 'see https://example.org/a@b')}\n`;
             assert.ok(transform(`# T\n\n${body}`).endsWith(body));
           });
 
@@ -1250,7 +1308,7 @@ describe('transformMarkdown links', () => {
           });
 
           // A DEL or C0 control is no boundary of an authority: a browser percent-encodes it into userinfo, so the URL is
-          // refused wherever it sits in a larger value of any attribute but `data-code`.
+          // refused wherever it sits in a larger value of any attribute.
           it('refuses a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
             for (const control of ['\u007F', '\u0001', '\u001F']) {
               assert.throws(() => transform(`# T\n\n<div data-src="https://u${control}:p@host/">x</div>\n`), refusedAs('data-src', HAS), JSON.stringify(control));

@@ -52,12 +52,13 @@ REST admin endpoints and the demographic API.
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
 
-The FHIR Connect operations are not part of the openEHR REST API and are mapped outside its base routes, tenant-qualified
-only:
+The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
+outside its base routes, tenant-qualified only:
 
 | Route | Status |
 | --- | --- |
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
+| The admin `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts` | Implemented; see [Failed receipts](/ignixa-openehr/fhir-integration/operations/#failed-receipts) |
 
 ## `OPTIONS /` (system information)
 
