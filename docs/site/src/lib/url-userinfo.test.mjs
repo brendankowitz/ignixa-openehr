@@ -96,6 +96,42 @@ describe('containsUserinfoUrl', () => {
     assert.equal(containsUserinfoUrl('write //user@host to log in'), true);
   });
 
+  // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL), not a newline.
+  // The PowerShell block of the getting-started guide holds `"system":"http://loinc.org"` on one line and a here-string
+  // terminator `"@` on a later one: the `@` is on another line, not in the authority of the URL.
+  describe('an authority ends at DEL and at every C0 control', () => {
+    const DEL = '\u007F';
+    const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'].join(DEL);
+
+    it('finds no userinfo in lines joined by DEL, one of them a URL and a later one a `"@`', () => {
+      assert.equal(containsUserinfoUrl(SNIPPET), false);
+    });
+
+    it('ends the authority at each C0 control that is not dropped first, and at DEL', () => {
+      for (let code = 0x00; code <= 0x1f; code += 1) {
+        const control = String.fromCharCode(code);
+        const dropped = code === 0x09 || code === 0x0a || code === 0x0d; // tab, LF, CR: removed before the scan, as a URL parser does
+        assert.equal(containsUserinfoUrl(`https://example.org${control}x@y`), dropped, `U+${code.toString(16).padStart(4, '0')}`);
+        assert.equal(containsUserinfoUrl(`//example.org${control}x@y`), dropped, `U+${code.toString(16).padStart(4, '0')}`);
+      }
+      assert.equal(containsUserinfoUrl(`https://example.org${DEL}x@y`), false);
+    });
+
+    // WHATWG ends an authority at `/`, `\`, `?` and `#` only: a space, `"`, `<` and `>` are percent-encoded into the
+    // userinfo, so a URL that holds one before its `@` still has userinfo, and these are no boundary.
+    it('does not end the authority at a space, a quote or an angle bracket', () => {
+      for (const separator of [' ', '"', '<', '>']) {
+        assert.equal(containsUserinfoUrl(`https://a${separator}b@example.org/`), true, JSON.stringify(separator));
+      }
+    });
+
+    it('still finds real userinfo on a code line, alone or among DEL-joined lines', () => {
+      assert.equal(containsUserinfoUrl('Invoke-RestMethod https://user:pw@host/'), true);
+      assert.equal(containsUserinfoUrl(['$body = @"', 'curl https://user:pw@host/path', '"@'].join(DEL)), true);
+      assert.equal(containsUserinfoUrl(['"@', 'curl https://user:pw@host/path'].join(DEL)), true);
+    });
+  });
+
   // A slash run or a scheme at every position must not rescan the rest of the text from each of them.
   it('scans in linear time: 200k slashes, schemes and authorities with nothing to find are quick', () => {
     const texts = ['/'.repeat(200_000), '/\\'.repeat(100_000), 'http:'.repeat(40_000), `//${'a'.repeat(200_000)}`, `${'//a'.repeat(66_000)}@`, 'https:'.repeat(33_000)];

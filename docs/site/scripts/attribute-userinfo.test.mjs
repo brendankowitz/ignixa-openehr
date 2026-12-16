@@ -16,6 +16,13 @@ describe('textUserinfo', () => {
     assert.equal(textUserinfo('x:image-set("https://user\\@example.org/a.png" 1x)'), HAS);
   });
 
+  it('judges a value as a whole URL as well as for URLs inside it: a DEL in userinfo does not hide it', () => {
+    assert.equal(textUserinfo('https://u\u007F:p@host/'), HAS);
+    assert.equal(textUserinfo('image-set("https://u\u007F:p@host/a.png" 1x)'), HAS, 'a CSS string value');
+    assert.equal(textUserinfo(`data:text/plain;base64,${b64('https://u\u007F:p@host/')}`), DATA, 'a data: payload');
+    assert.equal(textUserinfo(`data:,${encodeURIComponent('https://u\u0001:p@host/')}`), DATA);
+  });
+
   it('decodes a data: URL however its scheme and base64 marker are spelled', () => {
     for (const text of [
       `DATA:text/html;BASE64,${b64(`<img src='${URL}'>`)}`,

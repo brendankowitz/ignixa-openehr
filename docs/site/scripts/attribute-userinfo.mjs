@@ -3,7 +3,7 @@
 // they do not know (`srcdoc`, SVG `fill="url(...)"`, `manifest`) or inside a data: URL (`data:text/css,@import ...`),
 // so this scans every attribute value as text, and every data: payload in it, decoded. It is defense in depth.
 import { parse, parseFragment } from 'parse5';
-import { containsUserinfoUrl } from '../src/lib/url-userinfo.mjs';
+import { containsUserinfoUrl, hasUserinfo } from '../src/lib/url-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
 
 const USERINFO = 'has userinfo';
@@ -125,7 +125,9 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * undecoded, as is one the budget cannot take.
  */
 function scanText(text, depth, budget, decode = true) {
-  if (containsUserinfoUrl(text)) {
+  // hasUserinfo reads `text` as one URL, which containsUserinfoUrl's boundary at DEL and C0 controls cannot: a browser
+  // percent-encodes such a control in userinfo, so `https://u<DEL>:p@host/` is a URL with userinfo that only this finds.
+  if (containsUserinfoUrl(text) || hasUserinfo(text)) {
     return depth === 0 ? USERINFO : DATA_USERINFO;
   }
   if (!decode) {
@@ -198,7 +200,8 @@ function scan(text, depth, budget) {
 
 /**
  * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
- * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
+ * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl, and hasUserinfo on the
+ * whole value, which catches a DEL or C0 control inside the userinfo); or a data: payload in
  * either does, at any depth; or its data: payloads come to more than 1 MiB in all, or nest more than 4 deep, which fails
  * closed. A payload is scanned as text, never parsed as HTML. The reason is fixed: it never quotes the text.
  * @param {string} text
