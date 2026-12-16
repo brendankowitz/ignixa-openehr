@@ -5,7 +5,7 @@
 
 namespace Ignixa.OpenEhr.E2ETests;
 
-/// <summary>A fact that runs a script through <see cref="Bash"/>; skipped, with the reason, where there is no usable bash.</summary>
+/// <summary>A fact that runs a script through <see cref="Bash"/>; skipped, with the reason, where there is no bash 4 or later.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
 public sealed class BashFactAttribute : FactAttribute
 {

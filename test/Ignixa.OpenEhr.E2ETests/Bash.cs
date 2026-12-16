@@ -2,15 +2,17 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
-/// Runs a bash script from a deploy file on the test machine: bash on Linux and macOS, Git for Windows' bash on
-/// Windows. The Windows <c>bash.exe</c> launcher of WSL is never used: it runs the script in a Linux distribution
-/// that does not see the environment given here.
+/// Runs a bash script from a deploy file on the test machine: bash 4 or later (the scripts need it) on Linux and macOS,
+/// Git for Windows' bash on Windows. The Windows <c>bash.exe</c> launcher of WSL is never run, not even to ask its
+/// version: it runs the script in a Linux distribution that does not see the environment given here.
 /// </summary>
 internal static class Bash
 {
@@ -18,22 +20,28 @@ internal static class Bash
     public const string TimedOut =
         "The script did not finish, or something it started kept its output open, within the deadline; bash's process tree was killed.";
 
+    private const string NotFound =
+        "bash was not found (on PATH, or Git for Windows' bin\\bash.exe), so the deploy scripts cannot be run here; the structural guards still run.";
+
+    private const int MinimumMajorVersion = 4;
+
     private static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(30);
+
+    // Probing runs while tests are discovered, once per candidate until one qualifies.
+    private static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(10);
 
     // Git for Windows' bash (an MSYS2 program) needs the Windows system directories and a temporary directory.
     private static readonly string[] InheritedVariables = OperatingSystem.IsWindows()
         ? ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]
         : ["PATH"];
 
-    private static readonly Lazy<string?> Located = new(Locate);
+    private static readonly Lazy<(string? Executable, string? SkipReason)> Located = new(() => Select(Candidates(), ProbeVersion));
 
-    /// <summary>The bash executable, or null when there is none.</summary>
-    public static string? Executable => Located.Value;
+    /// <summary>The bash executable (version 4 or later), or null when there is none.</summary>
+    public static string? Executable => Located.Value.Executable;
 
     /// <summary>Why a test that needs bash cannot run here, or null when it can.</summary>
-    public static string? SkipReason => Executable is null
-        ? "bash was not found (on PATH, or Git for Windows' bin\\bash.exe), so the deploy scripts cannot be run here; the structural guards still run."
-        : null;
+    public static string? SkipReason => Located.Value.SkipReason;
 
     /// <summary>
     /// Runs <paramref name="script"/> (fed on standard input, so it needs no quoting) with only <c>PATH</c> (and on
@@ -52,8 +60,53 @@ internal static class Bash
     /// killed; it is abandoned, still holding the output.
     /// </summary>
     internal static (int ExitCode, string Output) Run(string script, IReadOnlyDictionary<string, string> environment, TimeSpan deadline)
+        => Run(Executable ?? throw new InvalidOperationException(SkipReason), script, environment, deadline);
+
+    /// <summary>
+    /// The first of <paramref name="candidates"/> whose version, as <paramref name="probe"/> reports it, is 4 or later,
+    /// or why there is none. The deploy scripts need bash 4 (for example <c>${name,,}</c>); macOS ships bash 3.2.
+    /// </summary>
+    internal static (string? Executable, string? SkipReason) Select(IEnumerable<string> candidates, Func<string, (int Major, string Version)?> probe)
     {
-        var start = new ProcessStartInfo(Executable ?? throw new InvalidOperationException(SkipReason))
+        var passedOver = new List<string>();
+        foreach (string candidate in candidates)
+        {
+            (int Major, string Version)? found = probe(candidate);
+            if (found is { Major: >= MinimumMajorVersion })
+            {
+                return (candidate, null);
+            }
+
+            passedOver.Add(found is { } old ? $"{candidate} is bash {old.Version}" : $"{candidate} did not report its version");
+        }
+
+        return passedOver.Count == 0
+            ? (null, NotFound)
+            : (null, $"No bash {MinimumMajorVersion} or later was found ({string.Join("; ", passedOver)}), and the deploy scripts need it (for example for ${{name,,}}), so they cannot be run here; put a newer bash on PATH (on macOS, for example Homebrew's). The structural guards still run.");
+    }
+
+    // The candidate's ${BASH_VERSINFO[0]} and $BASH_VERSION, or null when it does not start, fails or overruns.
+    private static (int Major, string Version)? ProbeVersion(string candidate)
+    {
+        (int ExitCode, string Output) result;
+        try
+        {
+            result = Run(candidate, "printf '%s %s' \"${BASH_VERSINFO[0]}\" \"$BASH_VERSION\"\n", new Dictionary<string, string>(), ProbeDeadline);
+        }
+        catch (Exception exception) when (exception is Win32Exception or TimeoutException or AggregateException)
+        {
+            return null;
+        }
+
+        string[] parts = result.Output.Split(' ', 2);
+        return result.ExitCode == 0 && parts.Length == 2 && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int major)
+            ? (major, parts[1])
+            : null;
+    }
+
+    private static (int ExitCode, string Output) Run(string executable, string script, IReadOnlyDictionary<string, string> environment, TimeSpan deadline)
+    {
+        var start = new ProcessStartInfo(executable)
         {
             ArgumentList = { "--noprofile", "--norc", "-s" },
             RedirectStandardInput = true,
@@ -108,7 +161,9 @@ internal static class Bash
         await input.DisposeAsync();
     }
 
-    private static string? Locate()
+    // Existing bash executables, in search order: PATH, then on Windows Git for Windows' default install. WSL's
+    // launchers are left out before anything is run.
+    private static IEnumerable<string> Candidates()
     {
         string name = OperatingSystem.IsWindows() ? "bash.exe" : "bash";
         IEnumerable<string> candidates = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
@@ -121,7 +176,7 @@ internal static class Bash
                 .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", name));
         }
 
-        return candidates.FirstOrDefault(File.Exists);
+        return candidates.Where(File.Exists).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     }
 
     // WSL's launchers: %SystemRoot%\System32\bash.exe and the Store's %LOCALAPPDATA%\Microsoft\WindowsApps\bash.exe.

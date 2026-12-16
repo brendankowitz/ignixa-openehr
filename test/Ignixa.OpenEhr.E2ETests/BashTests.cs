@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.E2ETests;
 
 /// <summary>
 /// The runner the deploy script tests use (<see cref="Bash"/>): what a script sees of the test machine. They need no
-/// stack, so they are not E2E tests and run in CI; they skip only where there is no usable bash.
+/// stack, so they are not E2E tests and run in CI; they skip only where there is no bash 4 or later.
 /// </summary>
 public sealed class BashTests
 {
@@ -41,6 +41,58 @@ public sealed class BashTests
     {
         Bash.Run("printf '%s' \"$GIVEN\" | tr a-z A-Z", new Dictionary<string, string> { ["GIVEN"] = "value" })
             .ShouldBe((0, "VALUE"));
+    }
+
+    // Selection over stub probes: no test machine has every bash version, and macOS's /bin/bash is 3.2.
+    [Fact]
+    public void GivenOnlyABashOlderThanFour_WhenSelected_ThenNoneIsChosenAndTheReasonNamesTheVersionFound()
+    {
+        (string? executable, string? reason) = Bash.Select(["/bin/bash"], _ => (3, "3.2.57(1)-release"));
+
+        executable.ShouldBeNull();
+        reason.ShouldNotBeNull().ShouldContain("3.2.57(1)-release");
+        reason.ShouldContain("/bin/bash");
+        reason.ShouldContain("bash 4");
+    }
+
+    [Fact]
+    public void GivenAnOldBashFirstAndANewerOneLater_WhenSelected_ThenTheNewerOneIsChosen()
+    {
+        var versions = new Dictionary<string, (int, string)?>
+        {
+            ["/bin/bash"] = (3, "3.2.57(1)-release"),
+            ["/opt/homebrew/bin/bash"] = (5, "5.2.37(1)-release"),
+        };
+
+        Bash.Select(versions.Keys, candidate => versions[candidate]).ShouldBe(("/opt/homebrew/bin/bash", (string?)null));
+    }
+
+    [Fact]
+    public void GivenABashThatCannotReportItsVersion_WhenSelected_ThenItIsPassedOverWithTheReason()
+    {
+        (string? executable, string? reason) = Bash.Select(["/usr/bin/bash"], _ => null);
+
+        executable.ShouldBeNull();
+        reason.ShouldNotBeNull().ShouldContain("/usr/bin/bash");
+        reason.ShouldContain("did not report its version");
+    }
+
+    [Fact]
+    public void GivenNoBash_WhenSelected_ThenTheReasonSaysNoneWasFound()
+    {
+        (string? executable, string? reason) = Bash.Select([], _ => throw new InvalidOperationException("nothing to probe"));
+
+        executable.ShouldBeNull();
+        reason.ShouldNotBeNull().ShouldStartWith("bash was not found");
+    }
+
+    [BashFact]
+    public void GivenTheSelectedBash_WhenAskedItsVersion_ThenItIsAtLeastFour()
+    {
+        (int exitCode, string major) = Bash.Run("printf '%s' \"${BASH_VERSINFO[0]}\"", new Dictionary<string, string>());
+
+        exitCode.ShouldBe(0);
+        int.Parse(major, System.Globalization.CultureInfo.InvariantCulture).ShouldBeGreaterThanOrEqualTo(4);
     }
 
     // Each script leaves a child holding bash's standard output and error open, so reading them to the end would wait for

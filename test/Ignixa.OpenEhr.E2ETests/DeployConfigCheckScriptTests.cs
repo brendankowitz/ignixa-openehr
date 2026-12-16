@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// <summary>
 /// Runs the <c>config-check</c> script of <c>deploy/compose.yaml</c> itself (taken from the file, with compose's
 /// <c>$$</c> escape undone) under bash with test values, so the guard is the script's behaviour rather than its spelling.
-/// They need no stack, so they are not E2E tests and run in CI; they skip only where there is no bash
+/// They need no stack, so they are not E2E tests and run in CI; they skip only where there is no bash 4 or later
 /// (<see cref="Bash"/>). The structural guard in <see cref="DeployFhirServiceTests"/> still runs there.
 /// </summary>
 public sealed class DeployConfigCheckScriptTests

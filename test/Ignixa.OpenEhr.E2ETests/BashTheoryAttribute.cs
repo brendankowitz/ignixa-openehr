@@ -5,7 +5,7 @@
 
 namespace Ignixa.OpenEhr.E2ETests;
 
-/// <summary>A theory that runs a deploy script through <see cref="Bash"/>; skipped, with the reason, where there is no bash.</summary>
+/// <summary>A theory that runs a deploy script through <see cref="Bash"/>; skipped, with the reason, where there is no bash 4 or later.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
 public sealed class BashTheoryAttribute : TheoryAttribute
 {
