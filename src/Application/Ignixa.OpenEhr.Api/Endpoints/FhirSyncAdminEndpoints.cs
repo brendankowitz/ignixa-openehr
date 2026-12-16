@@ -32,7 +32,8 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// policy, and answers one keyset page of the source versions the sync job gave up on as
 /// <c>{"receipts":[{"resourceType","id","versionId","attempts","lastError"}],"next":"Type/id/_history/version"|null}</c>,
 /// <c>no-store</c>. The keys are FHIR source identifiers (resource type, logical id, version id) of the tenant's source;
-/// this is the only answer that carries them, and the source's base URL is never written.
+/// this is the only answer that lists receipts, and it never writes the source's base URL. (A committed composition
+/// carries its own source identity in its <c>FEEDER_AUDIT</c>, which the composition routes return.)
 /// </summary>
 /// <remarks>
 /// <c>limit</c> (optional, default 100) and <c>after</c> (optional, a page's <c>next</c>) are each given at most once.

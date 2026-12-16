@@ -864,9 +864,11 @@ good. A refused or skipped run records nothing.
   `lastError` is one of the job's fixed sentences (Application README, Entries). `next` is set when the page is full
   (there may be more; a last page that happens to be full is followed by an empty one) and `null` on the last page.
 - **The keys are FHIR source identifiers**: the resource type, logical id and version id of a resource version of the
-  tenant's FHIR source (a Patient's or a clinical resource's id). They appear only in this admin answer, never in a log,
-  a metric, a run summary or another answer; treat the answer as the source's data (it is `no-store`, behind the admin
-  role). The source's base URL is never written.
+  tenant's FHIR source (a Patient's or a clinical resource's id); treat the answer as the source's data (it is
+  `no-store`, behind the admin role). This listing is the only answer that lists receipts, and it never writes the
+  source's base URL. The job's logs, metrics and run summary carry no source identifier. A composition the job (or
+  `$commit`) committed carries its own source identity in its `FEEDER_AUDIT` (`system_id` the `SourceBaseUrl`, `id`
+  `{type}/{id}/_history/{versionId}`), which every reader of the tenant sees through the composition routes.
 - **Problems**: 501 `This server's storage cannot list FHIR ingestion receipts.` for a store without the receipt query
   (the SQL Server store until p24b), then 501 `FHIR Connect is not configured for this tenant.` for a tenant the FHIR
   integration does not serve; 400 as above. Entries with a foreign `fullUrl` leave no receipt and are never listed.
