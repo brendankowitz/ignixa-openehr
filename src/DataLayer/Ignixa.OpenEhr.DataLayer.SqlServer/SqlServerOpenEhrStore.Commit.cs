@@ -18,7 +18,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// <see cref="RunInWriteTransactionAsync{T}"/>): a typed failure is returned before the first write, and anything that
 /// throws rolls the whole contribution back.
 /// </remarks>
-public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
+public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
 {
     private const string VersionedObjectExistsSql =
         """
@@ -140,6 +140,11 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
         TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(contribution);
+        if (contribution.ExpectedSubjectLink is { } expectedLink && contribution.ExpectedSubject != expectedLink.Key)
+        {
+            throw new ArgumentException("The expected subject must equal the expected subject link's key.", nameof(contribution));
+        }
+
         TenantId.ThrowIfDefault(tenantId);
         SourceAssociation? association = ingestion?.Association;
         if (association is not null && association.EhrId != contribution.EhrId)
@@ -284,11 +289,17 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
         if (expectedSubject is not null)
         {
             storedStatus = ReadStatusForSubjectCheck(ehr?.StatusJson);
-            bool matches = ehr is null
-                ? InitialEhrStatus(versions).Subject == expectedSubject
-                : storedStatus is not null
-                    && SubjectKey.TryFromEhrStatus(storedStatus, out SubjectKey? currentSubject)
-                    && currentSubject == expectedSubject;
+            bool matches = contribution.ExpectedSubjectLink is { } expectedLink
+                ? ehr is null
+                    ? InitialEhrStatus(versions).SubjectLink == expectedLink
+                    : storedStatus is not null
+                        && SubjectLinkIdentity.TryFromEhrStatus(storedStatus, out SubjectLinkIdentity? currentLink)
+                        && currentLink == expectedLink
+                : ehr is null
+                    ? InitialEhrStatus(versions).Subject == expectedSubject
+                    : storedStatus is not null
+                        && SubjectKey.TryFromEhrStatus(storedStatus, out SubjectKey? currentSubject)
+                        && currentSubject == expectedSubject;
             if (!matches)
             {
                 return new CommitResult.SubjectLinkMismatch(ehrId);
@@ -603,13 +614,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
 
         if (ingestion.Checkpoint is { } checkpoint)
         {
-            await ExecuteAsync(
-                transaction,
-                tenantId,
-                UpsertCheckpointSql,
-                cancellationToken,
-                SqlParameters.NVarCharMax("@sourceEndpoint", ingestion.Receipt.Resource.SourceEndpoint),
-                SqlParameters.DateTime2Utc("@checkpointTime", checkpoint));
+            await UpsertCheckpointAsync(
+                transaction, tenantId, ingestion.Receipt.Resource.SourceEndpoint, checkpoint, cancellationToken);
         }
     }
 
@@ -670,7 +676,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
         DateTimeOffset TimeCommitted,
         string? DataJson,
         bool EhrIsModifiable,
-        SubjectKey? Subject)
+        SubjectKey? Subject,
+        SubjectLinkIdentity? SubjectLink)
     {
         /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
         /// <exception cref="ArgumentException">
@@ -714,6 +721,12 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
                     nameof(write));
             }
 
+            SubjectLinkIdentity? subjectLink = null;
+            if (status is not null && subject is not null)
+            {
+                SubjectLinkIdentity.TryFromEhrStatus(status, out subjectLink);
+            }
+
             return new(
                 write.Kind,
                 write.VersionedObjectUid,
@@ -726,7 +739,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
                 write.TimeCommitted,
                 dataJson,
                 status is { IsModifiable: true },
-                subject);
+                subject,
+                subjectLink);
         }
     }
 }
