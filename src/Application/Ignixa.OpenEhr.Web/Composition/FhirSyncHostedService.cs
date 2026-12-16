@@ -32,7 +32,8 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// (a log sink that fails, say) is logged the same way as a fault of the turn, and a failure to log that is dropped. Each
 /// is followed by the next
 /// run after the interval: a failing tenant never stops the host or another tenant's loop. The host's stop cancels a run
-/// in progress (the Application propagates the cancellation) and ends every loop without logging.
+/// in progress (the Application propagates the cancellation, or a store throws its own exception for the canceled command)
+/// and ends every loop without logging.
 /// </para>
 /// <para>
 /// Before each run it checks the process-wide HTTP EventSources that would record the run's request URLs, headers or
@@ -155,6 +156,12 @@ internal sealed partial class FhirSyncHostedService(
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception) when (stoppingToken.IsCancellationRequested)
+        {
+            // The host is stopping, and the run failed because of it: a store canceling its command throws its own
+            // exception (a SqlException for a canceled command, say), not a cancellation. A quiet stop, like one.
+            throw new OperationCanceledException(stoppingToken);
         }
         catch (Exception exception)
         {

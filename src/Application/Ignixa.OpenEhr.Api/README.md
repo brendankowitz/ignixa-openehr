@@ -773,7 +773,8 @@ exports the metrics; the Api serves the failed-receipts listing (`FhirSyncAdminE
 - A disabled tenant never runs (its entry is still validated). With no enabled tenant the job does nothing and logs
   nothing.
 - Stopping the host cancels a run in progress (the Application propagates the cancellation; the checkpoint moves last,
-  so it has not moved, and receipts make the next run's re-read a no-op) and ends every loop without logging.
+  so it has not moved, and receipts make the next run's re-read a no-op) and ends every loop without logging; so does a
+  run that fails with any other exception once the stop is requested (a `SqlException` for a command the stop canceled).
 - A refusal, a failed run, an exception and a skipped run (below) are each followed by the next run after `Interval`:
   none stops the host or another tenant's loop.
 

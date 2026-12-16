@@ -246,6 +246,27 @@ public sealed class FhirSyncHostedServiceTests
     }
 
     [Fact]
+    public async Task GivenARunThatFailsWithAStoreErrorBecauseTheHostStops_WhenStopped_ThenTheLoopEndsWithoutAnError()
+    {
+        await using var harness = new FhirSyncJobHarness(FhirSyncJobHarness.Tenant(4));
+        harness.Run = async (_, cancellationToken) =>
+        {
+            // A store canceling its command throws its own exception (a SqlException, say), not a cancellation.
+            await Task.Delay(Timeout.Infinite, cancellationToken).ContinueWith(_ => { }, TaskScheduler.Default);
+            throw new FakeDbException("Zq7 operation cancelled by user");
+        };
+        await harness.Service.StartAsync(CancellationToken.None);
+        harness.SignalStarted();
+        await harness.WaitForRunsAsync(1);
+
+        await harness.Service.StopAsync(CancellationToken.None);
+
+        harness.Service.ExecuteTask!.IsCompletedSuccessfully.ShouldBeTrue();
+        harness.ServiceLogs().ShouldBeEmpty();
+        harness.Time.ScheduledTimers.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task GivenARunInProgress_WhenTheHostStops_ThenTheRunIsCanceledAndTheLoopEndsWithoutAnError()
     {
         await using var harness = new FhirSyncJobHarness(FhirSyncJobHarness.Tenant(4), FhirSyncJobHarness.Tenant(7));
