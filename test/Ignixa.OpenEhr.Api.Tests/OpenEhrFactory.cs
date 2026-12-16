@@ -31,9 +31,15 @@ internal sealed class OpenEhrFactory : WebApplicationFactory<Program>
     /// Tenants 1 and 2 in <c>MultiTenant</c> mode with JwtBearer authentication that trusts the <see cref="TestTokens"/>
     /// key, so tenant authorization runs as in production.
     /// </summary>
-    public static OpenEhrFactory MultiTenantJwt() => new OpenEhrFactory()
+    public static OpenEhrFactory MultiTenantJwt() => SingleTenantJwt()
         .WithSetting("OpenEhr:Tenancy:Mode", "MultiTenant")
-        .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2")
+        .WithSetting("OpenEhr:Tenancy:Tenants:1:TenantId", "2");
+
+    /// <summary>
+    /// The shipped single tenant (tenant 1) with JwtBearer authentication that trusts the <see cref="TestTokens"/> key; no
+    /// tenant claim is needed in this mode.
+    /// </summary>
+    public static OpenEhrFactory SingleTenantJwt() => new OpenEhrFactory()
         .WithSetting("OpenEhr:Authentication:Mode", "JwtBearer")
         .WithSetting("OpenEhr:Authentication:Audience", TestTokens.Audience)
         .WithServices(services => services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
@@ -69,18 +70,10 @@ internal sealed class ContributionCommitter
         }
 
         VersionPlan statusPlan = plan.Value;
-        Stamp stamp = NewStamp(systemId);
-        VersionWrite write = NewVersion(statusPlan, stamp);
-        AssignUid(write);
-        var contribution = new ContributionWrite(
-            Guid.NewGuid(),
-            ehrId,
-            ToAuditDetails(statusPlan.Audit.Audit, stamp),
-            stamp.Time,
-            [write],
-            new NewEhrWrite(ehrId, stamp.SystemId, stamp.Time));
+        ContributionWrite contribution = PlanNewEhr(systemId, ehrId, statusPlan, composition: null);
+        VersionWrite write = contribution.Versions[0];
         OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
-        return committed.Map(record => new EhrView(ehrId, stamp.SystemId, stamp.Time, VersionView.From(write, record.Uid)));
+        return committed.Map(record => new EhrView(ehrId, systemId, contribution.TimeCommitted, VersionView.From(write, record.Uid)));
     }
 
     /// <summary>
@@ -107,6 +100,67 @@ internal sealed class ContributionCommitter
     /// derived the version uids from.
     /// </summary>
     public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
+        TenantId tenantId,
+        string systemId,
+        Guid ehrId,
+        Guid? contributionUid,
+        ResolvedAudit contributionAudit,
+        IReadOnlyList<VersionPlan> plans,
+        CancellationToken cancellationToken)
+    {
+        OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
+            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, cancellationToken);
+        if (!contribution.IsSuccess)
+        {
+            return contribution.Problem;
+        }
+
+        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution.Value, cancellationToken);
+        return committed.Map(record => new CommittedContribution(record, contribution.Value.Versions));
+    }
+
+    /// <summary>
+    /// Commits the planned <paramref name="composition"/> (a create or an update) together with
+    /// <paramref name="ingestion"/>, the FHIR <c>$commit</c> write, on the precondition that EHR <paramref name="ehrId"/>
+    /// still has <paramref name="expectedLink"/>, the whole subject link the caller found it by: its key as
+    /// <see cref="ContributionWrite.ExpectedSubject"/> and the link itself as <see cref="ContributionWrite.ExpectedSubjectLink"/>
+    /// (C-DOMAIN@2), so an EHR_STATUS change of the link's key, scheme or party type after the caller's checks refuses the
+    /// commit. With <paramref name="newEhrStatus"/>, the EHR
+    /// <paramref name="ehrId"/> is created with that status in the same contribution, so a refused commit creates no EHR
+    /// either; the composition must then be a create, and the EHR, its status and the composition share one commit time
+    /// and the status's audit as the contribution audit. Otherwise the EHR must exist, and the preconditions are checked
+    /// as for <see cref="CommitAsync(TenantId, string, Guid, Guid?, ResolvedAudit, IReadOnlyList{VersionPlan}, CancellationToken)"/>,
+    /// whose problems a failing check returns. The store's answer is returned unmapped
+    /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict,
+    /// a subject link mismatch or a stale version means; <see cref="Map"/> maps the rest.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="newEhrStatus"/> is given with a composition that is not a create.</exception>
+    public async Task<OpenEhrResult<ContributionAttempt>> CommitIngestionAsync(
+        TenantId tenantId,
+        string systemId,
+        Guid ehrId,
+        SubjectLinkIdentity expectedLink,
+        VersionPlan? newEhrStatus,
+        VersionPlan composition,
+        IngestionWrite? ingestion,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(expectedLink);
+        ArgumentNullException.ThrowIfNull(composition);
+        OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
+            ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], cancellationToken)
+            : PlanNewEhr(systemId, ehrId, newEhrStatus, composition);
+        if (!contribution.IsSuccess)
+        {
+            return contribution.Problem;
+        }
+
+        ContributionWrite write = contribution.Value with { ExpectedSubject = expectedLink.Key, ExpectedSubjectLink = expectedLink };
+        CommitResult result = await _unitOfWork.CommitAsync(tenantId, write, ingestion, cancellationToken);
+        return new ContributionAttempt(result, write.Versions);
+    }
+
+    private async Task<OpenEhrResult<ContributionWrite>> PlanContributionAsync(
         TenantId tenantId,
         string systemId,
         Guid ehrId,
@@ -157,14 +211,38 @@ internal sealed class ContributionCommitter
 
         // The check above answers early; the store repeats it atomically (a contribution with a composition always
         // requires a modifiable EHR), so a status change since then is still caught.
-        var contribution = new ContributionWrite(
+        return new ContributionWrite(
             contributionUid ?? Guid.NewGuid(),
             ehrId,
             ToAuditDetails(contributionAudit, stamp),
             stamp.Time,
             writes);
-        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution, cancellationToken);
-        return committed.Map(record => new CommittedContribution(record, writes));
+    }
+
+    // A new EHR's first contribution: its EHR_STATUS version 1 and, for an ingestion, the composition it is created with.
+    // One stamp for all of them, so the composition is committed at the EHR's creation time, never before it.
+    private ContributionWrite PlanNewEhr(string systemId, Guid ehrId, VersionPlan statusPlan, VersionPlan? composition)
+    {
+        if (composition is { Operation: not VersionOperation.Create })
+        {
+            throw new ArgumentException("A composition committed with a new EHR can only be a create.", nameof(composition));
+        }
+
+        Stamp stamp = NewStamp(systemId);
+        List<VersionWrite> writes = [NewVersion(statusPlan, stamp)];
+        if (composition is not null)
+        {
+            writes.Add(NewVersion(composition, stamp));
+        }
+
+        writes.ForEach(AssignUid);
+        return new ContributionWrite(
+            Guid.NewGuid(),
+            ehrId,
+            ToAuditDetails(statusPlan.Audit.Audit, stamp),
+            stamp.Time,
+            writes,
+            new NewEhrWrite(ehrId, stamp.SystemId, stamp.Time));
     }
 
     private static void AssignUid(VersionWrite write)
@@ -175,7 +253,12 @@ internal sealed class ContributionCommitter
         }
     }
 
-    private static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
+    /// <summary>
+    /// Maps a store result to the committed contribution or its problem. <see cref="CommitResult.ReceiptAlreadyCommitted"/>,
+    /// <see cref="CommitResult.AssociationConflict"/> and <see cref="CommitResult.SubjectLinkMismatch"/>, which only an
+    /// ingestion write or a stated subject precondition can meet, are their writer's to handle and throw here.
+    /// </summary>
+    internal static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
     {
         CommitResult.Committed committed => committed.Contribution,
         CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),

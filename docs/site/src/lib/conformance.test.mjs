@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import { listTrackedPaths } from '../../scripts/sync-docs.mjs';
 import { CONFIGURED_SUITE_IDS, evidenceHref, parseConformanceReport, referenceHref, summarizeReport } from './conformance.mjs';
 
 // The committed report (docs/conformance-report.json), the page's single source. Only its structure is asserted: its
@@ -37,12 +41,15 @@ const recount = (r) => {
 };
 
 describe('the committed report', () => {
-  it('parses, its summary adds up over its suites and tests, and it holds both runner checks', () => {
-    const raw = JSON.parse(LIVE_REPORT_TEXT);
+  // Only through the validator: it already checks each suite summary against its tests' outcomes, so what is asserted
+  // here is what the page renders from.
+  it('passes the validator, its summary adds up over its suites, every suite ran tests, and it holds both runner checks', () => {
     const summary = parseConformanceReport(LIVE_REPORT_TEXT, 'docs/conformance-report.json');
     const { total, passed, failed, namedExceptions, skipped } = summary.summary;
     assert.equal(total, passed + failed + namedExceptions + skipped);
-    assert.deepEqual(summary.summary, outcomeCounts(raw.suites.flatMap((s) => s.tests)));
+    const keys = Object.keys(summary.summary);
+    assert.deepEqual(summary.summary, Object.fromEntries(keys.map((key) => [key, summary.suites.reduce((sum, suite) => sum + suite.summary[key], 0)])));
+    assert.ok(summary.suites.length > 0 && summary.suites.every((suite) => suite.summary.total > 0));
     assert.deepEqual(
       summary.runnerChecks.map((c) => c.id),
       ['tenant-zero-unreachable', 'tenant-isolation'],
@@ -327,8 +334,18 @@ describe('summarizeReport rejects', () => {
   it('a report with no suites, or with no tests', () => {
     const empty = (mutate) => mutated((r) => (mutate(r), recount(r), delete r.variants));
     assert.throws(() => summarizeReport(empty((r) => (r.suites = []))), /suites must not be empty: the runner runs at least one suite/);
-    assert.throws(() => summarizeReport(empty((r) => r.suites.forEach((s) => (s.tests = [])))), /summary\.total must be greater than 0: the runner runs at least one test/);
-    assert.throws(() => summarizeReport(empty((r) => (r.suites = r.suites.slice(0, 1).map((s) => ({ ...s, tests: [] }))))), /summary\.total must be greater than 0/);
+    assert.throws(() => summarizeReport(empty((r) => r.suites.forEach((s) => (s.tests = [])))), /suites\[0\]\.tests must not be empty: the runner records at least one test for every suite it runs$/);
+    assert.throws(() => summarizeReport(empty((r) => (r.suites = r.suites.slice(0, 1).map((s) => ({ ...s, tests: [] }))))), /suites\[0\]\.tests must not be empty/);
+  });
+
+  // runner.py (_collect_suites) stops on a suite with no test results, and run_metadata.py requires a non-empty
+  // inventory per suite, so an empty suite is never written, even beside suites that ran tests.
+  it('a suite with no tests, even when the other suites have tests and every summary balances', () => {
+    const withEmptySuite = mutated((r) => {
+      r.suites.push({ id: 'I_EHR_STATUS', title: 'EHR status', summary: outcomeCounts([]), tests: [] });
+      recount(r);
+    });
+    assert.throws(() => summarizeReport(withEmptySuite), /^Error: Invalid conformance report: suites\[3\]\.tests must not be empty: the runner records at least one test for every suite it runs$/);
   });
 
   it('a report that is not an object', () => {
@@ -811,6 +828,68 @@ const TRACKED = trackedPaths(
 );
 const noGit = () => assert.fail('a URL must not be looked up in git');
 
+const scratch = mkdtempSync(path.join(tmpdir(), 'conformance-git-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let repoCount = 0;
+/**
+ * What ConformanceReport.astro builds from `git ls-files`, over a new git repository whose index tracks exactly `names`.
+ * The names are staged from a blob, not written to disk, so a name the file system refuses (a trailing space on
+ * Windows) can still be tracked, as git allows.
+ */
+const gitTracking = (...names) => {
+  const root = path.join(scratch, String((repoCount += 1)));
+  const git = (...args) => execFileSync('git', ['-c', 'core.protectNTFS=false', '-C', root, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
+  execFileSync('git', ['init', '--quiet', root]);
+  const blob = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], { input: '', encoding: 'utf8' }).trim();
+  for (const name of names) git('update-index', '--add', '--cacheinfo', '100644', blob, name);
+  const tracked = listTrackedPaths(root);
+  return { isTracked: (p) => (tracked.files.has(p) ? 'file' : tracked.directories.has(p) ? 'directory' : undefined) };
+};
+
+describe('referenceHref with # in a tracked file name, against a git repository', () => {
+  it('links the whole reference when git tracks it as given, encoding # as %23', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a#b.md')), `${BLOB}docs/a%23b.md`);
+  });
+
+  it('prefers the whole tracked name over a tracked file named by the part before the #', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a', 'docs/a#b.md')), `${BLOB}docs/a%23b.md`);
+  });
+
+  it('otherwise splits at the first #, keeping the rest as the anchor, as before', () => {
+    assert.equal(referenceHref('docs/a#b.md', gitTracking('docs/a')), `${BLOB}docs/a#b.md`);
+    // Neither the whole reference nor the part before its first # is tracked.
+    assert.equal(referenceHref('docs/a#b.md#top', gitTracking('docs/a#b.md')), null);
+  });
+
+  it('asks git about the whole reference first, then the part before the first #', () => {
+    const asked = [];
+    const isTracked = (p) => (asked.push(p), undefined);
+    assert.equal(referenceHref('docs/a#b.md#top', { isTracked }), null);
+    assert.deepEqual(asked, ['docs/a#b.md#top', 'docs/a']);
+  });
+});
+
+// named_exceptions.py (_required_text) only checks that a reference is not blank; it never strips it. Git can track a
+// name with surrounding whitespace, so the reference is looked up exactly as written, and is text when git does not
+// track it so.
+describe('referenceHref with surrounding whitespace, against a git repository', () => {
+  it('keeps the whitespace in the validated reference', () => {
+    const ne002 = summarizeReport(mutated((r) => (r.namedExceptions[1].reference = ' docs/a.md \x85'))).exceptionGroups.flatMap((g) => g.exceptions).find((e) => e.id === 'NE-002');
+    assert.deepEqual(ne002.reference, { text: ' docs/a.md \x85' });
+  });
+
+  it('links a tracked name with a trailing space, encoded', () => {
+    assert.equal(referenceHref('docs/a.md ', gitTracking('docs/a.md ')), `${BLOB}docs/a.md%20`);
+  });
+
+  it('shows as text a reference whose whitespace git does not track, even when the trimmed name is tracked', () => {
+    const tracking = gitTracking('docs/x.md');
+    for (const reference of ['docs/x.md ', ' docs/x.md', 'docs/x.md\t', 'docs/x.md\x85', '\u00a0docs/x.md', 'docs/x.md\n']) {
+      assert.equal(referenceHref(reference, tracking), null, JSON.stringify(reference));
+    }
+  });
+});
+
 describe('referenceHref', () => {
   it('links a tracked file to its GitHub blob, percent-encoding each segment and keeping the #anchor', () => {
     assert.equal(referenceHref('docs/adr/x.md', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md`);
@@ -877,6 +956,15 @@ describe('referenceHref', () => {
     }
   });
 
+  // The URL parser reads userinfo after any run of `/` and `\` following an http(s) scheme, none included, so a browser
+  // would read each of these as a URL with userinfo: it is text even if git were to track a path spelled so.
+  it('gives no link for a non-canonical http(s) spelling with userinfo, even if git tracks a path spelled so', () => {
+    const tracksAnything = () => 'file';
+    for (const reference of ['https:///user@example.com/', 'https:\\\\user@example.com/', 'https:/user:pw@example.com/', 'https:user@example.com/', 'HTTP:/\\/@example.com/']) {
+      assert.equal(referenceHref(reference, { isTracked: tracksAnything }), null, reference);
+    }
+  });
+
   it('gives no link for a URL without a host, an invalid URL, or one followed by prose', () => {
     for (const reference of ['https://', 'https:///x', 'https:x', 'https://exa mple.com/', 'https://example.org:99999/x', 'https://example.com/x (note)', 'https://example.com/x\n']) {
       assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, JSON.stringify(reference));
@@ -887,6 +975,18 @@ describe('referenceHref', () => {
     for (const reference of ['ftp://example.com/x', 'javascript:alert(1)', 'mailto:a@example.com', 'ADR 2612, Appendix B', 'see https://example.com']) {
       assert.equal(referenceHref(reference, { isTracked: TRACKED }), null, reference);
     }
+  });
+
+  // JS `\s` and trim() miss U+0085 (NEL), which Python's isspace() counts, and the URL parser silently percent-encodes
+  // a C1 control or drops a tab or line feed, so a URL holding any Cc character is not linked as written: it is text.
+  it('gives no link for a URL holding a control character, C1 (U+0085 NEL included) or C0', () => {
+    for (const reference of ['https://example.com/x\x85', 'https://example.com/\x80', 'https://exa\x9fmple.com/', 'https://example.com/a#b\x85', 'http://example.com/?q=\x85', 'https://example.com/\x7f', 'https://example.com/\x01']) {
+      assert.equal(referenceHref(reference, { isTracked: noGit }), null, JSON.stringify(reference));
+    }
+  });
+
+  it('encodes a C1 control in the #anchor of a repository path, so the href holds no raw control character', () => {
+    assert.equal(referenceHref('docs/adr/x.md#a\x85b\x9f', { isTracked: TRACKED }), `${BLOB}docs/adr/x.md#a%C2%85b%C2%9F`);
   });
 });
 

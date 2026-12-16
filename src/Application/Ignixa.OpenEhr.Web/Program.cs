@@ -7,6 +7,7 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Web;
 using Ignixa.OpenEhr.Web.Composition;
 using Ignixa.OpenEhr.Web.Logging;
@@ -49,7 +50,7 @@ builder.Services.AddOpenEhrServer(builder.Configuration);
 OpenTelemetryBuilder telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("Ignixa.OpenEhr"))
     .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation())
-    .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation());
+    .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddMeter(FhirSyncMetrics.MeterName));
 if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
 {
     telemetry.UseOtlpExporter();
@@ -73,6 +74,9 @@ app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check =
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapOpenEhrApi();
 
+// A startup failure leaves the entry point unhandled, on purpose: an in-process host (WebApplicationFactory) takes a
+// normal return from it for a successful start, so catching it and returning an exit code would hide the failure there.
+// The runtime's report on stderr then names this file and line (Api README, "Startup failures").
 await app.RunAsync();
 
 // Makes the entry point visible to WebApplicationFactory<Program> in the test projects.

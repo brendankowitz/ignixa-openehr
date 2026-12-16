@@ -8,9 +8,9 @@ The Api writes its error responses with the openEHR REST error shape and the con
 (tenant resolution, content negotiation, exceptions) and the empty 4xx and 5xx responses that status code pages fill
 (see [Messages](#messages)). Status code pages leave a response that already has a body or content type as it is. For a
 request that has not been aborted, an exception thrown before the response has started clears the status, headers and
-content type the pipeline had set and writes an error body in their place; one thrown after the response has started is
-logged and rethrown without an error body. If the request has been aborted (the client disconnected), the exception
-propagates without an error body.
+content type the pipeline had set and writes an error body in their place. One thrown after the response has started
+is logged and the request is aborted, without an error body. After a client abort no body is written either; see
+[Unhandled exceptions](#unhandled-exceptions).
 
 ```json
 { "message": "Tenant 3 was not found.", "code": 404, "errors": [] }
@@ -61,13 +61,16 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` |
 
+The FHIR Connect routes map problems with no endpoint context, so `Unprocessable` is always 422 there; see
+[Operations](/ignixa-openehr/fhir-integration/operations/#endpoints).
+
 ## Messages
 
 | Status | Message | Produced by |
 | --- | --- | --- |
 | 400 | `The request is not valid.` | An `Invalid` problem (the reasons are in `errors`), or a malformed request rejected by the server. |
 | 401 | `Authentication is required to access this resource.` | No or invalid token, including on unmatched routes. Carries `WWW-Authenticate: Bearer`. |
-| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant. |
+| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant; or, for the FHIR Connect reload (`OpenEhrAdmin` policy), the caller does not hold the admin role (`AdminRole` among its `AdminRoleClaim` claims; not required in `LocalDemo`), see [Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints). |
 | 404 | `The requested resource was not found.` | An unmatched route. |
 | 404 | `Tenant N was not found.` | The route names a tenant the host does not serve. |
 | 404 | `The EHR was not found.` | The EHR in the route, or the AQL `ehr_id`, does not exist in the tenant. |
@@ -75,13 +78,17 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | 406 | `The requested media type is not supported; this resource produces ....` | Content negotiation: no acceptable media type. |
 | 409 | `The EHR is not modifiable, so its compositions cannot be changed.` | A write to an EHR whose status is not modifiable. |
 | 404, 409, 412 | The handler's fixed message | A missing resource, a conflict or a stale `If-Match`. |
-| 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`. |
+| 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`, or a FHIR Connect body over `OpenEhr:Api:MaxFhirConnectBodyBytes`. |
 | 413 | `The template is larger than the N bytes this server accepts.` | A template upload over `OpenEhr:Api:MaxTemplateUploadBytes` (N). |
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
+| 415 | `This resource accepts no request body.` | A request body sent to an endpoint that takes none: the reads, `DELETE` composition and the FHIR Connect reload. |
+| 415 | `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.` | A FHIR Connect request whose `fhirVersion` is not R4. |
 | 422, 400 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`); 400 on the four endpoints named under [Problem mapping](#problem-mapping), so a content error can still be told from a request error. |
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
+| 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesCommitPreconditions` (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
+| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload for a tenant the FHIR integration does not configure. |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 
 Other statuses use the standard reason phrase. Empty 4xx and 5xx responses from the framework, such as the 401
@@ -92,19 +99,44 @@ keep it.
 
 The outermost middleware (`OpenEhrExceptionMiddleware`) handles exceptions as follows:
 
-- If the request has not been aborted and the response has not started, an unhandled exception answers 500 with the
-  request's trace id in the message. The exception is logged server-side with the same trace id; its message, type and
-  stack trace never reach the response.
-- A database failure (a `DbException` anywhere in the exception chain) answers the same 500, but is logged as one fixed
-  line with the exception types and the SQL Server error numbers only, because database messages can name the server,
-  the database or the login.
-- A stored template that no longer parses, or that no encoding can write, answers 500
-  `A stored template could not be read. Trace id: <id>` and is logged at Error without the reason, which would quote the
-  OPT.
-- If the request has not been aborted and the response has not started, a malformed request rejected by the server
-  (`BadHttpRequestException`) answers its own status with the fixed message for that status.
-- If the client has disconnected, the exception propagates without an error body.
-- If the response has already started and the request has not been aborted, the exception is logged and rethrown.
+- **Before the response has started**, and while the request is not aborted, an unhandled exception answers 500 with the
+  request's trace id in the message.
+  It is logged at Error as `Unhandled exception; trace id <id>.`, the type of every exception in its chain and their
+  stack frames as method signatures, without file names or line numbers. No exception message, exception object or
+  inner exception is logged, and nothing of the exception reaches the response.
+- **A database failure** (a `DbException` anywhere in the exception chain) answers the same 500, but is logged as one
+  fixed line with the exception types and the SQL Server error numbers only, because database messages can name the
+  server, the database or the login.
+- **A stored template** that no longer parses, or that no encoding can write, answers 500
+  `A stored template could not be read. Trace id: <id>` and is logged the same way as an unhandled exception; the body
+  never carries the reason, which would quote the OPT.
+- **A malformed request** rejected by the server (`BadHttpRequestException`) answers its own status with the fixed
+  message for that status.
+- **After the response has started**, the failure is logged with the same line, saying `after the response started`,
+  and the request is aborted: Kestrel resets an HTTP/1.1 connection and an HTTP/2 stream (`RST_STREAM` with
+  `INTERNAL_ERROR`), so a client never takes a truncated response for a complete one.
+- **After a client abort**, whatever the failure, no body is written, the status is set to 499 if nothing was sent,
+  only `The request was aborted during a failure; trace id <id>.` and the exception types are logged, at Debug, and the
+  request is aborted.
+- **When writing the error body fails**, the middleware logs, after the failure's own line, its own Error line,
+  `Writing the error response failed; trace id <id>.`, with the write failure's types and frames, and aborts the
+  request. If the client goes away during that write, it is handled as a client abort (above): a Debug line and an
+  abort, with no second Error line.
+
+No exception leaves the middleware, so the host's request log records the status the response had (`200` once a 200
+has started, `499` after a client abort before anything was sent), and the middleware's line, with the trace id, is
+the record of the failure.
+
+### Metrics and traces
+
+For every failure that ends the request in a 500 or an abort, the middleware tags the request with `error.type`, the
+failure's full type name and never a message, on the `http.server.request.duration` metric and on the current
+activity, whose status it sets to Error. A malformed request answered with its 4xx is not tagged. The first failure
+handled names the request: a 500 whose body then fails to write keeps the original type, while a 4xx whose body fails
+to write is tagged with the write failure's type.
+
+The [Api reference](/ignixa-openehr/reference/api/#configuration) has the exact log lines and the
+[error body](/ignixa-openehr/reference/api/#error-body) summary.
 
 ## Deviations from ADR 2612
 

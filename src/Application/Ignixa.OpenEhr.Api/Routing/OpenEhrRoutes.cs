@@ -14,6 +14,18 @@ public static class OpenEhrRoutes
     /// <summary>The unqualified base; mapped only in single-tenant mode.</summary>
     public const string SingleTenantBase = "/openehr/v1";
 
+    /// <summary>
+    /// The base of the FHIR Connect operations; tenant-qualified only, in every tenancy mode (the FHIR integration is
+    /// configured per tenant).
+    /// </summary>
+    public const string FhirConnectBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/fhir-connect";
+
+    /// <summary>The base of the FHIR Connect admin operations; tenant-qualified only, like <see cref="FhirConnectBase"/>.</summary>
+    public const string FhirConnectAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/fhir-connect";
+
+    /// <summary>The base of the FHIR sync admin operations; tenant-qualified only, like <see cref="FhirConnectBase"/>.</summary>
+    public const string FhirSyncAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/fhir-sync";
+
     /// <summary>The route value that carries the tenant id on <see cref="TenantBase"/>.</summary>
     public const string TenantIdRouteKey = "tenantId";
 }

@@ -48,13 +48,14 @@ public sealed class CommitContributionHandler(
     ISystemIdProvider systemIds,
     OpenEhrApplicationOptions options,
     TimeProvider timeProvider,
-    TemplateCatalog templates)
+    TemplateCatalog templates,
+    ITenantCodeMembershipRegistry codeMemberships)
     : IRequestHandler<CommitContributionCommand, OpenEhrResult<ContributionView>>
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, options);
+    private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {

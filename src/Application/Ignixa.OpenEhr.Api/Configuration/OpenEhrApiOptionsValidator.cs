@@ -38,6 +38,13 @@ public sealed class OpenEhrApiOptionsValidator : IValidateOptions<OpenEhrApiOpti
                 $"{OpenEhrApiOptions.SectionName}:{nameof(OpenEhrApiOptions.MaxJsonBodyBytes)} must be between 1 and {OpenEhrApiOptions.MaxJsonBodyBytesLimit} bytes."));
         }
 
+        if (options.MaxFhirConnectBodyBytes is < 1 or > OpenEhrApiOptions.MaxFhirConnectBodyBytesLimit)
+        {
+            failures.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{OpenEhrApiOptions.SectionName}:{nameof(OpenEhrApiOptions.MaxFhirConnectBodyBytes)} must be between 1 and {OpenEhrApiOptions.MaxFhirConnectBodyBytesLimit} bytes."));
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

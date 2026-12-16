@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { extractRepoLinks, findBadRepoLinks } from './github-links.mjs';
+import { listTrackedPaths } from './sync-docs.mjs';
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const RAW = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/main';
@@ -13,6 +18,31 @@ const tracked = {
 describe('extractRepoLinks', () => {
   // Most cases are about which links are found; the source position has its own case.
   const withoutPosition = (html) => extractRepoLinks(html).map(({ line, column, ...link }) => link);
+
+  // The parser's message can quote the page, so a caller that logs the error must not see it: the extractor itself
+  // throws a fixed reason, with no cause that Node would print along with an uncaught error.
+  it('fails on a page the HTML parser cannot read with a fixed message, no cause, and nothing from the page or the parser', () => {
+    const html = `<a href="${REPO}/blob/main/MARKER.md?q=MARKER">x</a>${'<div>'.repeat(10000)}MARKER`;
+    assert.throws(
+      () => extractRepoLinks(html),
+      (error) => {
+        assert.equal(error.message, 'the HTML parser failed on this page (its message is not shown, as it can quote the page)');
+        assert.equal('cause' in error, false);
+        assert.doesNotMatch(error.message, /MARKER|call stack/i);
+        return true;
+      },
+    );
+  });
+
+  // A long interior run of whitespace in an href reaches here; a trailing-run regex retries at each position of it, which
+  // is quadratic in its length. In postbuild this takes whatever raw HTML a page holds.
+  it('trims an href in linear time: a long interior whitespace run with nothing to trim is quick', () => {
+    const html = `<a href="${REPO}/blob/main/README.md${' '.repeat(100_000)}x">x</a>`;
+    const started = performance.now();
+    extractRepoLinks(html);
+    const took = performance.now() - started;
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
 
   it('records the line and column of the element that holds each link', () => {
     const html = `<p>x</p>\n  <a href="${REPO}/blob/main/README.md">a</a>\n<img src="${RAW}/docs/img.png">`;
@@ -94,6 +124,48 @@ describe('extractRepoLinks', () => {
     assert.deepEqual(withoutPosition(`<img src="${REPO}/raw/main/docs/img.png">`), [{ url: `${REPO}/raw/main/docs/img.png`, kind: 'raw', path: 'docs/img.png' }]);
   });
 
+  // GitHub resolves the full ref name of the branch too, and its own "Raw" button links raw.githubusercontent.com so.
+  it('finds links that name the branch as refs/heads/main, in every route and on raw.githubusercontent.com', () => {
+    const html = `<a href="${REPO}/blob/refs/heads/main/README.md">a</a>
+      <a href="${REPO}/tree/refs/heads/main/vendor/">b</a>
+      <a href="${REPO}/edit/refs/heads/main/docs/site/src/content/docs/conformance.mdx">c</a>
+      <img src="${REPO}/raw/refs/heads/main/docs/img.png">
+      <img src="https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/main/docs/img.png">
+      <a href="${REPO}/tree/refs/heads/main">root</a>`;
+    assert.deepEqual(
+      withoutPosition(html).map(({ kind, path }) => ({ kind, path })),
+      [
+        { kind: 'blob', path: 'README.md' },
+        { kind: 'tree', path: 'vendor' },
+        { kind: 'edit', path: 'docs/site/src/content/docs/conformance.mdx' },
+        { kind: 'raw', path: 'docs/img.png' },
+        { kind: 'raw', path: 'docs/img.png' },
+        { kind: 'tree', path: '.' },
+      ],
+    );
+  });
+
+  it('ignores refs of other branches or kinds, and the full ref name in another case', () => {
+    const html = `<a href="${REPO}/blob/refs/heads/dev/README.md">a</a>
+      <a href="${REPO}/blob/refs/tags/main/README.md">b</a>
+      <a href="${REPO}/blob/refs/heads/Main/README.md">c</a>
+      <img src="https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/dev/docs/img.png">`;
+    assert.deepEqual(withoutPosition(html), []);
+  });
+
+  // A <template>'s parsed content is a separate fragment (hast `content`), not its children; it can still be cloned
+  // into the page, so its links are checked too, nested templates included.
+  it('finds links inside template content, nested templates included, with their positions', () => {
+    const html = `<template>\n  <a href="${REPO}/blob/main/README.md">a</a>\n  <template><img src="${RAW}/docs/img.png"></template>\n</template>`;
+    assert.deepEqual(
+      extractRepoLinks(html).map(({ kind, path, line, column }) => ({ kind, path, line, column })),
+      [
+        { kind: 'blob', path: 'README.md', line: 2, column: 3 },
+        { kind: 'raw', path: 'docs/img.png', line: 3, column: 13 },
+      ],
+    );
+  });
+
   it('compares the host, owner and repository case-insensitively, as GitHub resolves them, and accepts http', () => {
     const html = `<a href="https://GitHub.COM/BrendanKowitz/Ignixa-OpenEHR/blob/main/README.md">a</a>
       <img src="HTTPS://Raw.GitHubUserContent.com/brendankowitz/ignixa-openehr/main/docs/img.png">
@@ -149,6 +221,16 @@ describe('findBadRepoLinks', () => {
     assert.deepEqual(bad(`${REPO}/edit/main/docs/site/src/content/docs/adr/index.md`), [NOT_A_FILE]);
   });
 
+  it('checks a link that names the branch as refs/heads/main, or sits in template content, like any other', () => {
+    assert.deepEqual(bad(`${REPO}/blob/refs/heads/main/GONE.md`), [NOT_A_FILE]);
+    assert.deepEqual(bad(`https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/refs/heads/main/docs/gone.png`), [NOT_A_FILE]);
+    assert.deepEqual(bad(`${REPO}/tree/refs/heads/main/README.md`), [NOT_A_DIRECTORY]);
+    assert.deepEqual(
+      findBadRepoLinks(extractRepoLinks(`<template><a href="${REPO}/blob/main/GONE.md">x</a></template>`), tracked),
+      [{ kind: 'blob', line: 1, column: 11, reason: NOT_A_FILE }],
+    );
+  });
+
   it('matches case exactly, as GitHub does', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/vendor/openehr-bmm/source.md`), [NOT_A_FILE]);
   });
@@ -167,6 +249,48 @@ describe('findBadRepoLinks', () => {
 
   it('rejects an invalid percent-escape', () => {
     assert.deepEqual(bad(`${REPO}/blob/main/bad%zz.md`), ['its path has an invalid percent-escape']);
+  });
+
+  // In a URL a raw # starts the fragment, and a # in a file name is written %23, which is part of the path.
+  it('reads %23 in the path as part of a tracked file name, and a raw # as the fragment, against a git repository', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'github-links-'));
+    try {
+      mkdirSync(path.join(root, 'docs'));
+      writeFileSync(path.join(root, 'docs', 'a#b.md'), '');
+      execFileSync('git', ['init', '--quiet', root]);
+      execFileSync('git', ['-C', root, 'add', '--', 'docs/a#b.md']);
+      const inRepo = (url) => findBadRepoLinks(extractRepoLinks(`<a href="${url}">x</a>`), listTrackedPaths(root)).map((b) => b.reason);
+      assert.deepEqual(inRepo(`${REPO}/blob/main/docs/a%23b.md#L1`), []);
+      assert.deepEqual(inRepo(`${RAW}/docs/a%23b.md?x=1`), []);
+      assert.deepEqual(inRepo(`${REPO}/blob/main/docs/a#b.md`), [NOT_A_FILE]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // A browser's URL parser drops a tab or line feed inside a URL and percent-encodes a C1 control (U+0085 NEL, which JS
+  // `\s` misses), so such a link is not the URL as written, even when what it resolves to is tracked. Raw characters:
+  // HTML decodes `&#133;` to U+2026, not to NEL.
+  it('rejects a link holding a control character, C1 or C0, even when the path it resolves to is tracked', () => {
+    const CONTROL = 'its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes';
+    for (const url of [`${REPO}/blob/main/README.md#a\x85`, `${REPO}/blob/main/README.md?q=\x80`, `${REPO}/blob/main/READ\tME.md`, `${RAW}/docs/img.png\x9f`, `//github.com/brendankowitz/ignixa-openehr/tree/main/vendor#\x85`]) {
+      assert.deepEqual(bad(url), [CONTROL], JSON.stringify(url));
+    }
+  });
+
+  // The URL parser percent-encodes U+0085 and drops a tab, so a literal-control link normalizes to the same URL as a
+  // clean one; deduplication must not let the clean occurrence hide it, in either order.
+  it('rejects a link holding a control character after a clean link that normalizes to the same URL', () => {
+    const CONTROL = 'its URL has a control character (such as U+0085 NEL), which a browser drops or percent-encodes';
+    for (const [clean, literal] of [
+      [`${REPO}/blob/main/README.md#a%C2%85`, `${REPO}/blob/main/README.md#a\x85`],
+      [`${REPO}/blob/main/README.md`, `${REPO}/blob/main/READ\tME.md`],
+    ]) {
+      for (const [first, second, line] of [[clean, literal, 2], [literal, clean, 1]]) {
+        const links = extractRepoLinks(`<a href="${first}">a</a>\n<a href="${second}">b</a>`);
+        assert.deepEqual(findBadRepoLinks(links, tracked), [{ kind: 'blob', line, column: 1, reason: CONTROL }], JSON.stringify([first, second]));
+      }
+    }
   });
 
   // check-build prints these to the public build log, so a bad link is given only by its source position, its kind and a

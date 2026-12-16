@@ -63,11 +63,29 @@ public abstract record CommitResult
     /// <summary>Another EHR in the tenant is already linked to the subject.</summary>
     public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
 
+    /// <summary>
+    /// The contribution states a <see cref="ContributionWrite.ExpectedSubject"/> (and possibly the whole
+    /// <see cref="ContributionWrite.ExpectedSubjectLink"/>), and EHR <paramref name="EhrId"/> is not linked to it: another
+    /// write changed the EHR's subject (its key, or the link's scheme or party type) after the writer looked it up (or, for
+    /// a new EHR, the EHR_STATUS it is created with names another subject). The subject is not repeated: it identifies a
+    /// patient.
+    /// </summary>
+    public sealed record SubjectLinkMismatch(Guid EhrId) : CommitResult;
+
     /// <summary>An update or delete names a kind different from the stored versioned object's kind.</summary>
     public sealed record KindMismatch(Guid VersionedObjectUid) : CommitResult;
 
     /// <summary>The ingestion write's receipt is already <see cref="ReceiptState.Committed"/>.</summary>
     public sealed record ReceiptAlreadyCommitted(SourceVersionKey Key) : CommitResult;
+
+    /// <summary>
+    /// The ingestion write states an <see cref="IngestionWrite.ExpectedAssociation"/>, and the stored association of its
+    /// receipt's resource is not the expected one: another write created or replaced it after the writer read it.
+    /// <paramref name="CurrentAssociation"/> is the stored association, or null when none exists. Checked last, after
+    /// <see cref="ReceiptAlreadyCommitted"/>, so a replay of a committed receipt is <see cref="ReceiptAlreadyCommitted"/>
+    /// whatever its precondition, and a write that fails another precondition reports that one.
+    /// </summary>
+    public sealed record AssociationConflict(SourceAssociation? CurrentAssociation) : CommitResult;
 
     /// <summary>
     /// The contribution uid is already used by a contribution of the tenant (to any EHR). Contribution uids are unique
