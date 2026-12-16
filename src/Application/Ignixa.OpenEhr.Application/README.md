@@ -338,6 +338,9 @@ In order:
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
 
+An admitted conversion that maps nothing (a composition without content) is committed as an empty composition (201,
+`fidelity` `unmapped`, every issue in `outcome`); the sync job never commits one (**Entries**). Recorded as F218.
+
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Created (new composition, and EHR if needed) | (none: `CommitFhirView`, `Outcome` `Created`) | 201 | Parameters |
@@ -1123,3 +1126,12 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   the shortest window a run reads (the overlap plus the minimum span) still fits within it; otherwise every run fails
   as too dense instead. A per-tenant
   hint of the span a run last fitted, to start the next run's window from, is follow-up F190.
+- **A mapping whose target cannot be written makes an entry look unmapped (F217).** When the only mapping that would
+  carry a resource's data targets a node the engine cannot construct, the engine writes nothing for it and reports
+  only `Configuration`/`unsupported-construct` (for the mapping) and `SourceData`/`unmapped-source` (for the content
+  no mapping converted). Neither is a loss of source data (F215), so the sync job **skips** the entry as unmapped,
+  with nothing recorded, and the checkpoint moves past it. Example: a mapping whose target is an `INTERVAL_EVENT` (the
+  vendored blood pressure model's `position` and `confoundingFactors`, at `events[at1042]`): an `INTERVAL_EVENT` needs a
+  width, a math function and period semantics that no FHIR source supplies, so it is never constructed. The operator
+  verifies the mappings with `$commit` (its `fidelity` and `outcome`, which report these issues) before syncing.
+  Refusing such a mapping belongs in bootstrap (load-time) validation, follow-up F217.
