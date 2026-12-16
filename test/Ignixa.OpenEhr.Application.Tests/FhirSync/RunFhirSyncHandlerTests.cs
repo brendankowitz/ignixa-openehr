@@ -2319,7 +2319,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
-    public async Task GivenDollarCommitCommitsTheSameVersionWhileTheRunWaitsOnItsFailingPatientRead_WhenTheFailureIsRecorded_ThenItIsCountedReplayedNotPoison()
+    public async Task GivenDollarCommitCommitsTheSameVersionWhileTheRunWaitsOnItsFailingPatientRead_WhenTheRunOrdersItAgain_ThenItIsReplayedWithoutRecordingAFailure()
     {
         List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
         using MeterListener listener = Listen(measurements);
@@ -2327,16 +2327,53 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.Source.ServeAwaiting(new Uri($"{Base}/Patient/ghost"), async () =>
         {
             // While the run waits on the Patient read (which then 404s), $commit commits the same source version: the
-            // store keeps the committed receipt when the run records its failure.
+            // supersession check after the read finds this very version stored, so no failure is recorded at all.
             await _harness.CommitAsync(version);
             return new FhirSourceRead.NotFound();
         });
         await _harness.ServeHistoryAsync([Upsert(version)]);
+        var store = new CountingIngestionStore(_harness.Store);
 
-        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+        FhirSyncRunView view = (await _harness.Handler(ingestion: store).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
 
         view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
+        store.Recorded.ShouldBeEmpty();
+        measurements.Where(m => m.Instrument == "fhir_sync.items").Select(m => (string)m.Tags["outcome"]!).ShouldBe(["replayed"]);
+        (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenDollarCommitCommitsTheSameVersionAfterTheRunOrderedItsFailureAgainAndBeforeRecordingIt_WhenTheStoreAnswersCommitted_ThenItIsCountedReplayedNotPoisonAndTheCheckpointAdvances()
+    {
+        // One attempt: a failure recorded for this version is its last, so the entry would be poison unless the store's
+        // Committed answer makes it replayed.
+        _harness.Options.MaxAttempts = 1;
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using MeterListener listener = Listen(measurements);
+        string version = Observation("bp", "1", patient: "ghost");
+        _harness.Source.Serve(new Uri($"{Base}/Patient/ghost"), new FhirSourceRead.NotFound());
+        FhirSyncWindow window = await _harness.NextWindowAsync();
+        await _harness.ServeHistoryAsync([Upsert(version)]);
+        int commits = 0;
+
+        // The Patient read 404s and nothing stored supersedes the entry when the run orders it again; then, after that
+        // check and before the failure is written, $commit commits this very version, so the store keeps the committed
+        // receipt when the run records the failure.
+        var store = new CountingIngestionStore(_harness.Store, async () =>
+        {
+            commits++;
+            await _harness.CommitAsync(version);
+        });
+
+        FhirSyncRunView view = (await _harness.Handler(ingestion: store).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        commits.ShouldBe(1);
+        store.Recorded.ShouldHaveSingleItem().State.ShouldBe(ReceiptState.Committed);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        view.Reason.ShouldBeNull();
+        (await CheckpointAsync()).ShouldBe(window.End);
         measurements.Where(m => m.Instrument == "fhir_sync.items").Select(m => (string)m.Tags["outcome"]!).ShouldBe(["replayed"]);
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
@@ -2495,9 +2532,13 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         return await _harness.Store.GetVersionsAsync(Tenant, association.EhrId, association.VersionedObjectUid, CancellationToken.None);
     }
 
-    // The in-memory store's ingestion, checkpoint and receipt query ports, counting receipt and association reads.
-    private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner) : IIngestionStore, IIngestionCheckpointStore, IIngestionReceiptQuery
+    // The in-memory store's ingestion, checkpoint and receipt query ports, counting receipt and association reads and
+    // failures recorded; beforeRecordFailure, when set, runs before each failure is recorded (another writer landing
+    // after the handler's last read of the entry and before its write), and Recorded holds the receipts the store answered.
+    private sealed class CountingIngestionStore(InMemoryOpenEhrStore inner, Func<Task>? beforeRecordFailure = null)
+        : IIngestionStore, IIngestionCheckpointStore, IIngestionReceiptQuery
     {
+        private readonly List<SourceReceipt> _recorded = [];
         private int _receiptReads;
         private int _associationReads;
 
@@ -2505,15 +2546,39 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         public int AssociationReads => Volatile.Read(ref _associationReads);
 
+        public IReadOnlyList<SourceReceipt> Recorded
+        {
+            get
+            {
+                lock (_recorded)
+                {
+                    return [.. _recorded];
+                }
+            }
+        }
+
         public Task<SourceReceipt?> GetReceiptAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _receiptReads);
             return inner.GetReceiptAsync(tenantId, key, cancellationToken);
         }
 
-        public Task<SourceReceipt> RecordFailureAsync(
-            TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, CancellationToken cancellationToken) =>
-            inner.RecordFailureAsync(tenantId, key, errorMessage, maxAttempts, cancellationToken);
+        public async Task<SourceReceipt> RecordFailureAsync(
+            TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, CancellationToken cancellationToken)
+        {
+            if (beforeRecordFailure is not null)
+            {
+                await beforeRecordFailure();
+            }
+
+            SourceReceipt receipt = await inner.RecordFailureAsync(tenantId, key, errorMessage, maxAttempts, cancellationToken);
+            lock (_recorded)
+            {
+                _recorded.Add(receipt);
+            }
+
+            return receipt;
+        }
 
         public Task<SourceAssociation?> GetAssociationAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken)
         {
