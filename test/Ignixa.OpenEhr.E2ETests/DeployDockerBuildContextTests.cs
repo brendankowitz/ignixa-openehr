@@ -11,12 +11,14 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// <c>vendor/</c> by wildcard. A wildcard that matches nothing is not a build error, so a Docker build context without
 /// those files builds an image that fails only at run time. These read the committed files and need no stack, so they
 /// are not E2E tests and run in CI. The Dockerfile is read as the instructions the builder executes
-/// (<see cref="DockerfileInstructions"/>), so a commented-out <c>COPY</c> does not count.
+/// (<see cref="DockerfileInstructions"/>), so a commented-out <c>COPY</c> does not count, and a heredoc or an
+/// <c>escape</c> directive, which that reader does not parse, fails the guard.
 /// </summary>
 public sealed partial class DeployDockerBuildContextTests
 {
     private const string SchemasFolder = "fhirconnect-spec/schemas";
     private const string SchemasCopy = "COPY vendor/fhirconnect-spec/schemas/ vendor/fhirconnect-spec/schemas/";
+    private const string SyntaxDirective = "# syntax=docker/dockerfile:1";
 
     // The folder below vendor/ of an item a project links, such as fhirconnect-spec\schemas from
     // Include="$(MSBuildThisFileDirectory)..\..\..\vendor\fhirconnect-spec\schemas\*.schema.json".
@@ -61,6 +63,34 @@ public sealed partial class DeployDockerBuildContextTests
         string dockerfile = Mutate(RealDockerfile(), SchemasCopy, replacement);
 
         FoldersNotCopied(dockerfile, [SchemasFolder]).ShouldBeEmpty();
+    }
+
+    // A COPY inside a heredoc is the heredoc's text, not an instruction; the reader does not parse heredocs, so it
+    // refuses the file rather than count the COPY.
+    [Theory]
+    [InlineData("RUN <<EOF\n" + SchemasCopy + "\nEOF")]
+    [InlineData("RUN cat > /tmp/notes <<-'EOF'\n" + SchemasCopy + "\nEOF")]
+    [InlineData("COPY <<EOF /tmp/notes\n" + SchemasCopy + "\nEOF")]
+    [InlineData("RUN true \\\n    && cat <<\"EOF\"\n" + SchemasCopy + "\nEOF")]
+    public void GivenSchemasCopyInsideAHeredoc_WhenChecked_ThenTheReaderRefusesTheDockerfile(string replacement)
+    {
+        string dockerfile = Mutate(RealDockerfile(), SchemasCopy, replacement);
+
+        Should.Throw<NotSupportedException>(() => FoldersNotCopied(dockerfile, [SchemasFolder]))
+            .Message.ShouldBe(DockerfileInstructions.HeredocNotSupported);
+    }
+
+    // An escape directive changes the continuation character, so the reader's line joining would be wrong.
+    [Theory]
+    [InlineData("# escape=`")]
+    [InlineData("#ESCAPE = \\")]
+    [InlineData("  #  Escape=`")]
+    public void GivenAnEscapeParserDirective_WhenChecked_ThenTheReaderRefusesTheDockerfile(string directive)
+    {
+        string dockerfile = Mutate(RealDockerfile(), SyntaxDirective, SyntaxDirective + "\n" + directive);
+
+        Should.Throw<NotSupportedException>(() => FoldersNotCopied(dockerfile, [SchemasFolder]))
+            .Message.ShouldBe(DockerfileInstructions.EscapeDirectiveNotSupported);
     }
 
     private static IEnumerable<string> FoldersNotCopied(string dockerfile, IEnumerable<string> folders)
