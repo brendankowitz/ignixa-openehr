@@ -7,6 +7,7 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Web;
 using Ignixa.OpenEhr.Web.Composition;
 using Ignixa.OpenEhr.Web.Logging;
@@ -49,7 +50,7 @@ builder.Services.AddOpenEhrServer(builder.Configuration);
 OpenTelemetryBuilder telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService("Ignixa.OpenEhr"))
     .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation())
-    .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation());
+    .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddMeter(FhirSyncMetrics.MeterName));
 if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
 {
     telemetry.UseOtlpExporter();
