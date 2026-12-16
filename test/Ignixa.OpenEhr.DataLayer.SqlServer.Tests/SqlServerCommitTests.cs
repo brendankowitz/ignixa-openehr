@@ -331,7 +331,7 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
-    public async Task GivenTimeBeforeEhrCreationAndMismatchedSubject_WhenCommitted_ThenTheTimeErrorWins()
+    public async Task GivenTimeBeforeEhrCreationAndMismatchedSubject_WhenCommitted_ThenSubjectLinkMismatchWins()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
         var ehrId = Guid.NewGuid();
@@ -343,11 +343,10 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             ExpectedSubject = new SubjectKey("test-ns", "unexpected"),
         };
 
-        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(
-            () => store.CommitAsync(Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None));
+        CommitResult result = await store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None);
 
-        failure.ParamName.ShouldBe("contribution");
-        ShouldBeFixed(failure, "The contribution or one of its versions is committed earlier than its EHR was created.", ehrId, compositionUid);
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
         (await CountRowsAsync(database, Tenant)).ShouldBe(before);
     }
 
