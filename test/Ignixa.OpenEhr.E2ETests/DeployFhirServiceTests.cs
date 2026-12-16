@@ -15,15 +15,13 @@ public sealed partial class DeployFhirServiceTests
 {
     private const string FhirService = "fhir";
     private const string OpenEhrService = "openehr";
+    private const string NameRule = "name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'";
 
     [GeneratedRegex(@"^\s*image:\s*ghcr\.io/brendankowitz/ignixa-fhir@sha256:[0-9a-f]{64}\s*$")]
     private static partial Regex DigestPinnedFhirImage();
 
     [GeneratedRegex(@"^\s*ASPNETCORE_URLS:\s*""?http://\+:(?<port>[0-9]+)""?\s*$")]
     private static partial Regex FhirListenUrl();
-
-    [GeneratedRegex(@"\[\[\s*""\$\$IGNIXA_FHIR_SQL_DATABASE""\s*=~\s*\$\$name_re\s*\]\]")]
-    private static partial Regex FhirDatabaseNameCheck();
 
     [Fact]
     public void GivenCompose_WhenReadFhirServiceImage_ThenItIsTheIgnixaFhirImagePinnedByDigest()
@@ -89,14 +87,26 @@ public sealed partial class DeployFhirServiceTests
             .TrimStart().ShouldStartWith("Tenants__Configurations__1__Storage__ConnectionString:");
     }
 
-    [Fact]
-    public void GivenCompose_WhenReadConfigCheck_ThenItValidatesTheFhirDatabaseNameAndThatItIsNotTheOpenEhrDatabase()
+    // The script's behaviour is tested by running it (DeployConfigCheckScriptTests); this structural check also holds
+    // where there is no bash. Each refusal must be the whole `if <condition>; then echo ... >&2; exit 1; fi`, with the
+    // condition exactly as written here, so an inverted, dropped or weakened condition fails.
+    [Theory]
+    [InlineData("if ! [[ \"$$OPENEHR_SQL_DATABASE\" =~ $$name_re ]]; then")]
+    [InlineData("if ! [[ \"$$IGNIXA_FHIR_SQL_DATABASE\" =~ $$name_re ]]; then")]
+    [InlineData("if [ \"$${OPENEHR_SQL_DATABASE,,}\" = \"$${IGNIXA_FHIR_SQL_DATABASE,,}\" ]; then")]
+    public void GivenCompose_WhenReadConfigCheck_ThenEachDatabaseNameRuleRefusesWithoutEchoingTheValue(string condition)
     {
         IReadOnlyList<string> configCheck = Service("config-check");
+        string[] trimmed = [.. configCheck.Select(line => line.Trim())];
 
         Value(configCheck, "IGNIXA_FHIR_SQL_DATABASE").ShouldBe("${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir}");
-        configCheck.ShouldContain(line => FhirDatabaseNameCheck().IsMatch(line));
-        configCheck.ShouldContain(line => line.Contains("$${OPENEHR_SQL_DATABASE,,}", StringComparison.Ordinal) && line.Contains("$${IGNIXA_FHIR_SQL_DATABASE,,}", StringComparison.Ordinal));
+        trimmed.ShouldContain(NameRule, $"the name rule must stay {NameRule}");
+        int start = Array.IndexOf(trimmed, condition);
+        start.ShouldBeGreaterThanOrEqualTo(0, $"config-check must test `{condition}`");
+        string[] refusal = [.. trimmed.Skip(start + 1).Take(3)];
+        refusal.Length.ShouldBe(3);
+        refusal[0].ShouldMatch(@"^echo ""[^$]*"" >&2$", "the refusal message goes to stderr and expands no variable");
+        refusal[1..].ShouldBe(["exit 1", "fi"]);
     }
 
     [Fact]
