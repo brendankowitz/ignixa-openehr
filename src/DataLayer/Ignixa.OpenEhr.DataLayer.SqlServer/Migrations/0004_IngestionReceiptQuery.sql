@@ -10,22 +10,21 @@ IF NOT EXISTS (
 -- zero bytes. Encode every raw UTF-16 code unit as 0x01 followed by its big-endian bytes.
 -- The marker makes a proper prefix strictly smaller than any extension, including U+0000.
 -- A raw-byte input also avoids any collation-dependent surrogate processing.
-IF OBJECT_ID(N'dbo.ReceiptOrdinalKey', N'FN') IS NULL
-    EXEC(N'
-        CREATE FUNCTION dbo.ReceiptOrdinalKey(@text nvarchar(max))
-        RETURNS varbinary(max)
-        WITH SCHEMABINDING, RETURNS NULL ON NULL INPUT
-        AS
+EXEC(N'
+    CREATE OR ALTER FUNCTION dbo.ReceiptOrdinalKey(@text nvarchar(max))
+    RETURNS varbinary(max)
+    WITH SCHEMABINDING, RETURNS NULL ON NULL INPUT
+    AS
+    BEGIN
+        DECLARE @bytes varbinary(max) = CONVERT(varbinary(max), @text);
+        DECLARE @key varbinary(max) = 0x;
+        DECLARE @offset bigint = 1;
+        DECLARE @length bigint = DATALENGTH(@bytes);
+        WHILE @offset < @length
         BEGIN
-            DECLARE @bytes varbinary(max) = CONVERT(varbinary(max), @text);
-            DECLARE @key varbinary(max) = 0x;
-            DECLARE @offset bigint = 1;
-            DECLARE @length bigint = DATALENGTH(@bytes);
-            WHILE @offset < @length
-            BEGIN
-                SET @key = @key + 0x01 + SUBSTRING(@bytes, @offset + 1, 1) + SUBSTRING(@bytes, @offset, 1);
-                SET @offset += 2;
-            END;
-            RETURN @key;
+            SET @key = @key + 0x01 + SUBSTRING(@bytes, @offset + 1, 1) + SUBSTRING(@bytes, @offset, 1);
+            SET @offset += 2;
         END;
-    ');
+        RETURN @key;
+    END;
+');

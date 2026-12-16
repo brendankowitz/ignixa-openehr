@@ -111,6 +111,21 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
+    public async Task GivenVersionThreeWithAnExistingOrdinalFunction_WhenDeployingVersionFour_ThenItReplacesTheStaleDefinition()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 3, CancellationToken.None);
+        await TestSql.ExecuteAsync(database,
+            "CREATE FUNCTION dbo.ReceiptOrdinalKey(@text nvarchar(max)) RETURNS varbinary(max) AS BEGIN RETURN 0x00; END;");
+
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+
+        (await TestSql.ScalarAsync<string>(database,
+            "SELECT CONVERT(varchar(6), dbo.ReceiptOrdinalKey(N'a'), 2);")).ShouldBe("010061");
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+    }
+
+    [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenEveryStorageTableAndTheLedgerExist()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
