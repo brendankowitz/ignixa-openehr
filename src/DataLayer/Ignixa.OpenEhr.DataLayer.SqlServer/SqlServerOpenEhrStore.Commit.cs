@@ -285,6 +285,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
             return new CommitResult.EhrNotFound(ehrId);
         }
 
+        ThrowIfBeforeEhrCreation(contribution, versions, contribution.NewEhr?.TimeCreated ?? ehr!.TimeCreated);
+
         EhrStatus? storedStatus = null;
         if (expectedSubject is not null)
         {
@@ -310,8 +312,6 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
                 return new CommitResult.ContributionAlreadyExists(contribution.Uid);
             }
         }
-
-        ThrowIfBeforeEhrCreation(contribution, versions, contribution.NewEhr?.TimeCreated ?? ehr!.TimeCreated);
 
         // The status the EHR had before this contribution decides, even when the contribution changes it; a new EHR has
         // none before, so the captured status it is created with decides.

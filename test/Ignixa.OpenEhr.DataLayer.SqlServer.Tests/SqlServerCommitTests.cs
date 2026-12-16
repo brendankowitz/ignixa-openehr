@@ -331,6 +331,27 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenTimeBeforeEhrCreationAndMismatchedSubject_WhenCommitted_ThenTheTimeErrorWins()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), new SubjectKey("test-ns", "actual"), TestRm.At(2)));
+        IReadOnlyList<(string Table, int Rows)> before = await CountRowsAsync(database, Tenant);
+        ContributionWrite write = TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)) with
+        {
+            ExpectedSubject = new SubjectKey("test-ns", "unexpected"),
+        };
+
+        ArgumentException failure = await Should.ThrowAsync<ArgumentException>(
+            () => store.CommitAsync(Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion()), CancellationToken.None));
+
+        failure.ParamName.ShouldBe("contribution");
+        ShouldBeFixed(failure, "The contribution or one of its versions is committed earlier than its EHR was created.", ehrId, compositionUid);
+        (await CountRowsAsync(database, Tenant)).ShouldBe(before);
+    }
+
+    [SqlServerFact]
     public async Task GivenEhrWhoseStoredStatusHasNoData_WhenACompositionIsCommitted_ThenTheMessageNamesNoIdentifier()
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
