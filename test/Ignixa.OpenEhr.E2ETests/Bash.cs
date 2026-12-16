@@ -16,6 +16,11 @@ internal static class Bash
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    // Git for Windows' bash (an MSYS2 program) needs the Windows system directories and a temporary directory.
+    private static readonly string[] InheritedVariables = OperatingSystem.IsWindows()
+        ? ["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]
+        : ["PATH"];
+
     private static readonly Lazy<string?> Located = new(Locate);
 
     /// <summary>The bash executable, or null when there is none.</summary>
@@ -27,7 +32,8 @@ internal static class Bash
         : null;
 
     /// <summary>
-    /// Runs <paramref name="script"/> (fed on standard input, so it needs no quoting) with the inherited environment plus
+    /// Runs <paramref name="script"/> (fed on standard input, so it needs no quoting) with only <c>PATH</c> (and on
+    /// Windows the system and temporary directories) of the test process's environment plus
     /// <paramref name="environment"/>, and returns its exit code and its standard output and error together.
     /// </summary>
     public static (int ExitCode, string Output) Run(string script, IReadOnlyDictionary<string, string> environment)
@@ -42,8 +48,17 @@ internal static class Bash
             UseShellExecute = false,
         };
 
-        // A non-interactive bash sources $BASH_ENV first; nothing from the test machine may run before the script.
-        start.Environment.Remove("BASH_ENV");
+        // Nothing of the test machine reaches the script but what bash needs to start and find its tools: a host
+        // secret in the test process stays out, and so does $BASH_ENV (sourced first by a non-interactive bash).
+        start.Environment.Clear();
+        foreach (string name in InheritedVariables)
+        {
+            if (Environment.GetEnvironmentVariable(name) is { } inherited)
+            {
+                start.Environment[name] = inherited;
+            }
+        }
+
         foreach ((string name, string value) in environment)
         {
             start.Environment[name] = value;
