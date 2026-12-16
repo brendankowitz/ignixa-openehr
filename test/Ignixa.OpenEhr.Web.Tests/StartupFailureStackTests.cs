@@ -31,6 +31,8 @@ public sealed class StartupFailureStackTests : IDisposable
 
     private const string BootstrapFailed = "InvalidOperationException: FHIR Connect bootstrap of tenant 3 failed; the host will not start.";
 
+    private const string SchemaDeploymentCategory = "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService";
+
     private const string BootstrapCategory = "Ignixa.OpenEhr.Web.Composition.FhirConnectBootstrapService";
 
     private readonly BootstrapFolder _folder = new();
@@ -164,8 +166,6 @@ public sealed class StartupFailureStackTests : IDisposable
         .WithSetting("Logging:LogLevel:Microsoft.AspNetCore", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.Extensions.Hosting", "Trace")
         .WithSetting("Logging:LogLevel:Microsoft.Hosting.Lifetime", "Trace");
-
-    private const string SchemaDeploymentCategory = "Ignixa.OpenEhr.Web.Composition.SqlServerSchemaDeploymentService";
 
     private WebFactory Failing(string scenario)
     {

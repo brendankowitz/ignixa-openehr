@@ -384,7 +384,8 @@ public sealed class StorageCompositionTests
     }
 
     // The deployment awaits the host's start token, which stopping the host while it starts cancels. That is not a
-    // deployment failure: the cancellation surfaces as itself, not as the fixed failure, and no failure is logged.
+    // deployment failure: the host is handed a fresh cancellation of the start token (StartupFailure), not the fixed
+    // failure, and the deployment logs no failure (its event 3).
     [Fact]
     public async Task GivenApplySchemaOnStartup_WhenTheHostIsStoppedWhileDeploying_ThenTheCancellationSurfacesAndNoFailureIsLogged()
     {

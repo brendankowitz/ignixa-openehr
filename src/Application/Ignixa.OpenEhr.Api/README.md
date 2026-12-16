@@ -196,7 +196,21 @@ did not ask it to stop; the host will not start. Exception types: <every type in
 
 Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
 runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
-ends with the entry point's frame, `Program.<Main>$(String[] args) in <build path>/Program.cs:line <n>`. Every startup
+ends with the entry point's frames: the top-level statements' `Program.<Main>$(String[] args) in <build
+path>/Program.cs:line <n>`, then, because they are asynchronous, the synthesized `Program.<Main>(String[] args)`, which
+has no file. A bootstrap failure, for example, prints (the build path shortened here):
+
+```text
+Unhandled exception. System.InvalidOperationException: FHIR Connect bootstrap of tenant 1 failed; the host will not start. The FHIR integration bootstrap path does not exist.
+   at Microsoft.Extensions.Hosting.Internal.Host.ForeachService[T](IEnumerable`1 services, CancellationToken token, Boolean concurrent, Boolean abortOnFirstException, List`1 exceptions, Func`3 operation)
+   at Microsoft.Extensions.Hosting.Internal.Host.StartAsync(CancellationToken cancellationToken)
+   at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)
+   at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)
+   at Program.<Main>$(String[] args) in <build path>\src\Application\Ignixa.OpenEhr.Web\Program.cs:line <n>
+   at Program.<Main>(String[] args)
+```
+
+Every startup
 failure that leaves the entry point does so, an `OptionsValidationException` from the options validation `Program.cs`
 runs included; its message carries no configured value (for a lifecycle service, it is the fixed text the host
 logged). It is not caught: an in-process host such as
