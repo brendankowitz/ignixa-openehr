@@ -54,14 +54,56 @@ function percentPayload(raw, budget) {
   return budget.take(raw.length - 2 * escapes) ? percentDecode(raw) : undefined;
 }
 
+const isBase64Space = (code) => code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
+const isBase64Char = (code) =>
+  (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x2b || code === 0x2f;
+const hexDigit = (code) => {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30;
+  if (code >= 0x41 && code <= 0x46) return code - 0x41 + 10;
+  if (code >= 0x61 && code <= 0x66) return code - 0x61 + 10;
+  return -1; // also NaN, past the end of the run
+};
+
+/**
+ * How many base64 characters `run` holds once percent-decoded and stripped of whitespace, up to the first character that
+ * is not base64 (the data ends there). Counted in one pass, building no string: a valid `%XX` is one character, and
+ * whitespace, written or escaped, is none.
+ */
+function base64Length(run) {
+  let count = 0;
+  for (let i = 0; i < run.length; ) {
+    let code = run.charCodeAt(i);
+    const high = code === 0x25 ? hexDigit(run.charCodeAt(i + 1)) : -1;
+    const low = high === -1 ? -1 : hexDigit(run.charCodeAt(i + 2));
+    if (low === -1) {
+      i += 1;
+    } else {
+      code = high * 16 + low;
+      i += 3;
+    }
+    if (isBase64Space(code)) {
+      continue;
+    }
+    if (!isBase64Char(code)) {
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}
+
 /**
  * The base64 run `run` as a browser decodes a data: URL's body, percent-decoded and then base64-decoded, as Latin-1:
  * one payload, one level. Whitespace is dropped and the data ends at the first character that is not base64 (its `=`
- * padding, say), so the output is floor(3/4) of the characters left. The percent-decoded run is no longer than `run`.
+ * padding, say), so the output is floor(3/4) of the characters left. That size is counted (base64Length) and charged
+ * before the percent-decoded, whitespace-stripped string is built, so a run the budget cannot take builds nothing.
  */
 function base64Payload(run, budget) {
+  if (!budget.take(Math.floor((base64Length(run) * 3) / 4))) {
+    return undefined;
+  }
   const data = BASE64_DATA.exec(percentDecode(run).replace(BASE64_SPACE, ''))[0];
-  return budget.take(Math.floor((data.length * 3) / 4)) ? Buffer.from(data, 'base64').toString('latin1') : undefined;
+  return Buffer.from(data, 'base64').toString('latin1');
 }
 
 /** `raw` as it stands: a payload neither percent-escaped nor base64 is still a payload, charged and scanned a level deeper. */

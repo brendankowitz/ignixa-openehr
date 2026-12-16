@@ -104,6 +104,22 @@ describe('textUserinfo', () => {
     assert.equal(base64Decodes(), 4, 'decoded the fifth level');
   });
 
+  it('refuses a percent-escaped base64 payload past the bounds before building anything from it', (t) => {
+    // 1.4 million base64 characters, a quarter of them written as `%2B`: 1,050,000 bytes decoded.
+    const oversize = `data:;base64,${'QUF%2B'.repeat(350_000)}`;
+    const fromCharCode = t.mock.method(String, 'fromCharCode');
+    const from = t.mock.method(Buffer, 'from');
+    assert.equal(textUserinfo(oversize), BOUND);
+    assert.equal(fromCharCode.mock.callCount(), 0, 'percent-decoded the oversize run before refusing it');
+    assert.equal(from.mock.callCount(), 0, 'built a buffer for the oversize run');
+  });
+
+  it('decodes a percent-escaped base64 payload within the bounds exactly as before the preflight', () => {
+    // `%2B` is `+`, `%20` and `%0A` are whitespace, and the data ends at `%3D` (`=`).
+    const escaped = b64(`${URL} ??>`).replace(/\+/g, '%2B').replace(/=+$/, '').replace(/(.{8})/g, '$1%20%0A');
+    assert.equal(textUserinfo(`data:;base64,${escaped}%3Dtrailing`), DATA);
+  });
+
   it('scans many data: markers with no comma in linear time', () => {
     // Each marker's comma search used to run to the end of the text, so comma-free text cost quadratic time
     // (80,000 markers 0.86 s, 160,000 markers 3.22 s); a search that stops at the next marker is linear.
