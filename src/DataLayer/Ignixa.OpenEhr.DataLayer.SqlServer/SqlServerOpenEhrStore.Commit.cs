@@ -614,13 +614,8 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesSubjectLinkIdentity
 
         if (ingestion.Checkpoint is { } checkpoint)
         {
-            await ExecuteAsync(
-                transaction,
-                tenantId,
-                UpsertCheckpointSql,
-                cancellationToken,
-                SqlParameters.NVarCharMax("@sourceEndpoint", ingestion.Receipt.Resource.SourceEndpoint),
-                SqlParameters.DateTime2Utc("@checkpointTime", checkpoint));
+            await UpsertCheckpointAsync(
+                transaction, tenantId, ingestion.Receipt.Resource.SourceEndpoint, checkpoint, cancellationToken);
         }
     }
 

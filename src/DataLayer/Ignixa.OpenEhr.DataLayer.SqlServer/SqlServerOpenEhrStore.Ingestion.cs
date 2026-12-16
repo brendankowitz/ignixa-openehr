@@ -8,7 +8,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
-public sealed partial class SqlServerOpenEhrStore
+public sealed partial class SqlServerOpenEhrStore : IIngestionCheckpointStore
 {
     // Each key component matches ordinally. The hashes seek the index; the value comparisons make the match exact without
     // relying on the hashes being collision-free: '=' under the BIN2 collation compares code points but ignores trailing
@@ -150,6 +150,41 @@ public sealed partial class SqlServerOpenEhrStore
             cancellationToken,
             SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint));
     }
+
+    /// <inheritdoc />
+    public async Task<bool> TryAdvanceCheckpointAsync(
+        TenantId tenantId,
+        string sourceEndpoint,
+        DateTimeOffset? expected,
+        DateTimeOffset nextCheckpoint,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sourceEndpoint);
+        return await RunInWriteTransactionAsync(
+            tenantId,
+            async (transaction, ct) =>
+            {
+                DateTimeOffset? current = await ReadFirstOrDefaultAsync<DateTimeOffset?>(
+                    transaction, tenantId, SelectCheckpointSql, static reader => reader.GetUtcDateTimeOffset(0),
+                    ct, SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint));
+                if (current != expected || (current is { } previous && nextCheckpoint <= previous))
+                {
+                    return false;
+                }
+
+                await UpsertCheckpointAsync(transaction, tenantId, sourceEndpoint, nextCheckpoint, ct);
+                return true;
+            },
+            cancellationToken);
+    }
+
+    private static Task UpsertCheckpointAsync(
+        SqlTransaction transaction, TenantId tenantId, string sourceEndpoint, DateTimeOffset checkpoint,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            transaction, tenantId, UpsertCheckpointSql, cancellationToken,
+            SqlParameters.NVarCharMax("@sourceEndpoint", sourceEndpoint),
+            SqlParameters.DateTime2Utc("@checkpointTime", checkpoint));
 
     private static SqlParameter[] ResourceKeyParameters(SourceResourceKey key) =>
     [
