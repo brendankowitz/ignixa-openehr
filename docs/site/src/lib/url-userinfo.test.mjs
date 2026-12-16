@@ -96,6 +96,36 @@ describe('containsUserinfoUrl', () => {
     assert.equal(containsUserinfoUrl('write //user@host to log in'), true);
   });
 
+  // WHATWG ends an authority at `/`, `\`, `?` and `#` only. A DEL, a C0 control (tab, LF and CR are dropped first, as a
+  // URL parser drops them), a space, `"`, `<` and `>` are percent-encoded into the userinfo, so a URL that holds one
+  // before its `@` still has userinfo, and none is a boundary. The scanner has no exception for code that joins its lines
+  // with DEL (Expressive Code's `data-code`): the attribute scan splits those (scripts/attribute-userinfo.test.mjs).
+  describe('an authority ends at `/`, `\\`, `?` and `#` only', () => {
+    const DEL = '\u007F';
+
+    it('does not end the authority at DEL or at any C0 control, whether before the `@` or inside a larger text', () => {
+      for (let code = 0x00; code <= 0x1f; code += 1) {
+        const control = String.fromCharCode(code);
+        assert.equal(containsUserinfoUrl(`x https://u${control}:p@host/`), true, `U+${code.toString(16).padStart(4, '0')}`);
+        assert.equal(containsUserinfoUrl(`x //u${control}:p@host/`), true, `U+${code.toString(16).padStart(4, '0')}`);
+      }
+      assert.equal(containsUserinfoUrl(`x https://u${DEL}:p@host/`), true);
+      assert.equal(containsUserinfoUrl(`https://example.org${DEL}x@y`), true);
+    });
+
+    it('does not end the authority at a space, a quote or an angle bracket', () => {
+      for (const separator of [' ', '"', '<', '>']) {
+        assert.equal(containsUserinfoUrl(`https://a${separator}b@example.org/`), true, JSON.stringify(separator));
+      }
+    });
+
+    it('ends it at `/`, `\\`, `?` and `#`', () => {
+      for (const end of ['/', '\\', '?', '#']) {
+        assert.equal(containsUserinfoUrl(`https://example.org${end}x@y`), false, JSON.stringify(end));
+      }
+    });
+  });
+
   // A slash run or a scheme at every position must not rescan the rest of the text from each of them.
   it('scans in linear time: 200k slashes, schemes and authorities with nothing to find are quick', () => {
     const texts = ['/'.repeat(200_000), '/\\'.repeat(100_000), 'http:'.repeat(40_000), `//${'a'.repeat(200_000)}`, `${'//a'.repeat(66_000)}@`, 'https:'.repeat(33_000)];

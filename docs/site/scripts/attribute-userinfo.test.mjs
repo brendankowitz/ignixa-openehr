@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { textUserinfo } from './attribute-userinfo.mjs';
+import { attributeUserinfo, textUserinfo } from './attribute-userinfo.mjs';
 
 const HAS = 'has userinfo';
 const DATA = 'has a data: URL with userinfo';
@@ -14,6 +14,50 @@ describe('textUserinfo', () => {
     assert.equal(textUserinfo(`<img src='${URL}'>`), HAS);
     assert.equal(textUserinfo('url(https://user\\40 example.org/a.png)'), HAS);
     assert.equal(textUserinfo('x:image-set("https://user\\@example.org/a.png" 1x)'), HAS);
+  });
+
+  // The text scan has no boundary at DEL or a C0 control, which a browser percent-encodes into userinfo: such a URL is
+  // found wherever it sits in a larger value.
+  it('finds userinfo with a DEL or C0 control in it, alone or inside a larger value', () => {
+    assert.equal(textUserinfo('https://u\u007F:p@host/'), HAS);
+    assert.equal(textUserinfo('x https://u\u007F:p@host/'), HAS);
+    assert.equal(textUserinfo('x https://u\u0001:p@host/'), HAS);
+    assert.equal(textUserinfo('image-set("https://u\u007F:p@host/a.png" 1x)'), HAS, 'a CSS string value');
+    assert.equal(textUserinfo(`data:text/plain;base64,${b64('x https://u\u007F:p@host/')}`), DATA, 'a data: payload');
+    assert.equal(textUserinfo(`data:,${encodeURIComponent('x https://u\u0001:p@host/')}`), DATA);
+  });
+
+  // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL). The getting-started
+  // guide's PowerShell block holds `"system":"http://loinc.org"` on one line and a here-string terminator `"@` on a later
+  // one; read as one authority, the `@` is a false positive. Only that attribute is split into lines.
+  describe('a data-code attribute, its lines joined by DEL', () => {
+    const DEL = '\u007F';
+    const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+    const problems = (name, value) => attributeUserinfo({ attrs: [{ name, value }] });
+
+    it('is judged per line: a URL on one line and a `"@` on a later one is no userinfo', () => {
+      assert.deepEqual(problems('data-code', SNIPPET.join(DEL)), []);
+      assert.deepEqual(problems('DATA-CODE', SNIPPET.join(DEL)), []);
+    });
+
+    it('still finds real userinfo on one line, alone or among DEL-joined lines', () => {
+      assert.deepEqual(problems('data-code', 'curl https://user:pw@host/'), [{ attribute: 'data-code', reason: HAS }]);
+      assert.deepEqual(problems('data-code', [...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2)].join(DEL)), [{ attribute: 'data-code', reason: HAS }]);
+    });
+
+    it('scans each line as a whole: a data: payload on a line is decoded', () => {
+      assert.deepEqual(problems('data-code', ['ok', `data:text/plain;base64,${b64(URL)}`].join(DEL)), [{ attribute: 'data-code', reason: DATA }]);
+    });
+
+    it('splits no other attribute: a DEL in a title does not hide `https://u<DEL>:p@host/`', () => {
+      assert.deepEqual(problems('title', `x https://u${DEL}:p@host/`), [{ attribute: 'title', reason: HAS }]);
+      assert.deepEqual(problems('data-code-x', `x https://u${DEL}:p@host/`), [{ attribute: 'data-code-x', reason: HAS }]);
+    });
+
+    // The documented limit: a line is judged alone, so a URL split across DEL-joined lines is not read as one.
+    it('judges a line that holds a control, or a URL split across lines, per line', () => {
+      assert.deepEqual(problems('data-code', `x https://u${DEL}:p@host/`), []);
+    });
   });
 
   it('decodes a data: URL however its scheme and base64 marker are spelled', () => {
