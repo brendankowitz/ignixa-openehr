@@ -970,3 +970,19 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   `ForeignEntryError` and in the `failed` count of each run that reads it (the run whose window first holds it, and
   the runs whose overlap still does), after which the job no longer sees it. A host that wants a durable trail logs
   `ForeignEntryError` with the run.
+- **A deletion's relink refusal stands only once it is on the receipt (F189).** A `DELETE` whose attempt the store
+  refused for the subject (the EHR was not linked to the composition's Patient when it wrote, a relink) records its
+  standing refusal (`The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed
+  for.`) only when the attempt's failure is written to the receipt (`RecordFailureAsync`, **Entries** above). An
+  interruption between the store's refusal and that write (the run's `RunTimeout`, the host's cancellation, a crash)
+  leaves no standing refusal, so a later run, after a relink and a newer `$commit` have made the composition's audit
+  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. Closing it needs a
+  standing refusal the store records atomically with its refusal, or a receipt-carried pin of the Patient the first
+  attempt planned for (a C-DOMAIN@3 candidate).
+- **Operator action: a backlog whose overflow and shrunk walk exceed `RunTimeout` (F190).** Each run plans the full
+  window from the checkpoint (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
+  (**Shrinking** above), so every run first pays for discovering the overflow (up to `MaxPagesPerRun` pages or
+  `MaxWindowBytes`) and then for the shrunk walks, all within one `RunTimeout`. When that takes longer than
+  `RunTimeout`, every run fails with `The run took longer than its RunTimeout.` and the checkpoint never moves. The
+  operator raises `RunTimeout`, or lowers `MaxPagesPerRun` so the overflow is found after fewer pages. A per-tenant
+  hint of the span a run last fitted, to start the next run's window from, is follow-up F190.
