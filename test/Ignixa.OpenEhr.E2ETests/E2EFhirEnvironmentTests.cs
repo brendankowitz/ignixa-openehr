@@ -9,8 +9,8 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// <summary>
 /// The FHIR settings and the FHIR server's probe, against loopback stubs. The probe shares its transport and its
 /// skip-or-fail classification with the openEHR probe (<see cref="E2EEnvironmentTests"/>), so these cover only what is
-/// FHIR's own: its variables and defaults, the probed path under the base, and how the two gates combine. These need no
-/// stack, so they are not E2E tests and run in CI.
+/// FHIR's own: its variables and defaults and the probed path under the base (the combined gate is
+/// <see cref="E2EFhirScenarioGateTests"/>). These need no stack, so they are not E2E tests and run in CI.
 /// </summary>
 public sealed class E2EFhirEnvironmentTests
 {
@@ -116,53 +116,5 @@ public sealed class E2EFhirEnvironmentTests
 
         failure.Message.ShouldContain(E2EEnvironment.FhirSourceBaseVariable);
         failure.Message.ShouldNotContain("secret");
-    }
-
-    [Fact]
-    public void GivenHealthyOpenEhrAndUnreachableFhir_WhenFhirSkipReason_ThenSkipsWithTheFhirReason()
-    {
-        using var openEhr = new StubHttpServer(HttpStatusCode.OK);
-        StackTarget fhir = E2EEnvironment.ResolveFhir(StubHttpServer.ClosedPort() + "tenant/1");
-
-        string? reason = E2EEnvironment.FhirSkipReasonOf(E2EEnvironment.Resolve(openEhr.Root.ToString()), fhir);
-
-        reason.ShouldBe(fhir.SkipReason);
-    }
-
-    [Fact]
-    public void GivenUnreachableOpenEhrAndHealthyFhir_WhenFhirSkipReason_ThenSkipsWithTheOpenEhrReason()
-    {
-        using var fhirStub = StubHttpServer.AnsweringOkOnlyAt(MetadataPath);
-        StackTarget openEhr = E2EEnvironment.Resolve(StubHttpServer.ClosedPort().ToString());
-
-        string? reason = E2EEnvironment.FhirSkipReasonOf(openEhr, E2EEnvironment.ResolveFhir(fhirStub.Root + "tenant/1"));
-
-        reason.ShouldBe(openEhr.SkipReason);
-    }
-
-    // A broken openEHR stack must fail the FHIR scenarios visibly, even when the FHIR server is missing too.
-    [Fact]
-    public void GivenFailingOpenEhrAndUnreachableFhir_WhenFhirSkipReason_ThenDoesNotSkip()
-    {
-        using var openEhr = new StubHttpServer(HttpStatusCode.InternalServerError);
-
-        string? reason = E2EEnvironment.FhirSkipReasonOf(
-            E2EEnvironment.Resolve(openEhr.Root.ToString()),
-            E2EEnvironment.ResolveFhir(StubHttpServer.ClosedPort() + "tenant/1"));
-
-        reason.ShouldBeNull();
-    }
-
-    [Fact]
-    public void GivenHealthyOpenEhrAndFhir_WhenFhirSkipReason_ThenDoesNotSkip()
-    {
-        using var openEhr = new StubHttpServer(HttpStatusCode.OK);
-        using var fhirStub = StubHttpServer.AnsweringOkOnlyAt(MetadataPath);
-
-        string? reason = E2EEnvironment.FhirSkipReasonOf(
-            E2EEnvironment.Resolve(openEhr.Root.ToString()),
-            E2EEnvironment.ResolveFhir(fhirStub.Root + "tenant/1"));
-
-        reason.ShouldBeNull();
     }
 }

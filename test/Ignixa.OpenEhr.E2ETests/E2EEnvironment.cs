@@ -37,13 +37,14 @@ internal static class E2EEnvironment
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
     private static readonly Lazy<StackTarget> Resolved = new(() => Resolve(Environment.GetEnvironmentVariable(BaseUrlVariable)));
     private static readonly Lazy<StackTarget> ResolvedFhir = new(() => ResolveFhir(Environment.GetEnvironmentVariable(FhirBaseUrlVariable)));
+    private static readonly Lazy<StackTarget> ResolvedFhirScenario = new(() => ResolveFhirScenario(Resolved.Value, ResolvedFhir.Value, Environment.GetEnvironmentVariable(FhirSourceBaseVariable)));
     private static readonly Lazy<string> ResolvedFhirSourceBase = new(() => ResolveFhirSourceBase(Environment.GetEnvironmentVariable(FhirSourceBaseVariable)));
 
     /// <summary>Why the tests are skipped, or null when they should run (and pass or fail).</summary>
     public static string? SkipReason => Resolved.Value.SkipReason;
 
-    /// <summary>Why the FHIR scenarios, which need both servers, are skipped, or null when they should run.</summary>
-    public static string? FhirSkipReason => FhirSkipReasonOf(Resolved.Value, ResolvedFhir.Value);
+    /// <summary>Why the FHIR scenarios are skipped (<see cref="ResolveFhirScenario"/>), or null when they should run.</summary>
+    public static string? FhirSkipReason => ResolvedFhirScenario.Value.SkipReason;
 
     /// <summary>
     /// The server root (scheme, host, port and any path prefix) of a stack that answered its liveness probe successfully.
@@ -52,9 +53,13 @@ internal static class E2EEnvironment
     /// <exception cref="InvalidOperationException">The probe failed or the configured address is unusable.</exception>
     public static Uri RequireHealthyBaseUri() => RequireHealthy(Resolved.Value);
 
-    /// <summary>The FHIR server's tenant 1 base, without a trailing slash, once it answered its metadata probe.</summary>
-    /// <exception cref="InvalidOperationException">The probe failed or the configured address is unusable.</exception>
-    public static Uri RequireHealthyFhirBaseUri() => RequireHealthy(ResolvedFhir.Value);
+    /// <summary>
+    /// The FHIR server's tenant 1 base, without a trailing slash, once the FHIR scenarios' whole gate passed
+    /// (<see cref="ResolveFhirScenario"/>). Every FHIR scenario reaches the FHIR server through this before anything
+    /// else, so it is where any failing part of the gate fails each of them with every reason.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A part of the gate failed: a configured address or the source base is unusable, or a probe failed.</exception>
+    public static Uri RequireHealthyFhirBaseUri() => RequireHealthy(ResolvedFhirScenario.Value);
 
     /// <summary>
     /// The FHIR source base as the openEHR server sees it, without a trailing slash: the subject namespace and the
@@ -98,11 +103,35 @@ internal static class E2EEnvironment
             ?? throw new InvalidOperationException(InvalidSetting(FhirSourceBaseVariable));
 
     /// <summary>
-    /// The FHIR scenarios need both servers. A missing openEHR stack skips them as it skips every E2E test; a failing one
-    /// never does, so it fails them visibly whatever the FHIR server does; otherwise a missing FHIR server skips them.
+    /// The gate of the FHIR scenarios, which need the openEHR stack, the FHIR server and the FHIR source base. Every part
+    /// is evaluated, whatever another part's outcome, and nothing is skipped while any part fails: the failure lists every
+    /// configuration error (the openEHR and FHIR addresses, then the source base), then every failed probe (openEHR, then
+    /// FHIR). Only when nothing fails do the reasons of the servers that cannot be reached skip the scenarios.
     /// </summary>
-    internal static string? FhirSkipReasonOf(StackTarget openEhr, StackTarget fhir)
-        => openEhr.SkipReason ?? (openEhr.FailureReason is null ? fhir.SkipReason : null);
+    /// <param name="openEhr">The resolved and probed openEHR stack.</param>
+    /// <param name="fhir">The resolved and probed FHIR server; its base is the gate's.</param>
+    /// <param name="configuredSourceBase">The configured FHIR source base, or null when the variable is absent.</param>
+    internal static StackTarget ResolveFhirScenario(StackTarget openEhr, StackTarget fhir, string? configuredSourceBase)
+    {
+        string? sourceBaseError = ParseBase(configuredSourceBase ?? DefaultFhirSourceBase) is null ? InvalidSetting(FhirSourceBaseVariable) : null;
+        string[] failures =
+        [
+            .. new[] { ConfigurationError(openEhr), ConfigurationError(fhir), sourceBaseError }.OfType<string>(),
+            .. new[] { ProbeFailure(openEhr), ProbeFailure(fhir) }.OfType<string>(),
+        ];
+        if (failures.Length > 0)
+        {
+            return new StackTarget(fhir.BaseUri, null, string.Join(" ", failures));
+        }
+
+        string[] skips = [.. new[] { openEhr.SkipReason, fhir.SkipReason }.OfType<string>()];
+        return new StackTarget(fhir.BaseUri, skips.Length > 0 ? string.Join(" ", skips) : null, null);
+    }
+
+    // A target without a base had an unusable configured address; one with a base and a failure failed its probe.
+    private static string? ConfigurationError(StackTarget target) => target.BaseUri is null ? target.FailureReason : null;
+
+    private static string? ProbeFailure(StackTarget target) => target.BaseUri is null ? null : target.FailureReason;
 
     private static StackTarget Resolve(E2EEndpoint endpoint, string? configured, Action<SocketsHttpHandler>? configureHandler)
     {

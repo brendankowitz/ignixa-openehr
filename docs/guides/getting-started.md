@@ -692,7 +692,7 @@ They read two more settings, besides `IGNIXA_OPENEHR_E2E_BASEURL`:
 | `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` | `http://localhost:18081/tenant/1` | The FHIR server's tenant base, as the test process reaches it. |
 | `IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` | `http://localhost:8081/tenant/1` | The source base as openEHR sees it (the EHR subject namespace). |
 
-When the FHIR endpoint is unreachable the FHIR tests are skipped with a reason, not failed. As for the openEHR URL (step
+When the FHIR endpoint or the openEHR stack is unreachable and nothing else fails, the FHIR tests are skipped with a reason, not failed; a setting that is set but invalid (`IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` included) or a server that answers but is not healthy fails them instead. As for the openEHR URL (step
 10), they connect directly to the configured URLs and ignore system and environment proxy settings. They write Patients
 and Observations to FHIR tenant 1 and compositions to openEHR tenant 1, so use a stack you do not mind writing to.
 
