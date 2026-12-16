@@ -1,7 +1,9 @@
 // The fail-closed userinfo scan of every attribute, shared by the sync (raw HTML) and check-build (built pages). The URL
 // checks judge the attributes and CSS that are known to hold a URL; a URL can also reach a page through an attribute
 // they do not know (`srcdoc`, SVG `fill="url(...)"`, `manifest`) or inside a data: URL (`data:text/css,@import ...`),
-// so this scans every attribute value as text, and every data: payload in it, decoded. It is defense in depth.
+// so this scans every attribute value as text, and every data: payload in it, decoded; a srcdoc document and a data:
+// payload that hold a character reference are also read as HTML, their attributes decoded as a browser decodes them.
+// It is defense in depth.
 import { parse, parseFragment } from 'parse5';
 import { containsUserinfoUrl } from '../src/lib/url-userinfo.mjs';
 import { cssUrls } from './css-urls.mjs';
@@ -9,9 +11,13 @@ import { cssUrls } from './css-urls.mjs';
 const USERINFO = 'has userinfo';
 const DATA_USERINFO = 'has a data: URL with userinfo';
 const DATA_BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
+const HTML_BOUND = 'has HTML nested past the scan bounds (4 levels of srcdoc documents and data: URLs), so it is refused unscanned';
 /** data: payloads, in UTF-16 code units (Latin-1 bytes, once percent- or base64-decoded), summed over one attribute value. */
 const MAX_DECODED = 1024 * 1024;
-/** Payloads within payloads: a data: URL's payload is scanned at level 1, a data: URL's in that at level 2. */
+/**
+ * Payloads within payloads: a data: URL's payload is scanned at level 1, a data: URL's in that at level 2. A srcdoc
+ * document is read a level deeper than its attribute, too, so the two kinds of nesting share the bound.
+ */
 const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
@@ -110,8 +116,9 @@ function base64Payload(run, budget) {
 const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined);
 
 /**
- * The reason `text`, at `depth` payloads deep, is refused, or undefined: userinfo in it, or in the payload of a data:
- * URL in it, scanned at the next level (scan). With `decode` false, only the text itself is judged.
+ * The reason `text`, at `depth` levels deep, is refused, or undefined: userinfo in it (USERINFO, or DATA_USERINFO when
+ * `data`, as the text is or is inside a data: payload), or in the payload of a data: URL in it, scanned at the next
+ * level (scanPayload). With `decode` false, only the text itself is judged.
  * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
  * first comma that follows its scheme, before the next `data:`, and is read as one of:
  * - if its header holds `;base64`: the base64 run there, escapes and all, percent- and base64-decoded as one payload.
@@ -124,9 +131,9 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * Each payload is charged to `budget` before it is decoded, and one that would be scanned past MAX_DEPTH is refused,
  * undecoded, as is one the budget cannot take.
  */
-function scanText(text, depth, budget, decode = true) {
+function scanText(text, depth, data, budget, decode = true) {
   if (containsUserinfoUrl(text)) {
-    return depth === 0 ? USERINFO : DATA_USERINFO;
+    return data ? DATA_USERINFO : USERINFO;
   }
   if (!decode) {
     return undefined;
@@ -166,7 +173,7 @@ function scanText(text, depth, budget, decode = true) {
     if (payload === undefined) {
       return DATA_BOUND;
     }
-    const reason = scan(payload, depth + 1, budget);
+    const reason = scanPayload(payload, depth + 1, budget);
     if (reason !== undefined || toEnd) {
       return reason;
     }
@@ -175,20 +182,28 @@ function scanText(text, depth, budget, decode = true) {
 }
 
 /**
+ * The reason a decoded data: payload, at `depth`, is refused, or undefined: as text (scan), then as an HTML document
+ * (htmlUserinfo), whatever its media type: a browser decodes the character references of an HTML or SVG payload's
+ * attributes (`<img src="https://u&#64;host/">`), which the text does not spell. Its attributes are read at the same
+ * level, as they are the payload, read another way; a srcdoc or data: URL in them is a level deeper.
+ */
+const scanPayload = (payload, depth, budget) => scan(payload, depth, true, budget) ?? htmlUserinfo(payload, depth, true, budget);
+
+/**
  * The reason `text` is refused, or undefined: the text itself, its data: URLs decoded (scanText), then each CSS url and
  * CSS string in it read as CSS (cssUrls, which decodes CSS escapes such as `\40 ` for `@`). The first pass has read
  * every data: URL of the text as written, a url()'s among them, and a CSS value differs from what it read only by a
  * CSS escape, so the data: URLs of a CSS value are decoded (and charged) again only when the text holds a `\`: a
  * url() data: payload counts once against the budget, and `url(d\61ta:...)` is still decoded.
  */
-function scan(text, depth, budget) {
-  const reason = scanText(text, depth, budget);
+function scan(text, depth, data, budget) {
+  const reason = scanText(text, depth, data, budget);
   if (reason !== undefined) {
     return reason;
   }
   const escaped = text.includes('\\');
   for (const { value } of cssUrls(text)) {
-    const cssReason = scanText(value, depth, budget, escaped);
+    const cssReason = scanText(value, depth, data, budget, escaped);
     if (cssReason !== undefined) {
       return cssReason;
     }
@@ -197,22 +212,57 @@ function scan(text, depth, budget) {
 }
 
 /**
+ * The reason the HTML document `html`, at `depth`, is refused, or undefined: the first of its attributes, read as the
+ * parser gives them (character references decoded), that valueReason refuses. Only a document that holds a `&` is
+ * parsed: without one its attribute values are its own text, which the caller has scanned.
+ */
+function htmlUserinfo(html, depth, data, budget) {
+  if (!html.includes('&')) {
+    return undefined;
+  }
+  for (const element of rawElements(parse(html))) {
+    for (const { name, prefix, value } of element.attrs) {
+      const reason = valueReason(prefix === undefined ? name : `${prefix}:${name}`, value, depth, data, budget);
+      if (reason !== undefined) {
+        return reason;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The reason the value of the attribute `written`, at `depth`, is refused, or undefined: as text (scan), and, for a
+ * `srcdoc` (any case), as the HTML document a browser loads from it, a level deeper, its own character references
+ * decoded once more (htmlUserinfo); one that would be read past MAX_DEPTH is refused unscanned.
+ */
+function valueReason(written, value, depth, data, budget) {
+  const reason = scan(value, depth, data, budget);
+  if (reason !== undefined || written.toLowerCase() !== SRCDOC_ATTRIBUTE || !value.includes('&')) {
+    return reason;
+  }
+  return depth === MAX_DEPTH ? HTML_BOUND : htmlUserinfo(value, depth + 1, data, budget);
+}
+
+/**
  * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
  * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
- * either does, at any depth; or its data: payloads come to more than 1 MiB in all, or nest more than 4 deep, which fails
- * closed. A payload is scanned as text, never parsed as HTML. The reason is fixed: it never quotes the text.
+ * either does, at any depth, read as text and, when it holds a character reference, as HTML; or its data: payloads come
+ * to more than 1 MiB in all, or nest more than 4 deep, which fails closed. The reason is fixed: it never quotes the text.
  * @param {string} text
  */
 export function textUserinfo(text) {
-  return scan(text, 0, new Budget());
+  return scan(text, 0, false, new Budget());
 }
 
 /** Expressive Code's generated attribute (case-insensitive): a code block, its lines joined by DEL. */
 const CODE_ATTRIBUTE = 'data-code';
 const CODE_LINE_SEPARATOR = '\u007F';
+/** An attribute whose value is an HTML document a browser loads (on an <iframe>; judged on any element). */
+const SRCDOC_ATTRIBUTE = 'srcdoc';
 
 /**
- * The reason the value of the attribute `written` is refused (textUserinfo), or undefined. The value of `data-code`, and
+ * The reason the value of the attribute `written` is refused (valueReason), or undefined. The value of `data-code`, and
  * of no other attribute, is read line by line: Expressive Code's copy button stores a code block there with its lines
  * joined by DEL, and a URL on one line (`"system":"http://loinc.org"`) must not read as one authority with a later
  * line's `"@`, which ends a PowerShell here-string. Each line goes through the same scan as any value (the URL search, the
@@ -224,12 +274,12 @@ const CODE_LINE_SEPARATOR = '\u007F';
  * into the userinfo.
  */
 function valueUserinfo(written, value) {
-  if (written.toLowerCase() !== CODE_ATTRIBUTE) {
-    return textUserinfo(value);
-  }
   const budget = new Budget();
+  if (written.toLowerCase() !== CODE_ATTRIBUTE) {
+    return valueReason(written, value, 0, false, budget);
+  }
   for (const line of value.split(CODE_LINE_SEPARATOR)) {
-    const reason = scan(line, 0, budget);
+    const reason = scan(line, 0, false, budget);
     if (reason !== undefined) {
       return reason;
     }

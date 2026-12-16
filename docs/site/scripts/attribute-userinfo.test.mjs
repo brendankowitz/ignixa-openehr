@@ -60,6 +60,44 @@ describe('textUserinfo', () => {
     });
   });
 
+  describe('HTML character references in a srcdoc document or a data: payload', () => {
+    const problems = (name, value) => attributeUserinfo({ attrs: [{ name, value }] });
+    const HTML_BOUND = 'has HTML nested past the scan bounds (4 levels of srcdoc documents and data: URLs), so it is refused unscanned';
+    // A srcdoc document whose iframe's srcdoc is the next, `levels` deep, the last `inner`; each level escaped once more.
+    const escape = (html) => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    const srcdocs = (levels, inner) => (levels === 0 ? inner : `<iframe srcdoc="${escape(srcdocs(levels - 1, inner))}"></iframe>`);
+
+    // `//` after `&#58;` is already a scheme-relative authority to the text scan; with the slashes written as references
+    // too, only the decoded document holds a URL.
+    it('decodes them in a srcdoc value, read as an HTML document, and scans its attributes', () => {
+      assert.deepEqual(problems('srcdoc', "<a href='https&#58;//u:p@h/'>"), [{ attribute: 'srcdoc', reason: HAS }]);
+      assert.deepEqual(problems('srcdoc', "<a href='https&#58;&#47;&#47;u:p@h/'>"), [{ attribute: 'srcdoc', reason: HAS }]);
+      assert.deepEqual(problems('SRCDOC', '<img src="https://u&#64;h/">'), [{ attribute: 'SRCDOC', reason: HAS }]);
+      assert.deepEqual(problems('srcdoc', '<p style="background:url(https://u&#x40;h/a.png)">x</p>'), [{ attribute: 'srcdoc', reason: HAS }]);
+      assert.deepEqual(problems('srcdoc', `<object data="data:text/html;base64,${b64('<img src="https://u&#64;h/">')}"></object>`), [{ attribute: 'srcdoc', reason: DATA }]);
+    });
+
+    it('decodes a srcdoc within a srcdoc once per level, up to 4 levels, and refuses a fifth unscanned', () => {
+      assert.deepEqual(problems('srcdoc', srcdocs(3, '<img src="https://u&#64;h/">')), [{ attribute: 'srcdoc', reason: HAS }]);
+      assert.deepEqual(problems('srcdoc', srcdocs(4, '<img src="https://example.org/&#97;.png">')), [{ attribute: 'srcdoc', reason: HTML_BOUND }]);
+      assert.deepEqual(problems('srcdoc', srcdocs(4, '<img src="https://example.org/a.png">')), [], 'no reference at the fifth level: nothing to decode');
+    });
+
+    it('reads a data: payload that holds a character reference as HTML too, whatever its media type', () => {
+      assert.equal(textUserinfo('data:text/html,<img src="https://u&#64;h/">'), DATA);
+      assert.equal(textUserinfo(`data:text/html;base64,${b64('<img src="https://u&#64;h/">')}`), DATA);
+      assert.equal(textUserinfo('data:text/html,%3Cimg src="https://u%26%2364;h/"%3E'), DATA);
+      assert.equal(textUserinfo('data:image/svg+xml,<svg><image href="https://u&#x40;h/"/></svg>'), DATA);
+      assert.equal(textUserinfo(`data:text/html,<iframe srcdoc="<img src='https://u&amp;#64;h/'>">`), DATA);
+    });
+
+    it('decodes no other attribute as HTML, and accepts references that decode to no userinfo', () => {
+      assert.deepEqual(problems('title', '<img src="https://u&#64;h/">'), []);
+      assert.deepEqual(problems('srcdoc', '<p title="a &amp; b">&#64;</p><a href="mailto:a&#64;b">m</a><img src="https://example.org/a&#64;b.png">'), []);
+      assert.equal(textUserinfo('data:text/html,<p title="a &amp; b">https://u&#64;h/ in text</p>'), undefined);
+    });
+  });
+
   it('decodes a data: URL however its scheme and base64 marker are spelled', () => {
     for (const text of [
       `DATA:text/html;BASE64,${b64(`<img src='${URL}'>`)}`,
