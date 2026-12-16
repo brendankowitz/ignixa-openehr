@@ -204,6 +204,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
             },
         });
 
+    /// <summary>
+    /// Changes the party type of the subject of the EHR of the Patient <paramref name="patient"/> to
+    /// <paramref name="partyType"/>, keeping its key (the source base URL and the Patient's id) and its id scheme, by an
+    /// EHR_STATUS update straight to the store (as another writer would): the EHR is still found by the Patient's key, but
+    /// its subject is no longer a FHIR Patient link.
+    /// </summary>
+    public Task ChangeSubjectPartyTypeAsync(string patient, string partyType) =>
+        UpdateEhrStatusAsync(patient, status => status.Subject = new PartySelf
+        {
+            ExternalRef = new PartyRef
+            {
+                Namespace = Base,
+                Type = partyType,
+                Id = new GenericId { Value = patient, Scheme = FhirSubjectReference.Scheme },
+            },
+        });
+
     private async Task UpdateEhrStatusAsync(string patient, Action<EhrStatus> change)
     {
         Guid ehrId = (await Store.FindEhrIdAsync(Tenant, new SubjectKey(Base, patient), CancellationToken.None)).ShouldNotBeNull();

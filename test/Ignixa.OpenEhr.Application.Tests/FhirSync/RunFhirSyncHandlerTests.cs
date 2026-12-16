@@ -690,6 +690,55 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1"]);
     }
 
+    [Theory]
+    [InlineData("scheme", false)]
+    [InlineData("scheme", true)]
+    [InlineData("party type", false)]
+    [InlineData("party type", true)]
+    public async Task GivenAPinnedDeletionAttemptEndingWithAnotherProblem_WhenTheLinksSchemeOrPartyTypeChangedKeepingItsKey_ThenTheRelinkRefusalIsOnTheReceipt(
+        string change, bool retriesRunOut)
+    {
+        // F193a: as above, but the last write changes only the EHR subject's id scheme (fhir to mrn) or party type (PERSON
+        // to ORGANISATION), keeping its namespace and id, so the EHR is still found by the Patient's key. The settlement
+        // re-reads the whole FHIR Patient link, not the key alone: the subject is no longer the pinned Patient's link, so
+        // the attempt's problem (the committer's, or contention) is the relink refusal, which stands on the receipt.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([Delete("Observation", "bp", "4")]);
+        CommitResult answer = retriesRunOut ? new CommitResult.AssociationConflict(null) : new CommitResult.ContributionAlreadyExists(Guid.NewGuid());
+        int lastWrite = retriesRunOut ? FhirSourceCommitter.MaxAttempts : 1;
+        int writes = 0;
+        IEnforcesSubjectLinkIdentity store = Substitute.For<IEnforcesSubjectLinkIdentity>();
+        store.CommitAsync(Arg.Any<TenantId>(), Arg.Any<ContributionWrite>(), Arg.Any<IngestionWrite?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                if (++writes == lastWrite)
+                {
+                    await (change == "scheme"
+                        ? _harness.ChangeSubjectSchemeAsync("p1", "mrn")
+                        : _harness.ChangeSubjectPartyTypeAsync("p1", "ORGANISATION"));
+                }
+
+                return answer;
+            });
+
+        FhirSyncRunView view = (await _harness.Handler(unitOfWork: store).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        writes.ShouldBe(lastWrite);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(
+            Key("bp", "4"),
+            ReceiptState.Pending,
+            1,
+            "The deleted FHIR resource's EHR is no longer linked to the Patient its composition was committed for.",
+            null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1"]);
+    }
+
     [Fact]
     public async Task GivenDeleteModeAndTheEhrRelinkedAndTheCompositionRecommittedForTheNewPatientBeforeTheDeletionsCommit_WhenTheDeletionIsRetried_ThenTheCompositionStaysAndTheEntryFails()
     {
