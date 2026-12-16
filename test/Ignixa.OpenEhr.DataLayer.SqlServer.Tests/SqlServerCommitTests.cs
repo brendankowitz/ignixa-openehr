@@ -367,8 +367,11 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
         ShouldBeFixed(failure, "The EHR has no stored EHR_STATUS data.", ehrId, statusUid);
     }
 
-    [SqlServerFact]
-    public async Task GivenLatestStatusWithMissingJson_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosedWithoutWrites()
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenLatestStatusWithMissingJson_WhenACommitExpectsTheIndexedSubject_ThenItFailsClosedWithoutWrites(
+        bool expectFullIdentity)
     {
         (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
         var ehrId = Guid.NewGuid();
@@ -385,6 +388,7 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
         ContributionWrite write = TestWrites.UpdateEhrStatus(ehrId, statusUid, 3, subject, TestRm.At(2)) with
         {
             ExpectedSubject = subject,
+            ExpectedSubjectLink = expectFullIdentity ? TestRm.LinkOf(subject) : null,
         };
 
         CommitResult result = await store.CommitAsync(
