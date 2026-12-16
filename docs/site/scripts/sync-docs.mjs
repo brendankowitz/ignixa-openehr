@@ -325,10 +325,11 @@ function urlProblem(url, attribute) {
 }
 
 /**
- * Why a CSS string that is not known to be a URL (cssUrls kind `string`) is refused, as urlProblem's reason, or
- * undefined. image-set() or src() may load it, but it may as well be prose (`content: "→"`, `font-family: "Segoe UI"`),
- * so it never fails as a relative URL: only one that reads as an `http:`, `https:` or protocol-relative URL gets the
- * control-character, no-host and userinfo rules, and any other only the userinfo rule (hasUserinfo, `/\user@host/`).
+ * Why a CSS string that is not known to be a URL (cssUrls kind `string`: not a url(), image-set(), -webkit-image-set()
+ * or src() argument, nor an @import's) is refused, as urlProblem's reason, or undefined. It is likely prose
+ * (`content: "→"`, `font-family: "Segoe UI"`), so it never fails as a relative URL: only one that reads as an `http:`,
+ * `https:` or protocol-relative URL gets the control-character, no-host and userinfo rules, and any other only the
+ * userinfo rule (hasUserinfo, `/\user@host/`).
  */
 function cssStringProblem(value) {
   const url = trimAsciiWhitespace(value);

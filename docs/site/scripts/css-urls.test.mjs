@@ -29,10 +29,25 @@ describe('cssUrls', () => {
   });
 
   // Fail closed: image-set(), -webkit-image-set() and src() load a string argument, so every string is collected, as
-  // kind `string` unless it is a url() argument or follows @import.
+  // kind `url` when it is a direct argument of one of them, a url() argument or follows @import, else kind `string`.
   it('collects every other string token as kind string, escapes decoded, in order with the urls', () => {
     const css = 'a::before{content:"url(img.png)"} b{content:\'\\2192\'} c{x:image-set("i.png" 1x, url(j.png) 2x)} d{y:-webkit-image-set(\'k\\40 h\' 1x)} e{z:src("l.png")}';
-    assert.deepEqual(read(css), [string('url(img.png)'), string('\u2192'), string('i.png'), url('j.png'), string('k@h'), string('l.png')]);
+    assert.deepEqual(read(css), [string('url(img.png)'), string('\u2192'), url('i.png'), url('j.png'), url('k@h'), url('l.png')]);
+  });
+
+  it('reads a string directly inside image-set(), -webkit-image-set() or src() (any case, escapes decoded) as kind url', () => {
+    const css = 'a{x:IMAGE-SET("a.png" 1x, \'b.png\' 2x); y:-WebKit-Image-Set("c.png" 1x); z:Src("d.woff"); w:\\69mage-set("e.png" 1x); v:\\-webkit-image-set("f.png" 1x); u:\\73 rc("g.woff")}';
+    assert.deepEqual(read(css), ['a.png', 'b.png', 'c.png', 'd.woff', 'e.png', 'f.png', 'g.woff'].map(url));
+  });
+
+  it('reads a string as kind url only as a direct argument: not in a function or block inside, nor after the function closes', () => {
+    const css = 'a{x:image-set("a.png" type("image/png") 1x, ("b") url("c.png") "d.png" url(e f) "g.png") "h"; y:src(format("woff2")) "i"; z:my-image-set("j"); w:image-setx("k")}';
+    assert.deepEqual(read(css), [url('a.png'), string('image/png'), string('b'), url('c.png'), url('d.png'), url('g.png'), string('h'), string('woff2'), string('i'), string('j'), string('k')]);
+  });
+
+  it('ignores an unmatched ) and reads a function cut by the end of the input as open', () => {
+    assert.deepEqual(read(') ) a{x:image-set("a.png" 1x'), [url('a.png')]);
+    assert.deepEqual(read('a{x:image-set( url( "a.png" ) ) "b"}'), [url('a.png'), string('b')]);
   });
 
   it('reads a string directly after @import (any case, escapes decoded, whitespace or comments between) as kind url', () => {
@@ -153,6 +168,7 @@ describe('cssUrls', () => {
       'deep hex escapes': `\\75 rl(${'\\75 '.repeat(size / 4)}`,
       'backslashes': '\\'.repeat(size),
       'unclosed comments': '/*url('.repeat(size / 6),
+      'nested open functions and strings': 'image-set("a" src(('.repeat(size / 20),
     };
     for (const [name, css] of Object.entries(inputs)) {
       const started = performance.now();

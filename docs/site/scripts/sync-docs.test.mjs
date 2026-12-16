@@ -1118,8 +1118,9 @@ describe('transformMarkdown links', () => {
       // A CSS string that does not start with `http:`, `https:` or `//` still gets the userinfo rule (cssStringProblem's
       // last branch), read as a browser reads a URL: a tab in the scheme (`\9`), a leading C0 control (`\1 `) or `/\`.
       // Each is refused as a style URL by that rule, before the every-attribute scan would refuse the style attribute.
+      // (A direct argument of image-set() is a URL, judged by the URL rules, so these strings are prose.)
       it('rejects a CSS string with userinfo that does not start with http(s): or //, by the CSS string rule', () => {
-        for (const css of ['image-set("ht\\9tps://MARKER:pw@example.org/a.png" 1x)', 'image-set("\\1 https://MARKER:pw@example.org/a.png" 1x)', 'image-set("/\\\\MARKER:pw@example.org/a.png" 1x)']) {
+        for (const css of ['"ht\\9tps://MARKER:pw@example.org/a.png"', '"\\1 https://MARKER:pw@example.org/a.png"', '"/\\\\MARKER:pw@example.org/a.png"']) {
           assert.throws(() => transform(`# T\n\n<div style='background:${css}'></div>\n`), (error) => rejectedAs('style URL', 'MARKER', USERINFO)(error) && !error.message.includes('example.org'), css);
         }
       });
@@ -1147,10 +1148,17 @@ describe('transformMarkdown links', () => {
         assert.ok(transform(`# T\n\n${body}`).endsWith(body));
       });
 
-      // Only url tokens, url() arguments and @import strings get the relative-URL rule; another string may be prose.
-      it('does not judge a relative string in image-set() or src() as relative (a known gap)', () => {
-        const body = '<style>.a { background: image-set("img.png" 1x) } .b { src: src("f.woff") }</style>\n';
-        assert.ok(transform(`# T\n\n${body}`).endsWith(body));
+      // A string that is a direct argument of image-set(), -webkit-image-set() or src() is a URL the browser loads, so it
+      // gets the relative-URL rule as a url() does; any other string may be prose.
+      it('rejects a relative string in image-set(), -webkit-image-set() or src(), and accepts an absolute one', () => {
+        for (const css of ['.a { background: image-set("MARKER.png" 1x) }', ".a { background: -webkit-image-set('MARKER.png' 1x) }", '@font-face { src: src("MARKER.woff") }', '.a { background: IMAGE-SET("https://example.org/a.png" 1x, "MARKER.png" 2x) }']) {
+          assert.throws(() => transform(`# T\n\n<style>${css}</style>\n`), rejectedAs('style URL', 'MARKER', RELATIVE), css);
+          assert.throws(() => transform(`# T\n\n<p style="${css.replace(/^[^{]*\{|\}$/g, '').replaceAll('"', '&quot;')}">x</p>\n`), rejectedAs('style URL', 'MARKER', RELATIVE), css);
+        }
+        const body = '<style>.a { background: image-set("https://example.org/img.png" 1x, "//cdn.example.org/i.png" 2x) } .b { src: src("https://example.org/f.woff") } .c { background: image-set("img.png" type("image/png")) }</style>\n';
+        assert.throws(() => transform(`# T\n\n${body}`), rejectedAs('style URL', 'img.png', RELATIVE));
+        const portable = body.replace('image-set("img.png"', 'image-set("data:image/png;base64,AA"');
+        assert.ok(transform(`# T\n\n${portable}`).endsWith(portable));
       });
 
       it('accepts a split <style> with portable URLs, and url() text after its closing tag, leaving the source byte-identical', () => {
