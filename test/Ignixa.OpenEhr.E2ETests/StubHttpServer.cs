@@ -75,6 +75,14 @@ internal sealed class StubHttpServer : IDisposable
         await Task.Delay(Timeout.Infinite, stop);
     });
 
+    /// <summary>Reads the whole request, writes <paramref name="partialResponse"/> (a status line, say) and then never sends another byte.</summary>
+    public static StubHttpServer SendingThenStalling(string partialResponse) => new(async (stream, stop) =>
+    {
+        await ReadRequestAsync(stream, stop);
+        await WriteAsync(stream, partialResponse, stop);
+        await Task.Delay(Timeout.Infinite, stop);
+    });
+
     /// <summary>A loopback address that nothing listens on: the port was free a moment ago.</summary>
     public static Uri ClosedPort()
     {

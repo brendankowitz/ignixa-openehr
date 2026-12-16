@@ -54,6 +54,31 @@ public sealed class E2EFhirEnvironmentTests
     }
 
     [Fact]
+    public void GivenFhirServerSendingAStatusLineThenStalling_WhenResolveFhir_ThenFailsAsStalledNamingTheFhirVariableAndDoesNotSkip()
+    {
+        using var stub = StubHttpServer.SendingThenStalling("HTTP/1.1 503 Service Unavailable\r\n");
+
+        StackTarget target = E2EEnvironment.ResolveFhir(stub.Root + "tenant/1");
+
+        target.SkipReason.ShouldBeNull();
+        target.FailureReason.ShouldNotBeNull().ShouldContain("stalled");
+        target.FailureReason.ShouldContain("/metadata");
+        target.FailureReason.ShouldContain(E2EEnvironment.FhirBaseUrlVariable);
+    }
+
+    [Fact]
+    public void GivenFhirServerThatNeverAnswers_WhenResolveFhir_ThenSkipsAfterTheProbeTimeout()
+    {
+        using var stub = StubHttpServer.Silent();
+
+        StackTarget target = E2EEnvironment.ResolveFhir(stub.Root + "tenant/1");
+
+        target.FailureReason.ShouldBeNull();
+        target.SkipReason.ShouldNotBeNull().ShouldContain("2 s");
+        target.SkipReason.ShouldContain(E2EEnvironment.FhirBaseUrlVariable);
+    }
+
+    [Fact]
     public void GivenNothingListeningForFhir_WhenResolveFhir_ThenSkipsNamingTheFhirServerUrlAndVariable()
     {
         Uri closed = StubHttpServer.ClosedPort();

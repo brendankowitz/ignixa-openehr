@@ -343,9 +343,10 @@ dotnet test test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj
 ```
 
 They read the server address from `IGNIXA_OPENEHR_E2E_BASEURL` (default `http://localhost:18080`). They are skipped, not
-failed, only when no stack is there: connection refused, host not found, network unreachable, or no status line from
-`/health/live` within 2 seconds. Every other outcome fails them with the URL and what was seen: a non-2xx status
-(redirects are not followed, so a 3xx fails too), a malformed or aborted response, a TLS error, or a
+failed, only when no stack is there: connection refused, host not found, network unreachable, or not one byte of a
+response from `/health/live` within 2 seconds. Every other outcome fails them with the URL and what was seen: a non-2xx
+status (redirects are not followed, so a 3xx fails too), a response that starts and then stalls before its headers are
+complete, a malformed or aborted response, a TLS error, or a
 `IGNIXA_OPENEHR_E2E_BASEURL` that is set but is not an absolute http(s) URL without user info, query or fragment (an
 empty value counts: only an absent variable means the default). The probe and E2E requests connect directly to the configured URL and ignore system and
 environment proxy settings. Use an endpoint reachable directly from the test process. They

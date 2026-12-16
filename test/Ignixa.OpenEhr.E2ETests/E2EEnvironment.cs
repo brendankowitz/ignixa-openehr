@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 
@@ -14,10 +15,11 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// <c>/health/live</c>; the FHIR server, which only the FHIR scenarios need, at <c>{base}/metadata</c>.
 /// </summary>
 /// <remarks>
-/// Only a server that cannot be reached skips: connection refused, host not found, network unreachable, or no status
-/// line within the probe timeout. Everything else fails the tests, so a broken deployment or probe is never a false
-/// green: a non-2xx status (a redirect included, as redirects are not followed), a malformed or aborted response, a TLS
-/// failure, any other exception, and a configured address that is not usable.
+/// Only a server that cannot be reached skips: connection refused, host not found, network unreachable, or not one byte
+/// of a response within the probe timeout. Everything else fails the tests, so a broken deployment or probe is never a
+/// false green: a non-2xx status (a redirect included, as redirects are not followed), a response that starts and then
+/// stalls before its headers are complete, a malformed or aborted response, a TLS failure, any other exception, and a
+/// configured address that is not usable.
 /// </remarks>
 internal static class E2EEnvironment
 {
@@ -164,12 +166,21 @@ internal static class E2EEnvironment
     private static StackTarget Probe(E2EEndpoint endpoint, Uri root, Action<SocketsHttpHandler>? configureHandler)
     {
         HttpStatusCode status;
+
+        // The probe's one connection (a fresh handler makes exactly one), tracked so that a timeout can tell silence from
+        // a response that started and stalled.
+        ReadTrackingStream? connection = null;
         try
         {
             // No redirects, so a 3xx to somewhere healthy cannot count as healthy; no proxy, because the probe asks the
             // server the user named and a proxy's answer would misclassify reachability; headers only, so a body that
             // stalls after a failing status cannot turn it into a timeout (a skip).
-            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+            using var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                ConnectCallback = async (context, cancellationToken) => connection = new ReadTrackingStream(await ConnectAsync(context.DnsEndPoint, cancellationToken)),
+            };
             configureHandler?.Invoke(handler);
             using var http = new HttpClient(handler, disposeHandler: false) { Timeout = ProbeTimeout };
             using HttpResponseMessage response = http
@@ -179,7 +190,10 @@ internal static class E2EEnvironment
         }
         catch (OperationCanceledException)
         {
-            return Unreachable(endpoint, root, $"no status line within {ProbeTimeout.TotalSeconds} s");
+            // Any byte from the server is an answer, so only silence is a missing server.
+            return connection is { AnyByteRead: true }
+                ? Failed(endpoint, root, $"GET {endpoint.ProbePath} started a response but did not complete its status line and headers within {ProbeTimeout.TotalSeconds} s: the server stalled")
+                : Unreachable(endpoint, root, $"no response byte within {ProbeTimeout.TotalSeconds} s");
         }
         catch (HttpRequestException exception) when (IsUnreachable(exception))
         {
@@ -196,6 +210,24 @@ internal static class E2EEnvironment
         return (int)status is >= 200 and < 300
             ? new StackTarget(root, null, null)
             : Failed(endpoint, root, $"GET {endpoint.ProbePath} answered with status {(int)status} ({status}); redirects are not followed, so a redirect is not healthy either");
+    }
+
+    // What SocketsHttpHandler does without a ConnectCallback: a dual-mode TCP socket connected to the host and port.
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The NetworkStream owns the socket once made, and the socket is disposed if connecting fails.")]
+    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint endPoint, CancellationToken cancellationToken)
+    {
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            socket.NoDelay = true;
+            await socket.ConnectAsync(endPoint, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     // Connection refused, host not found (DNS) or network unreachable: nothing is listening there.
