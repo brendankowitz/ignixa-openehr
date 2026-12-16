@@ -511,6 +511,14 @@ describe('checkDist', () => {
     }
   };
 
+  // Spreading a page's problems into one push() passes each as an argument, so a page with more than the engine's
+  // argument limit threw a RangeError instead of reporting them.
+  it('reports every problem of a page that has more than a call can take as arguments', async () => {
+    const result = await checkPages({ 'index.html': `<!doctype html>\n<p>${'Wren '.repeat(200_000)}</p>` });
+    assert.equal(result.problems.length, 200_000);
+    assert.equal(result.problems[0], 'dist/index.html:2:4: names agent Wren');
+  });
+
   it('walks every HTML page of dist, reports a userinfo URL by dist/ page, line:column and a fixed reason, and counts pages and repository links', async () => {
     const result = await checkPages({
       'index.html': `<!doctype html>\n<p>Clean <a href="${REPO}/blob/main/README.md">readme</a></p>`,

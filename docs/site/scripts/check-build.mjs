@@ -287,6 +287,16 @@ function stylesheetEncoding(bytes) {
  * @param {{ tracked: { files: Set<string>, directories: Set<string> } }} options `tracked`, from listTrackedPaths
  * @returns {Promise<{ problems: string[], pageCount: number, stylesheetCount: number, repoLinkCount: number }>}
  */
+// Appends each list's items one at a time: push(...list) passes each item as an argument, past the engine's limit for
+// a large list (a RangeError).
+function appendAll(target, ...lists) {
+  for (const list of lists) {
+    for (const item of list) {
+      target.push(item);
+    }
+  }
+}
+
 export async function checkDist(distDir, { tracked }) {
   const files = (await readdir(distDir, { recursive: true }))
     .filter((file) => file.endsWith('.html') || file.endsWith('.css'))
@@ -300,14 +310,14 @@ export async function checkDist(distDir, { tracked }) {
     const bytes = await readFile(path.join(distDir, file));
     if (file.endsWith('.css')) {
       stylesheetCount += 1;
-      problems.push(...stylesheetProblems(shown, decodeStylesheet(bytes)));
+      appendAll(problems, stylesheetProblems(shown, decodeStylesheet(bytes)));
       continue;
     }
     const text = bytes.toString('utf8');
     pageCount += 1;
     const { problems: broken, count } = repoLinkProblems(shown, text, tracked);
     repoLinkCount += count;
-    problems.push(...broken, ...userinfoProblems(shown, text), ...agentNameProblems(shown, text));
+    appendAll(problems, broken, userinfoProblems(shown, text), agentNameProblems(shown, text));
   }
   return { problems, pageCount, stylesheetCount, repoLinkCount };
 }
@@ -345,7 +355,7 @@ async function main() {
     } else if (source === undefined) {
       problems.push(`missing synced source src/content/docs/${route}.md; run "npm run sync"`);
     } else {
-      problems.push(...syncedPageTitleProblems(`dist/${route}/index.html`, html, source));
+      appendAll(problems, syncedPageTitleProblems(`dist/${route}/index.html`, html, source));
     }
   }
 
@@ -355,11 +365,11 @@ async function main() {
   if (conformanceHtml === undefined) {
     problems.push('missing conformance page dist/conformance/index.html');
   } else {
-    problems.push(...conformancePageProblems('dist/conformance/index.html', conformanceHtml, report));
+    appendAll(problems, conformancePageProblems('dist/conformance/index.html', conformanceHtml, report));
   }
 
   const { problems: pageProblems, pageCount, stylesheetCount, repoLinkCount } = await checkDist(dist, { tracked: listTrackedPaths(repoRoot) });
-  problems.push(...pageProblems);
+  appendAll(problems, pageProblems);
 
   if (problems.length > 0) {
     console.error(`check-build: ${problems.length} problem(s):\n- ${problems.join('\n- ')}`);
