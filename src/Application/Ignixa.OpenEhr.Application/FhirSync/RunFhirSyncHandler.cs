@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect;
 using Ignixa.OpenEhr.Rm;
 using Medino;
@@ -147,8 +148,11 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// checkpoint where it was; receipts make the next run's re-read a no-op.
 /// </para>
 /// <para>
-/// Every entry's outcome and the run's duration are recorded on <see cref="FhirSyncMetrics"/>. Holds no state between
-/// runs; as thread-safe as its dependencies.
+/// Every entry's outcome and the run's duration are recorded on <see cref="FhirSyncMetrics"/>. Every conversion the run
+/// commits (committed or updated) reports its fidelity and issues (AGENTS.md: never drop data silently): the run view
+/// counts the lossy ones (<see cref="FhirSyncCounts.Lossy"/>) and their issues by F130 category
+/// (<see cref="FhirSyncRunView.IssueCategories"/>), and the meter counts both, never an issue's text, path or code.
+/// Holds no state between runs; as thread-safe as its dependencies.
 /// </para>
 /// </remarks>
 internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, OpenEhrResult<FhirSyncRunView>>
@@ -501,6 +505,11 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         }
 
         run.Count(step.Outcome);
+        if (step.Commit is { } commit)
+        {
+            run.CountConversion(commit);
+        }
+
         return null;
     }
 
@@ -672,13 +681,15 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             return ProblemStep(committed.Problem);
         }
 
-        return Step.Done(committed.Value.Outcome switch
+        // What this run wrote carries the conversion's fidelity and issues; a replay wrote nothing.
+        CommitFhirView commit = committed.Value;
+        return commit.Outcome switch
         {
-            CommitFhirOutcome.Created => FhirSyncItemOutcome.Committed,
-            CommitFhirOutcome.Updated => FhirSyncItemOutcome.Updated,
-            CommitFhirOutcome.Replayed => FhirSyncItemOutcome.Replayed,
+            CommitFhirOutcome.Created => Step.Written(FhirSyncItemOutcome.Committed, commit),
+            CommitFhirOutcome.Updated => Step.Written(FhirSyncItemOutcome.Updated, commit),
+            CommitFhirOutcome.Replayed => Step.Done(FhirSyncItemOutcome.Replayed),
             var other => throw new InvalidOperationException($"The committer returned an unknown outcome: {other}."),
-        });
+        };
     }
 
     // The Patient the engine named as the subject, when it is a Patient of the tenant's source other than the resource
@@ -694,6 +705,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     private sealed class Run(FhirSyncTenant tenant, FhirSyncMetrics metrics)
     {
         private FhirSyncCounts _counts = FhirSyncCounts.None;
+        private FhirSyncIssueCategories _issueCategories = FhirSyncIssueCategories.None;
 
         public FhirSyncTenant Tenant { get; } = tenant;
 
@@ -715,19 +727,51 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             metrics.RecordItem(Tenant.TenantId, outcome);
         }
 
+        // The conversion of an entry this run committed or updated: lossy unless the engine reported it lossless (which
+        // it does exactly when there is no issue), and its issues by category, never their text.
+        public void CountConversion(CommitFhirView commit)
+        {
+            bool lossy = commit.Fidelity != Fidelity.Lossless;
+            if (lossy)
+            {
+                _counts = _counts.AddLossy();
+            }
+
+            foreach (FhirConnectIssue issue in commit.Issues)
+            {
+                _issueCategories = _issueCategories.Add(issue.Category);
+            }
+
+            metrics.RecordConversion(Tenant.TenantId, lossy, commit.Issues);
+        }
+
         public FhirSyncRunView Completed(bool advanced, string? reason) =>
-            new(Tenant.TenantId, FhirSyncRunOutcome.Completed, Window, PagesRead, _counts, advanced, reason, ForeignEntryError);
+            new(Tenant.TenantId, FhirSyncRunOutcome.Completed, Window, PagesRead, _counts, advanced, reason, ForeignEntryError)
+            {
+                IssueCategories = _issueCategories,
+            };
 
         public FhirSyncRunView Failed(string reason) =>
-            new(Tenant.TenantId, FhirSyncRunOutcome.Failed, Window, PagesRead, _counts, CheckpointAdvanced: false, reason, ForeignEntryError);
+            new(Tenant.TenantId, FhirSyncRunOutcome.Failed, Window, PagesRead, _counts, CheckpointAdvanced: false, reason, ForeignEntryError)
+            {
+                IssueCategories = _issueCategories,
+            };
 
         private string? ForeignEntryError => HasForeignEntry ? ForeignFullUrlError : null;
     }
 
-    /// <summary>What handling one entry came to: an outcome, a failure to record, or a reason to stop the run.</summary>
+    /// <summary>
+    /// What handling one entry came to: an outcome, a failure to record, or a reason to stop the run; for an entry this
+    /// run committed (<see cref="FhirSyncItemOutcome.Committed"/> or <see cref="FhirSyncItemOutcome.Updated"/>), the
+    /// commit, whose conversion's fidelity and issues the run reports.
+    /// </summary>
     private readonly record struct Step(FhirSyncItemOutcome Outcome, string? Error, string? StopReason)
     {
+        public CommitFhirView? Commit { get; init; }
+
         public static Step Done(FhirSyncItemOutcome outcome) => new(outcome, null, null);
+
+        public static Step Written(FhirSyncItemOutcome outcome, CommitFhirView commit) => new(outcome, null, null) { Commit = commit };
 
         public static Step Fail(string error) => new(FhirSyncItemOutcome.Failed, error, null);
 

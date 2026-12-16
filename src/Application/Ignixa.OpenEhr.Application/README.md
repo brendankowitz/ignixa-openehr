@@ -603,11 +603,21 @@ A refused run records no metrics. The host logs the message and tries again on t
 reload may fix the last two).
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
-`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`),
-`CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
+`Lossy`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
 or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
 foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
 the checkpoint advanced, and in a `Failed` run whose walk completed).
+
+Sync reports the fidelity and the issue categories (not the issue text) of what it commits, per run, as `$commit`
+reports them per request: `Counts.Lossy` is how many of the `Committed` and `Updated` entries were committed from a
+conversion that was not lossless (the engine reported an issue for it, so its aggregate fidelity was `lossy`, or
+`unmapped` for part of the source: a committed composition always has content), and `IssueCategories`
+(`FhirSyncIssueCategories`, a read-only dictionary compared by value) counts those conversions' engine issues keyed by
+the F130 category codes alone (`configuration`, `source-data`, `limit`, `unclassified`, the codes of the issue category
+extension under **Issues in responses**), a category without an issue having no key; it is empty when every committed
+conversion was lossless. Replayed, deleted, skipped and failed entries add to neither (a replay writes nothing; a
+refused conversion's reason is on its receipt). No issue code, message, path or mapping name is reported.
 
 - `Completed`: every entry of the window was handled. The checkpoint advances to `Window.End` (the end of the window
   the run read, shrunk or not) unless `Reason` is
@@ -793,6 +803,8 @@ single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemet
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
 | `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`) |
+| `fhir_sync.fidelity` | counter (`long`) | `{entry}` | `tenant`, `fidelity` (`lossless`, or `lossy` for a conversion that reported an issue, `Counts.Lossy`) |
+| `fhir_sync.issues` | counter (`long`) | `{issue}` | `tenant`, `category` (`configuration`, `source-data`, `limit`, `unclassified`) |
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
@@ -802,7 +814,13 @@ alerts once per version that failed for good (a version read again after that is
 on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
 counts versions left for a later run behind an older version of the same resource that is still to be retried.
 
-No other tag and no source value is recorded. A run that was refused records nothing; every other run (completed,
+`fhir_sync.fidelity` counts each `committed` and `updated` entry once more, by the fidelity of the conversion it was
+committed from (so its sum equals those two outcomes of `fhir_sync.items`, and `lossy` is the run view's
+`Counts.Lossy`); `fhir_sync.issues` adds, per such entry, the number of its engine issues of each category it has (the
+run view's `IssueCategories`). They are separate instruments, so `fhir_sync.items` keeps its two tags. Every tag has a
+fixed, closed set of values besides the tenant: the two fidelities and the four F130 category codes.
+
+No other tag and no source value is recorded (no issue code, message or path). A run that was refused records nothing; every other run (completed,
 failed, or ended by an exception) records its duration.
 
 ### Failed receipts (`ListFailedFhirReceiptsQuery`)

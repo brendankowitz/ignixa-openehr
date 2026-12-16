@@ -11,6 +11,7 @@ using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.FhirConnect;
 using Ignixa.OpenEhr.Rm;
 using NSubstitute;
 using static Ignixa.OpenEhr.Application.Tests.FhirSync.FhirSyncRunHarness;
@@ -44,7 +45,10 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, window, 3, FhirSyncCounts.None with { Committed = 3 }, true, null));
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, window, 3, FhirSyncCounts.None with { Committed = 3, Lossy = 3 }, true, null)
+        {
+            IssueCategories = FhirSyncIssueCategories.None.Add(FhirConnectIssueCategory.Configuration, 12).Add(FhirConnectIssueCategory.SourceData, 30),
+        });
         (await CheckpointAsync()).ShouldBe(window.End);
         Guid ehrId = (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldNotBeNull();
         foreach (string id in (string[])["bp-1", "bp-2", "bp-3"])
@@ -91,7 +95,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Lossy = 1 });
         IReadOnlyList<VersionRecord> versions = await VersionsAsync("bp");
         versions.Count.ShouldBe(2);
         versions[1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id.ShouldBe("Observation/bp/_history/2");
@@ -105,7 +109,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1, Lossy = 2 });
         (await VersionsAsync("bp"))[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
             .ShouldBe("Observation/bp/_history/2");
     }
@@ -192,7 +196,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
@@ -208,7 +212,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView created = (await _harness.RunAsync()).Value;
 
-        created.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        created.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
         created.CheckpointAdvanced.ShouldBeTrue();
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([IgnixaEntry(Delete("Observation", "bp", "2"), "DELETE", "204", "2", Updated.AddMinutes(1))]);
@@ -254,7 +258,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Failed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Failed = 1, Lossy = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         view.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError);
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/3", "Observation/bp/_history/4"]);
@@ -271,7 +275,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1, Lossy = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         (await ReceiptAsync("bp", "1")).ShouldBeNull();
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
@@ -301,7 +305,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView second = (await _harness.RunAsync()).Value;
 
-        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
         second.ForeignEntryError.ShouldBeNull();
         (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2"]);
@@ -323,7 +327,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         view.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
-            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 }),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1, Lossy = 1 }),
             v => v.CheckpointAdvanced.ShouldBeTrue(),
             v => v.Reason.ShouldBeNull(),
             v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
@@ -348,7 +352,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         view.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
-            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 2 }),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 2, Lossy = 1 }),
             v => v.CheckpointAdvanced.ShouldBeFalse(),
             v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures),
             v => v.ForeignEntryError.ShouldBe(RunFhirSyncHandler.ForeignFullUrlError));
@@ -979,7 +983,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView second = (await _harness.RunAsync()).Value;
 
-        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1 });
+        second.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1, Lossy = 2 });
         second.CheckpointAdvanced.ShouldBeTrue();
         (await VersionsAsync("bp"))[^1].Data.ShouldBeOfType<Composition>().FeederAudit!.OriginatingSystemItemIds![0].Id
             .ShouldBe("Observation/bp/_history/2");
@@ -997,7 +1001,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1, Committed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Poison = 1, Committed = 1, Lossy = 1 });
         view.CheckpointAdvanced.ShouldBeTrue();
         (await ReceiptAsync("bp", "2")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
@@ -1368,7 +1372,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "c", minutes: 2))]);
         FhirSyncRunView newer = (await _harness.RunAsync()).Value;
 
-        newer.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        newer.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Lossy = 1 });
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/b", "Observation/bp/_history/c"]);
 
         // The instant is the history entry's meta.lastUpdated, in originating_system_audit.time.
@@ -1385,7 +1389,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.ServePatient("p1");
         string[] versions = [Delete("Observation", "bp", "2"), Upsert(Observation("bp", "3", minutes: 2))];
         await _harness.ServeHistoryAsync(versions);
-        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Committed = 1 });
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Committed = 1, Lossy = 1 });
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync(versions);
 
@@ -1420,7 +1424,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         first.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
-            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 }));
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1, Lossy = 1 }));
         (await CheckpointAsync()).ShouldBeNull();
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
 
@@ -1443,7 +1447,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView next = (await _harness.RunAsync()).Value;
 
-        next.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 2, Skipped = 1, Committed = 1 });
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 2, Skipped = 1, Committed = 1, Lossy = 1 });
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED"]);
 
         // The deletion's source version is on its composition version's commit audit, written with the deletion.
@@ -1459,13 +1463,13 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
         _harness.ServePatient("p1");
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Delete("Observation", "bp", "2")]);
-        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 });
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1, Lossy = 1 });
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "3", minutes: 3))]);
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Lossy = 1 });
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "DELETED", "Observation/bp/_history/3"]);
     }
 
@@ -1483,7 +1487,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Updated = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1, Updated = 1, Lossy = 1 });
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2", "DELETED", "Observation/bp/_history/3"]);
     }
 
@@ -1505,7 +1509,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Updated = 1, Lossy = 1 });
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/2", "DELETED", "Observation/bp/_history/3"]);
     }
 
@@ -1515,7 +1519,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
         await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))], [Delete("Observation", "bp", "2")]);
         _harness.ServePatient("p1");
-        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1 });
+        (await _harness.RunAsync()).Value.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Deleted = 1, Lossy = 1 });
         _harness.Time.Advance(TimeSpan.FromMinutes(1));
         await _harness.ServeHistoryAsync([Delete("Observation", "bp", "2")]);
 
@@ -1577,7 +1581,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
         _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
         Composition composition = (await VersionsAsync("po")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>();
         composition.Content.ShouldNotBeNull().ShouldNotBeEmpty();
@@ -1675,7 +1679,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
         view.Outcome.ShouldBe(FhirSyncRunOutcome.Completed);
-        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1, Lossy = 1 });
         (await ReceiptAsync("bp", "1"))!.State.ShouldBe(ReceiptState.Committed);
     }
 
@@ -1746,7 +1750,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         view.ShouldSatisfyAllConditions(
             v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Completed),
-            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 }),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1, Lossy = 1 }),
             v => v.CheckpointAdvanced.ShouldBeFalse(),
             v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
         (await ReceiptAsync("bp", "1")).ShouldNotBeNull().LastError
@@ -1841,7 +1845,10 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 
         FhirSyncRunView view = (await _harness.RunAsync()).Value;
 
-        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, shrunk, 3, FhirSyncCounts.None with { Committed = 1 }, true, null));
+        view.ShouldBe(new FhirSyncRunView(Tenant, FhirSyncRunOutcome.Completed, shrunk, 3, FhirSyncCounts.None with { Committed = 1, Lossy = 1 }, true, null)
+        {
+            IssueCategories = FhirSyncIssueCategories.None.Add(FhirConnectIssueCategory.Configuration, 4).Add(FhirConnectIssueCategory.SourceData, 10),
+        });
         (await CheckpointAsync()).ShouldBe(shrunk.End);
         (await ReceiptAsync("bp-a", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
         (await ReceiptAsync("bp-b", "1")).ShouldBeNull();
@@ -1983,7 +1990,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("bp-1", "1")).ShouldBeNull();
         await _harness.ServeHistoryAsync([Upsert(Observation("bp-1", "1"))], [Upsert(Observation("bp-2", "1", minutes: 1))]);
         FhirSyncRunView rerun = (await _harness.RunAsync()).Value;
-        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 2 });
+        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 2, Lossy = 2 });
         (await VersionsAsync("bp-1")).Count.ShouldBe(1);
     }
 
@@ -2002,7 +2009,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         _harness.ServePatient("p2");
         await _harness.ServeHistoryAsync(page);
         FhirSyncRunView rerun = (await _harness.RunAsync()).Value;
-        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Replayed = 1 });
+        rerun.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Replayed = 1, Lossy = 1 });
         rerun.CheckpointAdvanced.ShouldBeTrue();
         (await VersionsAsync("bp-1")).Count.ShouldBe(1);
     }
@@ -2053,7 +2060,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         // winner's receipt at its own write (replayed) or read the winner's association after it and ordered the version
         // against the equal stored one (superseded, skipped): both are allowed interleavings, and neither writes anything.
         FhirSyncCounts[] counts = [.. views.Select(v => v.Counts).OrderByDescending(c => c.Committed)];
-        counts[0].ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        counts[0].ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
         counts[1].ShouldBeOneOf(FhirSyncCounts.None with { Replayed = 1 }, FhirSyncCounts.None with { Skipped = 1 });
 
         // Exactly one run's checkpoint compare-and-set succeeded, whichever committed.
@@ -2234,6 +2241,54 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             .ShouldHaveSingleItem();
         seconds.ShouldBeGreaterThanOrEqualTo(0);
         runTags.ShouldBe(new Dictionary<string, object?> { ["tenant"] = 3 });
+    }
+
+    [Fact]
+    public async Task GivenLossyConversionsCommittedAndUpdated_WhenRun_ThenTheMeterCountsTheirFidelityAndIssueCategoriesAndNoSourceValue()
+    {
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using MeterListener listener = Listen(measurements);
+        _harness.ServePatient("p1");
+
+        // The vendored blood pressure Observation of the $commit and $toopenehr tests: its conversion with its Patient is
+        // lossy (4 configuration and 10 source-data warnings each time), committed, then its next version updated.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1")), Upsert(Observation("bp", "2", minutes: 1))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        measurements.Where(m => m.Instrument == "fhir_sync.fidelity")
+            .Select(m => (m.Value, Fidelity: m.Tags["fidelity"], Tenant: m.Tags["tenant"], m.Tags.Count))
+            .ShouldBe([(1d, (object?)"lossy", (object?)3, 2), (1d, "lossy", 3, 2)]);
+        measurements.Where(m => m.Instrument == "fhir_sync.issues")
+            .GroupBy(m => (string)m.Tags["category"]!, StringComparer.Ordinal)
+            .Select(g => (Category: g.Key, Issues: g.Sum(m => m.Value), Tags: g.Max(m => m.Tags.Count), Tenant: g.Select(m => m.Tags["tenant"]).Distinct().Single()))
+            .OrderBy(g => g.Category, StringComparer.Ordinal)
+            .ShouldBe([("configuration", 8d, 2, (object?)3), ("source-data", 20d, 2, 3)]);
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Updated = 1, Lossy = 2 });
+        view.IssueCategories.ShouldBe(FhirSyncIssueCategories.None
+            .Add(FhirConnectIssueCategory.Configuration, 8)
+            .Add(FhirConnectIssueCategory.SourceData, 20));
+        view.IssueCategories.Keys.ShouldBe(["configuration", "source-data"]);
+    }
+
+    [Fact]
+    public async Task GivenALosslessConversion_WhenCommitted_ThenTheMeterCountsItLosslessWithNoIssue()
+    {
+        List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
+        using MeterListener listener = Listen(measurements);
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.ServePatient("p1");
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfPatient("obs", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        measurements.Where(m => m.Instrument == "fhir_sync.fidelity")
+            .Select(m => (m.Value, Fidelity: m.Tags["fidelity"], Tenant: m.Tags["tenant"], m.Tags.Count))
+            .ShouldBe([(1d, (object?)"lossless", (object?)3, 2)]);
+        measurements.ShouldNotContain(m => m.Instrument == "fhir_sync.issues");
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        view.IssueCategories.ShouldBe(FhirSyncIssueCategories.None);
+        view.IssueCategories.Count.ShouldBe(0);
     }
 
     [Fact]

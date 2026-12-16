@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
 /// The summary of one run of the FHIR sync job for one tenant (<see cref="RunFhirSyncCommand"/>). It holds no source
-/// value: counts, the window, and fixed sentences.
+/// value: counts (the fidelity of what it committed and its issue categories included), the window, and fixed sentences.
 /// </summary>
 /// <param name="TenantId">The tenant the run was for.</param>
 /// <param name="Outcome">Whether the run handled every entry of its window.</param>
@@ -37,4 +37,12 @@ public sealed record FhirSyncRunView(
     FhirSyncCounts Counts,
     bool CheckpointAdvanced,
     string? Reason,
-    string? ForeignEntryError = null);
+    string? ForeignEntryError = null)
+{
+    /// <summary>
+    /// Gets the engine issues of the conversions this run committed (<see cref="FhirSyncCounts.Committed"/> and
+    /// <see cref="FhirSyncCounts.Updated"/>), counted by F130 category code; <see cref="FhirSyncIssueCategories.None"/>
+    /// when each was lossless (<see cref="FhirSyncCounts.Lossy"/> 0). The categories, never an issue's text.
+    /// </summary>
+    public FhirSyncIssueCategories IssueCategories { get; init; } = FhirSyncIssueCategories.None;
+}

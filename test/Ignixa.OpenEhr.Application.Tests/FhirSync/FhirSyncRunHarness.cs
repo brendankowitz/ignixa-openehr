@@ -88,6 +88,40 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>
+    /// Bootstraps the tenant again with the blood pressure observation model's mappings replaced by one: the resource's
+    /// <c>subject</c> followed as a Patient reference, whose <c>name.family</c> is the description. With its Patient in
+    /// the source, <see cref="ObservationOfPatient"/> then converts losslessly (no issue): the engine consumes every one of
+    /// its elements and the Patient's name.
+    /// </summary>
+    public async Task MapOnlyTheSubjectsFamilyNameAsync()
+    {
+        string model = Path.Combine(Integration.TenantFolder(Tenant), "mappings", "blood-pressure.model.yml");
+        string text = await File.ReadAllTextAsync(model, CancellationToken.None);
+        string newLine = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        int mappings = text.IndexOf($"{newLine}mappings:", StringComparison.Ordinal);
+        mappings.ShouldBeGreaterThan(0);
+        string[] lines =
+        [
+            "mappings:",
+            "  - name: \"subjectFamily\"",
+            "    unidirectional: \"fhir->openehr\"",
+            "    with:",
+            "      fhir: \"$resource.subject\"",
+            "      openehr: \"$archetype/data[at0001]/events[at0006]/data[at0003]\"",
+            "    reference:",
+            "      resourceType: \"Patient\"",
+            "      mappings:",
+            "        - name: \"family\"",
+            "          with:",
+            "            fhir: \"name.family\"",
+            "            openehr: \"items[at0033]\"",
+        ];
+        await File.WriteAllTextAsync(model, text[..(mappings + newLine.Length)] + string.Join(newLine, lines) + newLine, CancellationToken.None);
+        OpenEhrResult<FhirConnectBootstrapView> bootstrapped = await Integration.BootstrapAsync(Tenant);
+        bootstrapped.IsSuccess.ShouldBeTrue(bootstrapped.IsSuccess ? null : string.Join(" ", ((OpenEhrProblem.Invalid)bootstrapped.Problem).Errors));
+    }
+
+    /// <summary>
     /// Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's, and
     /// a clock in place of <see cref="Time"/> for the handler alone (its run deadline, say).
     /// </summary>
@@ -293,6 +327,16 @@ internal sealed class FhirSyncRunHarness : IDisposable
     public static string OtherObservation(string id, string version) =>
         WithLastUpdated(
             $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"status":"final","code":{"coding":[{"system":"http://loinc.org","code":"8867-4"}]},"subject":{"reference":"Patient/p1"}}""",
+            minutes: 0);
+
+    /// <summary>
+    /// An Observation <paramref name="id"/> version <paramref name="version"/> of Patient <paramref name="patient"/> that
+    /// holds only its identity, an effective time and its subject: with <see cref="MapOnlyTheSubjectsFamilyNameAsync"/>
+    /// and its Patient in the source, it converts losslessly.
+    /// </summary>
+    public static string ObservationOfPatient(string id, string version, string patient = "p1") =>
+        WithLastUpdated(
+            $$$"""{"resourceType":"Observation","id":"{{{id}}}","meta":{"versionId":"{{{version}}}"},"effectiveDateTime":"2024-05-01T09:30:00+02:00","subject":{"reference":"Patient/{{{patient}}}"}}""",
             minutes: 0);
 
     /// <summary>
