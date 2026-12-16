@@ -345,7 +345,8 @@ namespace Ignixa.OpenEhr.Application;
 /// 201 with the Parameters (<c>CommitFhirView</c>) when a new composition was created, 200 when the associated one was
 /// updated or a committed receipt was replayed. <see cref="NotSupported"/>: 501, and <see cref="Invalid"/> (the
 /// <c>templateId</c>): 400, as for <c>$toopenehr</c>; also <see cref="NotSupported"/> (501, before anything else) when the
-/// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesCommitPreconditions</c>).
+/// storage does not enforce the commit preconditions (its unit of work is not <c>IEnforcesSubjectLinkIdentity</c>, which
+/// compares the whole FHIR Patient link, not only its key).
 /// <see cref="Unprocessable"/> (the source is not confirmed as
 /// admitted, the conversion has a fatal or error issue, there is no Patient subject or it is on another FHIR server,
 /// the EHR linked to its subject key has a subject that is not a FHIR Patient link,
@@ -357,9 +358,11 @@ namespace Ignixa.OpenEhr.Application;
 /// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
 /// <see cref="VersionConflict"/>; or a committed receipt's contribution does not hold exactly one composition version
 /// with content, so there is nothing to replay whoever the Patient is: "The committed FHIR resource version cannot be
-/// replayed."): 409. The two receipt answers differ in cause: the wrong-Patient refusal is the request naming a source
-/// version that belongs to another Patient (422, as the other subject refusals), while the unreplayable receipt is a
-/// conflict with what another writer stored, for which there is no server-error problem type (409).
+/// replayed."): 409. The two receipt answers differ in cause and come in a fixed order: the receipt's contribution is
+/// looked up in the requesting Patient's EHR first, and one not found there is the wrong-Patient refusal (422, as the
+/// other subject refusals). Only a contribution found there whose shape cannot be replayed is the 409, a conflict with
+/// what another writer stored, for which there is no server-error problem type; a replayable one whose composition's
+/// FEEDER_AUDIT subject names another Patient is again the 422.
 /// </description>
 /// </item>
 /// <item>
@@ -478,7 +481,9 @@ public abstract record OpenEhrProblem
     /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
-    /// <c>IEnforcesCommitPreconditions</c>). HTTP 501 on every endpoint.
+    /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement
+    /// <c>IIngestionReceiptQuery</c>; and the FHIR sync job's run when the storage cannot run it safely, the tenant has no
+    /// enabled sync configuration or no FHIR Connect engine. HTTP 501 on every endpoint.
     /// </summary>
     public sealed record NotSupported(string Message) : OpenEhrProblem;
 

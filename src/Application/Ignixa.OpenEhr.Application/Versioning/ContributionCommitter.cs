@@ -122,8 +122,10 @@ internal sealed class ContributionCommitter
     /// <summary>
     /// Commits the planned <paramref name="composition"/> (a create or an update) together with
     /// <paramref name="ingestion"/>, the FHIR <c>$commit</c> write, on the precondition that EHR <paramref name="ehrId"/>
-    /// is still linked to <paramref name="expectedSubject"/> (<see cref="ContributionWrite.ExpectedSubject"/>), the
-    /// subject the caller found it by. With <paramref name="newEhrStatus"/>, the EHR
+    /// still has <paramref name="expectedLink"/>, the whole subject link the caller found it by: its key as
+    /// <see cref="ContributionWrite.ExpectedSubject"/> and the link itself as <see cref="ContributionWrite.ExpectedSubjectLink"/>
+    /// (C-DOMAIN@2), so an EHR_STATUS change of the link's key, scheme or party type after the caller's checks refuses the
+    /// commit. With <paramref name="newEhrStatus"/>, the EHR
     /// <paramref name="ehrId"/> is created with that status in the same contribution, so a refused commit creates no EHR
     /// either; the composition must then be a create, and the EHR, its status and the composition share one commit time
     /// and the status's audit as the contribution audit. Otherwise the EHR must exist, and the preconditions are checked
@@ -137,13 +139,13 @@ internal sealed class ContributionCommitter
         TenantId tenantId,
         string systemId,
         Guid ehrId,
-        SubjectKey expectedSubject,
+        SubjectLinkIdentity expectedLink,
         VersionPlan? newEhrStatus,
         VersionPlan composition,
         IngestionWrite? ingestion,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(expectedSubject);
+        ArgumentNullException.ThrowIfNull(expectedLink);
         ArgumentNullException.ThrowIfNull(composition);
         OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
             ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], cancellationToken)
@@ -153,7 +155,7 @@ internal sealed class ContributionCommitter
             return contribution.Problem;
         }
 
-        ContributionWrite write = contribution.Value with { ExpectedSubject = expectedSubject };
+        ContributionWrite write = contribution.Value with { ExpectedSubject = expectedLink.Key, ExpectedSubjectLink = expectedLink };
         CommitResult result = await _unitOfWork.CommitAsync(tenantId, write, ingestion, cancellationToken);
         return new ContributionAttempt(result, write.Versions);
     }

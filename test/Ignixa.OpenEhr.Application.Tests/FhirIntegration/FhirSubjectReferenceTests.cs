@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
@@ -15,6 +16,18 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
 public sealed class FhirSubjectReferenceTests
 {
     private const string SourceBaseUrl = "https://fhir.example.org/r4";
+
+    [Fact]
+    public void GivenThePatientsKey_WhenItsPatientLinkIsTaken_ThenItIsTheWholeLinkForPatientWritesAsAnEhrStatusSubject()
+    {
+        var key = new SubjectKey(SourceBaseUrl, "p1");
+        var status = new EhrStatus { Subject = FhirSubjectReference.ForPatient(SourceBaseUrl, "p1") };
+
+        SubjectLinkIdentity.TryFromEhrStatus(status, out SubjectLinkIdentity? written).ShouldBeTrue();
+
+        FhirSubjectReference.PatientLink(key).ShouldBe(written);
+        FhirSubjectReference.PatientLink(key).ShouldBe(new SubjectLinkIdentity(key, "fhir", "PERSON"));
+    }
 
     [Fact]
     public void GivenSelfEntriesInContentAndSectionsAndOtherSubjects_WhenLinked_ThenOnlyTheUnreferencedSelfEntriesGetThePatientEach()

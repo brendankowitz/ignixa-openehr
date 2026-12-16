@@ -21,16 +21,23 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   },
   "Api": {
     "MaxTemplateUploadBytes": 16777216, "MaxContributionVersions": 500, "MaxJsonBodyBytes": 10485760,
+    "MaxFhirConnectBodyBytes": 8388608,
     "Aql": { "Enabled": false, "MaxQueryLength": 16384, "MaxQueryParameters": 64, "MaxQueryParameterValueLength": 4096 },
     "Compatibility": { "EmbedEhrStatusInEhr": false }
   },
   "Tenancy": { "Mode": "SingleTenant", "Tenants": [ { "TenantId": 1 } ] },
+  "FhirIntegration": {
+    "BootstrapPath": "/etc/ignixa-openehr/fhir-connect",
+    "Tenants": [ { "TenantId": 1, "SourceBaseUrl": "https://fhir.example.org/r4" } ]
+  },
   "Authentication": {
     "Mode": "JwtBearer",
     "Authority": null,
     "Audience": null,
     "RequireHttpsMetadata": true,
-    "TenantClaim": "tenant_id"
+    "TenantClaim": "tenant_id",
+    "AdminRoleClaim": "roles",
+    "AdminRole": "openehr.admin"
   }
 }
 ```
@@ -39,9 +46,11 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | --- | --- |
 | `Storage:*` | `Provider` is `InMemory` (the default) or `SqlServer`, case-insensitive; see [Storage](#storage). |
 | `Application:*` | `OpenEhrApplicationOptions`, bound setting by setting: the five `TemplateValidationMax*` limits, `TemplateCatalogMaxEntries` and `TemplateIdMaxUtf8Bytes` (positive integers), `DefaultSystemId` and `TenantSystemIds:{tenant}` (UIDs without `::`, at most 255 characters each; tenant keys are positive integers), `DefaultCommitterName` (not blank). A bad value or an unknown key fails startup with an `OptionsValidationException` naming the key, never the value; so does a setting of the wrong shape: a non-empty value on `Application` itself (e.g. `OpenEhr__Application=x`) or on `TenantSystemIds` itself (e.g. `OpenEhr__Application__TenantSystemIds=x`, which would otherwise leave every tenant on `DefaultSystemId`) or child keys under a single-valued setting. `TemplateCatalogMaxEntries` (default 256) bounds the parsed templates the catalog keeps across all tenants; the least recently used one is evicted and parsed again when next needed. `TemplateIdMaxUtf8Bytes` (default 256) is the most UTF-8 bytes of a template id, for upload and for the get route alike (see [Definition endpoints](#definition-endpoints)). |
+| `FhirIntegration:*` | `FhirIntegrationOptions`, the built-in FHIR integration: `BootstrapPath` and `Tenants:{i}` with `TenantId`, `SourceBaseUrl`, `CarriedSecurityLabels:{k}`, `ComposerName`, `Language`, `Territory` and `Setting`. The rules on the values are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirintegration)); the defaults serve no tenant. Bound setting by setting like `Application:*`: an unknown key, a `TenantId` that is not an integer, a non-empty value on `FhirIntegration`, on a list or on a tenant entry, child keys under a single value, or list keys that are not the indices 0 to n-1 (so `Tenants[i]` in a failure is `Tenants:i` in the configuration) fail startup naming the key; a value that breaks an Application rule fails it as `OpenEhr:FhirIntegration:Tenants[i].Field: <rule>`. Each `TenantId` must also be a tenant this host serves (`Tenancy:*`; in `SingleTenant` mode its one tenant), or startup fails with `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.` before anything is bootstrapped (see the FHIR Connect bootstrap note under [Configuration](#configuration)). None of these failures ever quotes a value. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
 | `Api:MaxJsonBodyBytes` | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a JSON body is buffered whole and then held as an RM object graph several times its size. The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
+| `Api:MaxFhirConnectBodyBytes` | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`; see [FHIR Connect](#fhir-connect)), 1 to 104,857,600 bytes (100 MiB). Default 8 MiB (8,388,608), the FHIR Connect engine's own raw bound on a source (8 MiB including formatting, 4 MiB written compactly), so a body the engine could read is never refused by the transport. Enforced at the transport, before anything is buffered: when the server lets it be changed, the server's request body limit for the request is lowered to it (Kestrel then stops a longer chunked body itself), a declared `Content-Length` over it is refused unread, and at most the limit plus one byte is read otherwise. The effective limit is the lower of this and the server's own; `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`, since its `Parameters` body is JSON the Api parses. Over it: 413 `Payload Too Large`, before anything reaches the Application. Raising it above 8 MiB does not let the engine read more: `$toopenehr` then answers 200 with a `limit` issue in its `outcome`, and `$commit` answers 422 (`The FHIR source was not admitted.`). |
 | `Api:Aql:*` | The AQL endpoints: `Enabled` (default `false`) and their request bounds; see [AQL](#aql). |
 | `Api:Compatibility:EmbedEhrStatusInEhr` | Default `false`; **interoperability testing only, not for production**. When `true`, every EHR resource answer (`POST /ehr` and `PUT /ehr/{ehr_id}` with `return=representation`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=`) has the current EHR_STATUS itself as `ehr_status` (`_type` `EHR_STATUS`, `uid` its latest version uid, written exactly as `GET .../ehr_status` writes it) instead of the spec's OBJECT_REF; every other property keeps its value and place. This departs from ITS-REST 1.1 (see [Deviations](#deviations-from-the-specification)). `false` leaves the answer byte for byte as without the setting. `OpenEhr:Api:Compatibility` is read setting by setting like `Api:Aql`: the value must be exactly `true` or `false` (any case; no surrounding whitespace or NULs), and a bad value, an unknown key under `Compatibility`, child keys under the setting or a non-empty value on `Compatibility` itself fails startup naming the key, never the value. |
 | `Tenancy:Mode` | `SingleTenant` (exactly one tenant) or `MultiTenant`. |
@@ -51,6 +60,8 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `Authentication:Audience` | Expected audience. Required when an Authority is set. |
 | `Authentication:RequireHttpsMetadata` | Must be `true` outside Development. |
 | `Authentication:TenantClaim` | Token claim type that lists the caller's tenants (default `tenant_id`). Required in `JwtBearer` mode. |
+| `Authentication:AdminRoleClaim` | Token claim type that lists the caller's roles (default `roles`), read for the admin endpoints (`OpenEhrAdmin`, see [Authentication](#authentication-and-tenant-authorization)). The claim may repeat and each value may hold a space-separated list. Must not be blank in `JwtBearer` mode. |
+| `Authentication:AdminRole` | The role a caller needs for the admin endpoints (default `openehr.admin`), compared as an exact string with each listed role. One value without white space in `JwtBearer` mode (a role holding a space could never be listed); the failure never quotes it. |
 
 - The whole `Kestrel:Limits` section is bound to Kestrel (body size, header sizes, HTTP/2 limits, ...).
 - Logging request URIs: query strings carry patient and query data. `GET /ehr?subject_id=&subject_namespace=` puts a
@@ -92,18 +103,103 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
   first>. Database error numbers: <numbers>.`, without its message, the exception object, its inner exceptions or its
   stack. The numbers are each `SqlException`'s SQL Server error numbers (the Web host registers a SqlClient
   `IDatabaseErrorDescriber`; without one the Api logs `DbException.ErrorCode`). Once the response has started, the
-  same line says `after the response started` and the middleware throws an `InvalidOperationException` of fixed text
-  with no inner exception (the server logs what escapes); after a client abort it throws a plain cancellation. The
-  schema deployment logs its failures with the same description (`ExceptionDescription`). Other unexpected exceptions
-  are logged with the exception, as before.
+  same line says `after the response started` and the request is aborted; after a client abort the request is aborted
+  as for any failure then (see below). The schema deployment logs its failures with the same description (`ExceptionDescription`).
+- Logging any other unexpected exception: its message and its inner exceptions' messages can carry file-system paths
+  and request data, and a provider given the exception renders them all, with source file names when symbols are
+  deployed. It is answered with its fixed 500 and logged at Error as `Unhandled exception; trace id <id>. Exception
+  types: <every type in the chain, outermost first>. Stack frames:` followed, for each exception in the chain, by its
+  type and its frames as method signatures (`   at Type.Method(ParameterType name)`, no file names or line numbers);
+  a stored template that no longer reads is logged the same way, starting `A stored template could not be read`. No
+  message, exception object or inner exception is logged. Once the response has started, the line starts `Unhandled
+  exception after the response started` and the request is aborted.
+- A failure that no error body can answer: no exception leaves the middleware, not even a fresh one of fixed text.
+  Kestrel (event 13), the developer exception page in Development (which logs before it checks whether the response
+  has started) and the host's `Microsoft.AspNetCore` diagnostic listener (`Microsoft.AspNetCore.Hosting.UnhandledException`,
+  which telemetry SDKs can record with its stack) would each record it with its stack, whose frames name source files
+  (the symbols are embedded). The middleware calls `HttpContext.Abort()` instead: Kestrel resets an HTTP/1.1
+  connection (an RST before the response ends) and an HTTP/2 stream (`RST_STREAM` with `INTERNAL_ERROR`), so a client
+  never takes a truncated response for a complete one. Once the response has started, it does so after the Error line
+  above. When writing the error body itself fails (the response body stream fails, the connection drops mid-write), it
+  logs, after the failure's own line, `Writing the error response failed; trace id <id>. Exception types: <every type
+  in the write failure's chain>. Stack frames:` with the write failure's frames as above, at Error and without the
+  exception, and aborts; only the write is guarded, and a client abort during it is handled as below. After a client
+  abort, whatever the failure (database, cancellation or other), it writes no body, sets the
+  status to 499 if nothing was sent, logs at Debug only `The request was aborted during a failure; trace id <id>.
+  Exception types: <every type in the chain>.` and aborts. The host then sees an aborted request without an exception:
+  its request log records the status the response had (`200` once a 200 has started, `499` after a client abort before
+  anything was sent); the middleware's line, with the trace id, is the record of the failure.
+- Metrics and traces of a handled failure: since no exception reaches the host, the middleware itself tags the request
+  with the failure's type, the full type name only (never a message), as `error.type`: on hosting's request metrics
+  (`http.server.request.duration`, through `IHttpMetricsTagsFeature`) and on the current activity, whose status it sets
+  to Error without a description. It does so for every failure that ends the request in a 500 or an abort: the
+  generic or stored-template 500, a database failure, a failure after the response started, a client abort and a
+  failure writing the error body. The first failure handled names the request (a 500 whose body then fails to write
+  keeps the original type; a 4xx whose body fails to write gets the write failure's). A malformed request answered with
+  its 4xx is not tagged. Where a missing `error.type` would otherwise come from: hosting's metric adds one only for an
+  exception that leaves the pipeline (none does), so without the tag the metric would carry none of hosting's; the
+  OpenTelemetry ASP.NET Core instrumentation the Web host registers (`AddAspNetCoreInstrumentation`, 1.21) adds the
+  status (`500`) to the metric for a 5xx answer through a startup filter, and its trace listener tags the activity with
+  the status (`500`) for a 5xx; both only when no `error.type` is there yet, so the middleware's type wins. An abort
+  answered `200` or `499` would carry no `error.type` at all.
+- What the middleware does not cover: it keeps exception messages, inner exceptions and file-aware stacks out of the
+  logs and the responses for the failures it handles, those thrown by the Api pipeline inside it. It does not sanitize
+  request data. The host's request logs are redacted only as described above (query strings, by the Web host's logger
+  factory), and the diagnostic listener's events still hand the `HttpContext`, path and query included, to any
+  subscriber.
 - The Web host registers the Application layer and the data layer in one place (`OpenEhrServerModule`); the bound
   `OpenEhrApplicationOptions` instance is the one the Application layer uses.
+- FHIR Connect bootstrap: before the host serves requests (a lifecycle service's `StartingAsync`, after the SQL Server
+  schema deployment when that is on), it sends `BootstrapFhirConnectCommand` for every tenant of
+  `OpenEhr:FhirIntegration:Tenants`, in tenant order, and logs each result's counts at Information. Every one of those
+  tenants must be served by this host (`OpenEhr:Tenancy`, as the tenant registry reports it; in `SingleTenant` mode only
+  its one tenant): one that is not fails startup, when the options are first read and before anything is sent or
+  provisioned, with `OpenEhr:FhirIntegration:Tenants[i].TenantId: the tenant is not served by this host.` (its routes
+  would never resolve). The host starts its
+  services one after another in registration order: the Web host forces `HostOptions.ServicesStartConcurrently` to
+  `false` whatever the configuration says (`servicesStartConcurrently` is ignored), because the bootstrap provisions
+  templates and must not overlap the schema deployment. Any problem fails
+  startup with `FHIR Connect bootstrap of tenant <id> failed; the host will not start.` followed by the problem's fixed
+  sentences (files named relative to the tenant's folder, never the bootstrap path). An exception from the bootstrap
+  (the store, the file system) fails startup too, with `FHIR Connect bootstrap of tenant <id> failed; the host will not
+  start.` and no inner exception, and is logged at Error as that line followed by `Exception types: <every type in the
+  chain>.` and either `Stack frames:` (method signatures) or, for a database failure, `Database error numbers: <numbers>.`
+  (as the schema deployment and the exception middleware describe a failure): its messages, which can carry operational
+  paths, reach no log. Like the schema deployment's, the failure's exception is never thrown in this repository's code,
+  so the host's `Hosting failed to start` entry carries no source file, build path or line of ours (see
+  [Startup failures](#startup-failures)). Without a `BootstrapPath`, or
+  without a tenant's folder, the tenant has no engine and its FHIR Connect routes answer 501. No tenants: nothing is
+  sent. A later change of the folder is applied per tenant with the admin reload (see [FHIR Connect](#fhir-connect)).
 
 - `OpenEhr:Authentication` is the only source of JwtBearer settings. The framework's `Authentication:Schemes:Bearer`
   section is ignored (its keys, issuers and audiences cannot widen trust). Claim types are the raw JWT names
   (`MapInboundClaims` is off).
 - `LocalDemo` authenticates every request as a fixed `local-demo` principal and is allowed **only in the Development
   environment**; any other environment fails startup. Never put it in an appsettings file; use the `LocalDemo` launch profile.
+
+### Startup failures
+
+A failing lifecycle service (the schema deployment, the FHIR Connect bootstrap) hands the host a task faulted with an
+`InvalidOperationException` of fixed text and no inner exception that no code of this repository throws. The host logs
+it at Error (`Microsoft.Extensions.Hosting.Internal.Host`, event 11, `Hosting failed to start`) with a stack that holds
+only the host's own frame (`Host.ForeachService`), so no log entry names a source file, build path or line of ours.
+Stopping the host while one runs (Ctrl+C, SIGTERM) cancels the start token: the service then hands the host a fresh
+cancellation of that token, never the one thrown in its own code, and the host logs it under the same event with a
+stack of its own frames only. A fault of the service's own error handling (a log provider that throws, say) fails
+startup with a fixed text, its message unlogged: the schema deployment's usual failure text, or for the bootstrap
+`FHIR Connect bootstrap failed; the host will not start.`, which names no tenant. The fault is logged at Error by the
+service's category (event 4) as `Starting faulted unexpectedly; the host will not start. Exception types: <every type
+in it>.`; if logging that fails too, the second failure is dropped and startup still fails with the fixed text.
+
+Residual: run as a process (`dotnet Ignixa.OpenEhr.Web.dll`), the host's exception then leaves the entry point, and the
+runtime writes it to stderr as an unhandled exception (exit code `0xE0434352` on Windows, `134` on Linux), whose stack
+ends with the entry point's frame, `Program.<Main>$(String[] args) in <build path>/Program.cs:line <n>`. Every startup
+failure that leaves the entry point does so, an `OptionsValidationException` from the options validation `Program.cs`
+runs included; its message carries no configured value (for a lifecycle service, it is the fixed text the host
+logged). It is not caught: an in-process host such as
+`WebApplicationFactory` (`DeferredHostBuilder`) takes a normal return from the entry point for a successful start, so
+catching it and returning an exit code would hide the failure from it. A build that maps source paths (`PathMap`)
+shows the mapped path instead.
 
 ## Storage
 
@@ -155,8 +251,10 @@ transaction under a database-wide lock, so concurrent deployers run one after an
   failure (`... failed with Microsoft.Data.SqlClient.SqlException (SQL Server
   error numbers: 53); ...`), never its message or stack (SqlClient's messages can name the server, database or user),
   and the host fails to start with an `InvalidOperationException` of fixed text and no inner exception, since the host
-  logs whatever a starting service throws. A database at a newer schema version than this build fails startup the
-  same way.
+  logs whatever a starting service fails with. A database at a newer schema version than this build fails startup the
+  same way. That exception is never thrown in this repository's code (the service hands the host a task already faulted
+  with it), so the stack the host logs with it (`Hosting failed to start`) holds only the host's own frames, never a
+  source file, build path or line of ours; see [Startup failures](#startup-failures) for what the process itself prints.
 - With `false` (the default) the server never changes the schema: deploy it out of band, for example from a release
   step that calls `SchemaDeployer.DeployAsync`, with a principal allowed DDL that the server itself need not have.
 
@@ -185,11 +283,18 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
 
 - `/tenant/{tenantId}/openehr/v1` is always mapped. `/openehr/v1` is mapped only in `SingleTenant` mode and addresses the
   single tenant.
+- The FHIR Connect operations (`/tenant/{tenantId}/fhir-connect/...`) and their admin operation
+  (`/tenant/{tenantId}/admin/fhir-connect/...`) are mapped tenant-qualified only, in every mode: the FHIR integration is
+  configured per tenant, and these routes are not part of the openEHR REST API that `/openehr/v1` stands in for. They use
+  the same tenant scope (see [FHIR Connect](#fhir-connect)).
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
 - Tenant-scoped groups are built with `WithOpenEhrTenantScope(routeQualified)`, which applies the tenant policy, tenant
-  resolution and content negotiation; endpoints added to a group inherit all three.
+  resolution and content negotiation; endpoints added to a group inherit all three. Content negotiation answers a request
+  body of a type the endpoint does not consume 415 `The request content type is not supported; this resource consumes
+  <types>.`, and any request body sent to an endpoint that declares no request content type (the reads, `DELETE`
+  composition, the FHIR Connect reload) 415 `This resource accepts no request body.`
 - `OPTIONS /` (the system information document) is anonymous (`security: []` in the spec) and tenant-agnostic: it is
   served without a token and returns the same document for every route-valid tenant id, whether or not the tenant exists.
   It is answered through Medino (`GetSystemInfoQuery`, an Api query) and lists only the mapped groups
@@ -269,7 +374,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 | `PUT /ehr/{ehr_id}/composition/{versioned_object_uid}` | `If-Match` required; as the EHR_STATUS update (204 or 200, 412 when stale), `Location` `ehr/{ehr_id}/composition/{version_uid}`. Updating a deleted composition restores it. |
 | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | 204 with the deletion's version uid as `ETag`, no `Location`. Not the latest version: 409 with the latest as `ETag`; already deleted: 400. |
 | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | 200, as for the EHR_STATUS; a deleted version is 200 here (lifecycle state `523`, no `data`). |
-| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. A uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`; a request error 400 (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none), with the content message and each error prefixed with its `versions[i]`. |
+| `POST /ehr/{ehr_id}/contribution` | A CONTRIBUTION body (see [Contributions](#contributions)), committed all or nothing. 201, `Location` `ehr/{ehr_id}/contribution/{uid}`, `ETag` the contribution uid, no `Last-Modified`; body per `Prefer`: none, `{"uid": contribution uid}` or the CONTRIBUTION. Errors are as [Commit errors](#commit-errors) states: a request error is 400 with the request message (including an EHR_STATUS version without a `subject`), and a content error (a version's content breaks an RM rule or its template) 400 too (not 422: `contribution_create` lists none) with the content message; a uid already used in the tenant, a stale `preceding_version_uid` (update or delete) and an EHR that is not modifiable are 409 without `ETag`. |
 | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | 200, the CONTRIBUTION, without `ETag` or `Last-Modified` (the spec defines none). 404 when the EHR, or a contribution of that EHR with the uid, does not exist. |
 
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
@@ -342,6 +447,69 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
   `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
   `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+#### Commit errors
+
+Every error above is the Api's, found while reading the body: one error, naming its field by its path in the body
+(`versions[0].signature is not supported.`), 400 `The request is not valid.`. A body that reads is then judged by the
+Application (`CommitContributionHandler`) in the phases below; the first phase that fails is the answer and nothing
+is committed. An error the Application reports about one version starts with its label and a colon
+(`versions[i]: `); errors about the contribution as a whole (its uid, its audit, a template limit) and every error
+found against the store carry no version label.
+
+1. **No versions.** `"versions": []` is 400 `The request is not valid.` with the one error
+   `A contribution needs at least one version.`.
+2. **Planning**, without reading the store. Every error it detects is listed, in this order: a nil contribution uid
+   (`The nil UUID is not a valid contribution uid.`), the contribution audit's errors after `audit: `
+   (`audit: change_type is not an openEHR audit change type.`), each version's request errors after its label
+   (`versions[0]: A creation (change_type 249) has no preceding_version_uid.`), then each version's content errors after
+   its label (`versions[1]: /name: Mandatory attribute 'name' of EHR_STATUS is missing.`). Any request error makes the
+   answer 400 `The request is not valid.` with all of these; content errors alone are 400
+   `The request content is not acceptable openEHR content.`. Two versions of one versioned object are a request error
+   of the later one, after its other request errors:
+   `versions[1]: its versioned object is already changed by versions[0]; a contribution holds one version per object.`,
+   reported even when either version has other errors. Only a version whose object planning can tell is compared: one
+   whose `preceding_version_uid` parses as an OBJECT_VERSION_ID with a UUID object id (a branch version included),
+   unless its change type is a creation (an unknown change type still names its object). A creation that carries a
+   `preceding_version_uid` (an error itself), a `preceding_version_uid` that does not parse or has no UUID object id,
+   and a missing version name no object, so they are never reported as a second version of one.
+3. **Templates**, only when planning found no error, so a template finding never accompanies a planning error. Each
+   COMPOSITION a version creates or updates is validated against the template it names, as provisioned in the tenant
+   (not an update whose preceding version is numbered the last a version can have, which never commits; step 5 answers
+   it); findings are listed in version order after their label
+   (`versions[0]: /archetype_details/template_id: The composition's template is not known.`), 400 with the content
+   message. Two per-request limits on what is reported, the number of findings and their characters (labels
+   included), end the check with one unlabelled finding in place of the one that would exceed them:
+   `/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.`
+   The per-request template-count limit ends it with
+   `/: The request names more templates than the server checks per request.`.
+   By contrast, both work limits, per COMPOSITION and per request, end the check, and the work-limit finding takes the
+   place of that version's other findings. If it fits within the per-request reporting limits, it is reported with that
+   version's label; otherwise the unlabelled per-request limit finding replaces it:
+   `versions[i]: /: The composition exceeds the server's template validation work limit. (unsupported-constraint)`.
+   A COMPOSITION whose findings exceed the validator's diagnostic text limit for one COMPOSITION gets, after the
+   findings that fit, a labelled diagnostic-limit finding. It does not itself stop later versions, but the per-request
+   reporting limits still apply:
+   `versions[i]: /: The findings exceed the diagnostic text limit; the remaining findings are not reported. (diagnostic-limit)`.
+4. **The contribution uid.** A client uid already used in the tenant (by any EHR) is 409
+   `The contribution uid is already used in the tenant.`. It is checked after the templates and before anything is
+   read from the EHR, so it wins over every later error, the EHR's absence included; and when the commit then fails for
+   any reason and the uid has been used since (a replay racing the request it replays), the answer is the same 409
+   rather than the commit's failure.
+5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
+   modifiability when a version writes a COMPOSITION (409; a contribution that only updates the EHR_STATUS is
+   accepted), then each update or delete in version order: a versioned object the EHR does not have (404, e.g.
+   `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
+   `The request is not valid.` with the one error
+   `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
+   preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
+   a delete of a deleted composition (400 `The request is not valid.` with the one error
+   `The composition is already deleted.`), and a preceding version numbered the last a version can have (400
+   `The request is not valid.` with the one error
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). The commit
+   repeats these checks atomically, so a concurrent commit to the same
+   versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
+   (409), and nothing of the contribution is stored.
 
 ## AQL
 
@@ -483,6 +651,81 @@ the Api owns added at the end of `meta`:
   413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
   parameter name or a value.
 
+## FHIR Connect
+
+The built-in FHIR integration (ADR 2612). The contract (Medino requests, outcomes, texts, configuration, bootstrap) is the
+Application README's [FHIR Connect operations](../Ignixa.OpenEhr.Application/README.md#fhir-connect-operations-api-contract-for-bison-task-23);
+this section is how the Api serves it (`FhirConnectEndpoints`, `FhirConnectAdminEndpoints`).
+
+| Route | Medino request | Success |
+| --- | --- | --- |
+| `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | `ToOpenEhrCommand` | 200, Parameters (`FhirConnectParametersJson`) |
+| `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | `CommitFhirCommand` | 201 (`Created`, `Location` the composition version's openEHR URL, `/tenant/{tenantId}/openehr/v1/ehr/{ehr_id}/composition/{version_uid}`), 200 (`Updated`, `Replayed`); Parameters |
+| `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200, Bundle (`FhirConnectBundleJson`) |
+| `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | `BootstrapFhirConnectCommand` | 200, `application/json` counts (below) |
+
+- **Tenancy.** The routes are tenant-qualified only, also in `SingleTenant` mode, and use the openEHR routes' tenant scope
+  (`WithOpenEhrTenantScope`): canonical tenant ids (tenant 0 never matches), the `OpenEhrTenantAccess` policy, tenant
+  resolution (404 for a tenant the host does not serve) and the media type filter. A served tenant without a FHIR Connect
+  engine (not configured, no bootstrap folder) answers 501 `FHIR Connect is not configured for this tenant.` The Api
+  admits to `$toopenehr` and `$commit` every caller that passes `OpenEhrTenantAccess` and treats it as the tenant's FHIR
+  source at `SourceBaseUrl` (Application README, ruling 5), so who may call them depends on the tenancy and
+  authentication modes (`OpenEhr:Tenancy:Mode`, `OpenEhr:Authentication:Mode`): with `JwtBearer` in `MultiTenant` mode,
+  issue tokens with a tenant's claim only to callers that speak for that tenant's source; with `JwtBearer` in
+  `SingleTenant` mode the tenant claim is not checked (see [Authentication](#authentication-and-tenant-authorization)),
+  so every JWT this host accepts must belong to a caller that speaks for the source; `LocalDemo`, in either tenancy mode,
+  admits every caller and is refused outside Development.
+- **Content types.** Request bodies are `application/fhir+json` or `application/json` (R4 defines both as FHIR JSON media
+  types; other types are 415 `The request content type is not supported; this resource consumes application/fhir+json,
+  application/json.`). Success answers are `application/fhir+json; charset=utf-8` when `Accept` allows
+  `application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and the
+  same bytes as `application/json; charset=utf-8` when it allows `application/json` but not `application/fhir+json` (FHIR
+  R4 treats `application/json` as a JSON format); an `Accept` that allows neither is 406 `The requested media type is not
+  supported; this resource produces application/fhir+json, application/json.` The answer's content type carries no
+  `fhirVersion` parameter either way. Errors are the openEHR error body (`application/json`). Every answer, the reload's
+  included, is `Cache-Control: no-store`: they carry patient data.
+- **FHIR version** (all three operations; the server is R4-only). Only R4 is accepted: no `fhirVersion` media type
+  parameter, or `4.0`, `4.0.0` or `4.0.1` (quoted or not, every occurrence), is R4, and the `$toopenehr` and `$commit`
+  sources are passed as `FhirVersion.R4`; any other value is 415 `The request content type names a FHIR version this
+  server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.`, which never repeats the value. This is checked
+  before the body is read; `$tofhir`'s body is a FHIR `Parameters` resource, so the rule applies to it as well.
+- **Bodies.** Read within `Api:MaxFhirConnectBodyBytes` at the transport (see [Configuration](#configuration); 413
+  `Payload Too Large`, chunked bodies included); `$tofhir` also within `Api:MaxJsonBodyBytes`, since the Api parses it.
+  The bodies of `$toopenehr` and `$commit` reach the Application byte for byte (a byte order mark and formatting
+  included): never parsed, validated or re-serialized here. The engine reads them within its own bounds (8 MiB raw,
+  4 MiB compact, depth 64): a larger source is a `limit` issue in the `$toopenehr` Parameters (200) and a 422 on
+  `$commit`, so raising the cap above 8 MiB does not let the engine read more.
+- **`templateId`** is passed as given; absent or empty is the Application's 400 `The templateId parameter is required.`
+  Given more than once it is 400 `The templateId parameter must be given at most once.`, before the body is read and
+  before anything is sent.
+- **`$tofhir` Parameters** (`ToFhirParameters`): a JSON object with `resourceType` `Parameters` and an optional
+  `parameter` array of objects with a string `name`. `composition`, `ehr_id` and `uid` need a string `valueString`
+  (`The {name} parameter must have a valueString.`); `ehr_id` is read as the openEHR routes read `{ehr_id}` (`ehr_id is
+  not a UUID.`), `uid` is checked as the composition read's `{uid_based_id}` (`The uid parameter is neither a version uid
+  (uuid::system_id::version) nor a versioned object uid (a UUID).`) and passed as text, and `patient` in any form sets
+  `PatientSupplied`. An absent parameter is null. 400 with a fixed sentence: not JSON, duplicate member names included
+  (`The request body is not valid JSON.`); text the read decodes that is not valid Unicode, such as a lone surrogate
+  escape or a byte that is not UTF-8 (`The request body has text that is not valid Unicode.`). System.Text.Json decodes
+  lazily, so only the text the read touches is checked: every escaped member name, anywhere (Parse's duplicate-name
+  check), the member names it looks up, and the `resourceType`, `name` and `valueString` values. Text it never reads,
+  such as `"meta":"\uD800"`, an unescaped member name with a byte that is not UTF-8, or a `valueReference` string, is
+  accepted unread: it is neither echoed nor passed on, and never makes a 500. Then: not that
+  shape (`The request body is not a FHIR Parameters resource.`); a name
+  other than those four, compared exactly (`The Parameters resource has an unknown parameter.`, never naming it); a known
+  one repeated (`The {name} parameter is repeated.`). Other members of the resource and of a parameter are not read. The
+  Application decides the rest (exactly one source, `patient` not supported yet).
+- **Answers.** The Application's writer writes the whole document into a buffer before anything is sent, so a writer
+  failure (which the handlers' views never cause) is the generic 500, never a truncated document. Problems map as in
+  [Problem mapping](#problem-mapping) without a context flag: `Unprocessable` is 422 and `NotSupported` 501 here.
+- **Reload** (`POST /tenant/{tenantId}/admin/fhir-connect/$reload`, `OpenEhrAdmin` policy, see
+  [Authentication](#authentication-and-tenant-authorization)) rebuilds the tenant's engine from its bootstrap folder
+  and provisions new templates. It takes no body (a body is 415 `This resource accepts no request body.`) and answers
+  200 `{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}`
+  (`FhirConnectBootstrapView`, counts only). A problem keeps the engine in place: 400 with the bootstrap's fixed sentences
+  in `errors[]` (files named relative to the tenant's folder, never the bootstrap path), or 501 for a tenant the FHIR
+  integration does not configure. Startup sends the same command for every configured tenant (see
+  [Configuration](#configuration)).
+
 ## Headers
 
 Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint that needs them:
@@ -537,6 +780,10 @@ request error (`The request is not valid.`). Each error is a `DV_CODED_TEXT` in 
 written, in order; when any is left out, one more item says `Further errors were omitted.` (a backstop: endpoints also
 bound their input, such as a contribution's versions).
 
+The FHIR Connect routes map with no context flag, so the table above is exactly the contract's (Application README,
+"FHIR Connect operations"): `Invalid` 400, `EhrNotFound` and `NotFound` 404, `NotModifiable` and `AlreadyExists` 409,
+`Unprocessable` 422 (never 400 there) and `NotSupported` 501.
+
 ## Authentication and tenant authorization
 
 Every endpoint requires an authenticated caller (fallback policy) unless it opts out with `AllowAnonymous` (health,
@@ -553,6 +800,15 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
+**Admin endpoints** (today the FHIR Connect reload) additionally require the `OpenEhrAdmin` policy: an authenticated
+caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
+`openehr.admin`) among the values of its `AdminRoleClaim` claims (default `roles`; the claim may repeat and each value
+may hold a space-separated list; exact strings). Without the role the caller gets **403** with the fixed
+`You are not authorized to access this resource.`, after the 401 and tenant-claim checks above. In `LocalDemo` the role is
+not required: it is the anonymous local demo and starts only in the Development environment, and the policy's handler
+grants it only when the environment is Development as well, so outside Development the policy is never met without the
+role.
+
 **Committers are client-asserted.** A version's and a contribution's `committer` (a PARTY_PROXY) is what the client
 sends, in `openehr-audit-details` or a contribution body's `audit` and `commit_audit`s, or `DefaultCommitterName` when it
 sends none. It is not checked against, nor derived from, the authenticated principal, and the principal is not recorded
@@ -568,9 +824,11 @@ Every error the host produces has the openEHR shape; messages are fixed and neve
 ```
 
 `code` is the HTTP status; `errors` is always present and holds `DV_CODED_TEXT` items when there are any. Unhandled
-exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side (a database
-failure as its types and error numbers only; see the logging note under [Configuration](#configuration)). A stored template
-that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error; the
+exceptions answer 500 with `An unexpected error occurred. Trace id: <id>` and are logged server-side as their types,
+trace id and stack frames, never their messages (a database failure as its types and error numbers only; see the
+logging notes under [Configuration](#configuration)). A stored template
+that no longer reads answers 500 with `A stored template could not be read. Trace id: <id>` and is logged at Error the
+same way; the
 body never carries the reason, which would quote the OPT. Two exceptions, both with fixed messages, mean that:
 the Application's `StoredTemplateUnparseableException` (the template catalog parses a stored OPT that is not
 well-formed or not a valid OPT 1.4) and the Api's `StoredTemplateUnencodableException` (the template encoder of

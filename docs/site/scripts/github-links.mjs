@@ -3,7 +3,9 @@
 // only surface as a 404 on GitHub.
 import { fromHtml } from 'hast-util-from-html';
 import { hasUserinfo } from '../src/lib/url-userinfo.mjs';
-import { appliesTo, HTML_URL_ATTRIBUTES, SRCSET_ATTRIBUTES, srcsetUrls } from './sync-docs.mjs';
+import { attributeUserinfo, parseRawDocument, rawElements } from './attribute-userinfo.mjs';
+import { cssUrls } from './css-urls.mjs';
+import { trimAsciiWhitespace } from './sync-docs.mjs';
 
 const OWNER = 'brendankowitz';
 const REPOSITORY = 'ignixa-openehr';
@@ -12,8 +14,6 @@ const BRANCH_SPELLINGS = [['main'], ['refs', 'heads', 'main']];
 /** The github.com routes that show or serve a file or directory of a branch: /{owner}/{repo}/{route}/{branch}/{path}. */
 const GITHUB_ROUTES = ['blob', 'tree', 'edit', 'raw'];
 const URL_PROPERTIES = ['href', 'src'];
-// What a browser strips from a URL attribute before parsing it (HTML "ASCII whitespace").
-const ASCII_WHITESPACE_AROUND = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 // Every Cc character: C0 controls, DEL and C1 controls, U+0085 (NEL) among them, which JS `\s` misses although Python
 // counts it as whitespace. A browser's URL parser drops a tab or line feed in a URL and percent-encodes the others, so
 // a link holding one is not the URL as written, whatever it resolves to.
@@ -21,10 +21,10 @@ const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 
 const HTML_PARSER_FAILED = 'the HTML parser failed on this page (its message is not shown, as it can quote the page)';
 
-/** The parsed tree of `html`; a parser failure becomes an error with a fixed message and no cause. */
-function parseHtml(html) {
+/** `parse()`; a parser failure becomes an error with a fixed message and no cause. */
+function parsedPage(parse) {
   try {
-    return fromHtml(html);
+    return parse();
   } catch {
     throw new Error(HTML_PARSER_FAILED);
   }
@@ -56,7 +56,7 @@ const afterBranch = (segments) => {
  * or `refs/heads/main`, and the path are case-sensitive. Undefined for anything else, including relative links.
  */
 function parseRepoLink(value) {
-  const written = value.replace(ASCII_WHITESPACE_AROUND, '');
+  const written = trimAsciiWhitespace(value);
   let url;
   try {
     url = new URL(written.startsWith('//') ? `https:${written}` : written);
@@ -110,7 +110,7 @@ function walk(node, visit) {
  */
 export function extractRepoLinks(html) {
   const links = new Map();
-  walk(parseHtml(html), (node) => {
+  walk(parsedPage(() => fromHtml(html)), (node) => {
     for (const property of URL_PROPERTIES) {
       const value = node.properties?.[property];
       const link = typeof value === 'string' && !links.has(value) ? parseRepoLink(value) : undefined;
@@ -124,39 +124,39 @@ export function extractRepoLinks(html) {
   return [...links.values()];
 }
 
-/** The URLs in a parsed attribute value: `srcset` entries, `ping` tokens (hast splits them), or the one value. */
-function urlsOf(attribute, value) {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return SRCSET_ATTRIBUTES.has(attribute) ? srcsetUrls(value) : [value];
-}
-
 /**
- * Every URL-bearing attribute of `html` that holds a URL with userinfo (hasUserinfo), template content included. The
- * attributes are the ones the sync checks in raw HTML (HTML_URL_ATTRIBUTES), `srcset`/`imagesrcset` by entry and `ping`
- * by token, so a URL that reached the page by another road (a GFM autolink in prose, a hand-written page) is judged too.
- * Reported by attribute name and element position only, never by the URL, which can hold credentials.
+ * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
+ * The page is read as the HTML parser gives it (rawElements): every attribute as written, entities decoded, not as hast
+ * coerces it into properties. Each attribute value is scanned as text by attributeUserinfo, failing closed: userinfo anywhere in it (`srcdoc`, an
+ * SVG `fill="url(...)"`, `manifest`, a meta refresh `content` or a `title` all count), in a CSS url or string in it,
+ * or in a data: payload in either, decoded. That holds every URL the sync checks in an attribute (HTML_URL_ATTRIBUTES,
+ * a meta refresh URL, a `style` attribute's CSS), so they need no pass of their own here. A `<style>` element's text is
+ * read as CSS (cssUrls), each url() and string judged by hasUserinfo, as the sync judges it (a string is judged too, as
+ * image-set(), src() and @import load one; prose such as `"Segoe UI"` has no userinfo, so it passes). So a URL that
+ * reached the page by another road (a GFM autolink in prose, a hand-written page) is judged too.
+ * Reported by what holds it and element position only, never by the URL, which can hold credentials.
  * @param {string} html a built page
- * @returns {{ attribute: string, line: number | undefined, column: number | undefined }[]}
- *   in document order, one per attribute however many of its URLs have userinfo; `line`:`column` where the element
- *   starts (both undefined when the parser supplied it, so it has no source position)
+ * @returns {{ problem: string, line: number | undefined, column: number | undefined }[]}
+ *   in document order, one per attribute, or per `<style>` element however many of its URLs have userinfo; `problem`
+ *   is `<attribute> attribute <reason>` (attributeUserinfo) or `style URL has userinfo`; `line`:`column` where the
+ *   element starts (both undefined when the parser supplied it, so it has no source position)
  * @throws {Error} with a fixed message and no `cause` when the HTML parser fails, as extractRepoLinks does
  */
 export function findUserinfoUrls(html) {
   const found = [];
-  walk(parseHtml(html), (node) => {
-    if (node.type !== 'element') {
-      return;
+  for (const element of rawElements(parsedPage(() => parseRawDocument(html)))) {
+    const start = element.sourceCodeLocation ?? undefined;
+    const report = (problem) => found.push({ problem, line: start?.startLine, column: start?.startCol });
+    for (const { attribute, reason } of attributeUserinfo(element)) {
+      report(`${attribute} attribute ${reason}`);
     }
-    for (const [property, attribute] of HTML_URL_ATTRIBUTES) {
-      const value = node.properties[property];
-      if ((typeof value === 'string' || Array.isArray(value)) && appliesTo(attribute, node.tagName) && urlsOf(attribute, value).some(hasUserinfo)) {
-        const start = node.position?.start;
-        found.push({ attribute, line: start?.line, column: start?.column });
+    if (element.tagName === 'style') {
+      const css = element.childNodes.map((child) => (child.nodeName === '#text' ? child.value : '')).join('');
+      if (cssUrls(css).some(({ value }) => hasUserinfo(value))) {
+        report('style URL has userinfo');
       }
     }
-  });
+  }
   return found;
 }
 

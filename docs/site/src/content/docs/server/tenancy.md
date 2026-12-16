@@ -12,6 +12,7 @@ configured with.
 | --- | --- | --- |
 | `/tenant/{tenantId}/openehr/v1/...` | Always | `tenantId` from the route |
 | `/openehr/v1/...` | Only in `SingleTenant` mode | The single configured tenant |
+| `/tenant/{tenantId}/fhir-connect/...`, `/tenant/{tenantId}/admin/fhir-connect/...` | Always, in every mode; never unqualified | `tenantId` from the route; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 
 On the unqualified `/openehr/v1` route the host never reads a tenant id from route values; it always uses the single
 configured tenant.
