@@ -753,8 +753,10 @@ Entries are handled oldest first.
   cannot add content. The cost: every resource that names a readable Patient costs one Patient read, even one the
   mappings do not cover. When such a probe maps nothing and reports no loss (the test below), the Patient can add
   content only through the Bundle's Patient entry, and a Patient that cannot be read or admitted has none to add, so
-  every failure of that Patient **skips** the entry, as before F215b, rather than failing it (F220, table below); the
-  Patient's own failures decide only when the probe maps something or reports a loss. Only when the engine names no
+  a failure of that Patient's read or admission **skips** the entry, as before F215b, rather than failing it (F220,
+  table below); a hydration that still carries something (content, a loss, a refusal the Patient alone does not
+  share) is decided as before (F220-r1). The Patient's own failures decide only when the probe maps something or
+  reports a loss. Only when the engine names no
   Patient of the source to read (no subject, another server's
   Patient, a subject of another type, or the Patient itself) does the probe decide. When the engine admits it and the
   template maps nothing of it (a composition without content), it is **skipped** with nothing read or recorded if the
@@ -818,7 +820,8 @@ Entries are handled oldest first.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
   **Order**; `$commit` records none, so its compositions are unchanged.
-  Otherwise the resource alone is converted. When the hydrated conversion is admitted, the Patient read is also
+  Otherwise the resource alone is converted. When the hydrated conversion is admitted (or, F220-r1, is not admitted
+  while the probe maps nothing and reports no loss), the Patient read is also
   converted alone, as the root: its JSON value exactly as the hydration Bundle embeds it (without the whitespace around
   it in the response, which the engine's raw input bound counts, so a valid Patient padded past that bound by a raised
   `MaxResponseBytes` is admitted in the Bundle and alone alike), so the engine reports it as the admitted root exactly
@@ -837,9 +840,15 @@ Entries are handled oldest first.
   version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
   skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
   committer with the same text (a Patient with a security label the engine withholds, say, which refuses the whole
-  Bundle: one subject cannot be established without withheld evidence). Each of these Patient failures, and the read's
-  own (404 or 410, too large, not that Patient), **skips** the entry instead when the probe maps nothing and reports no
-  loss (F220, the table below).
+  Bundle: one subject cannot be established without withheld evidence; or a resource within the engine's 4 MiB
+  compact-input cap alone whose Bundle with its Patient is past it). When the probe maps nothing and reports no loss
+  (F220, the table below), the read's own failures (404 or 410, too large, not that Patient) and a Patient not admitted
+  alone **skip** the entry instead; so does a hydration the engine does not admit when the Patient alone is not
+  admitted either (a security-labelled Patient: the engine withholds it alone too), and one that names no subject when
+  it too maps nothing and reports no loss and no fatal or error issue (F220-r1). A hydration refused while the Patient
+  alone is admitted (the Bundle past the size cap) is the hydration's refusal, not the Patient's, and one that names no
+  subject yet has content or a loss is from a Patient version the resource does not name: both still **fail** with the
+  committer's refusal.
   A hydrated conversion that is admitted, names the Patient and maps nothing (no content) never files an empty
   composition, and has two outcomes. When it reports no loss of source data (the same test as above; for example a
   resource the mappings do not cover, or a mapping that reads only the Patient and a Patient without that data) it is
@@ -864,8 +873,8 @@ Entries are handled oldest first.
   | Larger than `MaxResponseBytes` | **fails**: `The FHIR source's response is larger than the sync job reads (MaxResponseBytes).` | **skipped** |
   | Not that Patient (another id or version, an identity that cannot be read for certain) | **fails**: `The FHIR source's answer to the Patient read is not that Patient.` | **skipped** |
   | Not admitted alone (a `meta` holding an empty object or a duplicate member, say) | **fails**: `The FHIR Connect engine did not admit the FHIR source's Patient.` | **skipped** |
-  | Admitted, but not the hydrated subject (a reference naming another version) | **fails**: `The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.` | **skipped** |
-  | The hydration Bundle not admitted (a security label the engine withholds, say) | **fails** with the committer's refusal (the same text) | **skipped** |
+  | Admitted, but not the hydrated subject (a reference naming another version) | **fails**: `The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.` | **skipped** when the hydrated conversion too maps nothing and reports no loss and no fatal or error issue; else **fails** with the same text (F220-r1) |
+  | The hydration Bundle not admitted | **fails** with the committer's refusal (the same text) | **skipped** when the Patient alone is not admitted either (a security label the engine withholds, say); else (the Bundle past the engine's 4 MiB compact-input cap, say) **fails** with the committer's refusal (F220-r1) |
   | Transport failure | the run stops with the client's reason, nothing recorded | the same |
   | Read, admitted and the subject: the hydrated conversion has content | committed (or updated, replayed, refused by the committer) | the same |
   | Read, admitted and the subject: maps nothing, with a loss | **fails**: `The FHIR resource version maps nothing, and its conversion reports source data it did not carry.` | the same |
@@ -1174,14 +1183,17 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   `fidelity` and `outcome`. Not with `$commit`: that persists what it converts and records a receipt the job then
   replays. Refusing such a mapping belongs in bootstrap (load-time) validation, follow-up F217.
 - **Every resource that names a readable Patient costs a Patient read, and its failures count only where the resource
-  maps something (F215b, F220).** The job reads the Patient for every resource whose engine-named subject is a Patient
-  of the source, mapped or not (F215b: a mapping can read the hydration Bundle's Patient entry directly), so a window
-  of resources the mappings do not cover costs one Patient read each, at most `MaxPagesPerRun × PageSize` per run, the
-  same Patient read again for each of its resources. When the resource alone maps nothing and reports no loss, a
-  failure of that read or of the Patient's admission (404 or 410, too large, not that Patient, not admitted, withheld,
-  not the hydrated subject) is ignored: the entry is **skipped** with nothing recorded, as before F215b, and the
-  checkpoint moves past it. So such a Patient's failure is not reported for those resources (it is for every resource
-  that maps something, which fails with its text), including a resource whose only mapping reads the Bundle's Patient
-  entry: with no Patient to read it has nothing to map. A transport failure still stops the run. Reading each Patient
-  once per run (a per-run Patient-read cache, keyed by the Patient's URL and version, discarded with the run) is
-  follow-up F220b.
+  maps something or reports a loss (F215b, F220, F220-r1).** The job reads the Patient for every resource whose
+  engine-named subject is a Patient of the source, mapped or not (F215b: a mapping can read the hydration Bundle's
+  Patient entry directly), so a window of resources the mappings do not cover costs one Patient read each, at most
+  `MaxPagesPerRun × PageSize` per run, the same Patient read again for each of its resources. A failure of that read or
+  of the Patient's admission (404 or 410, too large, not that Patient, not admitted alone, withheld) still counts, and
+  fails the entry with its text, when the resource alone (the probe) maps something or reports a loss. When the probe
+  maps nothing and reports no loss, it is ignored: the entry is **skipped** with nothing recorded, as before F215b, and
+  a skipped entry does not hold the checkpoint (whether the run advances it is decided by the run's other entries, as
+  for any skip). So such a Patient's failure is not reported for those resources, including a resource whose only
+  mapping reads the Bundle's Patient entry: with no Patient to read it has nothing to map. Not ignored (F220-r1): a
+  hydration the engine refuses while the Patient alone is admitted (the Bundle past the engine's 4 MiB compact-input
+  cap, say), and a hydration that names no subject yet has content, a loss or a fatal or error issue; both fail with
+  the committer's refusal. A transport failure still stops the run. Reading each Patient once per run (a per-run
+  Patient-read cache, keyed by the Patient's URL and version, discarded with the run) is follow-up F220b.

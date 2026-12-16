@@ -22,6 +22,10 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
 
 public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 {
+    // The FHIR Connect engine's cap on a source's UTF-8 bytes as written compactly (SourceLimits.MaxSourceBytes, internal
+    // to Core): a source past it is refused whole as a limit (input-limit).
+    private const int EngineCompactInputBytes = 4 * 1024 * 1024;
+
     private static readonly SubjectKey PatientOne = new(Base, "p1");
 
     // Only bounds a wait that the test's own steps make finish; a wall-clock guard against a hang, never what is tested.
@@ -1797,10 +1801,10 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     /// <summary>
     /// Patient reads of <c>p1</c> that fail the entry when its probe maps something or reports a loss, with the text each
     /// fails it with then: the source has no such Patient, its answer is too large or another Patient, or the engine does
-    /// not take it (a security label it withholds, a <c>meta</c> it does not admit, a <c>name</c> it drops).
+    /// not admit it alone (a security label it withholds, a <c>meta</c> it does not admit).
     /// </summary>
     public static TheoryData<string> PatientReadFailures() =>
-        ["404", "410", "too large", "another Patient", "a security label", "a meta the engine does not admit", "a duplicated name member"];
+        ["404", "410", "too large", "another Patient", "a security label", "a meta the engine does not admit"];
 
     [Theory]
     [MemberData(nameof(PatientReadFailures))]
@@ -1821,13 +1825,35 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("hr", "1")).ShouldBeNull();
     }
 
+    [Fact]
+    public async Task GivenAResourceTheTemplateMapsNothingOfWhosePatientHasADuplicatedNameMember_WhenRun_ThenItIsSkippedAsUnmappedWithNothingStored()
+    {
+        // F219 guard (passes before F220 too; moved out of the F220 theory, as it is no Patient failure): the Patient is read
+        // and admitted, alone and in the Bundle; the engine's whole-resource scan reports the duplicated member with a
+        // SourceData issue no mapping raised, so the hydrated conversion maps nothing, reports no loss and is skipped.
+        _harness.Source.Serve($"{Base}/Patient/p1", """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"},"name":[{"family":"A","family":"B"}]}""");
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("404")]
+    [InlineData("too large")]
+    [InlineData("another Patient")]
     [InlineData("a security label")]
+    [InlineData("a meta the engine does not admit")]
     public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndAPatientThatCannotBeRead_WhenRun_ThenTheResourceIsSkipped(string failure)
     {
         // F220: the only content would be the Bundle's Patient entry, which a Patient that cannot be read or admitted does
-        // not supply; the probe maps nothing and reports no loss, so the entry is skipped.
+        // not supply; the probe maps nothing and reports no loss, so the entry is skipped. F220-r1: the security label
+        // refuses the whole hydration Bundle (resource-withheld at Bundle.entry), and the same Patient converted alone is
+        // not admitted either (resource-withheld, the engine withholds the root), so the refusal is the Patient's.
         await _harness.MapTheBundlesPatientFamilyNameAsync();
         ServeFailedPatientRead(failure);
         await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
@@ -1855,6 +1881,60 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.CheckpointAdvanced.ShouldBeTrue();
         _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
         (await ReceiptAsync("obs", "1")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndANestedVersionedReferenceTheCurrentPatientIsNot_WhenRun_ThenTheEntryFailsAsRefusedAndHoldsTheCheckpoint(
+        bool content)
+    {
+        // F220-r1: the probe maps nothing and reports no loss, and the current Patient (version 2) is read and admitted, but
+        // the contained Observation names version 1, so the hydrated conversion names no subject. The Bundle mapping reads
+        // the Patient entry: with its family and meta.lastUpdated the hydration has content; with a family that is a number
+        // and no meta.lastUpdated it maps nothing and reports what it could not carry. Either way it is not a Patient that
+        // adds nothing, so it fails with the committer's refusal for want of a subject of the source (F220 skipped it with no
+        // receipt), never committed against a Patient version it does not name.
+        await _harness.MapTheBundlesPatientFamilyNameAsync();
+        _harness.Source.Serve(
+            $"{Base}/Patient/p1",
+            content ? Patient("p1", family: "Current", version: "2") : """{"resourceType":"Patient","id":"p1","meta":{"versionId":"2"},"name":[{"family":123}]}""");
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfFocus("obs", "1", InnerObservation("Patient/p1/_history/1")))]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.RefusedError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndAResourceWithinTheEnginesSizeLimitOnlyAlone_WhenRun_ThenTheEntryFailsAsRefusedAndHoldsTheCheckpoint()
+    {
+        // F220-r1: the resource alone is admitted (just under the engine's compact-input cap) and maps nothing; with the
+        // Bundle envelope and a small, valid Patient the hydration is past the cap, so the engine refuses the whole Bundle as
+        // a limit. The Patient alone is admitted, so the refusal is not the Patient's: the Bundle mapping could have read it,
+        // and the entry fails with the committer's refusal (F220 skipped it with no receipt).
+        await _harness.MapTheBundlesPatientFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Bundled"));
+        string observation = OtherObservationOfSize("hr", "1", EngineCompactInputBytes - 64);
+        OpenEhrResult<FhirConversion> alone = await _harness.Committer()
+            .ConvertAsync(Tenant, FhirIntegration.FhirIntegrationHarness.Utf8(observation), Ignixa.Abstractions.FhirVersion.R4, FhirIntegration.FhirIntegrationHarness.BloodPressureTemplateId, CancellationToken.None);
+        alone.Value.Result.SourceAdmitted.ShouldBeTrue();
+        await _harness.ServeHistoryAsync([Upsert(observation)]);
+        DateTimeOffset? checkpoint = await CheckpointAsync();
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
+        (await CheckpointAsync()).ShouldBe(checkpoint);
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.RefusedError, null));
+        (await AssociationAsync("hr")).ShouldBeNull();
     }
 
     [Theory]
@@ -1974,9 +2054,6 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
                 break;
             case "a meta the engine does not admit":
                 _harness.Source.Serve(uri.AbsoluteUri, """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","source":"a","source":"b"},"name":[{"family":"A"}]}""");
-                break;
-            case "a duplicated name member":
-                _harness.Source.Serve(uri.AbsoluteUri, """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"},"name":[{"family":"A","family":"B"}]}""");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(failure), failure, null);
@@ -3368,6 +3445,19 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     private static SourceVersionKey Key(string id, string version) => new(new SourceResourceKey(Base, "Observation", id), version);
+
+    // An OtherObservation of exactly `bytes` UTF-8 bytes as System.Text.Json's default writer emits it (the engine's
+    // measure), padded with a note no mapping reads.
+    private static string OtherObservationOfSize(string id, string version, int bytes)
+    {
+        JsonObject observation = JsonNode.Parse(OtherObservation(id, version))!.AsObject();
+        observation["note"] = new JsonArray(new JsonObject { ["text"] = string.Empty });
+        int padding = bytes - FhirIntegration.FhirIntegrationHarness.Utf8(observation.ToJsonString()).Length;
+        observation["note"]![0]!["text"] = new string('x', padding);
+        string json = observation.ToJsonString();
+        FhirIntegration.FhirIntegrationHarness.Utf8(json).Length.ShouldBe(bytes);
+        return json;
+    }
 
     // An Observation whose Patient is its `focus` (Patient/p1; it has no subject element of its own) and which contains
     // the resource given, whose subject is the only one the engine sees.
