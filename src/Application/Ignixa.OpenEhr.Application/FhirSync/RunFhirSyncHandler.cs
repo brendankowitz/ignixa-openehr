@@ -70,6 +70,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// affect the choice: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
 /// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
+/// conversion that is admitted but does not name the Patient read as its subject (the engine did not admit that Patient,
+/// and dropped it from the Bundle: a <c>meta</c> holding an empty object or a duplicate member, say) fails with
+/// <see cref="PatientNotAdmittedError"/>, whatever it maps, so it is never skipped as unmapped. A hydrated
 /// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
 /// no empty composition is ever committed; a probe that maps nothing with an unresolved reference but no Patient of the
 /// source to read (another server's Patient, or a subject of another type) cannot be decided, so the entry fails with
@@ -111,7 +114,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
-/// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, content that depends on
+/// read that is not that Patient or is larger than <see cref="FhirSyncTenant.MaxResponseBytes"/>, a Patient the engine
+/// does not admit, content that depends on
 /// a subject the job does not read) is recorded with
 /// <see cref="IIngestionStore.RecordFailureAsync"/> with a fixed sentence
 /// chosen by the kind of failure (never a problem's or the engine's text) and the tenant's
@@ -184,6 +188,7 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
     public const string IdentityMismatchError = "The FHIR resource's identity is not the one its history entry names.";
     public const string PatientMissingError = "The FHIR source has no Patient the resource names (404 or 410).";
     public const string NotThePatientError = "The FHIR source's answer to the Patient read is not that Patient.";
+    public const string PatientNotAdmittedError = "The FHIR Connect engine did not admit the FHIR source's Patient as the resource's subject.";
     public const string PatientTooLargeError = "The FHIR source's response is larger than the sync job reads (MaxResponseBytes).";
     public const string RefusedError = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
     public const string ContendedError = "Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.";
@@ -677,6 +682,18 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             }
 
             conversion = hydrated.Value;
+
+            // The engine reads a resource only whole: one whose id, meta or contained resources lack their R4 JSON form
+            // (an empty object, a duplicate member: FhirConnect's SourceAdmission) is not read, and a Bundle entry it does
+            // not read is dropped with an ordinary source-data warning, which no structured field tells from a lossy one
+            // and which a full issue list may only count. The subject it establishes does tell: the Patient read when it
+            // admitted that Patient, none when it dropped it. So an admitted hydration that does not name the Patient read
+            // fails, whatever it maps, rather than being skipped as unmapped (or refused for want of a subject). A
+            // hydration the engine does not admit at all is refused by the committer below.
+            if (conversion.Result.SourceAdmitted && HydrationPatient(tenant, entry, conversion.Result) != patientId)
+            {
+                return Step.Fail(PatientNotAdmittedError);
+            }
 
             // Committing a conversion that maps nothing would file an empty composition in the Patient's EHR. This one ran
             // with the Patient, so nothing more can be resolved: the resource is unmapped.

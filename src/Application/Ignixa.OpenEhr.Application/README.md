@@ -776,7 +776,13 @@ Entries are handled oldest first.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for
   **Order**; `$commit` records none, so its compositions are unchanged.
-  Otherwise the resource alone is converted. A hydrated conversion that is admitted but maps nothing (no content, for
+  Otherwise the resource alone is converted. A hydrated conversion that is admitted but does not name the Patient read
+  as its subject **fails** (`The FHIR Connect engine did not admit the FHIR source's Patient as the resource's
+  subject.`), whatever it maps (F201): the engine reads a resource only whole, and drops from the Bundle a Patient whose
+  `id`, `meta` or `contained` resources lack their R4 JSON form (an empty object, a duplicate member such as two
+  `meta.source`, which the job's identity checks do not refuse), reporting it with an ordinary source-data warning; the
+  subject it establishes is then none, so the entry is neither skipped as unmapped nor committed without its Patient.
+  A hydrated conversion that is admitted, names the Patient and maps nothing (no content, for
   example a mapping that reads only the Patient and a Patient without that data) is **skipped** with nothing recorded,
   so no empty composition is ever filed in the Patient's EHR. When no Patient is read (the subject is another server's
   Patient or not a Patient) and the resource alone maps nothing but reports an `unresolved-reference` issue, whether it
@@ -838,6 +844,7 @@ Entries are handled oldest first.
   one of: `The FHIR resource version was not admitted or could
   not be converted.`, `The FHIR resource's identity is not the one its history entry names.`, `The FHIR source has no
   Patient the resource names (404 or 410).`, `The FHIR source's answer to the Patient read is not that Patient.`, `The
+  FHIR Connect engine did not admit the FHIR source's Patient as the resource's subject.`, `The
   FHIR source's response is larger than the sync job reads (MaxResponseBytes).` (the Patient read), `The
   FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.`,
   `Concurrent commits of the FHIR resource or its Patient kept conflicting with the sync job.`, `The Patient's EHR is
