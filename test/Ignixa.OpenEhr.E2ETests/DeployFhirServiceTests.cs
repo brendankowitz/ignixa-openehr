@@ -13,6 +13,7 @@ namespace Ignixa.OpenEhr.E2ETests;
 /// </summary>
 public sealed partial class DeployFhirServiceTests
 {
+    private const string NetService = "net";
     private const string FhirService = "fhir";
     private const string OpenEhrService = "openehr";
     private const string NameRule = "name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'";
@@ -57,26 +58,45 @@ public sealed partial class DeployFhirServiceTests
     }
 
     [Fact]
-    public void GivenCompose_WhenReadOpenEhrNetwork_ThenItSharesTheFhirNamespaceAndSyncsFromTheFhirListenPortOnLoopback()
+    public void GivenCompose_WhenReadNetwork_ThenFhirAndOpenEhrShareTheNetNamespaceWhichPublishesBothPortsOnLoopback()
     {
-        IReadOnlyList<string> openEhr = Service(OpenEhrService);
+        IReadOnlyList<string> net = Service(NetService);
         IReadOnlyList<string> fhir = Service(FhirService);
+        IReadOnlyList<string> openEhr = Service(OpenEhrService);
         string port = fhir.Select(line => FhirListenUrl().Match(line)).Where(match => match.Success).ShouldHaveSingleItem().Groups["port"].Value;
 
-        Value(openEhr, "network_mode").ShouldBe("service:" + FhirService);
-        openEhr.ShouldNotContain(line => line.TrimStart().StartsWith("ports:", StringComparison.Ordinal), "a service in another's namespace publishes no ports");
+        foreach ((string name, IReadOnlyList<string> block) in new[] { (FhirService, fhir), (OpenEhrService, openEhr) })
+        {
+            Value(block, "network_mode").ShouldBe("service:" + NetService, $"{name} must join the long-lived namespace, so restarting the other server leaves it reachable");
+            block.ShouldNotContain(line => line.TrimStart().StartsWith("ports:", StringComparison.Ordinal), $"{name} is in another service's namespace, so it publishes no ports");
+        }
+
+        net.ShouldNotContain(line => line.TrimStart().StartsWith("network_mode:", StringComparison.Ordinal), "net joins the default network, where sqlserver resolves");
+        Section(net, "ports").Select(line => line.Trim()).ShouldBe(
+            ["- \"127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080\"", $"- \"127.0.0.1:${{FHIR_HTTP_PORT:-18081}}:{port}\""],
+            ignoreOrder: true);
         port.ShouldNotBe("8080", "openehr listens on 8080 in the shared namespace");
         Value(openEhr, "OpenEhr__FhirIntegration__Tenants__0__SourceBaseUrl").ShouldBe($"http://localhost:{port}/tenant/1");
-        fhir.ShouldContain(line => line.Trim() == $"- \"127.0.0.1:${{FHIR_HTTP_PORT:-18081}}:{port}\"");
-        fhir.ShouldContain(line => line.Trim() == "- \"127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080\"");
         fhir.ShouldContain(line => line.TrimStart().StartsWith("test:", StringComparison.Ordinal) && line.Contains($"/dev/tcp/127.0.0.1/{port}", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void GivenCompose_WhenReadStartupOrder_ThenFhirWaitsForDbInitAndOpenEhrWaitsForAHealthyFhir()
+    public void GivenCompose_WhenReadNetService_ThenItReusesTheSqlServerImageAndOnlyHoldsTheNamespaceUntilTerm()
     {
-        DependsOn(Service(FhirService)).ShouldBe(new Dictionary<string, string> { ["db-init"] = "service_completed_successfully" });
-        DependsOn(Service(OpenEhrService)).ShouldBe(new Dictionary<string, string> { [FhirService] = "service_healthy" });
+        IReadOnlyList<string> net = Service(NetService);
+
+        Value(net, "image").ShouldBe(Value(Service("sqlserver"), "image"), "reuse an image the stack already pulls");
+        Value(net, "entrypoint").ShouldBe("""["/bin/bash", "-c", "trap 'exit 0' TERM; sleep infinity & wait"]""", "it must exit at once on `down`/`stop`");
+        net.ShouldNotContain(line => line.TrimStart().StartsWith("command:", StringComparison.Ordinal));
+        net.ShouldNotContain(line => line.TrimStart().StartsWith("depends_on:", StringComparison.Ordinal), "the namespace holder starts first and depends on nothing");
+        Value(net, "restart").ShouldBe("unless-stopped");
+    }
+
+    [Fact]
+    public void GivenCompose_WhenReadStartupOrder_ThenFhirWaitsForDbInitAndOpenEhrWaitsForAHealthyFhirBothInTheNetNamespace()
+    {
+        DependsOn(Service(FhirService)).ShouldBe(new Dictionary<string, string> { ["db-init"] = "service_completed_successfully", [NetService] = "service_started" });
+        DependsOn(Service(OpenEhrService)).ShouldBe(new Dictionary<string, string> { [FhirService] = "service_healthy", [NetService] = "service_started" });
     }
 
     [Fact]

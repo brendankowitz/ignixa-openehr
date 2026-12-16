@@ -127,25 +127,40 @@ services:
         done
     restart: "no"
 
+  # Holds the network namespace the fhir and openehr services share, like a Kubernetes pod's pause container, and
+  # publishes both servers' host ports (a service in another's namespace cannot publish ports).
+  #
+  # Why a shared namespace: the openEHR sync job refuses an `http` FHIR source unless its host is loopback
+  # (Application README, "Configuration (OpenEhr:FhirSync)"), and TLS is out of scope for a dev stack, so the two
+  # servers reach each other on localhost: fhir listens on 8081, openehr on 8080. In production the source is `https`
+  # on its own host and no namespace is shared.
+  #
+  # Why a separate holder: a namespace lives as long as the container that owns it. This one does nothing, so it is
+  # never restarted with a server, and restarting or recreating fhir or openehr alone leaves the other reachable. Only
+  # recreating or restarting THIS service strands both: then recreate them too (`up -d --force-recreate fhir openehr`).
+  # It is on the default network, so `sqlserver` resolves from both servers. The mssql image is reused (already pulled);
+  # the trap makes `down` and `stop` end it at once, where a bare `sleep` as PID 1 would wait for the stop timeout.
+  net:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM; sleep infinity & wait"]
+    ports:
+      # Loopback only.
+      - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
+      - "127.0.0.1:${FHIR_HTTP_PORT:-18081}:8081"
+    restart: unless-stopped
+
   # The Ignixa FHIR server: the FHIR system of record, and the source the openEHR server's sync job polls.
   # Pinned by digest so the stack cannot change under you (tag `release`, OCI revision
   # e6d85eb379ea251fa039e27e4f586d630f3d87c0 of github.com/brendankowitz/ignixa-fhir). It runs as `nonroot`.
-  #
-  # Network: the openehr service joins THIS service's network namespace (network_mode below), so the two servers
-  # reach each other on localhost. That is deliberate: the sync job refuses an `http` source unless its host is
-  # loopback (Application README, "Configuration (OpenEhr:FhirSync)"), and TLS is out of scope for a dev stack. In
-  # production the source is `https` on its own host. Because the namespace is shared, this service listens on 8081
-  # (openehr keeps 8080) and publishes BOTH servers' host ports. Recreating or restarting this container takes the
-  # namespace with it: recreate openehr too (`up -d --force-recreate openehr`), or simply `down` and `up` the stack.
+  # It is in the net service's namespace (see there) and listens on 8081, which net publishes.
   fhir:
     image: ghcr.io/brendankowitz/ignixa-fhir@sha256:f796ecf3bdb9988a56c81511f713d41fe4ddada54b268e679e7eef83e451b473
     depends_on:
       db-init:
         condition: service_completed_successfully
-    ports:
-      # Loopback only. 8080 is the openehr service's port in this shared namespace.
-      - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
-      - "127.0.0.1:${FHIR_HTTP_PORT:-18081}:8081"
+      net:
+        condition: service_started
+    network_mode: "service:net"
     environment:
       # DEVELOPMENT ONLY. Development lets the FHIR server use a password connection string (its Managed Identity
       # guard refuses one otherwise) and deploy its schema into an empty tenant database. It also leaves its
@@ -186,9 +201,11 @@ services:
     depends_on:
       fhir:
         condition: service_healthy
-    # Shares the fhir service's network namespace (see there): the FHIR source is http://localhost:8081, and this
-    # server's 8080 is published by the fhir service. A service in another's namespace cannot publish ports itself.
-    network_mode: "service:fhir"
+      net:
+        condition: service_started
+    # In the net service's namespace with fhir (see net): the FHIR source is http://localhost:8081, and this server's
+    # 8080 is published by net.
+    network_mode: "service:net"
     # The FHIR Connect bootstrap tree, as read-only binds of the vendored files (never copies; long syntax because of
     # the space in the OPT's name). The layout is {BootstrapPath}/{tenantId}/templates/*.opt and
     # {BootstrapPath}/{tenantId}/mappings/** (Application README, "Bootstrap and reload").
