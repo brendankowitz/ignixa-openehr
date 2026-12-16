@@ -38,6 +38,10 @@ public sealed class FhirHydrationBundleTests
     [InlineData("""{"resourceType":"\ud800","id":"p1"}""")]
     [InlineData("""{"resourceType":"Patient","id":"p2"}""")]
     [InlineData("""{"resourceType":"Observation","id":"p1"}""")]
+    [InlineData("""{"resourceType":"Patient","id":"other","id":"p1"}""")]
+    [InlineData("""{"resourceType":"Patient","id":"p1","id":"p1"}""")]
+    [InlineData("""{"resourceType":"Observation","resourceType":"Patient","id":"p1"}""")]
+    [InlineData("""{"\ud800":1,"resourceType":"Patient","id":"p1"}""")]
     [InlineData("""["Patient"]""")]
     [InlineData("not json")]
     public void GivenAReadThatIsNotThePatient_WhenCreating_ThenThereIsNoBundle(string body)
@@ -53,6 +57,12 @@ public sealed class FhirHydrationBundleTests
     [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":1}}""", false)]
     [InlineData("""{"resourceType":"Patient","id":"p1","meta":{}}""", false)]
     [InlineData("""{"resourceType":"Patient","id":"p1"}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","\ud800 an undecodable name":"x"}}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"2","versionId":"1"}}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","versionId":"1"}}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"},"meta":{"versionId":"1"}}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"\ud800"}}""", false)]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","source":"\ud800"}}""", true)]
     public void GivenAVersionedRead_WhenCreating_ThenThereIsABundleOnlyWhenThePatientIsThatVersion(string body, bool bundled)
     {
         byte[]? bundle = FhirHydrationBundle.Create(Base, Entry, "p1", patientVersion: "1", Encoding.UTF8.GetBytes(body));
@@ -63,11 +73,31 @@ public sealed class FhirHydrationBundleTests
     [Theory]
     [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"}}""", "1")]
     [InlineData("""{"subject":{"reference":"https://fhir.example.org/r4/Patient/p1/_history/v-1.a"}}""", "v-1.a")]
-    [InlineData("""{"patient":{"reference":"Patient/p1/_history/7"}}""", "7")]
-    [InlineData("""{"subject":[{"reference":"Patient/p1"},{"reference":"Patient/p1/_history/3"}]}""", "3")]
-    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"patient":{"reference":"Patient/p1"}}""", "1")]
-    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"patient":{"reference":"Patient/p1/_history/1"}}""", "1")]
-    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"patient":{"reference":"Patient/p1/_history/2"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org:443/r4/Patient/p1/_history/1"}}""", "1")]
+    [InlineData("""{"subject":{"reference":"HTTPS://FHIR.Example.ORG/r4/Patient/p1/_history/1"}}""", "1")]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org/r4/./Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org/r4/x/../Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org/r4//Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org/R4/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org/%72%34/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org\\r4/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://user@fhir.example.org/r4/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"https://fhir.example.org:8443/r4/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"http://fhir.example.org/r4/Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"patient":{"reference":"Patient/p1/_history/7"}}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1"},"patient":{"reference":"Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"patient":{"reference":"Patient/p1/_history/2"}}""", "1")]
+    [InlineData("""{"subject":[{"reference":"Patient/p1/_history/3"}]}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"subject":{"reference":"Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"\ud800":1,"subject":{"reference":"Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1","reference":"Patient/p1/_history/1"}}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"contained":[{"resourceType":"Observation","id":"c","subject":{"reference":"Patient/p1/_history/1"}}]}""", "1")]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"contained":[{"resourceType":"Observation","id":"c","subject":{"reference":"Patient/p1"}}]}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"contained":[{"resourceType":"Observation","id":"c","subject":{"reference":"Patient/p1/_history/2"}}]}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"contained":[{"resourceType":"AllergyIntolerance","id":"c","patient":{"reference":"Patient/p1"}}]}""", null)]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"contained":[{"resourceType":"Observation","id":"c","patient":{"reference":"Patient/p1"}}]}""", "1")]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1"},"identifier":[{"assigner":{"reference":"Patient/p1"}}]}""", "1")]
+    [InlineData("""{"subject":{"reference":"Patient/p1/_history/1","identifier":{"system":"s","value":"v"}},"focus":[{"reference":"Patient/p1"}]}""", "1")]
     [InlineData("""{"subject":{"reference":"Patient/p1"}}""", null)]
     [InlineData("""{"subject":{"reference":"Patient/p2/_history/1"}}""", null)]
     [InlineData("""{"subject":{"reference":"https://elsewhere.example.org/r4/Patient/p1/_history/1"}}""", null)]
@@ -81,10 +111,27 @@ public sealed class FhirHydrationBundleTests
     [InlineData("""{"subject":{"reference":1}}""", null)]
     [InlineData("""{"subject":"Patient/p1/_history/1"}""", null)]
     [InlineData("""{"performer":{"reference":"Patient/p1/_history/1"}}""", null)]
-    public void GivenTheResourcesSubjectReferences_WhenReadingTheVersionTheyName_ThenItIsTheOneVersionWrittenExactlyForThePatient(
+    public void GivenTheResourcesSubjectReferences_WhenReadingTheVersionTheyName_ThenItIsTheOneVersionEveryReferenceToThePatientInTheEnginesSubjectPositionsNames(
         string members, string? expected)
     {
         string resource = """{"resourceType":"Observation","id":"bp",""" + members[1..];
+        FhirHistoryEntry entry = Entry with { Resource = Encoding.UTF8.GetBytes(resource) };
+
+        FhirHydrationBundle.SubjectVersion(Base, entry, "p1").ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("""{"resourceType":"AllergyIntolerance","id":"a","patient":{"reference":"Patient/p1/_history/7"}}""", "7")]
+    [InlineData("""{"resourceType":"AllergyIntolerance","id":"a","patient":{"reference":"Patient/p1"}}""", null)]
+    [InlineData("""{"resourceType":"AllergyIntolerance","id":"a","patient":{"reference":"Patient/p1/_history/7"},"subject":{"reference":"Patient/p1"}}""", "7")]
+    [InlineData("""{"resourceType":"Account","id":"a","subject":[{"reference":"Patient/p1/_history/3"},{"reference":"Patient/p1/_history/3"}]}""", "3")]
+    [InlineData("""{"resourceType":"Account","id":"a","subject":[{"reference":"Patient/p1"},{"reference":"Patient/p1/_history/3"}]}""", null)]
+    [InlineData("""{"resourceType":"Account","id":"a","subject":[{"reference":"Patient/p1/_history/3"},{"reference":"Patient/p1/_history/4"}]}""", null)]
+    [InlineData("""{"resourceType":"Account","id":"a","subject":{"reference":"Patient/p1/_history/3"}}""", null)]
+    [InlineData("""{"resourceType":"Bundle","id":"b","type":"collection","entry":[{"resource":{"resourceType":"Observation","id":"o","subject":{"reference":"Patient/p1/_history/5"}}}]}""", "5")]
+    [InlineData("""{"resourceType":"Bundle","id":"b","type":"collection","entry":[{"resource":{"resourceType":"Observation","id":"o","subject":{"reference":"Patient/p1/_history/5"}}},{"resource":{"resourceType":"Observation","id":"q","subject":{"reference":"Patient/p1"}}}]}""", null)]
+    public void GivenAResourceType_WhenReadingTheVersionItsSubjectNames_ThenOnlyTheSubjectElementsOfThatTypeAreRead(string resource, string? expected)
+    {
         FhirHistoryEntry entry = Entry with { Resource = Encoding.UTF8.GetBytes(resource) };
 
         FhirHydrationBundle.SubjectVersion(Base, entry, "p1").ShouldBe(expected);

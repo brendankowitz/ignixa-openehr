@@ -65,8 +65,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
 /// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>, or
-/// <c>{base}/Patient/{id}/_history/{vid}</c> when the resource's subject reference names that version, which the answer
-/// must then be: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
+/// <c>{base}/Patient/{id}/_history/{vid}</c> when every reference to it in the engine's subject positions names that
+/// version, which the answer must then be: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
 /// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
 /// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
@@ -633,8 +633,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         FhirConversion conversion = probe.Value;
         if (HydrationPatient(tenant, entry, result) is { } patientId)
         {
-            // A versioned subject reference resolves only to the version it names, so that version is read (its history
-            // URL, under the source base as the Patient's) and must be the one answered; otherwise the current Patient.
+            // A versioned subject reference resolves only to the version it names, so when every reference to the Patient in
+            // the engine's subject positions names one version, it is read (its history URL, built from the configured base
+            // and the validated id and version) and must be the one answered; otherwise the current Patient.
             string? patientVersion = FhirHydrationBundle.SubjectVersion(tenant.Source.SourceBaseUrl, entry, patientId);
             string patientPath = patientVersion is null ? $"{PatientType}/{patientId}" : $"{PatientType}/{patientId}/_history/{patientVersion}";
             var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);

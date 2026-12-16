@@ -736,18 +736,27 @@ Entries are handled oldest first.
   read (at most one read per entry, so a run's Patient reads are bounded by the entries it walked:
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
-  JSON object of type `Patient` with that id. When the resource's subject reference names a version of that Patient
+  JSON object of type `Patient` with that id (its `resourceType` and `id` each present once, as strings that decode,
+  among member names that all decode: a duplicate or undecodable identity field fails the entry as not the Patient,
+  never the run). When the resource's subject reference names a version of that Patient
   (F196: the engine names the subject without its version, but resolves a versioned reference only to the version it
-  names), that version is read instead, `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (under the source's base like any
-  read), and the answer must also have that `meta.versionId`, else the entry fails as not the Patient (below); a 404 or
-  410 fails it as a Patient the source does not have, as for the current version. The version is taken from the
-  resource's subject positions as the engine reads them (its top-level `subject` and `patient`, each one Reference or an
-  array of them), from a reference written exactly `Patient/{id}/_history/{vid}` or
-  `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (compared ordinally, as a `fullUrl`) whose `vid` is a FHIR id other than
-  `.` or `..`; another spelling of the same Patient names no version. When those references name one version, it is
-  read (a reference to the Patient without a version resolves to any version, so it does not conflict); when they name
-  none (every unversioned reference, as before), or two different versions no single read can satisfy, the current
-  Patient is read, and the engine reports what it then cannot resolve. The receipt, association and `FEEDER_AUDIT` are those of the history
+  names), that version is read instead, `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base,
+  the validated id and `vid`, never from the reference's text; under the source's base like any read), and the answer
+  must also have that `meta.versionId` (`meta` and its `versionId` each once, decodable, as above), else the entry
+  fails as not the Patient (below); a 404 or 410 fails it as a Patient the source does not have, as for the current
+  version. The version is taken only from the subject positions the engine itself reads (F196-r1, mirroring
+  FhirConnect's `FhirSource.CheckSubjects`): for the resource and every resource it holds (`contained`,
+  `Bundle.entry.resource`, `Parameters.parameter.resource`), the R4 elements `subject` and `patient` **of that type**
+  that allow a Reference (every repetition of a repeating one), so a member the type does not have, such as
+  `Observation.patient`, is ignored as the engine ignores it. A reference names the Patient when it is
+  `Patient/{id}` or `{base}Patient/{id}`, optionally followed by `/_history/{vid}` (`vid` a FHIR id other than `.` or
+  `..`), with a written base that is the source's when compared canonically, as the configured base is validated and
+  the engine reports a base (`FhirIntegrationTenant.RestBase`: scheme and host case-insensitive, no default port, so
+  `https://fhir.example.org:443/r4/Patient/p1/_history/1` is the source's); a base with a dot segment, user
+  information, or a character outside the engine's reference grammar (`%`, `\`, white space) names no Patient. The
+  version is read only when every such reference names it: one that names no version (it resolves to the current
+  Patient), two different versions, or a subject position that cannot be read for certain (a duplicate or undecodable
+  member) reads the current Patient, and the engine reports what it then cannot resolve. The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for

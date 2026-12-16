@@ -2540,6 +2540,72 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAnUnversionedSubjectAndAPatientMemberTheEngineIgnoresNamingAnOlderVersion_WhenRun_ThenTheCurrentPatientIsRead()
+    {
+        // F196-r1: Observation has no `patient` element, so the engine's subject is only the unversioned `subject`. The
+        // extra member naming version 1 must not make hydration read (and commit) that older version.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        JsonObject observation = JsonNode.Parse(ObservationOfPatient("obs", "1"))!.AsObject();
+        observation["patient"] = new JsonObject { ["reference"] = "Patient/p1/_history/1" };
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        // Lossy: the engine reports the member Observation does not have as unmapped.
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/_history/", StringComparison.Ordinal));
+        string composition = OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>());
+        composition.ShouldContain("\"Current\"");
+        composition.ShouldNotContain("Original");
+    }
+
+    [Theory]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","\ud800 an undecodable name":"x"},"name":[{"family":"Original"}]}""")]
+    [InlineData("""{"resourceType":"Patient","id":"p1","meta":{"versionId":"2","versionId":"1"},"name":[{"family":"Original"}]}""")]
+    [InlineData("""{"resourceType":"Patient","id":"other","id":"p1","meta":{"versionId":"1"},"name":[{"family":"Original"}]}""")]
+    public async Task GivenAVersionedReadWhoseIdentityFieldsAreMalformed_WhenRun_ThenTheEntryFailsAsNotThePatientAndTheRunContinues(string served)
+    {
+        // F196-r1: an undecodable member name under meta, a duplicate meta.versionId or a duplicate id: the identity
+        // cannot be read for certain, so the answer is not the Patient (an item failure), never an exception that ends
+        // the run, nor the last duplicate's value.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", served);
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfSubject("obs", "1", "Patient/p1/_history/1")), Upsert(ObservationOfPatient("next", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.NotThePatientError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+        (await ReceiptAsync("next", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenAVersionedSubjectReferenceWithTheSourcesDefaultPortWritten_WhenRun_ThenThatVersionIsRead()
+    {
+        // F196-r1: the engine compares the reference's base canonically (default port removed), so it is the source's
+        // Patient, and the version it names is the one read, from the configured base.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfSubject("obs", "1", "https://fhir.example.org:443/r4/Patient/p1/_history/1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1/_history/1");
+        _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
+        string composition = OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>());
+        composition.ShouldContain("\"Original\"");
+        composition.ShouldNotContain("Current");
+    }
+
+    [Fact]
     public async Task GivenAnEntryWhoseReceiptFailsForGood_WhenRunAndReadAgainByLaterRuns_ThenPoisonIsCountedOnceOnTheAttemptThatFailedItAndNotAgain()
     {
         List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];
