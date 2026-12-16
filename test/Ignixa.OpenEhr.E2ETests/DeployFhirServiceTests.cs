@@ -164,6 +164,22 @@ public sealed partial class DeployFhirServiceTests
             $"net's start period must cover sqlserver ({sqlServer} s) + db-init ({dbInit} s) + fhir ({fhir} s) + openehr ({openEhr} s)");
     }
 
+    // FhirSyncE2ETests' idempotence proof needs the run that commits the marker to read the first Observation again. A
+    // run's window starts Overlap before the checkpoint, which is at most a few runs (Interval apart, each ending Skew
+    // before now) past the first Observation; so Overlap must be pinned, not left to a default, and longer than
+    // Interval + Skew, the minimum asserted here (the stack's 5 minutes leave a wide margin).
+    [Fact]
+    public void GivenCompose_WhenReadSyncTimings_ThenOverlapIsSetAndLongerThanIntervalPlusSkew()
+    {
+        IReadOnlyList<string> openEhr = Service(OpenEhrService);
+        TimeSpan interval = Duration(Value(openEhr, "OpenEhr__FhirSync__Tenants__0__Interval"));
+        TimeSpan skew = Duration(Value(openEhr, "OpenEhr__FhirSync__Tenants__0__Skew"));
+
+        TimeSpan overlap = Duration(Value(openEhr, "OpenEhr__FhirSync__Tenants__0__Overlap"));
+
+        overlap.ShouldBeGreaterThan(interval + skew, "each run must re-read what the previous run committed");
+    }
+
     [Fact]
     public void GivenCompose_WhenReadStartupOrder_ThenFhirWaitsForDbInitAndOpenEhrWaitsForAHealthyFhirBothInTheNetNamespace()
     {
@@ -272,6 +288,9 @@ public sealed partial class DeployFhirServiceTests
         number.ShouldMatch("^[0-9]+$");
         return int.Parse(number, CultureInfo.InvariantCulture);
     }
+
+    // A TimeSpan setting as the host binds it, such as 00:00:05.
+    private static TimeSpan Duration(string value) => TimeSpan.ParseExact(value, "c", CultureInfo.InvariantCulture);
 
     private static IReadOnlyList<string> Service(string name)
     {

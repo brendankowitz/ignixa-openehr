@@ -296,6 +296,10 @@ services:
       OpenEhr__FhirSync__Tenants__0__InitialStart: "2020-01-01T00:00:00Z"
       OpenEhr__FhirSync__Tenants__0__Interval: "00:00:05"
       OpenEhr__FhirSync__Tenants__0__Skew: "00:00:02"
+      # Each run starts its window this long before the checkpoint, so it re-reads what earlier runs committed (receipts
+      # make that a no-op). Pinned, not left to the default: the E2E idempotence proof (FhirSyncE2ETests) relies on each
+      # run re-reading the window, and DeployFhirServiceTests checks it stays longer than Interval + Skew.
+      OpenEhr__FhirSync__Tenants__0__Overlap: "00:05:00"
       OpenEhr__FhirSync__Tenants__0__MaxAttempts: "2"
       OpenEhr__FhirSync__Tenants__0__DeleteMode: Ignore
       # The fhir service has no authentication (DEVELOPMENT ONLY); a production source takes Bearer or ClientCredentials.

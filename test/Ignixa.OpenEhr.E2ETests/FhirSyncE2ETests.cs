@@ -43,7 +43,8 @@ public sealed class FhirSyncE2ETests
 
     // Deterministic, with no fixed sleep: the marker is written after the first composition exists, so only a later run
     // can commit it, and every run re-reads the 5-minute overlap before its checkpoint, so by the time the marker is
-    // committed the first Observation has been read again at least once.
+    // committed the first Observation has been read again at least once. The overlap is pinned in deploy/compose.yaml,
+    // and DeployFhirServiceTests.GivenCompose_WhenReadSyncTimings_ThenOverlapIsSetAndLongerThanIntervalPlusSkew guards it.
     [E2EFhirFact]
     public async Task GivenCommittedObservation_WhenLaterRunsReadItAgain_ThenItsCompositionKeepsOneVersion()
     {
