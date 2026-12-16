@@ -52,13 +52,16 @@ public sealed class RequestFailureTracesTests
         using HttpClient client = factory.CreateClient();
         using RequestDurationRecorder durations = new(factory.Services.GetRequiredService<IMeterFactory>());
 
+        ActivityTraceId traceId = ActivityTraceId.CreateRandom();
+
         _ = await Record.ExceptionAsync(async () =>
         {
-            using HttpResponseMessage response = await client.GetAsync("/health/live");
+            using HttpRequestMessage request = Traced(HttpMethod.Get, "/health/live", traceId);
+            using HttpResponseMessage response = await client.SendAsync(request);
             await response.Content.ReadAsStringAsync();
         });
 
-        Activity activity = await activities.SingleAsync("/health/live");
+        Activity activity = await activities.SingleAsync(traceId);
         activity.GetTagItem(ErrorType).ShouldBe("System.InvalidOperationException");
         activity.Status.ShouldBe(ActivityStatusCode.Error);
         activity.GetTagItem("http.response.status_code").ShouldBe(status);
@@ -77,12 +80,24 @@ public sealed class RequestFailureTracesTests
         using HttpClient client = factory.CreateClient();
         using RequestDurationRecorder durations = new(factory.Services.GetRequiredService<IMeterFactory>());
 
-        using HttpResponseMessage response = await client.PostAsync("/tenant/1/admin/fhir-connect/$reload", content: null);
+        ActivityTraceId traceId = ActivityTraceId.CreateRandom();
+        using HttpRequestMessage request = Traced(HttpMethod.Post, "/tenant/1/admin/fhir-connect/$reload", traceId);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
 
         ((int)response.StatusCode).ShouldBe(501);
-        Activity activity = await activities.SingleAsync("/tenant/1/admin/fhir-connect/$reload");
+        Activity activity = await activities.SingleAsync(traceId);
         activity.GetTagItem(ErrorType).ShouldBe("501");
         (await durations.SingleAsync()).Where(tag => tag.Key == ErrorType).Select(tag => tag.Value).ShouldBe(["501"]);
+    }
+
+    // The request continues the given trace (W3C traceparent), so its server activity is told apart from those of other
+    // tests' hosts: an ActivitySource is subscribed to by name, and every host's is named Microsoft.AspNetCore.
+    private static HttpRequestMessage Traced(HttpMethod method, string uri, ActivityTraceId traceId)
+    {
+        var request = new HttpRequestMessage(method, uri);
+        request.Headers.Add("traceparent", $"00-{traceId.ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-01");
+        return request;
     }
 
     private sealed class ActivityRecorder : BaseProcessor<Activity>
@@ -92,19 +107,19 @@ public sealed class RequestFailureTracesTests
         public override void OnEnd(Activity data) => _ended.Enqueue(data);
 
         // The host ends the request's activity as the request ends, which can be after the client has its response.
-        public async Task<Activity> SingleAsync(string path)
+        public async Task<Activity> SingleAsync(ActivityTraceId traceId)
         {
             long deadline = Environment.TickCount64 + 30_000;
-            while (!_ended.Any(activity => IsRequest(activity, path)) && Environment.TickCount64 < deadline)
+            while (!_ended.Any(activity => IsRequest(activity, traceId)) && Environment.TickCount64 < deadline)
             {
                 await Task.Delay(10);
             }
 
-            return _ended.Where(activity => IsRequest(activity, path)).ShouldHaveSingleItem();
+            return _ended.Where(activity => IsRequest(activity, traceId)).ShouldHaveSingleItem();
         }
 
-        private static bool IsRequest(Activity activity, string path) =>
-            activity.Source.Name == "Microsoft.AspNetCore" && Equals(activity.GetTagItem("url.path"), path);
+        private static bool IsRequest(Activity activity, ActivityTraceId traceId) =>
+            activity.Source.Name == "Microsoft.AspNetCore" && activity.TraceId == traceId;
     }
 
     private sealed class RequestDurationRecorder : IDisposable
