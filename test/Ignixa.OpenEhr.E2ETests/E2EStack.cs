@@ -15,10 +15,12 @@ internal static class E2EStack
     public const int TenantTwo = 2;
 
     /// <summary>
-    /// How long one FHIR scenario may take in all, its bounded polls (<see cref="E2EPoll.SyncBound"/> each) included. xUnit
-    /// 2 gives a test no cancellation token, so each scenario makes its own with <see cref="StartScenarioTimeout"/>.
+    /// How long one FHIR scenario may take in all, its bounded polls (<see cref="E2EPoll.SyncBound"/> each) included. The
+    /// longest scenarios poll three times in a row, so this is longer than three bounds and the poll's own timeout, which
+    /// names what was awaited, fires before the scenario's. xUnit 2 gives a test no cancellation token, so each scenario
+    /// makes its own with <see cref="StartScenarioTimeout"/>.
     /// </summary>
-    public static readonly TimeSpan ScenarioBound = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan ScenarioBound = TimeSpan.FromMinutes(5);
 
     /// <summary>The one transport every E2E request uses (<see cref="CreateHttpClient"/>), to the openEHR stack and the FHIR server alike.</summary>
     internal static HttpClient Http { get; } = CreateHttpClient();

@@ -24,6 +24,10 @@ internal static class E2EPoll
     /// <param name="probe">Answers the value once the condition holds, else null.</param>
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <exception cref="TimeoutException">The bound (<see cref="SyncBound"/>) was reached first; the message names <paramref name="awaited"/>.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled first (a scenario's own timeout, say); the message names <paramref name="awaited"/>,
+    /// the original cancellation is the inner exception, and <see cref="OperationCanceledException.CancellationToken"/> is the caller's.
+    /// </exception>
     public static async Task<T> UntilAsync<T>(string awaited, Func<CancellationToken, Task<T?>> probe, CancellationToken cancellationToken)
         where T : class
     {
@@ -44,6 +48,10 @@ internal static class E2EPoll
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"Gave up after {SyncBound.TotalSeconds} s waiting for {awaited}.");
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException($"The caller canceled the wait for {awaited}.", exception, cancellationToken);
         }
     }
 }

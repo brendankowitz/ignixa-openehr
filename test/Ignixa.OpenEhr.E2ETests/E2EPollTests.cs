@@ -42,6 +42,41 @@ public sealed class E2EPollTests
     }
 
     [Fact]
+    public async Task GivenProbeWaitingOnItsToken_WhenTheCallerCancels_ThenTheCancellationNamesWhatWasAwaitedAndKeepsTheOriginalAndTheCallersToken()
+    {
+        using var caller = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        Task<string> waiting = E2EPoll.UntilAsync<string>(
+            "the EHR of Patient p1",
+            async token =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return null;
+            },
+            caller.Token);
+
+        // Not WaitAsync: it would rethrow its own cancellation and drop the exception under test.
+        Task finished = await Task.WhenAny(waiting, Task.Delay(Promptly));
+        finished.ShouldBeSameAs(waiting, "the caller's cancellation must end the wait promptly");
+
+        // Awaited directly: Shouldly's ThrowAsync reports a canceled task as a fresh TaskCanceledException, hiding the exception under test.
+        OperationCanceledException? canceled = null;
+        try
+        {
+            await waiting;
+        }
+        catch (OperationCanceledException exception)
+        {
+            canceled = exception;
+        }
+
+        canceled.ShouldNotBeNull();
+        canceled.Message.ShouldContain("the EHR of Patient p1");
+        canceled.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        canceled.CancellationToken.ShouldBe(caller.Token);
+    }
+
+    [Fact]
     public async Task GivenProbeAnsweringOnItsThirdCall_WhenUntilAsync_ThenReturnsThatAnswer()
     {
         int calls = 0;
