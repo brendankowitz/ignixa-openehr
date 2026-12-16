@@ -46,8 +46,8 @@ const SCHEME_AT = /https?:/iy;
 
 /**
  * Whether any substring of `text` is a URL hasUserinfo refuses: wherever `http:` or `https:` (any case), or two `/` or
- *  `\` in any mix, starts, the authority after the run of slashes that follows (up to the next `/`, `\`, `?` or `#`)
-  * holds an `@`. Tabs and line breaks are dropped first, as the URL parser drops them. Text is not parsed, so prose that
+ * `\` in any mix, starts, the authority after the run of slashes that follows (up to the next `/`, `\`, `?` or `#`)
+ * holds an `@`. Tabs and line breaks are dropped first, as the URL parser drops them. Text is not parsed, so prose that
  * reads as such a URL (`//user@host`) is refused too; an `@` after the host (`https://example.org/a@b`) or in another
  * scheme (`mailto:a@b`) is not. Linear in the length of `text`.
  * @param {string} text any text: an attribute value, a CSS value, a decoded data: payload
