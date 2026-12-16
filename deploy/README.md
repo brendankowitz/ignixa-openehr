@@ -80,7 +80,7 @@ The SQL Server instance is published on `127.0.0.1:14333` (user `sa`, the passwo
 integration, so its FHIR Connect routes answer 501.
 
 - **FHIR Connect.** The engine is bootstrapped at startup from `/bootstrap` inside `openehr`, which holds read-only bind
-  mounts of the vendored blood pressure fixtures (never copies): `vendor/openfhir-fixtures/blood_pressure/Blood
+  mounts of the vendored blood pressure fixtures (never copies; on Kubernetes see [Bootstrap folder](#bootstrap-folder)): `vendor/openfhir-fixtures/blood_pressure/Blood
   Pressure.opt` at `/bootstrap/1/templates/` and `vendor/openfhir-fixtures/ported/blood_pressure` at
   `/bootstrap/1/mappings`. `POST http://localhost:18080/tenant/1/admin/fhir-connect/$reload` rebuilds it and answers
   the counts (`"mappableTemplates":1`). `$toopenehr`, `$commit` and `$tofhir` are under
@@ -128,6 +128,73 @@ integration, so its FHIR Connect routes answer 501.
   `e6d85eb379ea251fa039e27e4f586d630f3d87c0` of [ignixa-fhir](https://github.com/brendankowitz/ignixa-fhir)). It runs in
   `Development`, which lets it use the `sa` password connection string and deploy its schema; its health check probes
   `/tenant/1/metadata` (the image has no health endpoint).
+
+For a walk through writing a Patient and an Observation and finding the composition, see the
+[getting-started guide](../docs/guides/getting-started.md#12-fhir-integration).
+
+## Bootstrap folder
+
+The FHIR Connect engine of a tenant is built from `{BootstrapPath}/{tenantId}/templates/*.opt` and
+`{BootstrapPath}/{tenantId}/mappings/**` (Application README, "Bootstrap and reload"). Compose supplies the tree as
+read-only bind mounts. The bootstrap treats the tree as operator-owned configuration and **refuses links**: a
+`BootstrapPath` that is a link, and any link inside the tree (the tenant folder, `templates`, `mappings`, an OPT file,
+what the loader finds below `mappings`). It does not detect hard links (follow-up F162), so the tree must be created by
+the operator, writable by no one else, and hold no hard link to a file others own.
+
+**Kubernetes ConfigMaps and Secrets.** A ConfigMap or Secret volume projects each file as a link (`file` points at
+`..data/file`, and `..data` at a timestamped folder, which the kubelet swaps on an update). Mounted directly as the
+bootstrap folder, the tree is all links and startup fails with `FHIR Connect bootstrap of tenant 1 failed`. Do one of
+these instead:
+
+- **Copy the tree into an `emptyDir` with an init container**, dereferencing the links (`cp -rL`), and point
+  `BootstrapPath` at the copy. The copies are regular files, and `cp -L` creates no hard links.
+- **Use a volume type that holds regular files**, such as a persistent volume or an image layer that contains the tree.
+
+A `subPath` mount of a single ConfigMap key is a regular file, so it is not refused, but it does not receive ConfigMap
+updates: the mounted file stays as it was when the container started. It also gives one file at a time, so it suits a
+single OPT but not a `mappings` tree.
+
+A sketch of the first option (written from the Kubernetes volume rules and not run against a cluster here; adapt names
+and the image). The projected volume lays the keys out as `1/templates/...` and `1/mappings/...`; a ConfigMap key cannot
+hold a `/` or a space, so `items[].path` builds the folders:
+
+```yaml
+spec:
+  initContainers:
+    - name: bootstrap-copy
+      image: busybox:1.36
+      command: ["sh", "-c", "cp -rL /config/1 /bootstrap/ && chmod -R go-w /bootstrap"]
+      volumeMounts:
+        - { name: bootstrap-config, mountPath: /config, readOnly: true }
+        - { name: bootstrap, mountPath: /bootstrap }
+  containers:
+    - name: openehr
+      env:
+        - { name: OpenEhr__FhirIntegration__BootstrapPath, value: /bootstrap }
+      volumeMounts:
+        - { name: bootstrap, mountPath: /bootstrap, readOnly: true }
+  volumes:
+    - name: bootstrap-config
+      projected:
+        sources:
+          - configMap:
+              name: openehr-fhir-templates
+              items: [{ key: blood-pressure.opt, path: 1/templates/blood-pressure.opt }]
+          - configMap:
+              name: openehr-fhir-mappings
+              items:
+                - { key: simple-blood-pressure.context.yml, path: 1/mappings/simple-blood-pressure.context.yml }
+                - { key: blood-pressure.model.yml, path: 1/mappings/blood-pressure.model.yml }
+                - { key: blood-pressure-parent.model.yml, path: 1/mappings/blood-pressure-parent.model.yml }
+    - name: bootstrap
+      emptyDir: {}
+```
+
+Keep the trust model on the copy: the init container writes it once and the server container mounts it read-only, so no
+container of the pod can change it afterwards; do not mount the `emptyDir` writable anywhere else, and keep the
+ConfigMaps, whose content becomes configuration, editable only by the operator (Kubernetes RBAC). The copy is made when
+the pod starts, so a changed ConfigMap reaches the server on the next pod start (a rollout), not through
+`POST /tenant/{tenantId}/admin/fhir-connect/$reload` alone.
 
 ## Configuration
 

@@ -13,7 +13,8 @@ in step 2.
 ## 1. What you get and what you need
 
 The stack runs the openEHR REST API 1.1 (templates, EHR, EHR_STATUS, compositions, contributions and AQL) on SQL Server,
-with two tenants (1 and 2) and AQL enabled. Data is kept in a docker volume until you delete it.
+with two tenants (1 and 2) and AQL enabled. It also runs an Ignixa FHIR server and, for tenant 1, the built-in FHIR
+integration (step 12). Data is kept in a docker volume until you delete it.
 
 You need:
 
@@ -62,8 +63,8 @@ intercepts TLS); see [Troubleshooting](#13-troubleshooting).
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build --wait
 ```
 
-The first build takes a few minutes. `--wait` returns when `sqlserver` and `openehr` are healthy and the one-shot
-services have exited with 0. Check the state:
+The first build takes a few minutes. `--wait` returns when `sqlserver`, `net`, `fhir` and `openehr` are healthy and the
+one-shot services have exited with 0. Check the state:
 
 ```shell
 docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a
@@ -73,8 +74,10 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env ps -a
 | --- | --- | --- |
 | `config-check` | One-shot, no network: validates `OPENEHR_SQL_DATABASE` and `MSSQL_SA_PASSWORD` before SQL Server initialises its volume. | `Exited (0)` |
 | `sqlserver` | SQL Server 2022, data in the volume `sqlserver-data`. Published on `127.0.0.1:14333`. | `Up (healthy)` |
-| `db-init` | One-shot: creates the database if it is missing (the server never creates it). | `Exited (0)` |
-| `openehr` | The openEHR server (`Ignixa.OpenEhr.Web`), tenants 1 and 2, AQL on, schema applied on startup. Published on `127.0.0.1:18080`. | `Up (healthy)` |
+| `db-init` | One-shot: creates both servers' databases if they are missing (the openEHR server never creates its own). | `Exited (0)` |
+| `net` | Holds the network namespace `fhir` and `openehr` share and publishes their host ports; runs nothing else (step 12). | `Up (healthy)` |
+| `fhir` | The Ignixa FHIR server, tenant 1, the source of the FHIR integration. Published on `127.0.0.1:18081`. | `Up (healthy)` |
+| `openehr` | The openEHR server (`Ignixa.OpenEhr.Web`), tenants 1 and 2, AQL on, schema applied on startup; tenant 1 has the FHIR integration. Published on `127.0.0.1:18080`. | `Up (healthy)` |
 
 Every variable in `deploy/.env` is described in [`deploy/README.md`](../../deploy/README.md#configuration).
 
@@ -357,6 +360,8 @@ $env:IGNIXA_OPENEHR_E2E_BASEURL = "http://localhost:19090"
 export IGNIXA_OPENEHR_E2E_BASEURL=http://localhost:19090
 ```
 
+The FHIR scenarios need the FHIR server as well; their settings are in [step 12](#12-fhir-integration).
+
 The CNF conformance runner runs the official openEHR conformance suite (Robot Framework) against a server it builds
 and starts itself on port 8090, not against this stack. It needs the .NET SDK and Python 3.12:
 
@@ -380,8 +385,312 @@ project name.
 
 ## 12. FHIR integration
 
-This section is added with the FHIR integration (Ignixa FHIR in the compose stack and `$toopenehr`/`$tofhir`); see
-[ADR 2612](../adr/adr-2612-ignixa-openehr-architecture.md) decision 10.
+The server converts between FHIR resources and openEHR compositions with FHIR Connect mappings, and a sync job copies
+FHIR resources into openEHR (one way, FHIR to openEHR; see [ADR 2612](../adr/adr-2612-ignixa-openehr-architecture.md)
+decision 10). This section writes a blood pressure Observation into FHIR and finds it as a composition in openEHR. Every
+request below was run against the stack from step 2; the full contract is in the
+[Api README](../../src/Application/Ignixa.OpenEhr.Api/README.md#fhir-connect), not repeated here.
+
+### What the stack runs
+
+- An Ignixa FHIR server (`fhir`), the FHIR system of record and the source. On the host it answers at
+  `http://localhost:18081/tenant/1`. It runs with its authorization off, like the openEHR server.
+- openEHR tenant 1 has the FHIR Connect engine and the sync job, polling FHIR tenant 1 every 5 seconds. It maps one
+  template, `Blood Pressure`, bootstrapped from read-only mounts of the vendored fixtures. Tenant 2 has no FHIR
+  integration, so its FHIR Connect routes answer 501.
+- `fhir` and `openehr` share a network namespace, held by the `net` service. The sync job refuses a plain `http` source
+  unless its host is loopback, and a dev stack has no TLS, so the job reads the source at
+  `http://localhost:8081/tenant/1`, which is where `fhir` listens inside the namespace. In production the source is
+  `https` on its own host and nothing is shared. Why `net` exists, what a restart does and the image pin are in
+  [`deploy/README.md`](../../deploy/README.md#fhir-server-integration-and-sync).
+
+Set variables for this section. `$base` (the openEHR tenant 1 base) is the one from step 3; `$fhir` is the FHIR base as
+the host sees it:
+
+```powershell
+$base = "http://localhost:18080/tenant/1/openehr/v1"
+$fhir = "http://localhost:18081/tenant/1"
+$patientId = "bp-demo-1"
+```
+
+```bash
+BASE=http://localhost:18080/tenant/1/openehr/v1
+FHIR=http://localhost:18081/tenant/1
+PATIENT_ID=bp-demo-1
+```
+
+### Check the FHIR Connect engine
+
+The engine is built at startup from the bootstrap folder. Rebuild it and read the counts:
+
+```powershell
+curl.exe -X POST 'http://localhost:18080/tenant/1/admin/fhir-connect/$reload'
+```
+
+```bash
+curl -X POST 'http://localhost:18080/tenant/1/admin/fhir-connect/$reload'
+```
+
+```json
+{"engineRegistered":true,"templatesProvisioned":0,"templatesUnchanged":1,"mappingDocumentsLoaded":3,"mappableTemplates":1,"warnings":0}
+```
+
+`mappableTemplates` is 1: the `Blood Pressure` template. The OPT was already provisioned at startup, so it counts as
+unchanged (the very first start logs 1 provisioned). A tenant without FHIR integration answers 501
+(`POST /tenant/2/admin/fhir-connect/$reload`). Keep the single quotes: `$reload` is not a variable.
+
+> **Development only.** `$reload` and the failed-receipts listing below are admin routes. `LocalDemo` admits every
+> caller, so they need no token here. With `JwtBearer` they require the `OpenEhrAdmin` policy; see
+> [Authentication and tenant authorization](../../src/Application/Ignixa.OpenEhr.Api/README.md#authentication-and-tenant-authorization).
+
+### First sync
+
+**1. Write the Patient and the Observation into FHIR.** Put a Patient with an id you choose, then post a blood pressure
+Observation (LOINC panel 85354-9: systolic 125 and diastolic 85 mm[Hg]) whose subject names it. The helper builds the
+Observation body from a subject reference; it has no `id` and no `meta`, which the FHIR server assigns:
+
+```powershell
+function Get-BpObservation($subject) {
+@"
+{"resourceType":"Observation","status":"final",
+ "code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel with all children optional"}],"text":"Blood pressure"},
+ "subject":{"reference":"$subject"},
+ "effectiveDateTime":"2024-05-01T09:30:00+02:00",
+ "component":[
+  {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}},
+  {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}]}
+"@
+}
+
+@"
+{"resourceType":"Patient","id":"$patientId","name":[{"family":"Demo"}]}
+"@ | curl.exe -i -X PUT "$fhir/Patient/$patientId" -H "Content-Type: application/fhir+json" --data-binary "@-"
+
+Get-BpObservation "Patient/$patientId" | curl.exe -i -X POST "$fhir/Observation" -H "Content-Type: application/fhir+json" --data-binary "@-"
+```
+
+```bash
+bp_observation() {
+  cat <<EOF
+{"resourceType":"Observation","status":"final",
+ "code":{"coding":[{"system":"http://loinc.org","code":"85354-9","display":"Blood pressure panel with all children optional"}],"text":"Blood pressure"},
+ "subject":{"reference":"$1"},
+ "effectiveDateTime":"2024-05-01T09:30:00+02:00",
+ "component":[
+  {"code":{"coding":[{"system":"http://loinc.org","code":"8480-6"}]},"valueQuantity":{"value":125,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}},
+  {"code":{"coding":[{"system":"http://loinc.org","code":"8462-4"}]},"valueQuantity":{"value":85,"unit":"mmHg","system":"http://unitsofmeasure.org","code":"mm[Hg]"}}]}
+EOF
+}
+
+curl -i -X PUT "$FHIR/Patient/$PATIENT_ID" -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","id":"'"$PATIENT_ID"'","name":[{"family":"Demo"}]}'
+
+bp_observation "Patient/$PATIENT_ID" | curl -i -X POST "$FHIR/Observation" -H "Content-Type: application/fhir+json" --data-binary @-
+```
+
+Both answer `201 Created` for a new resource. The Observation's `Location` header ends with its server-assigned id (32
+hex characters) and `/_history/1`. The subject is the relative reference `Patient/{id}`; see
+[Patient references](#patient-references) for the other forms.
+
+**2. Wait a few seconds.** The sync job runs 5 seconds after the previous run ended and reads the FHIR history up to 2
+seconds before now. About 6 seconds from the write to the EHR is typical; allow 15 to 20.
+
+**3. Find the EHR by its subject.** The job created an EHR for the Patient and linked it with the subject's external
+reference: namespace `http://localhost:8081/tenant/1`, scheme `fhir`, id the Patient's id.
+
+```powershell
+curl.exe "$base/ehr?subject_id=$patientId&subject_namespace=http%3A%2F%2Flocalhost%3A8081%2Ftenant%2F1"
+```
+
+```bash
+curl "$BASE/ehr?subject_id=$PATIENT_ID&subject_namespace=http%3A%2F%2Flocalhost%3A8081%2Ftenant%2F1"
+```
+
+The answer is 200 with the EHR. Keep its id for the next step:
+
+```powershell
+$bpEhrId = (Invoke-RestMethod "$base/ehr?subject_id=$patientId&subject_namespace=http%3A%2F%2Flocalhost%3A8081%2Ftenant%2F1").ehr_id.value
+```
+
+```bash
+BP_EHR_ID=...      # the ehr_id.value of the answer
+```
+
+A 404 means the job has not run since the write (wait and ask again), or the Patient reference was not linkable (see
+[Patient references](#patient-references)).
+
+The `subject_namespace` is `http://localhost:8081/tenant/1`, **not** the `18081` URL you wrote to. It is the tenant's
+`SourceBaseUrl`, the source as the sync job sees it through the shared namespace, and it is the namespace of every EHR
+subject the job and `$commit` create. Asking with the `18081` URL finds nothing.
+
+**4. Query the composition.** The job committed the Observation as a `Blood Pressure` composition in that EHR:
+
+```powershell
+@"
+{
+  "q": "SELECT c/uid/value AS uid, c/name/value AS name, c/archetype_details/template_id/value AS template FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = `$ehr_id",
+  "query_parameters": { "ehr_id": "$bpEhrId" }
+}
+"@ | curl.exe -X POST "$base/query/aql" -H "Content-Type: application/json" --data-binary "@-"
+```
+
+```bash
+curl -X POST "$BASE/query/aql" -H "Content-Type: application/json" \
+  -d '{"q":"SELECT c/uid/value AS uid, c/name/value AS name, c/archetype_details/template_id/value AS template FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id","query_parameters":{"ehr_id":"'"$BP_EHR_ID"'"}}'
+```
+
+One row per composition (a second run of this section against the same Patient adds a second one):
+
+```json
+"rows": [["<uuid>::ignixa-openehr::1", "Blood Pressure", "Blood Pressure"]]
+```
+
+Read the composition by that uid, as in step 6, and look at its `feeder_audit`: the `FEEDER_AUDIT` records where it came
+from. Its `originating_system_audit.system_id` is the source base (`http://localhost:8081/tenant/1`), its `subject` is
+the Patient the composition was committed for (the same `PARTY_SELF` with the external reference as the EHR subject), and
+its `originating_system_item_ids` holds one `DV_IDENTIFIER` of type `fhir-resource` whose `id` is
+`Observation/{observation id}/_history/1`. That is how a later version of the Observation finds and updates this
+composition. The sync job also records the entry's instant there.
+
+```powershell
+$compositionUid = "<uuid>::ignixa-openehr::1"      # replace with the uid from your row
+curl.exe "$base/ehr/$bpEhrId/composition/$compositionUid"
+```
+
+```bash
+COMPOSITION_UID=<uuid>::ignixa-openehr::1          # replace with the uid from your row
+curl "$BASE/ehr/$BP_EHR_ID/composition/$COMPOSITION_UID"
+```
+
+### Direct `$commit`
+
+The sync job is one way to put a FHIR resource into openEHR; `$commit` is the other. It takes the resource in the
+request, converts it with the template named in `templateId` and commits it as the sync job would, without reading the
+FHIR server:
+
+```powershell
+Get-BpObservation "Patient/$patientId" | curl.exe -i -X POST 'http://localhost:18080/tenant/1/fhir-connect/$commit?templateId=Blood%20Pressure' -H "Content-Type: application/fhir+json" --data-binary "@-"
+```
+
+```bash
+bp_observation "Patient/$PATIENT_ID" | curl -i -X POST 'http://localhost:18080/tenant/1/fhir-connect/$commit?templateId=Blood%20Pressure' -H "Content-Type: application/fhir+json" --data-binary @-
+```
+
+The answer is `201 Created` for a new composition (`200` for an update or a replay) with a Parameters resource: `ehr_id`,
+`composition_uid`, `status` (`created`) and `receiptRecorded`. The body above has no `id` or version, so `receiptRecorded`
+is `false`, the answer carries a warning that the commit is not idempotent, and sending it again creates another
+composition in the same EHR. A resource with an `id` and a `meta.versionId` is recorded in a receipt and a second commit
+of the same version is a replay. `$commit` trusts its caller to speak for the FHIR source: it files the resource under
+the Patient it names without asking the FHIR server whether that Patient exists, so it is for the source (or a test
+that plays it), not for end users. `$toopenehr` and `$tofhir` are the conversions without a commit (Api README,
+[FHIR Connect](../../src/Application/Ignixa.OpenEhr.Api/README.md#fhir-connect); contract in the Application README,
+[`$commit`](../../src/Application/Ignixa.OpenEhr.Application/README.md#commit-commitfhircommand)).
+
+### Patient references
+
+openEHR links a resource to its Patient only when the reference names the tenant's source, `http://localhost:8081/tenant/1`.
+So `subject.reference` is one of:
+
+| `subject.reference` | Result |
+| --- | --- |
+| `Patient/{id}` (relative) | linked: taken to be on the source |
+| `http://localhost:8081/tenant/1/Patient/{id}` | linked: the absolute form of the source |
+| `http://localhost:18081/tenant/1/Patient/{id}` | **not linked**: another FHIR server as far as openEHR is concerned |
+
+The third form is the same server through the host port, and the FHIR server stores it as written (201), but openEHR
+reads the base `http://localhost:18081/tenant/1` as a different server. `$toopenehr` converts the entries unlinked
+(`PARTY_SELF` with no external reference) with the warning `The source's Patient belongs to another FHIR server, so the
+entries are not linked to it.`; `$commit` answers 422 `The FHIR source's Patient belongs to another FHIR server.`; the
+sync job refuses the version and no EHR appears. Use the relative form when you write to FHIR from outside the stack.
+The reasoning, and what `Fhir__BaseUri` does and does not change, is in
+[`deploy/README.md`](../../deploy/README.md#fhir-server-integration-and-sync).
+
+### Failed receipts
+
+A version the sync job cannot commit is retried until `MaxAttempts` (2 in this stack) and then recorded as a failed
+receipt, so the job moves on. The usual cause is a dangling Patient: an Observation whose subject the FHIR server does
+not have (it accepts the reference, 201):
+
+```powershell
+Get-BpObservation "Patient/no-such-patient" | curl.exe -i -X POST "$fhir/Observation" -H "Content-Type: application/fhir+json" --data-binary "@-"
+```
+
+```bash
+bp_observation "Patient/no-such-patient" | curl -i -X POST "$FHIR/Observation" -H "Content-Type: application/fhir+json" --data-binary @-
+```
+
+About 10 seconds later it is listed:
+
+```powershell
+curl.exe "http://localhost:18080/tenant/1/admin/fhir-sync/failed-receipts"
+```
+
+```bash
+curl "http://localhost:18080/tenant/1/admin/fhir-sync/failed-receipts"
+```
+
+```json
+{"receipts":[{"resourceType":"Observation","id":"<observation id>","versionId":"1","attempts":2,"lastError":"The FHIR source has no Patient the resource names (404 or 410)."}],"next":null}
+```
+
+With nothing failed it is `{"receipts":[],"next":null}`. Receipts stay across runs and are keyed by the FHIR id, so
+filter by the id of the Observation you posted. The route is **admin-only** (`OpenEhrAdmin`; `LocalDemo` admits it in
+this dev stack) and pages with `limit` and `after`; see
+[Failed receipts](../../src/Application/Ignixa.OpenEhr.Api/README.md#failed-receipts). An Observation that references the
+`18081` form fails with a different `lastError` (`The FHIR resource version was refused: not admitted, no Patient of
+this source, or not conformant to the template.`). The sync job and its log lines (one
+`FHIR sync run of tenant 1: ...` per run) are in the
+[FHIR sync job](../../src/Application/Ignixa.OpenEhr.Api/README.md#fhir-sync-job) section.
+
+### Tenant language
+
+Each FHIR integration tenant has a `Language` (`OpenEhr:FhirIntegration:Tenants[i]:Language`, the environment variable
+`OpenEhr__FhirIntegration__Tenants__0__Language` in `compose.yaml`; default `en`). It is the language of the compositions
+the integration builds, and it **must be a language of the tenant's templates**. If it is not, the composition builder
+refuses the composition: a fatal `template-constraint` issue at `/name`, and nothing converts. The stack uses `en`, the
+language of the Blood Pressure OPT. Check a template's language in its `<language>` element:
+
+```powershell
+Select-String -Path "vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt" -Pattern "<language>" -Context 0,4 -List
+```
+
+```bash
+grep -m1 -A4 "<language>" "vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt"
+```
+
+The `<code_string>` it shows is `en`. If you bootstrap templates in another language, set the tenant's `Language` to it
+(an ISO 639-1 code, two lower-case letters). The other options are in the Application README,
+[Configuration](../../src/Application/Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirintegration).
+
+### Bootstrap folder on Kubernetes
+
+The stack mounts the bootstrap tree as bind mounts. On Kubernetes, do not mount a ConfigMap or Secret directly as the
+bootstrap folder. Bootstrap refuses links, and a ConfigMap or Secret volume projects its files as links (`file` is a
+link to `..data/file`, and `..data` is a link to a timestamped folder), so startup fails with `FHIR Connect bootstrap of
+tenant 1 failed`. Instead copy the tree into an `emptyDir` with an init container that dereferences links (`cp -rL`), and
+point `BootstrapPath` at the copy; or use a volume type that holds regular files. A `subPath` mount of a single file is a
+regular file, but it does not receive ConfigMap updates. Keep the trust model: the copied tree must be writable only by
+the operator. The full note, with a manifest sketch, is in
+[`deploy/README.md`](../../deploy/README.md#bootstrap-folder).
+
+### Run the FHIR E2E tests
+
+The FHIR scenarios are part of the E2E project:
+
+```shell
+dotnet test test/Ignixa.OpenEhr.E2ETests
+```
+
+They read two more settings, besides `IGNIXA_OPENEHR_E2E_BASEURL`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IGNIXA_OPENEHR_E2E_FHIR_BASEURL` | `http://localhost:18081/tenant/1` | The FHIR server's tenant base, as the test process reaches it. |
+| `IGNIXA_OPENEHR_E2E_FHIR_SOURCEBASE` | `http://localhost:8081/tenant/1` | The source base as openEHR sees it (the EHR subject namespace). |
+
+When the FHIR endpoint is unreachable the FHIR tests are skipped with a reason, not failed. As for the openEHR URL (step
+10), they connect directly to the configured URLs and ignore system and environment proxy settings. They write Patients
+and Observations to FHIR tenant 1 and compositions to openEHR tenant 1, so use a stack you do not mind writing to.
 
 ## 13. Troubleshooting
 
