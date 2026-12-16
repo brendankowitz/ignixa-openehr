@@ -130,7 +130,7 @@ integration, so its FHIR Connect routes answer 501.
   `/tenant/1/metadata` (the image has no health endpoint).
 
 For a walk through writing a Patient and an Observation and finding the composition, see the
-[getting-started guide](../docs/guides/getting-started.md#11-fhir-integration).
+[getting-started guide](../docs/guides/getting-started.md#12-fhir-integration).
 
 ## Bootstrap folder
 
