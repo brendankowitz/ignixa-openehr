@@ -11,11 +11,11 @@ namespace Ignixa.OpenEhr.Web.Composition;
 
 /// <summary>
 /// The process-wide EventSources that would record the FHIR sync job's requests, which no HTTP client can opt out of:
-/// <c>System.Net.Http</c> at <see cref="EventLevel.Informational"/> or more verbose (its <c>RequestStart</c> carries the
-/// request path, so a Patient id; the query is redacted), and <c>Private.InternalDiagnostics.System.Net.Http</c> (the
-/// full URL and headers, the bearer token included) and <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw
-/// bytes sent) at any level. <see cref="EventSource.IsEnabled()"/> reflects every session: an in-process
-/// <see cref="EventListener"/>, EventPipe (<c>dotnet-trace</c>, <c>dotnet-counters</c>) and ETW.
+/// <c>System.Net.Http</c> (its <c>RequestStart</c> carries the request path, so a Patient id; the query is redacted),
+/// <c>Private.InternalDiagnostics.System.Net.Http</c> (the full URL and headers, the bearer token included) and
+/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw bytes sent), each sensitive whenever it is enabled at
+/// all. <see cref="EventSource.IsEnabled()"/> reflects every session: an in-process <see cref="EventListener"/>, EventPipe
+/// (<c>dotnet-trace</c>, <c>dotnet-counters</c>) and ETW.
 /// </summary>
 /// <remarks>
 /// The runtime creates these sources lazily, on the first request, and a session configured for a source that does not
@@ -27,9 +27,10 @@ internal static class SensitiveHttpEventSources
 {
     private static readonly Source[] Sources =
     [
-        // RequestStart is an Informational event without keywords, so a session below Informational (an EventCounters
-        // consumer at Warning, say) receives none of it.
-        new("System.Net.Http", typeof(HttpClient), "System.Net.Http.HttpTelemetry", source => source.IsEnabled(EventLevel.Informational, EventKeywords.None)),
+        // Not only at Informational: EventSource merges its sessions into one level, the larger number, and LogAlways is
+        // 0, so a LogAlways session (which receives RequestStart) beside a Warning one reads as not enabled at
+        // Informational. No public API reports each session's level, so any session is taken to receive RequestStart.
+        new("System.Net.Http", typeof(HttpClient), "System.Net.Http.HttpTelemetry", source => source.IsEnabled()),
         new("Private.InternalDiagnostics.System.Net.Http", typeof(HttpClient), "System.Net.NetEventSource", source => source.IsEnabled()),
         new("Private.InternalDiagnostics.System.Net.Sockets", typeof(Socket), "System.Net.NetEventSource", source => source.IsEnabled()),
     ];

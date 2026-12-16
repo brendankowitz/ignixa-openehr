@@ -10,10 +10,10 @@ namespace Ignixa.OpenEhr.Web.Tests;
 
 /// <summary>
 /// The FHIR sync job does not run while a process-wide HTTP EventSource that records its request URLs or headers is
-/// enabled: <c>System.Net.Http</c> at Informational or more verbose (<c>RequestStart</c> carries the path, so a Patient
-/// id), and <c>Private.InternalDiagnostics.System.Net.Http</c> or <c>Private.InternalDiagnostics.System.Net.Sockets</c>
-/// at any level (the full URL and headers, the bearer token included; the raw bytes sent). It logs one fixed Error per
-/// interval and runs again once the source is disabled.
+/// enabled: <c>System.Net.Http</c> at any level (<c>RequestStart</c> carries the path, so a Patient id, and no public API
+/// tells whether some session receives it), and <c>Private.InternalDiagnostics.System.Net.Http</c> or
+/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> at any level (the full URL and headers, the bearer token included;
+/// the raw bytes sent). It logs one fixed Error per interval and runs again once the source is disabled.
 /// </summary>
 [Collection(ProcessWideHttpEventSources.Name)]
 public sealed class FhirSyncEventSourceGuardTests
@@ -72,21 +72,39 @@ public sealed class FhirSyncEventSourceGuardTests
         logs.Count(entry => entry.StateValue("TenantId") == "7").ShouldBe(4);
     }
 
-    // A session below Informational (an EventCounters consumer at Warning, say) receives no RequestStart.
+    // EventSource merges its sessions into one level, the larger number, and LogAlways is 0: a LogAlways session beside a
+    // Warning one leaves IsEnabled(Informational) false while the LogAlways session still receives RequestStart. No public
+    // API reports each session's level, so any session on System.Net.Http pauses the job, whatever its level.
     [Theory]
     [InlineData(EventLevel.Warning)]
     [InlineData(EventLevel.Error)]
     [InlineData(EventLevel.Critical)]
-    public async Task GivenSystemNetHttpEnabledBelowInformational_WhenTheJobRuns_ThenItRuns(EventLevel level)
+    public async Task GivenSystemNetHttpEnabledBelowInformational_WhenTheJobWouldRun_ThenItSkipsTheRun(EventLevel level)
     {
         await using var harness = new FhirSyncJobHarness(FhirSyncJobHarness.Tenant(4));
         using var listener = new EnablingEventListener("System.Net.Http", level);
         await harness.Service.StartAsync(CancellationToken.None);
         harness.SignalStarted();
+        await harness.Time.WaitForScheduledTimersAsync(1);
 
-        await harness.WaitForRunsAsync(1);
+        harness.Runs.ShouldBeEmpty();
+        harness.ServiceLogs().ShouldHaveSingleItem().EventId.Id.ShouldBe(5);
+    }
 
-        harness.ServiceLogs().ShouldNotContain(entry => entry.Level >= LogLevel.Warning);
+    [Fact]
+    public async Task GivenALogAlwaysAndAWarningSessionOnSystemNetHttp_WhenTheJobWouldRun_ThenItSkipsTheRun()
+    {
+        await using var harness = new FhirSyncJobHarness(FhirSyncJobHarness.Tenant(4));
+        using var everything = new EnablingEventListener("System.Net.Http", EventLevel.LogAlways);
+        using var warnings = new EnablingEventListener("System.Net.Http", EventLevel.Warning);
+        await harness.Service.StartAsync(CancellationToken.None);
+        harness.SignalStarted();
+        await harness.Time.WaitForScheduledTimersAsync(1);
+
+        harness.Runs.ShouldBeEmpty();
+        RecordedLogEntry entry = harness.ServiceLogs().ShouldHaveSingleItem();
+        entry.EventId.Id.ShouldBe(5);
+        entry.StateValue("EventSource").ShouldBe("System.Net.Http");
     }
 
     [Fact]

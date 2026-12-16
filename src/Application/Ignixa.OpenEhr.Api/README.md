@@ -810,16 +810,17 @@ that interval is its only one, and nothing else is logged), and the first interv
 This is the intended behaviour, not an outage to work around: a run would record the sync job's request paths (Patient
 ids) or its credentials.
 
-- `System.Net.Http` at `Informational` or more verbose: its `RequestStart` event (an Informational event without
-  keywords) carries the request's path (the query is redacted). A session below `Informational` (`Warning`, say, as an
-  EventCounters consumer may use) receives none of it and does not pause the job.
+- `System.Net.Http` at any level: its `RequestStart` event (Informational, without keywords) carries the request's path
+  (the query is redacted). Any session pauses the job, even one below `Informational`: EventSource merges its sessions
+  into one level, the larger level number, and `LogAlways` is 0, so a `LogAlways` session (which receives `RequestStart`)
+  beside a `Warning` one reads as not enabled at `Informational`, and no public API reports each session's level.
 - `Private.InternalDiagnostics.System.Net.Http` at any level: the full URL and the headers, the bearer token included.
 - `Private.InternalDiagnostics.System.Net.Sockets` at any level: the raw bytes sent.
 
 `EventSource.IsEnabled` reflects every session: an in-process `EventListener`, EventPipe (`dotnet-trace` with these
 providers, or a `DOTNET_EnableEventPipe` configuration) and ETW (PerfView). `dotnet-counters monitor` on `System.Net.Http`
-pauses the job too: it enables the EventCounter providers it monitors at `Informational` with every keyword (per its
-`MetricSourceConfiguration`), which turns `RequestStart` on; read the `System.Net.Http` meter through the OpenTelemetry
+pauses the job too: it enables the source to read its EventCounters (per its `MetricSourceConfiguration`); read the
+`System.Net.Http` meter through the OpenTelemetry
 export instead. The runtime creates these sources lazily, on the first request, and a session configured for a source
 that does not exist yet enables it as it is created; so each check first creates them (by running the class constructors
 of the runtime's internal types that own them). A source that cannot be found that way (a runtime that moved it) cannot
