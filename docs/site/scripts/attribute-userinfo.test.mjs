@@ -140,6 +140,25 @@ describe('textUserinfo', () => {
       assert.equal(textUserinfo('data:text/plain;charset=x-no-such-charset;charset=utf-8,clean'), UNKNOWN, 'the first charset parameter counts');
     });
 
+    // The header's parameters are `;`-separated `name=value`, a value quoted or not, a quoted one with backslash escapes
+    // (MIME Sniffing's "parse a MIME type"): `charset=` inside another parameter's quoted value is not a parameter.
+    it('takes the charset only from a parameter named charset, not from inside a quoted value', () => {
+      const utf16 = b64Bytes(Buffer.from(SECRET, 'utf16le'));
+      assert.equal(textUserinfo(`data:text/plain;x="a;charset=utf-8;b";charset=utf-16le;base64,${utf16}`), DATA);
+      assert.equal(textUserinfo(`data:text/plain;x="a;charset=utf-16le;b";charset=x-no-such-charset;base64,${b64('clean')}`), UNKNOWN);
+      assert.equal(textUserinfo(`data:text/plain;x="a\\";charset=utf-8;b";charset=utf-16le;base64,${utf16}`), DATA, 'an escaped quote does not end the value');
+      assert.equal(textUserinfo(`data:text/plain;x="a;charset=x-no-such-charset;b";base64,${b64('clean')}`), undefined);
+      assert.equal(textUserinfo(`data:text/plain;charset =x-no-such-charset;charset=utf-16le;base64,${utf16}`), DATA, 'a name with a space is another parameter');
+    });
+
+    // TextDecoder is given the label trimmed of leading and trailing ASCII whitespace only, as the Encoding spec's "get an
+    // encoding" trims it: a label with whitespace inside names no encoding, whatever it would spell without it.
+    it('refuses a label with whitespace inside it, and trims only the whitespace around it', () => {
+      assert.equal(textUserinfo(`data:text/plain;charset="utf 16";base64,${b64('clean')}`), UNKNOWN);
+      assert.equal(textUserinfo(`data:text/plain;charset="utf -8";base64,${b64('clean')}`), UNKNOWN);
+      assert.equal(textUserinfo(`data:text/plain;charset=" utf-16le\t";base64,${b64Bytes(Buffer.from(SECRET, 'utf16le'))}`), DATA);
+    });
+
     // The second reading is charged as the first is, by the bytes it decodes, before it is decoded (an upper bound on
     // the text): payloads of 600,000 bytes in a declared charset come to 1.2 million, past the bound.
     it('charges the decoded reading against the budget too', () => {

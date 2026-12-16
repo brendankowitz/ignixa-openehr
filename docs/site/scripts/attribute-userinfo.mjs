@@ -23,8 +23,12 @@ const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
 const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
-// A data: header's first `charset` parameter (MIME parameter names are case-insensitive), its value quoted or not.
-const CHARSET_PARAMETER = /;[\t\n\f\r ]*charset[\t\n\f\r ]*=(?:"([^"]*)"?|([^;]*))/i;
+// HTTP whitespace (MIME Sniffing) and ASCII whitespace (the Encoding spec's label trim; it adds form feed).
+const HTTP_WHITESPACE = /[\t\n\r ]/;
+const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+// A valid parameter value, quoted or not: HTTP quoted-string token code points. A non-ASCII character is allowed too:
+// the URL parser percent-encodes it, and `%XX` is valid.
+const PARAMETER_VALUE = /^[\t\u0020-\u007E\u0080-\u{10FFFF}]*$/u;
 // A base64 body as written in a URL: base64 characters, whitespace and percent-escapes (`%2B`, `%2F`, `%3D`). One
 // character class, not an alternation, so a long run costs no regexp backtracking stack; a `%` that starts no escape
 // stays a `%` when decoded, which ends the data.
@@ -211,17 +215,75 @@ function bodyBytes(body) {
 }
 
 /**
+ * The value of the data: header `header`'s first `charset` parameter, or undefined. The parameters after the type are
+ * read as MIME Sniffing's "parse a MIME type" reads them: `;`-separated, each a name (leading HTTP whitespace skipped,
+ * compared case-insensitively) and, after `=`, a value that is either a quoted string, backslash escapes decoded and
+ * anything after its closing quote up to the next `;` ignored, or the text up to the next `;`, trailing HTTP whitespace
+ * stripped and skipped if empty. A parameter whose value has a character outside PARAMETER_VALUE is no parameter, so a
+ * later charset counts. A `charset=` inside another parameter's quoted value is part of that value. The type itself is
+ * not judged: a browser that refuses it reads the payload as US-ASCII, which the Latin-1 reading covers.
+ * @param {string} header the data: URL up to its first comma
+ * @returns {string | undefined}
+ */
+function declaredCharset(header) {
+  const nextSemicolon = (from) => {
+    const found = header.indexOf(';', from);
+    return found === -1 ? header.length : found;
+  };
+  let i = header.indexOf(';');
+  if (i === -1) {
+    return undefined;
+  }
+  while (i < header.length) {
+    i += 1; // past the `;`
+    while (i < header.length && HTTP_WHITESPACE.test(header[i])) i += 1;
+    const nameStart = i;
+    while (i < header.length && header[i] !== ';' && header[i] !== '=') i += 1;
+    const name = header.slice(nameStart, i);
+    if (header[i] !== '=') {
+      continue; // a name with no value, at a `;` or the end
+    }
+    i += 1; // past the `=`
+    let value;
+    if (header[i] === '"') {
+      value = '';
+      for (i += 1; i < header.length; i += 1) {
+        if (header[i] === '"') {
+          break;
+        }
+        if (header[i] === '\\' && i + 1 < header.length) {
+          i += 1;
+        }
+        value += header[i];
+      }
+      i = nextSemicolon(i);
+    } else {
+      const end = nextSemicolon(i);
+      value = header.slice(i, end).replace(/[\t\n\r ]+$/, '');
+      i = end;
+      if (value === '') {
+        continue;
+      }
+    }
+    if (/^charset$/i.test(name) && PARAMETER_VALUE.test(value)) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The encodings a browser may decode the bytes of the data: payload `payload` with, besides the Latin-1 reading the
- * scan makes: the charset its header `header` declares (its first `charset` parameter, quoted or not, any case), unless
- * us-ascii or utf-8, which read every ASCII byte as Latin-1 does and so spell no URL it misses; and the UTF-16 a byte
- * order mark at its start selects, which an HTML, CSS or XML decoder sniffs before any declared charset.
+ * scan makes: the charset its header `header` declares (declaredCharset), its label trimmed of leading and trailing ASCII
+ * whitespace only, as the Encoding spec's "get an encoding" trims it, unless us-ascii or utf-8, which read every ASCII
+ * byte as Latin-1 does and so spell no URL it misses; and the UTF-16 a byte order mark at its start selects, which an
+ * HTML, CSS or XML decoder sniffs before any declared charset.
  * @returns {Set<string>} the labels, as TextDecoder takes them
  */
 function payloadEncodings(header, payload) {
   const labels = new Set();
-  const declared = CHARSET_PARAMETER.exec(header);
-  const label = declared?.[1] ?? declared?.[2] ?? '';
-  const name = label.replace(/[\t\n\f\r ]/g, '').toLowerCase();
+  const label = (declaredCharset(header) ?? '').replace(ASCII_WHITESPACE, '');
+  const name = label.toLowerCase();
   if (name !== '' && name !== 'us-ascii' && name !== 'utf-8') {
     labels.add(label);
   }
