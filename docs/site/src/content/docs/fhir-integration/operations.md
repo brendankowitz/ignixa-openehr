@@ -114,8 +114,11 @@ not refused. See [`$toopenehr`](/ignixa-openehr/reference/application/#toopenehr
 
 `$commit` relies on the store enforcing its commit preconditions. Both stores do; the SQL Server store checks them under
 the tenant write lock ([SQL Server reference, Commit preconditions](/ignixa-openehr/reference/sqlserver/#commit-preconditions)).
-A replacement store whose unit of work does not declare `IEnforcesCommitPreconditions` makes every `$commit` answer 501
-`This server's storage cannot commit FHIR sources safely.` After the endpoint's transport checks and request-body read,
+A replacement store whose unit of work does not declare `IEnforcesSubjectLinkIdentity` makes every `$commit` answer 501
+`This server's storage cannot commit FHIR sources safely.` That marker extends `IEnforcesCommitPreconditions` and adds
+the check of the whole FHIR Patient link (its scheme and party type, not only its key), so a store that declares only
+`IEnforcesCommitPreconditions` gets the 501 too. Both shipped stores declare `IEnforcesSubjectLinkIdentity`, and the sync
+job requires it as well. After the endpoint's transport checks and request-body read,
 this is the first check in the Application handler, before any storage reads or writes.
 The outcomes are in [`$commit`](/ignixa-openehr/reference/application/#commit-commitfhircommand).
 

@@ -87,7 +87,7 @@ The FHIR Connect routes map problems with no endpoint context, so `Unprocessable
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
-| 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesCommitPreconditions` (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
+| 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesSubjectLinkIdentity`, including one that declares only `IEnforcesCommitPreconditions`, which it extends (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
 | 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload for a tenant the FHIR integration does not configure. |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 
