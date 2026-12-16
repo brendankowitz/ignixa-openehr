@@ -5,8 +5,10 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
+using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -144,10 +146,31 @@ public sealed class SqlServerOpenEhrStoreGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("private-id ")]
+    public async Task GivenInconsistentSubjectIdentity_WhenCommitting_ThenItThrowsBeforeAnyOtherCheck(string? expectedId)
+    {
+        SqlServerOpenEhrStore store = CreateStore();
+        var key = new SubjectKey("private-namespace", "private-id");
+        ContributionWrite write = TestWrites.CreateComposition(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UnixEpoch) with
+        {
+            ExpectedSubject = expectedId is null ? null : new SubjectKey(key.Namespace, expectedId),
+            ExpectedSubjectLink = new SubjectLinkIdentity(key, "private-scheme", "private-type"),
+        };
+
+        var failure = await Should.ThrowAsync<ArgumentException>(
+            () => store.CommitAsync(default, write, null, new CancellationToken(canceled: true)));
+
+        failure.ParamName.ShouldBe("contribution");
+        failure.Message.ShouldNotContain("private-");
+        _resolverCalls.ShouldBe(0);
+    }
+
     private SqlServerOpenEhrStore CreateStore() =>
         new(_ =>
         {
             _resolverCalls++;
-            return "Server=unused.invalid;Database=unused;Connect Timeout=1;";
+            throw new InvalidOperationException("An argument guard resolved a connection.");
         });
 }
