@@ -79,7 +79,7 @@ an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the resul
 | `$toopenehr` | `POST /tenant/{tenantId}/fhir-connect/$toopenehr?templateId=` | `ToOpenEhrCommand` | 200 | `FhirConnectParametersJson.Write(writer, ToOpenEhrView)` |
 | `$commit` | `POST /tenant/{tenantId}/fhir-connect/$commit?templateId=` | `CommitFhirCommand` | 201 (`Created`), 200 (`Updated`, `Replayed`) | `FhirConnectParametersJson.Write(writer, CommitFhirView)` |
 | `$tofhir` | `POST /tenant/{tenantId}/fhir-connect/$tofhir` | `ToFhirQuery` | 200 | `FhirConnectBundleJson.Write(writer, ToFhirView)` |
-| reload | the admin endpoint (Bison's route) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) |
+| reload | `POST /tenant/{tenantId}/admin/fhir-connect/$reload` (`OpenEhrAdmin` policy; the Api README, [FHIR Connect](../Ignixa.OpenEhr.Api/README.md#fhir-connect)) | `BootstrapFhirConnectCommand` | 200 | none: the Api renders `FhirConnectBootstrapView` (counts only) as a JSON object with camelCase members |
 
 Success answers are `application/fhir+json; charset=utf-8` (FHIR R4) when the request's `Accept` allows
 `application/fhir+json` (no `Accept`, `*/*` and `application/*` included, whatever the q-values of other types), and
@@ -137,7 +137,8 @@ answers to an inconsistent one (`EhrNotFound`, `NotFound`, `Invalid` for a kind 
 
 ### Configuration (`OpenEhr:FhirIntegration`)
 
-Bison binds the section to `FhirIntegrationOptions`; `OpenEhrApplicationModule` snapshots and validates it into
+The Web host binds the section to `FhirIntegrationOptions` (`FhirIntegrationOptionsSetup`, setting by setting; the key
+rules are in the Api README, [Configuration](../Ignixa.OpenEhr.Api/README.md#configuration)); `OpenEhrApplicationModule` snapshots and validates it into
 `FhirIntegrationSettings` when the container is built, so malformed configuration fails `Build()` with an
 `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
 `Tenants[i].CarriedSecurityLabels[k]`) and rule, never a configured value. The defaults serve no tenant.
@@ -438,12 +439,17 @@ the engine produced no Bundle (an engine-level fatal issue) the response is stil
 
 The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
 its system-level history and commits every resource version through the same committer as `$commit`
-(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`; the host schedules
-runs, exports the metrics and serves the failed-receipts listing.
+(`FhirSourceCommitter`). The Application runs one window of one tenant per `RunFhirSyncCommand`. The hosts implement the
+rest (p23b), and the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#fhir-sync-job), is the reference for it:
+the Web host schedules the runs (`FhirSyncHostedService`, a `BackgroundService`) and exports the metrics, and the Api
+serves the failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`, `FhirSyncAdminEndpoints`).
+The heading's "contract for Bison" is kept only so that links to its anchor still work.
 
 ### Configuration (`OpenEhr:FhirSync`)
 
-The host binds the section to `FhirSyncOptions`; `OpenEhrApplicationModule` validates it against the FHIR integration
+The Web host binds the section to `FhirSyncOptions` (`FhirSyncOptionsSetup`, setting by setting and strictly: the Api
+README, [Configuration](../Ignixa.OpenEhr.Api/README.md#configuration), has the accepted forms of each value);
+`OpenEhrApplicationModule` validates it against the FHIR integration
 settings and snapshots it into `FhirSyncSettings` when the container is built, so malformed configuration fails
 `Build()` with an `InvalidOperationException` listing every failure by option path (`Tenants[i].Field`,
 `Tenants[i].Auth.Field`) and rule, never a configured value (tokens and secrets included). The defaults sync no
@@ -452,8 +458,8 @@ tenant. A disabled entry is validated like any other.
 | Field | Default | Rule |
 | --- | --- | --- |
 | `Tenants[i].TenantId` | | positive, at most once, and a tenant of `OpenEhr:FhirIntegration`, whose `SourceBaseUrl` must use `https` unless its host is loopback (`localhost` or a loopback IP address) |
-| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant |
-| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days |
+| `Tenants[i].Enabled` | `true` | whether the host runs the job for the tenant (the Web host starts one loop for each enabled tenant and none for a disabled one) |
+| `Tenants[i].Interval` | `00:01:00` | positive, at most 49 days; the Web host also requires at least one second (`OpenEhr:FhirSync:Tenants[i].Interval: the interval must be at least 00:00:01.`), and waits it after a run **ends** |
 | `Tenants[i].Overlap` | `00:05:00` | 0 to 1 day: a window starts this long before the checkpoint, and receipts make the re-read a no-op; a start that would fall before the earliest representable instant is that instant |
 | `Tenants[i].Skew` | `00:00:30` | 0 to 1 day: a window ends this long before now (the end itself is excluded: a version at it belongs to the next window) |
 | `Tenants[i].InitialStart` | | **required**: where the first window starts when the tenant has no checkpoint, so how much history the first run reads is always the operator's decision; ignored once a checkpoint exists |
@@ -575,10 +581,16 @@ caller's token is thrown). The caller builds the URI and parses the body.
 
 ### Running the job (`RunFhirSyncCommand`)
 
-`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. Bison's
-`BackgroundService` sends it for every tenant of `FhirSyncSettings.Tenants` whose `Enabled` is true, every `Interval`,
-and **must run at most one sync run per tenant at a time, across every instance of the server** (with several
-instances, a lease or a single scheduling instance per tenant): the Application does not serialise runs. The ordering
+`RunFhirSyncCommand(TenantId)` → `OpenEhrResult<FhirSyncRunView>` runs one window for one tenant. The Web host's
+`FhirSyncHostedService` (a `BackgroundService`) sends it, in a fresh DI scope, for every tenant of
+`FhirSyncSettings.Tenants` whose `Enabled` is true: once the host has started (after the schema deployment and the FHIR
+Connect bootstrap), one loop per tenant, the first run at once and each next run `Interval` after the previous one
+**ended** (the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#scheduling), has the scheduling, the logging
+and the HTTP EventSource guard). The Application requires **at most one sync run per tenant at a time, across every
+instance of the server**, and does not serialise runs; the host enforces it only within its process (the loop above, so
+the runs of one tenant never overlap there) and has no cross-instance lease. Across instances it is the operator's rule
+([Operator rules](../Ignixa.OpenEhr.Api/README.md#operator-rules)): run the job for a tenant on exactly one instance and
+set `OpenEhr:FhirSync:Tenants:{i}:Enabled` to `false` for that tenant on the others. The ordering
 guarantees below (a resource's versions are applied in the order they were made: deferral and superseded skips) rely
 on it. Concurrent runs of a tenant still deduplicate entries by receipt and move the checkpoint by compare-and-set (only
 one of them advances it), but they can apply a resource's versions out of order and a late run can commit a version
@@ -599,8 +611,8 @@ committed and the checkpoint does not move:
 | `NotSupported` | 501 | the tenant has no FHIR Connect engine (not bootstrapped) | `FHIR Connect is not configured for this tenant.` |
 | `Invalid` | 400 | the engine does not map to the sync `TemplateId` | `The templateId is not a template this tenant's FHIR Connect mappings convert to.` |
 
-A refused run records no metrics. The host logs the message and tries again on the next interval (a bootstrap or a
-reload may fix the last two).
+A refused run records no metrics. The Web host logs the message at Warning and tries again on the next interval (a bootstrap or a
+reload may fix the last two). A disabled tenant is never sent, so the second refusal comes only from a caller other than the host's loop.
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
 `PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
@@ -874,7 +886,9 @@ Entries are handled oldest first.
 ### Metrics (`FhirSyncMetrics`)
 
 One `System.Diagnostics.Metrics.Meter` named `Ignixa.OpenEhr.FhirSync` (`FhirSyncMetrics.MeterName`), registered as a
-single instance by `OpenEhrApplicationModule`; Bison exports it (for OpenTelemetry, `AddMeter("Ignixa.OpenEhr.FhirSync")`).
+single instance by `OpenEhrApplicationModule`; the Web host exports it: `Program.cs` adds it to the OpenTelemetry metrics
+pipeline (`AddMeter(FhirSyncMetrics.MeterName)`, exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; the Api
+README, [Metrics](../Ignixa.OpenEhr.Api/README.md#metrics)). A run the host skips (its EventSource guard) records nothing either.
 
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
@@ -901,7 +915,10 @@ failed, or ended by an exception) records its duration.
 
 ### Failed receipts (`ListFailedFhirReceiptsQuery`)
 
-For Bison's admin endpoint (its route and JSON are the Api's to choose). `ListFailedFhirReceiptsQuery(TenantId,
+The Api serves it as `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts?limit=&after=` (`FhirSyncAdminEndpoints`,
+`OpenEhrAdmin` policy) and writes the JSON itself; the route, the parameters, the answer
+(`{"receipts":[{"resourceType","id","versionId","attempts","lastError"}],"next":"Type/id/_history/version"|null}`) and its
+problems are in the Api README, [Failed receipts](../Ignixa.OpenEhr.Api/README.md#failed-receipts). `ListFailedFhirReceiptsQuery(TenantId,
 Limit, After)` → `OpenEhrResult<FailedFhirReceiptsView>` lists the tenant's `Failed` receipts of its FHIR source in key
 order (resource type, logical id, version id, each ordinal), one keyset page at a time.
 
@@ -957,7 +974,8 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   the query is redacted) and, at Verbose, `Private.InternalDiagnostics.System.Net.Http` (the full URL and headers,
   the bearer token included) with `Private.InternalDiagnostics.System.Net.Sockets` (the raw bytes sent). **The host
   must not enable those EventSources** (an in-process `EventListener`, or EventPipe/`dotnet-trace` providers) where
-  the sync job runs, or must filter them.
+  the sync job runs, or must filter them. The Web host registers no listener, and its job checks them before every run
+  and pauses (failing closed) while one is enabled (the Api README, [HTTP EventSource guard](../Ignixa.OpenEhr.Api/README.md#http-eventsource-guard-f172)).
 - Bounds: `PageSize` (`_count`, and the most entries a page may hold), `MaxPagesPerRun` per walk, at most
   `1 + ceil(log2(span / 5 s))` walks per run (**Shrinking**), `MaxResponseBytes` per response (streamed, abandoned over the
   bound, and an abandoned response's connection is closed rather than drained), `MaxWindowBytes` per walk, at most `MaxPagesPerRun × PageSize` Patient reads per run (one per walked entry at most), `RequestTimeout` per request
