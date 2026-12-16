@@ -140,6 +140,16 @@ public sealed partial class SqlServerOpenEhrStore : IEnforcesCommitPreconditions
         TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(contribution);
+        if (contribution.ExpectedSubjectLink is { } expectedLink)
+        {
+            if (contribution.ExpectedSubject != expectedLink.Key)
+            {
+                throw new ArgumentException("The expected subject must equal the expected subject link's key.", nameof(contribution));
+            }
+
+            throw new NotSupportedException("This store does not enforce full subject link identity.");
+        }
+
         TenantId.ThrowIfDefault(tenantId);
         SourceAssociation? association = ingestion?.Association;
         if (association is not null && association.EhrId != contribution.EhrId)
