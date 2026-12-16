@@ -25,8 +25,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// order: a store whose unit of work does not declare <see cref="IEnforcesSubjectLinkIdentity"/> (one that compares the
 /// subject key alone, declaring only <see cref="IEnforcesCommitPreconditions"/>, would let an EHR_STATUS change of the FHIR
 /// Patient link's scheme or party type pass) or whose ingestion store
-/// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the SQL
-/// Server store until p24b) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
+/// does not implement both <see cref="IIngestionCheckpointStore"/> and <see cref="IIngestionReceiptQuery"/> (the
+/// in-memory store and, from schema v4 (migration 0004), the SQL Server store do) is <see cref="OpenEhrProblem.NotSupported"/>: without the receipt query the failed (poison)
 /// receipts a run leaves behind could not be listed for an operator (<see cref="ListFailedFhirReceiptsQuery"/>); so is a
 /// tenant without an enabled sync configuration, and one without a
 /// FHIR Connect engine (<c>$commit</c>'s message); a sync <see cref="FhirSyncTenant.TemplateId"/> the tenant's engine
