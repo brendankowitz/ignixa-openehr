@@ -13,8 +13,8 @@ ADR 2612 builds FHIR integration into the openEHR server rather than running a s
 FHIR system of record and the openEHR server is the openEHR system of record. openEHR to FHIR runs on demand through
 `$tofhir`. Mappings are lossy, so every conversion reports its fidelity and issues.
 
-Sync runs one way, from FHIR to openEHR: the server's hosted sync job polls each configured tenant's FHIR source for its
-history and commits every resource version as `$commit` does. See
+Sync runs one way, from FHIR to openEHR: the server's hosted sync job polls the FHIR source of each tenant it is
+enabled for, reading its history, and uses the `$commit` committer for the versions it applies. See
 [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job).
 
 | Piece | What it does | Status |
@@ -24,7 +24,7 @@ history and commits every resource version as `$commit` does. See
 | [FHIR Connect engine](#the-engine), openEHR → FHIR | Maps a composition to a FHIR R4 collection Bundle. | Implemented (`FhirConnectEngine.ToFhir`) |
 | [FHIR Connect engine](#the-engine), FHIR → openEHR | Maps a FHIR R4 resource or Bundle to a composition of a given template. | Implemented (`FhirConnectEngine.ToOpenEhr`) |
 | [Operations](/ignixa-openehr/fhir-integration/operations/) | `$toopenehr`, `$commit`, `$tofhir`; subject linkage, receipts and replay; per-tenant bootstrap and reload. | Implemented |
-| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Polls each configured tenant's FHIR source for its history and commits every resource version as a composition; lists the versions that failed for good. | Implemented (hosted by `Ignixa.OpenEhr.Web`) |
+| [Sync job](/ignixa-openehr/fhir-integration/operations/#sync-job) | Polls the FHIR source of each tenant it is enabled for and uses the `$commit` committer for the versions it applies; lists the versions that failed for good. | Implemented (hosted by `Ignixa.OpenEhr.Web`) |
 
 ## FHIR Connect
 
