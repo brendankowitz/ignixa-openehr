@@ -763,7 +763,8 @@ Entries are handled oldest first.
   deletion checked the link and before planning read the EHR_STATUS again (planning refuses the locked EHR before the
   store's atomic subject check can refuse the relink), records the relink refusal, which stands, not a problem after
   which a later run, once the EHR is unlocked and `$commit` has stored an older version for the new Patient, would
-  plan afresh and delete that Patient's composition. The retry is pinned to the
+  plan afresh and delete that Patient's composition (unless the link is reverted to the pinned Patient before that
+  re-read: **Known limits**, F194). The retry is pinned to the
   composition version the first attempt planned against as well: when the Patient still matches but the composition
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The
@@ -984,9 +985,24 @@ so with SQL Server every run and every `$commit` is refused (501) and the failed
   for.`) only when the attempt's failure is written to the receipt (`RecordFailureAsync`, **Entries** above). An
   interruption between the store's refusal and that write (the run's `RunTimeout`, the host's cancellation, a crash)
   leaves no standing refusal, so a later run, after a relink and a newer `$commit` have made the composition's audit
-  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. Closing it needs a
-  standing refusal the store records atomically with its refusal, or a receipt-carried pin of the Patient the first
-  attempt planned for (a C-DOMAIN@3 candidate).
+  and its EHR's link agree on another Patient, can plan the deletion afresh for that Patient. The same holds for a
+  relink the deletion detects itself rather than through the store: its own link check when it plans, a retry's pin
+  check, or the settlement (the link read again after a problem, once the Patient is pinned) answers the relink refusal
+  only in memory, and it stands only once `RecordFailureAsync` has written it. So recording the store's subject refusal
+  atomically would not close this alone: an interruption before the receipt write loses a relink detected on either
+  path (the store's mismatch, or the planning and settlement checks). Closing it needs a
+  standing refusal recorded atomically with the attempt that detected the relink, whichever detected it, or a
+  receipt-carried pin of the Patient the first attempt planned for (a C-DOMAIN@3 candidate).
+- **A transient relink the settlement does not see (F194).** A deletion that pinned the Patient can have its plan
+  refused because the EHR is not modifiable, when one EHR_STATUS update relinked the EHR to another Patient and locked
+  it after the deletion's link check. The settlement reads the link again after that problem; when the link has been
+  reverted to the pinned Patient by then (the EHR still locked or not), it finds exactly that Patient's link and the
+  attempt records the ordinary failure (`The Patient's EHR is not modifiable.`), which does not stand. The store never
+  saw a write, so no subject refusal is recorded either. A later relink of the EHR to the other Patient, with a
+  `$commit` storing for that Patient a version still older than the deletion, then makes the audit and the link agree on
+  that Patient, and a later run plans the deletion afresh and deletes that Patient's composition (still in the source's
+  order: the deletion is newer than what it deletes). Closing it means checking the pinned link against the EHR_STATUS
+  the plan was made from (the planning snapshot), or the atomic standing refusal of F189 (C-DOMAIN@3, with F189).
 - **Operator action: a backlog whose overflow and shrunk walk exceed `RunTimeout` (F190).** Each run plans the full
   window, from the checkpoint less `Overlap` (or `InitialStart`) to now less `Skew`, and only shrinks it once a walk overflows
   (**Shrinking** above), so every run first pays for discovering the overflow (up to `MaxPagesPerRun` pages or
