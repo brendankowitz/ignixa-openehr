@@ -22,7 +22,10 @@ const MAX_DECODED = 1024 * 1024;
 const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
-const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
+// The Fetch spec's data: URL processor: base64 only when the media type, trailing ASCII whitespace stripped, ends with `;`,
+// optional ASCII whitespace and `base64`. Anchored at the end, so `;base64` inside a quoted parameter value or before
+// another parameter (see declaredCharset) is not the marker.
+const BASE64_HEADER = /;[\t\n\f\r ]*base64[\t\n\f\r ]*$/i;
 // HTTP whitespace (MIME Sniffing) and ASCII whitespace (the Encoding spec's label trim; it adds form feed).
 const HTTP_WHITESPACE = /[\t\n\r ]/;
 const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
@@ -128,7 +131,7 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * level (scanPayload). With `decode` false, only the text itself is judged.
  * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
  * first comma that follows its scheme, before the next `data:`, and is read as one of:
- * - if its header holds `;base64`: the base64 run there, escapes and all, percent- and base64-decoded as one payload.
+ * - if its header ends with `;base64` (BASE64_HEADER): the base64 run there, escapes and all, percent- and base64-decoded as one payload.
  * - else percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data:
  *   URL's body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next
  *   level, which reads every later data: URL; none is read at this level. It may run past the URL (into a sibling,

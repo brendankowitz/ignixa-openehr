@@ -189,6 +189,22 @@ describe('textUserinfo', () => {
     }
   });
 
+  // The Fetch spec's data: URL processor reads base64 only when the media type, trailing ASCII whitespace stripped, ends
+  // with `;`, optional ASCII whitespace and `base64`: a `;base64` inside a quoted parameter value, or before another
+  // parameter, is not the marker, and the payload is percent-decoded, not base64-decoded.
+  it('decodes base64 only when the media type ends with the marker', () => {
+    const escaped = encodeURIComponent(URL);
+    assert.equal(textUserinfo(`data:text/plain;x=";base64",${escaped}`), DATA, 'a quoted value holding ;base64');
+    assert.equal(textUserinfo(`data:text/plain;base64;x=y,${escaped}`), DATA, 'a marker followed by another parameter');
+    assert.equal(textUserinfo(`data:text/plain;base64x,${escaped}`), DATA, 'a longer parameter name');
+    assert.equal(textUserinfo(`data:text/plain;x=";base64",${b64(URL)}`), undefined, 'base64 text is then plain text');
+    assert.equal(textUserinfo(`data:text/plain;base64,${b64(URL)}`), DATA, 'a real marker');
+    assert.equal(textUserinfo(`data:text/plain;x=";base64";base64,${b64(URL)}`), DATA, 'a quoted ;base64 and a real one');
+    assert.equal(textUserinfo(`data:text/plain;base64 ,${b64(URL)}`), DATA, 'trailing whitespace before the comma');
+    assert.equal(textUserinfo(`data:text/plain;base64\f ,${b64(URL)}`), DATA, 'trailing form feed and space');
+    assert.equal(textUserinfo(`data:text/plain;\f base64,${b64(URL)}`), DATA, 'whitespace after the semicolon');
+  });
+
   it('decodes each of several data: URLs, and one nested in another by percent-encoding', () => {
     assert.equal(textUserinfo(`data:,a data:;base64,QQ== data:;base64,${b64(URL)}`), DATA);
     assert.equal(textUserinfo(`data:text/html,${encodeURIComponent(`<iframe src="data:,${encodeURIComponent(URL)}">`)}`), DATA);
