@@ -450,6 +450,27 @@ describe('agentNameProblems', () => {
     assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>a &amp; T&#101;rn</p>'), [at('1:4', 'Tern')]);
   });
 
+  // Within one text node written as shown, a name's line and column follow the source's line feeds; after a CR LF the
+  // parser's text no longer matches the source, so each name is given where the text starts.
+  it('reports each of several names in one text node by its own line and column', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>Tern Wren\n  Kite\n\nIbis, Rook Auk\n</p>'), [
+      at('1:4', 'Tern'), at('1:9', 'Wren'), at('2:3', 'Kite'), at('4:1', 'Ibis'), at('4:7', 'Rook'), at('4:12', 'Auk'),
+    ]);
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>Tern\r\n  Wren\r\nKite</p>'), [at('1:4', 'Tern'), at('1:4', 'Wren'), at('1:4', 'Kite')]);
+  });
+
+  // One pass over the text: a name's position is found by advancing from the one before, not by rescanning from the
+  // start (20,000 names in a node took 0.7 s, 40,000 took 2.8 s).
+  it('reports 40,000 names in one text node in linear time', () => {
+    const html = `<p>${'Tern Wren\n'.repeat(20_000)}</p>`;
+    const started = performance.now();
+    const problems = agentNameProblems(PAGE_PATH, html);
+    const took = performance.now() - started;
+    assert.equal(problems.length, 40_000);
+    assert.deepEqual([problems[0], problems[1], problems[2], problems[39_999]], [at('1:4', 'Tern'), at('1:9', 'Wren'), at('2:1', 'Tern'), at('20000:6', 'Wren')]);
+    assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+  });
+
   // The title is shown in the tab and in search results; <noscript> text is shown without JavaScript.
   it('reports a name in the title and in <noscript> text', () => {
     assert.deepEqual(agentNameProblems(PAGE_PATH, '<head><title>Kite</title></head><body><noscript><p>Ibis</p></noscript></body>'), [at('1:14', 'Kite'), at('1:52', 'Ibis')]);

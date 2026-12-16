@@ -204,15 +204,21 @@ function agentNames(html) {
   for (const text of shownTexts(parse(html, { sourceCodeLocationInfo: true, scriptingEnabled: false }))) {
     const location = text.sourceCodeLocation ?? undefined;
     const exact = location !== undefined && html.slice(location.startOffset, location.endOffset) === text.value;
+    // Matches rise in index, so the line and column advance from the one before: each line feed is found once.
+    let lineStart = -1;
+    let lineOffset = 0;
+    let nextFeed = text.value.indexOf('\n');
     for (const { 0: name, index } of text.value.matchAll(AGENT_NAME)) {
       if (!exact) {
         found.push({ name, line: location?.startLine, column: location?.startCol });
         continue;
       }
-      const before = text.value.slice(0, index);
-      const lineStart = before.lastIndexOf('\n');
-      const line = location.startLine + before.split('\n').length - 1;
-      found.push({ name, line, column: lineStart === -1 ? location.startCol + index : index - lineStart });
+      while (nextFeed !== -1 && nextFeed < index) {
+        lineStart = nextFeed;
+        lineOffset += 1;
+        nextFeed = text.value.indexOf('\n', nextFeed + 1);
+      }
+      found.push({ name, line: location.startLine + lineOffset, column: lineStart === -1 ? location.startCol + index : index - lineStart });
     }
   }
   return found;
