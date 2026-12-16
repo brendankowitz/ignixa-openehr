@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Ignixa.Abstractions;
@@ -20,11 +21,13 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// <remarks>
 /// The resources are copied as raw UTF-8 JSON, never re-serialised, so the engine reads them as the source wrote them
 /// and measures the Bundle through its own raw ingress bounds. The entry's resource is a JSON value the walker already
-/// parsed. The Patient read is parsed here (depth 64, its size already bounded by the client) only to check its identity:
-/// a single JSON object whose <c>resourceType</c> is <c>Patient</c> and whose <c>id</c> is the one requested (and whose
-/// <c>meta.versionId</c> is the one requested, for a versioned read), each read strictly (once, decodable, among
-/// decodable member names), so a source cannot hand the engine some other resource or version as the Patient, nor splice
-/// anything into the Bundle around it.
+/// parsed; bytes that are not one JSON value are refused (<see cref="Refusal.UnreadableEntry"/>), never thrown for. The
+/// Patient read is parsed here (depth 64, its size already bounded by the client) only to check its identity: a single
+/// JSON object whose <c>resourceType</c> is <c>Patient</c> and whose <c>id</c> is the one requested, and whose
+/// <c>meta.versionId</c>, when it supplies one, is a FHIR id (and the one requested, for a versioned read), each read
+/// strictly (once, decodable, among decodable member names), so a source cannot hand the engine some other resource or
+/// version as the Patient, nor one whose identity the engine would read otherwise or drop, nor splice anything into the
+/// Bundle around it.
 /// </remarks>
 internal static class FhirHydrationBundle
 {
@@ -44,6 +47,16 @@ internal static class FhirHydrationBundle
     private static readonly SearchValues<char> BaseCharacters =
         SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,=:@/[]");
 
+    /// <summary>Why <see cref="TryCreate"/> built no Bundle.</summary>
+    public enum Refusal
+    {
+        /// <summary>The Patient read is not the Patient (or the version) requested, or its identity cannot be read for certain.</summary>
+        NotThePatient,
+
+        /// <summary>The entry's resource bytes are not one JSON value, so they cannot be copied into the Bundle.</summary>
+        UnreadableEntry,
+    }
+
     private enum Member
     {
         Absent,
@@ -53,25 +66,27 @@ internal static class FhirHydrationBundle
 
     /// <summary>
     /// Returns the version of the Patient <paramref name="patientId"/> to read for <paramref name="entry"/>'s resource,
-    /// or null to read its current version. The engine names the subject without a version (<c>FhirSubjectIdentity</c>)
-    /// but resolves a versioned reference only to the version it names, so a version is read when every reference to
-    /// that Patient in the engine's subject positions names the same one. Null (the current version) when one of them
-    /// names no version (it resolves to the current one, and the subject it gives the engine must be what is committed),
-    /// when two name different versions (no single read satisfies both: the engine then reports what it cannot
-    /// resolve), when none names the Patient, or when a subject position cannot be read for certain (a member name that
-    /// cannot be decoded, a duplicate member). Never throws for the resource's content.
+    /// or null to read its current version (the sync job's read policy when no single version is named). The engine
+    /// names the subject without a version (<c>FhirSubjectIdentity</c>) but resolves a versioned reference only to the
+    /// version it names, so a version is read when every reference to that Patient in the resource's own top-level
+    /// subject elements names the same one. Null when one of them names no version, when two name different versions
+    /// (no single read satisfies both: the engine then reports what it cannot resolve), when none names the Patient, or
+    /// when a subject element cannot be read for certain (a member name that cannot be decoded, a duplicate member).
+    /// Never throws for the resource's content.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The subject positions are the engine's own (FhirConnect's <c>FhirSource.CheckSubjects</c>,
-    /// src/Core/Ignixa.OpenEhr.FhirConnect/Reading/FhirSource.Subjects.cs:52-106, internal, so mirrored here): for every
-    /// resource of the source, its R4 elements named <c>subject</c> and <c>patient</c> that allow a Reference, read at
-    /// their JSON key (<c>subjectReference</c> for a choice), every repetition of a repeating one and the one object of
-    /// a single one. So a member the resource's type does not have (<c>Observation.patient</c>) is not read: the engine
-    /// ignores it. The resources are the entry's resource and every resource it holds wherever R4 allows one
-    /// (<c>contained</c>, <c>Bundle.entry.resource</c>, <c>Parameters.parameter.resource</c>), as the engine's admission
-    /// reads them (SourceAdmission.AdmitResources, SourceAdmission.cs:460); the Patient's own contained resources are not
-    /// known before it is read.
+    /// The subject elements are those the engine maps for the resource's type (FhirConnect's <c>FhirSource.CheckSubjects</c>,
+    /// src/Core/Ignixa.OpenEhr.FhirConnect/Reading/FhirSource.Subjects.cs:52-106, internal, so mirrored here): its R4
+    /// elements named <c>subject</c> and <c>patient</c> that allow a Reference, read at their JSON key
+    /// (<c>subjectReference</c> for a choice), every repetition of a repeating one and the one object of a single one. So
+    /// a member the resource's type does not have (<c>Observation.patient</c>) is not read: the engine ignores it.
+    /// </para>
+    /// <para>
+    /// Only the entry's resource itself is read, never a resource it holds (<c>contained</c>, <c>Bundle.entry.resource</c>,
+    /// <c>Parameters.parameter.resource</c>): which of those the engine admits is its own decision (it drops, for example, a
+    /// <c>Parameters</c> group with a <c>null</c> item), so a nested reference does not affect the version read. When a
+    /// nested reference names another version than the one read, the engine reports what it cannot resolve.
     /// </para>
     /// <para>
     /// A reference names the Patient when its literal is <c>Patient/{patientId}</c> (relative, so on the source the
@@ -80,8 +95,11 @@ internal static class FhirHydrationBundle
     /// in and the engine reports a base in: case-insensitive scheme and host, no default port), each optionally followed
     /// by <c>/_history/{vid}</c> with <c>vid</c> a FHIR id other than a dot segment. A base with a dot segment
     /// (<c>/./</c>, <c>/../</c>, which the engine refuses and System.Uri would resolve) or any character outside the
-    /// engine's grammar names no Patient. The version only selects what is read: the request is built from the configured
-    /// <c>SourceBaseUrl</c>, the Patient's validated id and this validated version, never from the reference's text.
+    /// engine's grammar names no Patient. This is the job's comparison, not the engine's written-reference rules: the
+    /// engine establishes a subject from a lower-case scheme and host only, so for a reference it does not establish a
+    /// Patient from (<c>HTTPS://FHIR.EXAMPLE.ORG/…</c>) nothing is read, whatever version this returns. The version only
+    /// selects what is read: the request is built from the configured <c>SourceBaseUrl</c>, the Patient's validated id and
+    /// this validated version, never from the reference's text.
     /// </para>
     /// </remarks>
     public static string? SubjectVersion(string sourceBaseUrl, FhirHistoryEntry entry, string patientId)
@@ -105,16 +123,28 @@ internal static class FhirHydrationBundle
     }
 
     /// <summary>
-    /// Returns the Bundle of <paramref name="entry"/>'s resource and the Patient <paramref name="patientId"/> read as
-    /// <paramref name="patientBody"/>, or null when the body is not that Patient: not JSON within the bounds, not an
-    /// object, another resource type or id, or, when <paramref name="patientVersion"/> is given, another
+    /// Builds the Bundle of <paramref name="entry"/>'s resource and the Patient <paramref name="patientId"/> read as
+    /// <paramref name="patientBody"/>. False with <see cref="Refusal.NotThePatient"/> when the body is not that Patient:
+    /// not JSON within the bounds, not an object, another resource type or id, a <c>meta</c> or <c>meta.versionId</c>
+    /// that cannot be read for certain or is not a FHIR id, or, when <paramref name="patientVersion"/> is given, another
     /// <c>meta.versionId</c> or none. Each identity field (<c>resourceType</c>, <c>id</c>, <c>meta</c> and its
-    /// <c>versionId</c>) must occur once, as a string that can be decoded, in an object whose member names can all be
-    /// decoded; otherwise the body is not the Patient either (never the last of two, never an exception).
+    /// <c>versionId</c>) that is present must occur once, as a string that can be decoded (<c>meta</c> an object), in an
+    /// object whose member names can all be decoded (never the last of two, never an exception). A latest read
+    /// (<paramref name="patientVersion"/> null) requires no version, but reads one it supplies as strictly. False with
+    /// <see cref="Refusal.UnreadableEntry"/> when the entry's resource bytes are not one JSON value. Never throws for
+    /// either's content.
     /// </summary>
-    public static byte[]? Create(
-        string sourceBaseUrl, FhirHistoryEntry entry, string patientId, string? patientVersion, ReadOnlyMemory<byte> patientBody)
+    public static bool TryCreate(
+        string sourceBaseUrl,
+        FhirHistoryEntry entry,
+        string patientId,
+        string? patientVersion,
+        ReadOnlyMemory<byte> patientBody,
+        [NotNullWhen(true)] out byte[]? bundle,
+        out Refusal refusal)
     {
+        bundle = null;
+        refusal = Refusal.NotThePatient;
         JsonDocument document;
         try
         {
@@ -122,7 +152,7 @@ internal static class FhirHydrationBundle
         }
         catch (JsonException)
         {
-            return null;
+            return false;
         }
 
         using (document)
@@ -131,9 +161,10 @@ internal static class FhirHydrationBundle
             if (patient.ValueKind != JsonValueKind.Object
                 || IdentityString(patient, "resourceType") != PatientType
                 || IdentityString(patient, "id") != patientId
-                || (patientVersion is not null && IdentityVersion(patient) != patientVersion))
+                || !TryReadVersion(patient, out string? version)
+                || (patientVersion is not null && version != patientVersion))
             {
-                return null;
+                return false;
             }
 
             var buffer = new ArrayBufferWriter<byte>(entry.Resource.Length + patientBody.Length + 512);
@@ -143,13 +174,25 @@ internal static class FhirHydrationBundle
                 writer.WriteString("resourceType", "Bundle");
                 writer.WriteString("type", "collection");
                 writer.WriteStartArray("entry");
-                WriteEntry(writer, $"{sourceBaseUrl}/{entry.ResourceType}/{entry.LogicalId}", entry.Resource.Span);
+                try
+                {
+                    WriteEntry(writer, $"{sourceBaseUrl}/{entry.ResourceType}/{entry.LogicalId}", entry.Resource.Span);
+                }
+                catch (Exception exception) when (exception is JsonException or ArgumentException)
+                {
+                    // WriteRawValue validates the bytes as one JSON value (Utf8JsonReader's defaults): JsonException for
+                    // malformed JSON, ArgumentException for none. The writer is abandoned with the buffer.
+                    refusal = Refusal.UnreadableEntry;
+                    return false;
+                }
+
                 WriteEntry(writer, $"{sourceBaseUrl}/{PatientType}/{patientId}", JsonMarshal.GetRawUtf8Value(patient));
                 writer.WriteEndArray();
                 writer.WriteEndObject();
             }
 
-            return buffer.WrittenSpan.ToArray();
+            bundle = buffer.WrittenSpan.ToArray();
+            return true;
         }
     }
 
@@ -167,10 +210,36 @@ internal static class FhirHydrationBundle
     private static string? IdentityString(JsonElement element, string name) =>
         Find(element, name, out JsonElement value) == Member.Found && value.ValueKind == JsonValueKind.String ? Decode(value) : null;
 
-    private static string? IdentityVersion(JsonElement resource) =>
-        Find(resource, "meta", out JsonElement meta) == Member.Found && meta.ValueKind == JsonValueKind.Object
-            ? IdentityString(meta, "versionId")
-            : null;
+    // Whether the Patient's version can be read for certain, and the version (null when it supplies none): `meta`, when
+    // present, once and an object; its `versionId`, when present, once, a decodable string and a FHIR id. A latest read
+    // accepts no version; a versioned read then fails the comparison.
+    private static bool TryReadVersion(JsonElement resource, out string? version)
+    {
+        version = null;
+        switch (Find(resource, "meta", out JsonElement meta))
+        {
+            case Member.Absent:
+                return true;
+            case Member.Malformed:
+                return false;
+        }
+
+        if (meta.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        switch (Find(meta, "versionId", out JsonElement versionId))
+        {
+            case Member.Absent:
+                return true;
+            case Member.Malformed:
+                return false;
+        }
+
+        version = versionId.ValueKind == JsonValueKind.String ? Decode(versionId) : null;
+        return version is not null && FhirSourceVersion.IsId(version);
+    }
 
     // The member `name` of the object `element` by enumerating its members, since JsonElement.TryGetProperty returns the
     // last of duplicate members and throws for a name it cannot decode: Malformed when a member's name cannot be decoded
@@ -229,7 +298,7 @@ internal static class FhirHydrationBundle
         }
     }
 
-    // The references to one Patient in the engine's subject positions of a resource and the resources it holds, and the
+    // The references to one Patient in a resource's own top-level subject elements (never a resource it holds), and the
     // one version they all name (SubjectVersion).
     private sealed class SubjectReferences(string sourceRestBase, string patientId)
     {
@@ -255,7 +324,6 @@ internal static class FhirHydrationBundle
             }
 
             ReadSubjects(resource, definition);
-            ReadHeld(resource, type, definition);
         }
 
         // FhirSource.CheckSubjects (FhirSource.Subjects.cs:54-85): the elements subject and patient of the resource's
@@ -369,52 +437,6 @@ internal static class FhirHydrationBundle
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             && uri.UserInfo.Length == 0
             && string.Equals(FhirIntegrationTenant.RestBase(written), sourceRestBase, StringComparison.Ordinal);
-
-        // The resources held by a resource or a backbone element of it, wherever R4 allows one (an element of type
-        // Resource), as the engine's admission reads them (SourceAdmission.AdmitResources, SourceAdmission.cs:460),
-        // found through the backbone elements (R4Schema.ChildDefinitionPath); data types hold no resource. A member name
-        // that cannot be decoded may be any of them.
-        private void ReadHeld(JsonElement element, string definitionPath, IType definition)
-        {
-            foreach (JsonProperty property in element.EnumerateObject())
-            {
-                if (Name(property) is not { } name)
-                {
-                    _current = true;
-                    return;
-                }
-
-                if (Child(definition, name) is not { Info.IsChoiceElement: false } child || child is not ITypeExtended extended)
-                {
-                    continue;
-                }
-
-                bool holdsResources = extended.Types.Any(type => type.Code == "Resource");
-                string? childPath = !string.IsNullOrEmpty(extended.ContentReference) ? extended.ContentReference.TrimStart('#')
-                    : extended.Types.Any(type => type.Code is "BackboneElement" or "Element") ? $"{definitionPath}.{name}"
-                    : null;
-                IType? backbone = holdsResources || childPath is null ? null : Schema.GetTypeDefinition(childPath);
-                if (!holdsResources && backbone is null)
-                {
-                    continue;
-                }
-
-                IEnumerable<JsonElement> items = child.IsCollection
-                    ? property.Value.ValueKind == JsonValueKind.Array ? property.Value.EnumerateArray() : []
-                    : [property.Value];
-                foreach (JsonElement item in items.Where(item => item.ValueKind == JsonValueKind.Object))
-                {
-                    if (backbone is null)
-                    {
-                        ReadResource(item);
-                    }
-                    else
-                    {
-                        ReadHeld(item, childPath!, backbone);
-                    }
-                }
-            }
-        }
 
         // R4Schema.Element (src/Core/Ignixa.OpenEhr.FhirConnect/Writing/R4Schema.cs:44): the child named `name`.
         private static IType? Child(IType definition, string name) =>

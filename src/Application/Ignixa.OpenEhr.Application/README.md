@@ -738,25 +738,40 @@ Entries are handled oldest first.
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id (its `resourceType` and `id` each present once, as strings that decode,
   among member names that all decode: a duplicate or undecodable identity field fails the entry as not the Patient,
-  never the run). When the resource's subject reference names a version of that Patient
-  (F196: the engine names the subject without its version, but resolves a versioned reference only to the version it
-  names), that version is read instead, `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base,
-  the validated id and `vid`, never from the reference's text; under the source's base like any read), and the answer
-  must also have that `meta.versionId` (`meta` and its `versionId` each once, decodable, as above), else the entry
-  fails as not the Patient (below); a 404 or 410 fails it as a Patient the source does not have, as for the current
-  version. The version is taken only from the subject positions the engine itself reads (F196-r1, mirroring
-  FhirConnect's `FhirSource.CheckSubjects`): for the resource and every resource it holds (`contained`,
-  `Bundle.entry.resource`, `Parameters.parameter.resource`), the R4 elements `subject` and `patient` **of that type**
-  that allow a Reference (every repetition of a repeating one), so a member the type does not have, such as
-  `Observation.patient`, is ignored as the engine ignores it. A reference names the Patient when it is
-  `Patient/{id}` or `{base}Patient/{id}`, optionally followed by `/_history/{vid}` (`vid` a FHIR id other than `.` or
-  `..`), with a written base that is the source's when compared canonically, as the configured base is validated and
-  the engine reports a base (`FhirIntegrationTenant.RestBase`: scheme and host case-insensitive, no default port, so
-  `https://fhir.example.org:443/r4/Patient/p1/_history/1` is the source's); a base with a dot segment, user
-  information, or a character outside the engine's reference grammar (`%`, `\`, white space) names no Patient. The
-  version is read only when every such reference names it: one that names no version (it resolves to the current
-  Patient), two different versions, or a subject position that cannot be read for certain (a duplicate or undecodable
-  member) reads the current Patient, and the engine reports what it then cannot resolve. The receipt, association and `FEEDER_AUDIT` are those of the history
+  never the run). A `meta` or `meta.versionId` the answer supplies is read as strictly on every read, the current
+  Patient's too (F196-r2): `meta` once and an object, its `versionId` once, a string that decodes and a FHIR id; a
+  duplicate, undecodable or malformed one fails the entry as not the Patient rather than bundling a Patient the engine
+  would drop. A current-version read requires no version. When the entry's resource bytes are not one JSON value the
+  Bundle can hold, the entry fails with `The FHIR resource version was not admitted or could not be converted.`
+  (never an exception out of the run).
+  Which version is read is the sync job's read policy, not the engine's: the engine names the subject without its
+  version, resolves a versioned reference only to the version it names, and may resolve an unversioned reference
+  against whatever version of the Patient the Bundle supplies, a historical one included. The job reads the current
+  Patient, `{SourceBaseUrl}/Patient/{id}`, unless the resource's own top-level subject elements name exactly one
+  version of that Patient and none of them names it without a version (F196); then it reads that version,
+  `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base, the validated id and `vid`, never
+  from the reference's text; under the source's base like any read), and the answer must also have that
+  `meta.versionId`, else the entry fails as not the Patient (below); a 404 or 410 fails it as a Patient the source
+  does not have, as for the current version. The subject elements are the R4 elements `subject` and `patient` **of the
+  entry resource's type** that allow a Reference (every repetition of a repeating one, mirroring FhirConnect's
+  `FhirSource.CheckSubjects`), so a member the type does not have, such as `Observation.patient`, is ignored as the
+  engine ignores it. Only the entry's resource itself is read (F196-r2): references in the resources it holds
+  (`contained`, `Bundle.entry.resource`, `Parameters.parameter.resource`) do not affect the version read, since which
+  of those the engine admits is its own decision (it drops a `Parameters` group with a `null` item, say); whether a
+  nested reference is satisfied by the version read is the engine's to resolve or report. In those elements a
+  reference names the Patient when it is `Patient/{id}` or `{base}Patient/{id}`, optionally followed by
+  `/_history/{vid}` (`vid` a FHIR id other than `.` or `..`), with a written base that is the source's when compared
+  canonically, as the configured base is validated and the engine reports a base (`FhirIntegrationTenant.RestBase`:
+  scheme and host case-insensitive, no default port, so `https://fhir.example.org:443/r4/Patient/p1/_history/1` is the
+  source's); a base with a dot segment, user information, or a character outside the engine's reference grammar (`%`,
+  `\`, white space) names no Patient. One that names no version, two different versions, or a subject element that
+  cannot be read for certain (a duplicate or undecodable member) reads the current Patient, and the engine reports
+  what it then cannot resolve. That canonical comparison is the job's, and only chooses the version once the engine
+  has named the Patient; whether a written reference establishes the subject at all is the engine's rule
+  (FhirConnect's `SubjectLiteral`), which takes a lower-case scheme and host only. So for
+  `HTTPS://FHIR.EXAMPLE.ORG/r4/Patient/p1/_history/1` the engine names no Patient of the source and nothing is read
+  or hydrated: the resource is converted alone (and fails as depending on a subject the job does not read when that
+  maps nothing, below). The receipt, association and `FEEDER_AUDIT` are those of the history
   entry's resource (`Type/id/_history/version`), which must be the root the engine reported for the resource alone.
   The sync job's `FEEDER_AUDIT` also records the entry's instant (`meta.lastUpdated`, or `response.lastModified`) as
   `originating_system_audit.time`, a `DV_DATE_TIME` in `yyyy-MM-ddTHH:mm:ss.fffffffzzz`, for

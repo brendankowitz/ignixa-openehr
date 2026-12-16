@@ -2606,6 +2606,71 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAVersionedSubjectAndAContainedParametersWhoseObservationNamesThePatientUnversioned_WhenRun_ThenTheVersionTheSubjectNamesIsRead()
+    {
+        // F196-r2: the version is read only from the entry resource's own top-level subject element. The contained
+        // Parameters (its group ends in null, which the engine drops) holds an Observation naming the Patient without a
+        // version; nested references do not affect the version read.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        JsonObject observation = JsonNode.Parse(ObservationOfSubject("obs", "1", "Patient/p1/_history/1"))!.AsObject();
+        observation["contained"] = JsonNode.Parse(
+            """[{"resourceType":"Parameters","id":"ps","parameter":[{"name":"x","resource":{"resourceType":"Observation","id":"inner","status":"final","code":{"text":"x"},"subject":{"reference":"Patient/p1"}}},null]}]""");
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1/_history/1");
+        _harness.Source.Requested.ShouldNotContain($"{Base}/Patient/p1");
+
+        // Lossy: the conversion reports content it does not map.
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
+        string composition = OpenEhrJson.Serialize((await VersionsAsync("obs")).ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>());
+        composition.ShouldContain("\"Original\"");
+        composition.ShouldNotContain("Current");
+    }
+
+    [Fact]
+    public async Task GivenALatestReadWhosePatientHasADuplicateVersionId_WhenRun_ThenTheEntryFailsAsNotThePatientAndTheRunContinues()
+    {
+        // F196-r2: a latest read requires no version, but a meta.versionId it supplies is read strictly (once,
+        // decodable, a FHIR id): a duplicate is not the Patient, rather than a bundle whose Patient the engine drops.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve(
+            $"{Base}/Patient/p1", """{"resourceType":"Patient","id":"p1","meta":{"versionId":"2","versionId":"2"},"name":[{"family":"Current"}]}""");
+        _harness.Source.Serve($"{Base}/Patient/p2", Patient("p2", family: "Next", version: "1"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfPatient("obs", "1")), Upsert(ObservationOfPatient("next", "1", patient: "p2"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Failed = 1 });
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.NotThePatientError, null));
+        (await AssociationAsync("obs")).ShouldBeNull();
+        (await ReceiptAsync("next", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenAVersionedSubjectReferenceWithAnUpperCaseSchemeAndHost_WhenRun_ThenTheEngineEstablishesNoPatientAndNothingIsHydrated()
+    {
+        // F196-r2: the job compares a written base canonically (scheme and host case-insensitive), but the engine's
+        // written-reference grammar for a subject (FhirConnect's SubjectLiteral) is lower-case in scheme and host, so it
+        // establishes no Patient from this literal: no Patient is read, whatever version the job would have chosen, and
+        // the probe, which maps nothing without the Patient, fails as depending on a subject the job does not read.
+        await _harness.MapOnlyTheSubjectsFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        _harness.Source.Serve($"{Base}/Patient/p1/_history/1", Patient("p1", family: "Original", version: "1"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfSubject("obs", "1", "HTTPS://FHIR.Example.ORG/r4/Patient/p1/_history/1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        (await ReceiptAsync("obs", "1")).ShouldBe(new SourceReceipt(Key("obs", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.UnreadSubjectError, null));
+        _harness.Source.Requested.ShouldNotContain(uri => uri.Contains("/Patient/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task GivenAnEntryWhoseReceiptFailsForGood_WhenRunAndReadAgainByLaterRuns_ThenPoisonIsCountedOnceOnTheAttemptThatFailedItAndNotAgain()
     {
         List<(string Instrument, double Value, Dictionary<string, object?> Tags)> measurements = [];

@@ -64,9 +64,10 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// first (a probe). When the probe is admitted, maps nothing (a composition without content) and reports no
 /// <c>unresolved-reference</c> issue, hydration could not change that (a resource of a type or code the mappings do not
 /// cover), so it is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing read or recorded. When the engine names a
-/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>, or
-/// <c>{base}/Patient/{id}/_history/{vid}</c> when every reference to it in the engine's subject positions names that
-/// version, which the answer must then be: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
+/// Patient of the tenant's source as its subject, the Patient is read from the source (<c>{base}/Patient/{id}</c>, the
+/// job's read policy, or <c>{base}/Patient/{id}/_history/{vid}</c> when every reference to it in the resource's own
+/// top-level subject elements names that version, which the answer must then be; nested resources' references do not
+/// affect the choice: <see cref="FhirHydrationBundle.SubjectVersion"/>) and
 /// the collection Bundle of the resource and the Patient (<see cref="FhirHydrationBundle"/>) is converted, with the
 /// entry's identity as the receipt (checked against the probe's root); otherwise the probe is the conversion. A hydrated
 /// conversion that is admitted but maps nothing is <see cref="FhirSyncItemOutcome.Skipped"/> with nothing recorded, so
@@ -634,8 +635,8 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         if (HydrationPatient(tenant, entry, result) is { } patientId)
         {
             // A versioned subject reference resolves only to the version it names, so when every reference to the Patient in
-            // the engine's subject positions names one version, it is read (its history URL, built from the configured base
-            // and the validated id and version) and must be the one answered; otherwise the current Patient.
+            // the resource's own top-level subject elements names one version, it is read (its history URL, built from the
+            // configured base and the validated id and version) and must be the one answered; otherwise the current Patient.
             string? patientVersion = FhirHydrationBundle.SubjectVersion(tenant.Source.SourceBaseUrl, entry, patientId);
             string patientPath = patientVersion is null ? $"{PatientType}/{patientId}" : $"{PatientType}/{patientId}/_history/{patientVersion}";
             var patientUri = new Uri($"{tenant.Source.SourceBaseUrl}/{patientPath}", UriKind.Absolute);
@@ -644,10 +645,12 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             switch (read)
             {
                 case FhirSourceRead.Succeeded succeeded:
-                    bundle = FhirHydrationBundle.Create(tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body);
-                    if (bundle is null)
+                    if (!FhirHydrationBundle.TryCreate(
+                        tenant.Source.SourceBaseUrl, entry, patientId, patientVersion, succeeded.Body, out bundle, out FhirHydrationBundle.Refusal refusal))
                     {
-                        return Step.Fail(NotThePatientError);
+                        // Not the Patient requested; or the entry's resource bytes are not one JSON value the Bundle can
+                        // hold, so it cannot be converted with its Patient, whatever the Patient read (never thrown).
+                        return Step.Fail(refusal == FhirHydrationBundle.Refusal.UnreadableEntry ? NotAdmittedError : NotThePatientError);
                     }
 
                     break;
