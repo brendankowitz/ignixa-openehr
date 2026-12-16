@@ -1794,6 +1794,195 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         (await ReceiptAsync("hr", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
     }
 
+    /// <summary>
+    /// Patient reads of <c>p1</c> that fail the entry when its probe maps something or reports a loss, with the text each
+    /// fails it with then: the source has no such Patient, its answer is too large or another Patient, or the engine does
+    /// not take it (a security label it withholds, a <c>meta</c> it does not admit, a <c>name</c> it drops).
+    /// </summary>
+    public static TheoryData<string> PatientReadFailures() =>
+        ["404", "410", "too large", "another Patient", "a security label", "a meta the engine does not admit", "a duplicated name member"];
+
+    [Theory]
+    [MemberData(nameof(PatientReadFailures))]
+    public async Task GivenAResourceTheTemplateMapsNothingOfWhosePatientCannotBeRead_WhenRun_ThenItIsSkippedAsUnmappedWithNothingStored(string failure)
+    {
+        // F220: the probe maps nothing and reports no loss, so its Patient could matter only to a mapping that reads the
+        // hydration Bundle's Patient entry, and a Patient that cannot be read or admitted adds nothing to it: the entry is
+        // skipped as it was before every named Patient was read (bcc92ad8), not failed for a Patient read nothing needs.
+        ServeFailedPatientRead(failure);
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 }, failure);
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await _harness.Store.FindEhrIdAsync(Tenant, PatientOne, CancellationToken.None)).ShouldBeNull();
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("404")]
+    [InlineData("a security label")]
+    public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndAPatientThatCannotBeRead_WhenRun_ThenTheResourceIsSkipped(string failure)
+    {
+        // F220: the only content would be the Bundle's Patient entry, which a Patient that cannot be read or admitted does
+        // not supply; the probe maps nothing and reports no loss, so the entry is skipped.
+        await _harness.MapTheBundlesPatientFamilyNameAsync();
+        ServeFailedPatientRead(failure);
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await AssociationAsync("hr")).ShouldBeNull();
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAResourceTheTemplateMapsNothingOfWhoseNestedVersionedReferenceTheCurrentPatientIsNot_WhenRun_ThenItIsSkipped()
+    {
+        // F220 on the F201-r1 path: the current Patient (version 2) is read and admitted, but the contained Observation's
+        // subject names version 1, so the hydrated conversion names no subject. With a mapping that maps it, that is the
+        // committer's refusal; with none (the probe maps nothing and reports no loss) it is skipped.
+        _harness.Source.Serve($"{Base}/Patient/p1", Patient("p1", family: "Current", version: "2"));
+        await _harness.ServeHistoryAsync([Upsert(ObservationOfFocus("obs", "1", InnerObservation("Patient/p1/_history/1")))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
+        (await ReceiptAsync("obs", "1")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("404", RunFhirSyncHandler.PatientMissingError)]
+    [InlineData("410", RunFhirSyncHandler.PatientMissingError)]
+    [InlineData("too large", RunFhirSyncHandler.PatientTooLargeError)]
+    [InlineData("another Patient", RunFhirSyncHandler.NotThePatientError)]
+    [InlineData("a security label", RunFhirSyncHandler.RefusedError)]
+    [InlineData("a meta the engine does not admit", RunFhirSyncHandler.PatientNotAdmittedError)]
+    public async Task GivenAMappedResourceWhosePatientCannotBeRead_WhenRun_ThenTheEntryStillFailsWithThatPatientsText(string failure, string error)
+    {
+        // F220 guard: the probe maps the readings, so the Patient read decides as before.
+        ServeFailedPatientRead(failure);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 }, failure);
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "1")).ShouldBe(new SourceReceipt(Key("bp", "1"), ReceiptState.Pending, 1, error, null));
+        (await AssociationAsync("bp")).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("404", RunFhirSyncHandler.PatientMissingError)]
+    [InlineData("a security label", RunFhirSyncHandler.RefusedError)]
+    public async Task GivenAResourceThatMapsNothingWhileItReportsALossAndAPatientThatCannotBeRead_WhenRun_ThenTheEntryStillFailsWithThatPatientsText(
+        string failure, string error)
+    {
+        // F220 guard: the probe reports a loss (its mapped code.text a number), so the Patient read decides as before.
+        ServeFailedPatientRead(failure);
+        JsonObject observation = JsonNode.Parse(ObservationWithoutReadings("po", "1"))!.AsObject();
+        observation["code"] = JsonNode.Parse("""{"text":123}""");
+        await _harness.ServeHistoryAsync([Upsert(observation.ToJsonString())]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("po", "1")).ShouldBe(new SourceReceipt(Key("po", "1"), ReceiptState.Pending, 1, error, null));
+    }
+
+    [Fact]
+    public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndAPatientWhoseFamilyItCannotCarry_WhenRun_ThenTheEntryFailsAsLostData()
+    {
+        // F220 guard: the probe maps nothing and reports no loss, but the Patient is read and admitted, and the hydrated
+        // conversion maps nothing (no meta.lastUpdated for the event time, a family name that is a number) while the Bundle
+        // mappings report what they could not carry.
+        await _harness.MapTheBundlesPatientFamilyNameAsync();
+        _harness.Source.Serve($"{Base}/Patient/p1", """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"},"name":[{"family":123}]}""");
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        view.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.SourceDataLossError, null));
+    }
+
+    [Fact]
+    public async Task GivenAMappingThatReadsThePatientEntryOfTheHydrationBundleAndAPatientWithSomeContent_WhenRun_ThenTheLossyContentIsCommitted()
+    {
+        // F220 guard: the hydrated conversion is decided before any skip, so content goes to the committer as before even
+        // when the probe maps nothing and some of the Patient's mapped data is lost (its family name a number).
+        await _harness.MapTheBundlesPatientFamilyNameAsync();
+        JsonObject patient = JsonNode.Parse(Patient("p1", family: "Bundled"))!.AsObject();
+        patient["name"]![0]!["family"] = 123;
+        _harness.Source.Serve($"{Base}/Patient/p1", patient.ToJsonString());
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Committed = 1, Lossy = 1 });
+        (await ReceiptAsync("hr", "1")).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
+    public async Task GivenAResourceTheTemplateMapsNothingOfWhosePatientReadFailsInTransport_WhenRun_ThenTheRunStopsWithTheClientReasonAndNothingRecorded()
+    {
+        // F220 guard: a transport failure is the source's or the network's, retryable, so it still stops the run.
+        const string Reason = "The FHIR source could not be reached, or broke off its response.";
+        _harness.Source.Serve(new Uri($"{Base}/Patient/p1"), new FhirSourceRead.Failed(Reason));
+        await _harness.ServeHistoryAsync([Upsert(OtherObservation("hr", "1"))]);
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.ShouldSatisfyAllConditions(
+            v => v.Outcome.ShouldBe(FhirSyncRunOutcome.Failed),
+            v => v.Reason.ShouldBe(Reason),
+            v => v.Counts.ShouldBe(FhirSyncCounts.None),
+            v => v.CheckpointAdvanced.ShouldBeFalse());
+        (await ReceiptAsync("hr", "1")).ShouldBeNull();
+        (await CheckpointAsync()).ShouldBeNull();
+    }
+
+    private void ServeFailedPatientRead(string failure)
+    {
+        var uri = new Uri($"{Base}/Patient/p1");
+        switch (failure)
+        {
+            case "404":
+                _harness.Source.Serve(uri, new FhirSourceRead.NotFound());
+                break;
+            case "410":
+                _harness.Source.Serve(uri, new FhirSourceRead.Gone());
+                break;
+            case "too large":
+                _harness.Source.Serve(uri, new FhirSourceRead.TooLarge());
+                break;
+            case "another Patient":
+                _harness.Source.Serve(uri.AbsoluteUri, Patient("p1", servedId: "p2"));
+                break;
+            case "a security label":
+                _harness.Source.Serve(
+                    uri.AbsoluteUri,
+                    """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","security":[{"system":"http://terminology.hl7.org/CodeSystem/v3-Confidentiality","code":"R"}]},"name":[{"family":"A"}]}""");
+                break;
+            case "a meta the engine does not admit":
+                _harness.Source.Serve(uri.AbsoluteUri, """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1","source":"a","source":"b"},"name":[{"family":"A"}]}""");
+                break;
+            case "a duplicated name member":
+                _harness.Source.Serve(uri.AbsoluteUri, """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"},"name":[{"family":"A","family":"B"}]}""");
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(failure), failure, null);
+        }
+    }
+
     [Fact]
     public async Task GivenAResourceWhoseOnlyMappedContentComesFromItsPatient_WhenRun_ThenThePatientIsReadAndTheHydratedCompositionIsCommitted()
     {
