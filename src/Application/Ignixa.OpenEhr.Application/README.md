@@ -66,7 +66,9 @@ any other CLR type is a programmer error and throws. The optional meta `_execute
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
 
-## FHIR Connect operations (Api contract for Bison, task 23)
+<a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
+
+## FHIR Connect operations (Api contract)
 
 The built-in FHIR integration (ADR 2612) as the Api serves it. Every operation is a Medino request whose handler returns
 an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the result with the Application's static writer
@@ -440,7 +442,9 @@ as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fideli
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
 `{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.
 
-## FHIR sync job (Api/Web contract for Bison, task 24)
+<a id="fhir-sync-job-apiweb-contract-for-bison-task-24"></a>
+
+## FHIR sync job (Api/Web contract)
 
 The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
 its system-level history and commits every resource version through the same committer as `$commit`
@@ -448,7 +452,6 @@ its system-level history and commits every resource version through the same com
 rest (p23b), and the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#fhir-sync-job), is the reference for it:
 the Web host schedules the runs (`FhirSyncHostedService`, a `BackgroundService`) and exports the metrics, and the Api
 serves the failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`, `FhirSyncAdminEndpoints`).
-The heading's "contract for Bison" is kept only so that links to its anchor still work.
 
 ### Configuration (`OpenEhr:FhirSync`)
 
@@ -497,7 +500,7 @@ caller's token is thrown). The caller builds the URI and parses the body.
   follow.`
 - A success body over `MaxResponseBytes` (declared or streamed) is abandoned, and the read is the typed
   `FhirSourceRead.TooLarge` rather than a failure with a sentence: the caller decides what it means (the walk stops at
-  it and the run shrinks the window, **Shrinking** below; a Patient read fails the entry, **Entries** below). A request
+  it and the run shrinks the window, **Shrinking** below; a Patient read skips or fails the entry, **Entries** below). A request
   over `RequestTimeout`: `The FHIR source did not answer within
   the request timeout.` A network failure: `The FHIR source could not be reached, or broke off its response.` Any
   other status: `The FHIR source answered with HTTP status {status}.` (the number only; the body is not read).
@@ -648,7 +651,8 @@ refused conversion's reason is on its receipt). No issue code, message, path or 
   not fit one run's bounds even in the shortest window a run reads; raise MaxPagesPerRun, PageSize or MaxWindowBytes.`
   or `A history page is larger than MaxResponseBytes even in the shortest window a run reads; lower PageSize or raise
   MaxResponseBytes.`), a Patient read's transport
-  failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, and a concurrent
+  failure (the client's sentence; 404, 410 or a Patient over `MaxResponseBytes` fail the entry instead, or skip it when
+  the probe maps nothing and reports no loss, and a concurrent
   supersession does not suppress the transport failure), `The run took longer than its RunTimeout.` or `The tenant's FHIR Connect
   configuration changed during the run.` (below)
   A failed run is a successful result, not a problem: no problem kind fits a source that misbehaves (there is no 502).
@@ -785,11 +789,13 @@ Entries are handled oldest first.
   `MaxPagesPerRun × PageSize`) and the commit converts the collection Bundle
   `[resource, Patient]` (each with its `fullUrl` on the source), built from the raw bytes; the Patient read must be a
   JSON object of type `Patient` with that id (its `resourceType` and `id` each present once, as strings that decode,
-  among member names that all decode: a duplicate or undecodable identity field fails the entry as not the Patient,
-  never the run). A `meta` or `meta.versionId` the answer supplies is read as strictly on every read, the current
+  among member names that all decode: a duplicate or undecodable identity field makes the answer not the Patient,
+  never failing the run). A `meta` or `meta.versionId` the answer supplies is read as strictly on every read, the current
   Patient's too (F196-r2): `meta` once and an object, its `versionId` once, a string that decodes and a FHIR id; a
-  duplicate, undecodable or malformed one fails the entry as not the Patient rather than bundling a Patient the engine
-  would drop. A current-version read requires no version. When the entry's resource bytes are not one JSON value the
+  duplicate, undecodable or malformed one makes the answer not the Patient rather than bundling a Patient the engine
+  would drop. A Patient read that gives no usable Patient (not the Patient, a 404 or 410, or one over
+  `MaxResponseBytes`) skips the entry when the probe maps nothing and reports no loss, and fails it otherwise (the
+  table below); a transport failure stops the run either way. A current-version read requires no version. When the entry's resource bytes are not one JSON value the
   Bundle can hold, the entry fails with `The FHIR resource version was not admitted or could not be converted.`
   (never an exception out of the run).
   Which version is read is the sync job's read policy, not the engine's: the engine names the subject without its
@@ -799,8 +805,8 @@ Entries are handled oldest first.
   version of that Patient and none of them names it without a version (F196); then it reads that version,
   `{SourceBaseUrl}/Patient/{id}/_history/{vid}` (built from the configured base, the validated id and `vid`, never
   from the reference's text; under the source's base like any read), and the answer must also have that
-  `meta.versionId`, else the entry fails as not the Patient (below); a 404 or 410 fails it as a Patient the source
-  does not have, as for the current version. The subject elements are the R4 elements `subject` and `patient` **of the
+  `meta.versionId`, else it is not the Patient; that, like a 404 or 410, is a read giving no usable Patient, decided as
+  above (skipped when the probe maps nothing and reports no loss, failed otherwise). The subject elements are the R4 elements `subject` and `patient` **of the
   entry resource's type** that allow a Reference (every repetition of a repeating one, mirroring FhirConnect's
   `FhirSource.CheckSubjects`), so a member the type does not have, such as `Observation.patient`, is ignored as the
   engine ignores it. Only the entry's resource itself is read (F196-r2): references in the resources it holds
@@ -838,10 +844,11 @@ Entries are handled oldest first.
   tell either: a reference elsewhere in the resource (an absolute one in a contained Bundle, say) can still name that
   Patient once its entry is dropped. This text is used only for that confirmed admission failure. A hydrated
   conversion whose Patient is admitted but which does not name it as the subject (no subject is established, for
-  example when a reference to the Patient names another version than the one read, which it does not resolve to) also
-  **fails**, whatever it maps, with the committer's refusal for want of a subject of the source (`The FHIR resource
-  version was refused: not admitted, no Patient of this source, or not conformant to the template.`), so it is neither
-  skipped as unmapped nor committed without its Patient. A hydration the engine does not admit at all is refused by the
+  example when a reference to the Patient names another version than the one read, which it does not resolve to) is
+  never committed without its Patient: it is **skipped** as unmapped when the probe and the hydration both map nothing
+  and report no loss and no fatal or error issue (F220-r1, below), and otherwise **fails** with the committer's refusal
+  for want of a subject of the source (`The FHIR resource version was refused: not admitted, no Patient of this source,
+  or not conformant to the template.`). A hydration the engine does not admit at all is refused by the
   committer with the same text (a Patient with a security label the engine withholds, say, which refuses the whole
   Bundle: one subject cannot be established without withheld evidence; or a resource within the engine's 4 MiB
   compact-input cap alone whose Bundle with its Patient is past it: the engine checks that limit before a Patient's
