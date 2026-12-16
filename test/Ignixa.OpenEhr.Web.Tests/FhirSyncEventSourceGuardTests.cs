@@ -30,6 +30,7 @@ public sealed class FhirSyncEventSourceGuardTests
     [InlineData("Private.InternalDiagnostics.System.Net.Sockets", EventLevel.Critical)]
     [InlineData("Private.InternalDiagnostics.System.Net.Security", EventLevel.Critical)]
     [InlineData("Private.InternalDiagnostics.System.Net.Security", EventLevel.Verbose)]
+    [InlineData("Private.InternalDiagnostics.System.Net.Quic", EventLevel.Verbose)]
     public async Task GivenAnEnabledSensitiveEventSource_WhenTheJobWouldRun_ThenItSkipsTheRunWithAnErrorAndRunsOnceItIsDisabled(
         string name, EventLevel level)
     {

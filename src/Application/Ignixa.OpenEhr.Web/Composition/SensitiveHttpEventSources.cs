@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.Tracing;
+using System.Net.Quic;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -41,6 +42,11 @@ internal static class SensitiveHttpEventSources
         // bytes, at Verbose with the Debug keyword): over https the request line, the bearer token and a token request's
         // client_secret, which the Sockets source above sees only as ciphertext.
         new("Private.InternalDiagnostics.System.Net.Security", typeof(SslStream), "System.Net.NetEventSource", source => source.IsEnabled()),
+
+        // Defence in depth: the sync client cannot reach HTTP/3 (its requests are HTTP/1.1 with RequestVersionOrLower,
+        // and SocketsHttpHandler tries QUIC only for a request of version 3 or with RequestVersionOrHigher), but QUIC's
+        // diagnostics would see what TLS protects if it ever did.
+        new("Private.InternalDiagnostics.System.Net.Quic", typeof(QuicException), "System.Net.NetEventSource", source => source.IsEnabled()),
     ];
 
     /// <summary>
