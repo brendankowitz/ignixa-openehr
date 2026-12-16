@@ -92,6 +92,24 @@ integration, so its FHIR Connect routes answer 501.
   that fails twice (`MaxAttempts` 2), such as an Observation whose Patient the FHIR server does not have, is failed for
   good and listed at `GET /tenant/1/admin/fhir-sync/failed-receipts`. Deletions are ignored. Each run logs one
   `FHIR sync run of tenant 1: ...` line (Api README, "FHIR sync job").
+- **Patient references.** openEHR links a resource to its Patient only when the reference names the tenant's source,
+  `http://localhost:8081/tenant/1`. Reference the Patient **relatively** (`Patient/{id}`, taken to be on the source) or
+  **absolutely with the in-namespace base** (`http://localhost:8081/tenant/1/Patient/{id}`). An absolute reference with
+  the host-facing port (`http://localhost:18081/tenant/1/Patient/{id}`) names another FHIR server as far as openEHR is
+  concerned, although it is the same server. The FHIR server accepts it (201, stored as written), but:
+  - the sync job refuses that version (one run counts it `failed`, the next `poison`), creates no EHR and lists a failed
+    receipt with `lastError` `The FHIR resource version was refused: not admitted, no Patient of this source, or not
+    conformant to the template.`;
+  - `$toopenehr` converts it with the entries unlinked (`PARTY_SELF` without `external_ref`) and the warning `The source's
+    Patient belongs to another FHIR server, so the entries are not linked to it.`;
+  - `$commit` answers 422 `The FHIR source's Patient belongs to another FHIR server.`
+
+  `Fhir__BaseUri` (set to `http://localhost:8081` on `fhir`) does not change any of this: the FHIR server stores
+  references as written, and the job reads them as stored. It only decides which absolute references the FHIR server
+  itself takes for its own, reconciling them with the relative form (for example in `?subject=` searches). Set to the
+  in-namespace root, the FHIR server agrees with openEHR: `8081` references are its own and `18081` ones are foreign.
+  Unset, the FHIR server takes the base from each request's `Host` header, so requests through port 18081 take
+  `18081` references for its own on the FHIR side while openEHR still refuses them.
 - **Why the two servers share a network namespace.** The sync job refuses a plain `http` FHIR source unless its host is
   loopback (Application README, "Configuration (`OpenEhr:FhirSync`)"), and a dev stack has no TLS. So `fhir` and
   `openehr` both run in the network namespace of the `net` service (`network_mode: "service:net"`), and `openehr`

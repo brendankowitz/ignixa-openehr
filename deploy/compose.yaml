@@ -171,8 +171,10 @@ services:
       # The image sets both; ASP.NET Core binds to ASPNETCORE_URLS, so set both to the one port.
       ASPNETCORE_URLS: http://+:8081
       ASPNETCORE_HTTP_PORTS: "8081"
-      # The service root the openEHR server reads it at, so absolute references it writes or recognises are stable
-      # whichever host port a client used.
+      # The service root as the openEHR server reads it. The FHIR server takes absolute references under it (root or
+      # /tenant/{id}/) for its own, reconciled with the relative form, whatever Host a request used; so it agrees with
+      # openEHR that http://localhost:8081/tenant/1/... is this server and :18081 is not. It rewrites no stored
+      # reference (deploy/README.md, "Patient references").
       Fhir__BaseUri: http://localhost:8081
       Logging__LogLevel__Default: Information
       Logging__LogLevel__Ignixa: Information
