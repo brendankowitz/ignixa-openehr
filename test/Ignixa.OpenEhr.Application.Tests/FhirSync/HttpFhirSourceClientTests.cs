@@ -76,6 +76,39 @@ public sealed class HttpFhirSourceClientTests
         server.Requests.ShouldHaveSingleItem();
     }
 
+    [Fact]
+    public async Task GivenAVersionedPatientRead_WhenRead_ThenItsHistoryPathIsTheRequestTargetAsBuilt()
+    {
+        // F196's hydration reads {base}/Patient/{id}/_history/{vid}: the request on the wire names exactly that version
+        // under the base's path, not the current Patient or another path the URI could be rewritten to.
+        const string patient = """{"resourceType":"Patient","id":"p1","meta":{"versionId":"1"}}""";
+        await using var server = new LoopbackHttpServer(_ => StubResponse.Json(200, patient));
+        using HttpFhirSourceClient client = Client(server);
+
+        FhirSourceRead read = await client.GetAsync(TenantId, new Uri($"{server.Origin}/fhir/Patient/p1/_history/1"), CancellationToken.None);
+
+        Encoding.UTF8.GetString(read.ShouldBeOfType<FhirSourceRead.Succeeded>().Body.Span).ShouldBe(patient);
+        StubRequest request = server.Requests.ShouldHaveSingleItem();
+        request.Method.ShouldBe("GET");
+        request.Target.ShouldBe("/fhir/Patient/p1/_history/1");
+    }
+
+    [Theory]
+    [InlineData("{origin}/fhir/Patient/p1/_history/../../../../admin")]
+    [InlineData("{origin}/fhir/Patient/p1/_history/1%2F..%2F..%2F..%2F..%2Fadmin")]
+    [InlineData("{origin}/fhir/Patient/p1%2F_history%2F1")]
+    [InlineData("{origin}/fhir/Patient/p1/_history/%2e%2e%2f%2e%2e")]
+    public async Task GivenAVersionedPatientReadWithDotOrEncodedSegmentsTheBaseCheckRefuses_WhenRead_ThenNothingIsSent(string pattern)
+    {
+        await using var server = new LoopbackHttpServer(_ => StubResponse.Json(200, "{}"));
+        using HttpFhirSourceClient client = Client(server);
+
+        FhirSourceRead read = await client.GetAsync(TenantId, Expand(pattern, server), CancellationToken.None);
+
+        read.ShouldBe(new FhirSourceRead.Failed(HttpFhirSourceClient.OutsideBase));
+        server.Requests.ShouldBeEmpty();
+    }
+
     [Theory]
     [MemberData(nameof(UrisNotUnderTheBase))]
     public async Task GivenAUriNotUnderTheBase_WhenRead_ThenItIsRefusedWithoutBeingSent(string pattern)
