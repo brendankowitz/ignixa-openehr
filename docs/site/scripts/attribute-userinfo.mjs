@@ -16,8 +16,12 @@ const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
 const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
-const BASE64_RUN = /^[A-Za-z0-9+/=\t\n\f\r ]*/;
+// A base64 body as written in a URL: base64 characters, whitespace and percent-escapes (`%2B`, `%2F`, `%3D`). One
+// character class, not an alternation, so a long run costs no regexp backtracking stack; a `%` that starts no escape
+// stays a `%` when decoded, which ends the data.
+const BASE64_RUN = /^[A-Za-z0-9+/=%\t\n\f\r ]*/;
 const BASE64_SPACE = /[\t\n\f\r ]/g;
+const BASE64_DATA = /^[A-Za-z0-9+/]*/;
 // A printable attribute name; any other (a tokenizer accepts control characters in one) is not shown in a log.
 const PRINTABLE_NAME = /^[A-Za-z_:][A-Za-z0-9_:.-]*$/;
 
@@ -38,21 +42,25 @@ class Budget {
 // The payload decoders. Each knows the size of its output before it decodes, and decodes only if `budget` takes it:
 // undefined means the payload does not fit, so nothing past the budget is ever built.
 
-/** `raw` with each `%XX` decoded to the byte it names, as one Latin-1 code unit: each escape turns three units into one. */
+/** `raw` with each `%XX` decoded to the byte it names, as one Latin-1 code unit. */
+const percentDecode = (raw) => raw.replace(PERCENT_ESCAPES, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+
+/** `raw`, percent-decoded: each escape turns three units into one. */
 function percentPayload(raw, budget) {
   let escapes = 0;
   for (const _ of raw.matchAll(PERCENT_ESCAPES)) {
     escapes += 1;
   }
-  return budget.take(raw.length - 2 * escapes) ? raw.replace(PERCENT_ESCAPES, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))) : undefined;
+  return budget.take(raw.length - 2 * escapes) ? percentDecode(raw) : undefined;
 }
 
 /**
- * The base64 run `run` decoded as Latin-1. Whitespace is dropped and the data ends at its first `=`, as a browser's
- * decoder reads it, so the output is floor(3/4) of the characters left.
+ * The base64 run `run` as a browser decodes a data: URL's body, percent-decoded and then base64-decoded, as Latin-1:
+ * one payload, one level. Whitespace is dropped and the data ends at the first character that is not base64 (its `=`
+ * padding, say), so the output is floor(3/4) of the characters left. The percent-decoded run is no longer than `run`.
  */
 function base64Payload(run, budget) {
-  const data = run.replace(BASE64_SPACE, '').split('=', 1)[0];
+  const data = BASE64_DATA.exec(percentDecode(run).replace(BASE64_SPACE, ''))[0];
   return budget.take(Math.floor((data.length * 3) / 4)) ? Buffer.from(data, 'base64').toString('latin1') : undefined;
 }
 
@@ -64,13 +72,13 @@ const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined
  * URL in it, scanned at the next level (scan). With `decode` false, only the text itself is judged.
  * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
  * first comma that follows its scheme, before the next `data:`, and is read as one of:
- * - percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data: URL's
- *   body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next level,
- *   which reads every later data: URL; none is read at this level. It may run past the URL (into a sibling, decoded
- *   twice): judging too much fails closed. A base64 one is decoded from its scheme, its header and all, so its base64
- *   is decoded at the next level.
- * - otherwise, up to the next `data:` or the end of the text: its base64 run decoded, if its header holds `;base64`, or
- *   as it stands. So a data: URL in a list (`srcset`, several `url()`s) is read beside the one before it, not in it.
+ * - if its header holds `;base64`: the base64 run there, escapes and all, percent- and base64-decoded as one payload.
+ * - else percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data:
+ *   URL's body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next
+ *   level, which reads every later data: URL; none is read at this level. It may run past the URL (into a sibling,
+ *   decoded twice): judging too much fails closed.
+ * - else as it stands, up to the next `data:` or the end of the text. So a data: URL in a list (`srcset`, several
+ *   `url()`s) is read beside the one before it, not in it.
  * Each payload is charged to `budget` before it is decoded, and one that would be scanned past MAX_DEPTH is refused,
  * undecoded, as is one the budget cannot take.
  */
@@ -97,12 +105,12 @@ function scanText(text, depth, budget, decode = true) {
       return DATA_BOUND;
     }
     const base64 = BASE64_HEADER.test(plain.slice(start, comma));
-    const toEnd = lastEscape > comma;
+    const toEnd = !base64 && lastEscape > comma;
     let payload;
-    if (toEnd) {
-      payload = percentPayload(plain.slice(base64 ? start : comma + 1), budget);
-    } else if (base64) {
+    if (base64) {
       payload = base64Payload(BASE64_RUN.exec(plain.slice(comma + 1, end))[0], budget);
+    } else if (toEnd) {
+      payload = percentPayload(plain.slice(comma + 1), budget);
     } else {
       payload = plainPayload(plain.slice(comma + 1, end), budget);
     }

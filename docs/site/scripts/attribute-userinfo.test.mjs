@@ -53,6 +53,15 @@ describe('textUserinfo', () => {
     assert.equal(textUserinfo(nested(5, 'https://example.org/a.png')), BOUND);
   });
 
+  it('decodes a percent-escaped base64 payload in one level, not two', () => {
+    const nested = (levels, inner) => (levels === 0 ? inner : `data:text/plain;base64,${b64(`x ${nested(levels - 1, inner)} y`)}`);
+    const escaped = (text) => `data:text/plain;base64,${encodeURIComponent(b64(text)).replace(/=/g, '%3D')}`;
+    assert.match(escaped('clean?>'), /%2F|%2B|%3D/, 'the base64 is escaped');
+    assert.equal(textUserinfo(nested(3, escaped('clean?>'))), undefined);
+    assert.equal(textUserinfo(nested(3, escaped(`<img src='${URL}'>`))), DATA);
+    assert.equal(textUserinfo(nested(4, escaped('clean?>'))), BOUND);
+  });
+
   it('bounds a plain payload, one neither percent-escaped nor base64, as any other', () => {
     assert.equal(textUserinfo(`data:,${'a'.repeat(1024 * 1024)}`), undefined);
     assert.equal(textUserinfo(`data:,${'a'.repeat(1024 * 1024 + 1)}`), BOUND);
@@ -88,6 +97,9 @@ describe('textUserinfo', () => {
     const base64Decodes = () => from.mock.calls.filter((call) => call.arguments[1] === 'base64').length;
     assert.equal(textUserinfo(oversize), BOUND);
     assert.equal(base64Decodes(), 0, 'decoded the oversize payload');
+    // 12 million characters: the run is read without a regexp backtracking stack, so it is refused, not thrown on.
+    assert.equal(textUserinfo(`data:;base64,${'QUFB'.repeat(3_000_000)}%3D`), BOUND);
+    assert.equal(base64Decodes(), 0, 'decoded the 12 million character payload');
     assert.equal(textUserinfo(fifth), BOUND);
     assert.equal(base64Decodes(), 4, 'decoded the fifth level');
   });
