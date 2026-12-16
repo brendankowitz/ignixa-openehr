@@ -146,6 +146,8 @@ public sealed class FhirSyncOptionsTests : IDisposable
     // The Application's rules (FhirSyncOptionsValidator), reported under the section with the option path.
     [Theory]
     [InlineData("Tenants:0:Interval", "00:00:00", "OpenEhr:FhirSync:Tenants[0].Interval: the interval must be positive and at most 49 days.")]
+    [InlineData("Tenants:0:Interval", "00:00:00.0000001", "OpenEhr:FhirSync:Tenants[0].Interval: the interval must be at least 00:00:01.")]
+    [InlineData("Tenants:0:Interval", "00:00:00.9999999", "OpenEhr:FhirSync:Tenants[0].Interval: the interval must be at least 00:00:01.")]
     [InlineData("Tenants:0:PageSize", "1001", "OpenEhr:FhirSync:Tenants[0].PageSize: the page size must be 1 to 1000.")]
     [InlineData("Tenants:0:TemplateId", " ", "OpenEhr:FhirSync:Tenants[0].TemplateId: the template id is blank.")]
     [InlineData("Tenants:0:Auth:BearerToken", "Zq7Secret\r\nX-Injected: 1", "OpenEhr:FhirSync:Tenants[0].Auth.BearerToken: the Bearer mode needs a bearer token")]
@@ -159,6 +161,27 @@ public sealed class FhirSyncOptionsTests : IDisposable
         failure.ShouldContain("OptionsValidationException");
         failure.ShouldContain(expected);
         failure.ShouldNotContain(Secret);
+    }
+
+    [Fact]
+    public void GivenAnIntervalOfOneSecond_WhenHostStarts_ThenItIsAccepted()
+    {
+        using WebFactory factory = ValidTenant().WithSetting($"{Section}:Tenants:0:Interval", "00:00:01");
+        using HttpClient client = factory.CreateClient();
+
+        factory.Services.GetRequiredService<FhirSyncSettings>().Tenants.ShouldHaveSingleItem().Interval.ShouldBe(TimeSpan.FromSeconds(1));
+    }
+
+    // An interval that is not positive is the Application's failure alone; the host's floor is not repeated.
+    [Fact]
+    public void GivenAZeroInterval_WhenHostStarts_ThenOnlyTheApplicationsRuleIsReported()
+    {
+        using WebFactory factory = ValidTenant().WithSetting($"{Section}:Tenants:0:Interval", "00:00:00");
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OpenEhr:FhirSync:Tenants[0].Interval: the interval must be positive and at most 49 days.");
+        failure.ShouldNotContain("must be at least 00:00:01");
     }
 
     [Fact]
