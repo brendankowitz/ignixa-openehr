@@ -1,20 +1,22 @@
-# Ignixa openEHR reference deployment: SQL Server + the openEHR server.
+# Ignixa openEHR reference deployment: SQL Server, the Ignixa FHIR server and the openEHR server (FHIR integration and
+# sync job on tenant 1).
 #
 #   cp deploy/.env.example deploy/.env      # then edit it (see the comments there)
 #   docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 #
 # *** DEVELOPMENT AND LOCAL USE ONLY. ***
-# This file runs the server with no authentication (OpenEhr__Authentication__Mode=LocalDemo, see below), the SQL
-# Server `sa` login and a password in an environment variable. None of that is acceptable on a shared network or in
-# production. See deploy/README.md, "Authentication", for the production configuration.
+# This file runs both servers with no authentication (OpenEhr__Authentication__Mode=LocalDemo, and the FHIR server's
+# authorization off, see below), the SQL Server `sa` login and a password in an environment variable. None of that is
+# acceptable on a shared network or in production. See deploy/README.md, "Authentication", for the production
+# configuration.
 #
 # Works under any compose project name (`-p <name>`); every name below is project-scoped.
 
 name: ignixa-openehr
 
 services:
-  # One-shot, runs FIRST: validates the two values that are interpolated into T-SQL (database name) and into the
-  # server's ADO.NET connection string (password). It must precede sqlserver: SQL Server fixes the sa password when it
+  # One-shot, runs FIRST: validates the values that are interpolated into T-SQL (database names) and into the
+  # servers' ADO.NET connection strings (password). It must precede sqlserver: SQL Server fixes the sa password when it
   # first initialises the data volume, so a bad value caught only afterwards would stay in the volume. A rejected
   # value stops the stack here, before SQL Server starts. Messages never echo the value. The mssql image is reused
   # (already pulled for sqlserver) with bash as entrypoint, and no network is attached.
@@ -24,6 +26,7 @@ services:
     environment:
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
       OPENEHR_SQL_DATABASE: ${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr}
+      IGNIXA_FHIR_SQL_DATABASE: ${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir}
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
@@ -32,6 +35,16 @@ services:
         name_re='^[A-Za-z][A-Za-z0-9_]{0,63}$$'
         if ! [[ "$$OPENEHR_SQL_DATABASE" =~ $$name_re ]]; then
           echo "OPENEHR_SQL_DATABASE is invalid: use 1 to 64 letters, digits or underscores, starting with a letter." >&2
+          exit 1
+        fi
+        if ! [[ "$$IGNIXA_FHIR_SQL_DATABASE" =~ $$name_re ]]; then
+          echo "IGNIXA_FHIR_SQL_DATABASE is invalid: use 1 to 64 letters, digits or underscores, starting with a letter." >&2
+          exit 1
+        fi
+        # Each server deploys its own schema into its database, so they must not share one. SQL Server's default
+        # collation compares names ignoring case, so the comparison does too (both are ASCII after the checks above).
+        if [ "$${OPENEHR_SQL_DATABASE,,}" = "$${IGNIXA_FHIR_SQL_DATABASE,,}" ]; then
+          echo "OPENEHR_SQL_DATABASE and IGNIXA_FHIR_SQL_DATABASE must name different databases." >&2
           exit 1
         fi
         # Password: printable ASCII (0x21-0x7E, so no spaces) without ; ' " { } or the dollar sign. Checked byte-wise
@@ -75,7 +88,9 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  # One-shot: the server never creates its database (Api README, "Schema deployment"), so create it here, idempotently.
+  # One-shot: creates both servers' databases, idempotently. The openEHR server never creates its database (Api README,
+  # "Schema deployment"). The FHIR server could create its own in Development, but creating it here as well (same
+  # options as its own CREATE DATABASE) lets the wait below cover it: the FHIR server deploys its schema into it.
   db-init:
     image: mcr.microsoft.com/mssql/server:2022-latest
     depends_on:
@@ -84,7 +99,8 @@ services:
     environment:
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set it in deploy/.env (copy deploy/.env.example)}
       OPENEHR_SQL_DATABASE: ${OPENEHR_SQL_DATABASE:-IgnixaOpenEhr}
-    # Only creates the database; the values were already validated by config-check, which runs before sqlserver.
+      IGNIXA_FHIR_SQL_DATABASE: ${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir}
+    # Only creates the databases; the values were already validated by config-check, which runs before sqlserver.
     command:
       - /bin/bash
       - -c
@@ -93,18 +109,107 @@ services:
         # The password reaches sqlcmd through SQLCMDPASSWORD (inherited by every sqlcmd below), never as an argument,
         # so it does not appear in the host's process list.
         export SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD"
-        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa "$$@"; }
-        sql -Q "IF DB_ID(N'$$OPENEHR_SQL_DATABASE') IS NULL CREATE DATABASE [$$OPENEHR_SQL_DATABASE]"
-        # After a restart the database persisted in the volume is still recovering when sqlserver first reports
-        # healthy, and logins to it fail until it is online. Wait for that, so the server's schema deployment never
+        # Every sqlcmd here is bounded: -l is the login timeout, and each call sets -t, its query timeout. The net
+        # service's start period is derived from these bounds (DeployFhirServiceTests), so keep them explicit.
+        sql() { /opt/mssql-tools18/bin/sqlcmd -C -b -S sqlserver -U sa -l 5 "$$@"; }
+        # After a restart a database persisted in the volume is still recovering when sqlserver first reports
+        # healthy, and logins to it fail until it is online. Wait for that, so neither server's schema deployment
         # races the recovery.
-        for _ in $$(seq 1 60); do
-          if sql -d "$$OPENEHR_SQL_DATABASE" -Q "SELECT 1" >/dev/null 2>&1; then exit 0; fi
-          sleep 2
+        online() {
+          for _ in $$(seq 1 60); do
+            if sql -t 5 -d "$$1" -Q "SELECT 1" >/dev/null 2>&1; then return 0; fi
+            sleep 2
+          done
+          echo "Database $$1 did not come online." >&2
+          return 1
+        }
+        for db in "$$OPENEHR_SQL_DATABASE" "$$IGNIXA_FHIR_SQL_DATABASE"; do
+          sql -t 30 -Q "IF DB_ID(N'$$db') IS NULL CREATE DATABASE [$$db]"
+          online "$$db"
         done
-        echo "Database $$OPENEHR_SQL_DATABASE did not come online." >&2
-        exit 1
     restart: "no"
+
+  # Holds the network namespace the fhir and openehr services share, like a Kubernetes pod's pause container, and
+  # publishes both servers' host ports (a service in another's namespace cannot publish ports).
+  #
+  # Why a shared namespace: the openEHR sync job refuses an `http` FHIR source unless its host is loopback
+  # (Application README, "Configuration (OpenEhr:FhirSync)"), and TLS is out of scope for a dev stack, so the two
+  # servers reach each other on localhost: fhir listens on 8081, openehr on 8080. In production the source is `https`
+  # on its own host and no namespace is shared.
+  #
+  # Why a separate holder: a namespace lives as long as the container that owns it. This one does nothing, so it is
+  # never restarted with a server, and restarting or recreating fhir or openehr alone leaves the other reachable. Only
+  # recreating or restarting THIS service strands both: then recreate them too (`up -d --force-recreate fhir openehr`).
+  # It is on the default network, so `sqlserver` resolves from both servers. The mssql image is reused (already pulled);
+  # the trap makes `down` and `stop` end it at once, where a bare `sleep` as PID 1 would wait for the stop timeout.
+  net:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM; sleep infinity & wait"]
+    ports:
+      # Loopback only.
+      - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
+      - "127.0.0.1:${FHIR_HTTP_PORT:-18081}:8081"
+    healthcheck:
+      # Healthy only while both servers answer in THIS namespace and `sqlserver` resolves from it. After net restarts,
+      # the servers are stranded in the old namespace, where their own probes still pass; this probe fails, so net
+      # turns unhealthy (start_period + retries x interval after the restart: 2430 s, about 40 minutes) until they are
+      # recreated. Same bash /dev/tcp probe as deploy/Dockerfile, and getent, both in the mssql image ($$ stops compose
+      # interpolating). Nothing waits for net to be healthy (that would be circular): the servers depend on it being
+      # started.
+      # The start period covers the worst case of the whole chain that comes after net starts: sqlserver, db-init's
+      # waits for both databases, fhir and openehr, each its start_period + retries x (interval + timeout), 2360 s in
+      # all, rounded up. A long start period does not slow a normal start (a container is healthy at its first passing
+      # probe); it only delays noticing a stranded namespace. DeployFhirServiceTests derives the sum from this file and
+      # deploy/Dockerfile, so raising any of those bounds without raising this one fails that test.
+      test: ["CMD", "bash", "-c", "probe() { exec 3<>/dev/tcp/127.0.0.1/$$1 && printf 'GET %s HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' \"$$2\" >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]; }; probe 8080 /health/live && probe 8081 /tenant/1/metadata && getent hosts sqlserver >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 2400s
+    restart: unless-stopped
+
+  # The Ignixa FHIR server: the FHIR system of record, and the source the openEHR server's sync job polls.
+  # Pinned by digest so the stack cannot change under you (tag `release`, OCI revision
+  # e6d85eb379ea251fa039e27e4f586d630f3d87c0 of github.com/brendankowitz/ignixa-fhir). It runs as `nonroot`.
+  # It is in the net service's namespace (see there) and listens on 8081, which net publishes.
+  fhir:
+    image: ghcr.io/brendankowitz/ignixa-fhir@sha256:f796ecf3bdb9988a56c81511f713d41fe4ddada54b268e679e7eef83e451b473
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      net:
+        condition: service_started
+    network_mode: "service:net"
+    environment:
+      # DEVELOPMENT ONLY. Development lets the FHIR server use a password connection string (its Managed Identity
+      # guard refuses one otherwise) and deploy its schema into an empty tenant database. It also leaves its
+      # authorization off (set explicitly below): every request is admitted, with no token.
+      ASPNETCORE_ENVIRONMENT: Development
+      Authorization__Enabled: "false"
+      Authorization__RequireAuthentication: "false"
+      # The image sets both; ASP.NET Core binds to ASPNETCORE_URLS, so set both to the one port.
+      ASPNETCORE_URLS: http://+:8081
+      ASPNETCORE_HTTP_PORTS: "8081"
+      # The service root as the openEHR server reads it. The FHIR server takes absolute references under it (root or
+      # /tenant/{id}/) for its own, reconciled with the relative form, whatever Host a request used; so it agrees with
+      # openEHR that http://localhost:8081/tenant/1/... is this server and :18081 is not. It rewrites no stored
+      # reference (deploy/README.md, "Patient references").
+      Fhir__BaseUri: http://localhost:8081
+      Logging__LogLevel__Default: Information
+      Logging__LogLevel__Ignixa: Information
+      # Tenant 1 (tenant 0, its system partition, inherits this connection string). DEVELOPMENT ONLY: the sa login
+      # and the password from deploy/.env (config-check refuses ; ' " { } in it), as an environment value, never an argument.
+      Tenants__Configurations__1__Storage__Type: SqlServer
+      Tenants__Configurations__1__Storage__ConnectionString: "Server=sqlserver,1433;Database=${IGNIXA_FHIR_SQL_DATABASE:-IgnixaFhir};User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true"
+    healthcheck:
+      # No health endpoint in the image; tenant 1's CapabilityStatement answers 200 once the server and its tenant
+      # database are up. Same bash /dev/tcp probe as deploy/Dockerfile ($$ stops compose interpolating).
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /tenant/1/metadata HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *' 200 '* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+    restart: unless-stopped
 
   openehr:
     image: ignixa-openehr:local
@@ -115,10 +220,25 @@ services:
         # Override in deploy/.env when api.nuget.org is not reachable from containers.
         NUGET_SOURCE: ${NUGET_SOURCE:-https://api.nuget.org/v3/index.json}
     depends_on:
-      db-init:
-        condition: service_completed_successfully
-    ports:
-      - "127.0.0.1:${OPENEHR_HTTP_PORT:-18080}:8080"
+      fhir:
+        condition: service_healthy
+      net:
+        condition: service_started
+    # In the net service's namespace with fhir (see net): the FHIR source is http://localhost:8081, and this server's
+    # 8080 is published by net.
+    network_mode: "service:net"
+    # The FHIR Connect bootstrap tree, as read-only binds of the vendored files (never copies; long syntax because of
+    # the space in the OPT's name). The layout is {BootstrapPath}/{tenantId}/templates/*.opt and
+    # {BootstrapPath}/{tenantId}/mappings/** (Application README, "Bootstrap and reload").
+    volumes:
+      - type: bind
+        source: "../vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt"
+        target: "/bootstrap/1/templates/Blood Pressure.opt"
+        read_only: true
+      - type: bind
+        source: "../vendor/openfhir-fixtures/ported/blood_pressure"
+        target: "/bootstrap/1/mappings"
+        read_only: true
     environment:
       # --- Authentication: DEVELOPMENT / LOCAL ONLY -------------------------------------------------------------
       # LocalDemo authenticates EVERY request as a fixed `local-demo` principal: there is no token and no tenant
@@ -156,6 +276,34 @@ services:
       # share this one database; before enabling it for tenants that do not trust each other read "SQL workload
       # isolation" in src/Application/Ignixa.OpenEhr.Api/README.md (Resource Governor plus the executor caps).
       OpenEhr__Api__Aql__Enabled: "true"
+
+      # --- FHIR integration: tenant 1 only (tenant 2 has none, so its FHIR Connect routes answer 501) ------------
+      # The engine is bootstrapped at startup from the read-only tree mounted above. SourceBaseUrl is the fhir
+      # service's tenant 1 in canonical form (no final slash); it is also the namespace of the EHR subjects the sync
+      # job creates. Language must be a language of the tenant's templates (the blood pressure OPT is `en`).
+      OpenEhr__FhirIntegration__BootstrapPath: /bootstrap
+      OpenEhr__FhirIntegration__Tenants__0__TenantId: "1"
+      OpenEhr__FhirIntegration__Tenants__0__SourceBaseUrl: http://localhost:8081/tenant/1
+      OpenEhr__FhirIntegration__Tenants__0__Language: en
+
+      # --- FHIR sync job: polls tenant 1's FHIR history into openEHR --------------------------------------------
+      # Dev timings: a run every 5 s that reads up to 2 s before now, and a version that fails twice is failed for good
+      # (a poison receipt, listed at GET /tenant/1/admin/fhir-sync/failed-receipts). The first run reads the whole
+      # history from InitialStart. The values are quoted so YAML keeps them as written (the host reads them strictly).
+      OpenEhr__FhirSync__Tenants__0__TenantId: "1"
+      OpenEhr__FhirSync__Tenants__0__Enabled: "true"
+      OpenEhr__FhirSync__Tenants__0__TemplateId: "Blood Pressure"
+      OpenEhr__FhirSync__Tenants__0__InitialStart: "2020-01-01T00:00:00Z"
+      OpenEhr__FhirSync__Tenants__0__Interval: "00:00:05"
+      OpenEhr__FhirSync__Tenants__0__Skew: "00:00:02"
+      # Each run starts its window this long before the checkpoint, so it re-reads what earlier runs committed (receipts
+      # make that a no-op). Pinned, not left to the default: the E2E idempotence proof (FhirSyncE2ETests) relies on each
+      # run re-reading the window, and DeployFhirServiceTests checks it stays longer than Interval + Skew.
+      OpenEhr__FhirSync__Tenants__0__Overlap: "00:05:00"
+      OpenEhr__FhirSync__Tenants__0__MaxAttempts: "2"
+      OpenEhr__FhirSync__Tenants__0__DeleteMode: Ignore
+      # The fhir service has no authentication (DEVELOPMENT ONLY); a production source takes Bearer or ClientCredentials.
+      OpenEhr__FhirSync__Tenants__0__Auth__Mode: None
     # The probe (bash /dev/tcp against /health/live) is the HEALTHCHECK in deploy/Dockerfile; only the timing is set here.
     healthcheck:
       interval: 10s

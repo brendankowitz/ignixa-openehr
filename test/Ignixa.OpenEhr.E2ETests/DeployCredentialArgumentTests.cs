@@ -111,7 +111,7 @@ public sealed partial class DeployCredentialArgumentTests
     public void GivenHealthcheckHandoffOnlyInATrailingComment_WhenChecked_ThenTheHealthcheckCheckFails()
     {
         string withoutHandoff = Mutate(RealCompose(), HealthcheckHandoff, string.Empty);
-        string compose = Mutate(withoutHandoff, ">/dev/null\"]", ">/dev/null\"] # SQLCMDPASSWORD=\\\"$$MSSQL_SA_PASSWORD\\\" /opt/mssql-tools18/bin/sqlcmd");
+        string compose = Mutate(withoutHandoff, "\\\"SELECT 1\\\" >/dev/null\"]", "\\\"SELECT 1\\\" >/dev/null\"] # SQLCMDPASSWORD=\\\"$$MSSQL_SA_PASSWORD\\\" /opt/mssql-tools18/bin/sqlcmd");
 
         ComposeCredentialHandoff.CheckHealthcheck(compose).ShouldNotBeNull();
     }

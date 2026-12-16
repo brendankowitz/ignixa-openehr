@@ -65,6 +65,22 @@ public sealed class E2EEnvironmentTests
         target.FailureReason.ShouldBeNull();
     }
 
+    // Any byte from the server is an answer: a response that starts and then stalls, before or after its status line, is
+    // a broken server, never a missing one.
+    [Theory]
+    [InlineData("HTTP/1.1 503 Service Unavailable\r\n")]
+    [InlineData("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n")]
+    [InlineData("HTTP/1.1 5")]
+    public void GivenStackThatStartsAResponseAndStalls_WhenResolve_ThenFailsAsStalledAndDoesNotSkip(string partialResponse)
+    {
+        using var stub = StubHttpServer.SendingThenStalling(partialResponse);
+
+        StackTarget target = E2EEnvironment.Resolve(stub.Root.ToString());
+
+        AssertFails(target, stub.Root, "stalled");
+        target.FailureReason.ShouldNotBeNull().ShouldContain("2 s");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
