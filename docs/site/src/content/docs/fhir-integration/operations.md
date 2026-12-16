@@ -192,11 +192,14 @@ integration tenant. The compose stack runs it for tenant 1; see the
   when it has none), and a `Completed` run can advance the checkpoint. A backlog is caught up over successive runs only
   while the overlap plus the shortest window fits one run's bounds; otherwise the run fails, and its reason names the
   bounds to change.
-- **HTTP EventSource guard.** Before each run the job checks `System.Net.Http` and the
-  `Private.InternalDiagnostics.System.Net` sources, which would record its Patient ids or credentials. While any
-  session enables one of them, the run is skipped and logged at Error. The check runs only at the start of a run, so a
-  session enabled during a run still records that run's remaining requests: keep these sources disabled wherever the
-  job runs. See [HTTP EventSource guard](/ignixa-openehr/reference/api/#http-eventsource-guard-f172).
+- **HTTP EventSource guard.** Before each run the job checks exactly five EventSources, at any level:
+  `System.Net.Http` and `Private.InternalDiagnostics.System.Net.Http`, `.Sockets`, `.Security` and `.Quic`. Between
+  them they would record its Patient ids or credentials. While any session enables one of them, the run is skipped and
+  logged at Error (event 5). A source the check cannot find to probe cannot be shown to be disabled, so the run is
+  skipped and logged at Error too (event 6). Other `System.Net` sources are not checked. The check runs only at the
+  start of a run, so a session enabled during a run still records that run's remaining requests: keep these sources
+  disabled wherever the job runs. See
+  [HTTP EventSource guard](/ignixa-openehr/reference/api/#http-eventsource-guard-f172).
 
 ### One runner per tenant
 
