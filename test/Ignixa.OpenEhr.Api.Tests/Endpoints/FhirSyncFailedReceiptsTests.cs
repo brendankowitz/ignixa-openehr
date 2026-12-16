@@ -222,7 +222,7 @@ public sealed class FhirSyncFailedReceiptsTests : IDisposable
         (await response.ShouldBeOpenEhrErrorAsync(501)).ShouldBe("FHIR Connect is not configured for this tenant.");
     }
 
-    // The SQL Server store until p24b: no receipt query port.
+    // An ingestion store without the receipt query port (IIngestionReceiptQuery), answered before the limit is checked.
     [Fact]
     public async Task GivenAStoreWithoutTheReceiptQuery_WhenListed_Then501()
     {

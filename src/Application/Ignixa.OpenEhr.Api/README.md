@@ -799,9 +799,9 @@ is its only durable record (Application README, Known limits).
 The refusals are the Application's (Running the job): `This server's storage cannot run the FHIR sync job safely.`
 (501); `FHIR Connect is not configured for this tenant.` (no engine: no bootstrap folder for the tenant, or a reload that
 has not happened yet); `The templateId is not a template this tenant's FHIR Connect mappings convert to.` A bootstrap or
-a reload may fix the last two; the next interval tries again. **With the SQL Server store every run is refused** (501,
-event 2 once per tenant per interval) until p24b gives it the receipt and checkpoint ports and the whole subject link
-(Application README, Storage): keep `Enabled` `false` for every sync tenant of a SQL Server host until then.
+a reload may fix the last two; the next interval tries again. The first answers a store without the checkpoint and
+receipt query ports or the whole subject link (Application README, Storage); both stores this host composes, SQL Server
+and in-memory, implement them, so the job runs on either.
 
 ### HTTP EventSource guard (F172)
 
@@ -870,9 +870,9 @@ good. A refused or skipped run records nothing.
   source's base URL. The job's logs, metrics and run summary carry no source identifier. A composition the job (or
   `$commit`) committed carries its own source identity in its `FEEDER_AUDIT` (`system_id` the `SourceBaseUrl`, `id`
   `{type}/{id}/_history/{versionId}`), which every reader of the tenant sees through the composition routes.
-- **Problems**: 501 `This server's storage cannot list FHIR ingestion receipts.` for a store without the receipt query
-  (the SQL Server store until p24b), then 501 `FHIR Connect is not configured for this tenant.` for a tenant the FHIR
-  integration does not serve; 400 as above. Entries with a foreign `fullUrl` leave no receipt and are never listed.
+- **Problems**: 501 `This server's storage cannot list FHIR ingestion receipts.` for an ingestion store without the
+  receipt query (`IIngestionReceiptQuery`; both stores this host composes implement it), then 501 `FHIR Connect is not
+  configured for this tenant.` for a tenant the FHIR integration does not serve; 400 as above. Entries with a foreign `fullUrl` leave no receipt and are never listed.
 
 ### Operator rules
 
