@@ -74,7 +74,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// (<see cref="ContributionWrite.ExpectedSubject"/>, its key, and <see cref="ContributionWrite.ExpectedSubjectLink"/>, the
 /// key with the <see cref="FhirSubjectReference.Scheme"/> scheme and <see cref="FhirSubjectReference.PartyType"/> party
 /// type), receipt or not, so the store refuses it rather than file the composition under another Patient, or under a
-/// subject that kept the Patient's key but changed its scheme or party type after the checks (F163).
+/// subject that kept the Patient's key but changed its scheme or party type after the checks (F163). A deletion
+/// (<see cref="DeleteAsync"/>) pins the Patient it checked the EHR's link against, and once pinned it answers no problem
+/// but its two standing refusals without reading the link again and finding exactly that Patient's: a problem that
+/// follows a relink after the check (the same EHR_STATUS update making the EHR not modifiable, which planning refuses
+/// before the store's atomic subject check can) is the relink refusal, never a problem a later run would plan afresh after.
 /// </para>
 /// <para>
 /// Order (the FHIR sync job's commits and deletions, <see cref="CommitConversionAsync"/> with an instant and
@@ -353,12 +357,15 @@ internal sealed class FhirSourceCommitter(
     /// <see cref="FhirSourceDeletion.Refused"/>, nothing written, so a refusal stands until a newer version supersedes the
     /// deletion, whatever the audit and the link have come to agree on since.
     /// Concurrency and storage as for <see cref="CommitAsync"/>: planned again at most <see cref="MaxAttempts"/> attempts,
-    /// then <see cref="OpenEhrProblem.AlreadyExists"/>, unless the store refused any of them because the EHR was not linked
-    /// to the Patient when it wrote (<see cref="CommitResult.SubjectLinkMismatch"/>): then the answer is the relink refusal
-    /// (<see cref="OpenEhrProblem.Unprocessable"/>), so a link that moves away before every write and back before every
-    /// replan leaves the refusal that stands, not contention after which a later attempt would plan afresh. Likewise, once
-    /// the store has refused an attempt that way, a later attempt's answer that is neither a success nor the overtaken
-    /// refusal (any problem: the EHR locked meanwhile, say, or an ordering refusal) is the relink refusal.
+    /// then <see cref="OpenEhrProblem.AlreadyExists"/>. Once an attempt has pinned the Patient, no answer that is neither a
+    /// success nor one of the two refusals above (which stand) is returned unless the EHR's link has been re-read as exactly
+    /// the pinned Patient's FHIR Patient link: a problem of the committer (the EHR made not modifiable by the same
+    /// EHR_STATUS update that relinked it, after the link was checked and before planning read it again, say), a store
+    /// result it maps, an ordering refusal on a retry, and running out of attempts. When the link is someone else's, or the
+    /// store refused any attempt because the EHR was not linked to the Patient when it wrote
+    /// (<see cref="CommitResult.SubjectLinkMismatch"/>, a link that moves away before every write and back before every
+    /// replan, say), the answer is the relink refusal (<see cref="OpenEhrProblem.Unprocessable"/>) instead, so a problem a
+    /// relink caused never leaves a later attempt to plan afresh against the new Patient.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FhirSourceDeletion>> DeleteAsync(
@@ -374,31 +381,44 @@ internal sealed class FhirSourceCommitter(
         var deletion = new FhirSourceVersion(receipt.VersionId, lastUpdated);
         DeletionPin? pinned = null;
         bool linkMismatched = false;
-        for (int attempt = 0; attempt < MaxAttempts; attempt++)
+        OpenEhrResult<FhirSourceDeletion>? answer = null;
+        for (int attempt = 0; attempt < MaxAttempts && answer is null; attempt++)
         {
-            (OpenEhrResult<FhirSourceDeletion>? answer, pinned, bool mismatched) = await TryDeleteAsync(
+            (answer, pinned, bool mismatched) = await TryDeleteAsync(
                     tenantId, systemId, receipt, deletion, refusedBefore, pinned, cancellationToken)
                 .ConfigureAwait(false);
-            if (answer is not null)
-            {
-                // An attempt the store refused because the EHR was not linked to the pinned Patient when it wrote saw the
-                // relink: any later answer but a success or the overtaken pin refusal (which stands already) is the relink
-                // refusal, so a problem after the link was restored (the EHR locked, say) never leaves a later run to plan
-                // afresh.
-                return linkMismatched && !answer.IsSuccess && answer.Problem is not OpenEhrProblem.NotLatest { Message: DeletionOvertaken }
-                    ? new OpenEhrProblem.Unprocessable([DeletedEhrRelinked])
-                    : answer;
-            }
-
             linkMismatched |= mismatched;
         }
 
-        // Every attempt ran out the same way: a link that keeps moving away before each write and back before each replan is
-        // still a relink, so the refusal that stands is the relink's, never contention a later run would plan afresh after.
-        return linkMismatched
-            ? new OpenEhrProblem.Unprocessable([DeletedEhrRelinked])
-            : new OpenEhrProblem.AlreadyExists(Contended);
+        // Every answer, running out of attempts included, is settled against the pin in one place, so no path that ends
+        // after a Patient was pinned can leave a problem that does not stand without the link re-read as that Patient's.
+        return await SettleAsync(tenantId, answer ?? new OpenEhrProblem.AlreadyExists(Contended), pinned, linkMismatched, cancellationToken)
+            .ConfigureAwait(false);
     }
+
+    // The answer of a deletion that pinned the Patient (pinned; null when no attempt got as far as pinning): a success, or a
+    // refusal that stands (the relink or the overtaken refusal, which the sync job keeps on the receipt), is returned as
+    // is. Any other problem (the committer's own, such as the EHR made not modifiable before planning read it again, a store
+    // result it maps, an ordering refusal on a retry, or contention when the attempts ran out) does not stand, so a later
+    // run would plan afresh against whatever Patient the audit and the link agree on by then. It is returned only when no
+    // attempt's write was refused for the subject (linkMismatched) and the EHR's link, read now, is still exactly the
+    // pinned Patient's FHIR Patient link (the check the deletion made before pinning); otherwise the EHR was relinked at
+    // some point after the pin and the answer is the relink refusal, so the problem a relink caused never hides it.
+    private async Task<OpenEhrResult<FhirSourceDeletion>> SettleAsync(
+        TenantId tenantId, OpenEhrResult<FhirSourceDeletion> answer, DeletionPin? pinned, bool linkMismatched, CancellationToken cancellationToken)
+    {
+        if (answer.IsSuccess || pinned is null || IsStandingRefusal(answer.Problem))
+        {
+            return answer;
+        }
+
+        return !linkMismatched && await IsLinkedToPatientAsync(tenantId, pinned.EhrId, pinned.Patient, cancellationToken).ConfigureAwait(false)
+            ? answer
+            : new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]);
+    }
+
+    private static bool IsStandingRefusal(OpenEhrProblem problem) =>
+        problem is OpenEhrProblem.Unprocessable { Errors: [DeletedEhrRelinked] } or OpenEhrProblem.NotLatest { Message: DeletionOvertaken };
 
     private static bool IsRefusal(FhirConnectIssue issue) =>
         issue.Severity is FhirConnectIssueSeverity.Fatal or FhirConnectIssueSeverity.Error;
@@ -709,7 +729,7 @@ internal sealed class FhirSourceCommitter(
             return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned, false);
         }
 
-        DeletionPin pin = pinned ?? new DeletionPin(subject, latest.Uid);
+        DeletionPin pin = pinned ?? new DeletionPin(association.EhrId, subject, latest.Uid);
 
         // The deleted version's commit audit records the deletion's own source version, written with its receipt, so a
         // later version of the resource is ordered against the deletion even when its walk does not hold it. A delete
@@ -893,8 +913,9 @@ internal sealed class FhirSourceCommitter(
     }
 
     /// <summary>
-    /// What the first attempt of a deletion that planned pinned for every retry: the Patient the composition was committed
-    /// for and the composition version the deletion was planned against.
+    /// What the first attempt of a deletion that planned pinned for every retry: the EHR it was planned in, the Patient the
+    /// composition was committed for (whose FHIR Patient link that EHR had then) and the composition version the deletion
+    /// was planned against.
     /// </summary>
-    private sealed record DeletionPin(SubjectKey Patient, ObjectVersionId Version);
+    private sealed record DeletionPin(Guid EhrId, SubjectKey Patient, ObjectVersionId Version);
 }

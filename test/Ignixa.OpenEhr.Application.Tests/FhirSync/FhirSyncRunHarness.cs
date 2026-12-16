@@ -122,11 +122,23 @@ internal sealed class FhirSyncRunHarness : IDisposable
     }
 
     /// <summary>
-    /// Builds the handler over the harness, with a unit of work or ingestion store in place of the in-memory store's, and
-    /// a clock in place of <see cref="Time"/> for the handler alone (its run deadline, say).
+    /// Builds the handler over the harness, with a unit of work, ingestion store or versioned object store (the committer's
+    /// reads of compositions and EHR_STATUS versions) in place of the in-memory store's, and a clock in place of
+    /// <see cref="Time"/> for the handler alone (its run deadline, say).
     /// </summary>
-    public RunFhirSyncHandler Handler(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null, TimeProvider? timeProvider = null) =>
-        new(SyncSettings(), Source, Committer(unitOfWork, ingestion), Integration.Registry, ingestion ?? Store, timeProvider ?? Time, Metrics);
+    public RunFhirSyncHandler Handler(
+        IOpenEhrUnitOfWork? unitOfWork = null,
+        IIngestionStore? ingestion = null,
+        TimeProvider? timeProvider = null,
+        IVersionedObjectStore? versionedObjects = null) =>
+        new(
+            SyncSettings(),
+            Source,
+            Committer(unitOfWork, ingestion, versionedObjects),
+            Integration.Registry,
+            ingestion ?? Store,
+            timeProvider ?? Time,
+            Metrics);
 
     /// <summary>
     /// Commits <paramref name="resource"/> as <c>$commit</c> does (a separate writer from the sync job, straight to the
@@ -156,6 +168,24 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// </summary>
     public Task SetModifiableAsync(string patient, bool isModifiable) =>
         UpdateEhrStatusAsync(patient, status => status.IsModifiable = isModifiable);
+
+    /// <summary>
+    /// Links the EHR of the Patient <paramref name="from"/> to the Patient <paramref name="to"/> and makes it not
+    /// modifiable, in one EHR_STATUS update straight to the store (as another writer would).
+    /// </summary>
+    public Task RelinkAndLockAsync(string from, string to) =>
+        UpdateEhrStatusAsync(from, status =>
+        {
+            status.Subject = FhirSubjectReference.ForPatient(Base, to);
+            status.IsModifiable = false;
+        });
+
+    /// <summary>The uid of the EHR_STATUS of the EHR now linked to the Patient <paramref name="patient"/>.</summary>
+    public async Task<Guid> EhrStatusUidAsync(string patient)
+    {
+        Guid ehrId = (await Store.FindEhrIdAsync(Tenant, new SubjectKey(Base, patient), CancellationToken.None)).ShouldNotBeNull();
+        return (await Store.GetAsync(Tenant, ehrId, CancellationToken.None)).ShouldNotBeNull().EhrStatusUid;
+    }
 
     /// <summary>
     /// Changes the id scheme of the subject of the EHR of the Patient <paramref name="patient"/> to
@@ -412,7 +442,12 @@ internal sealed class FhirSyncRunHarness : IDisposable
 
     private FhirSyncSettings SyncSettings() => FhirSyncTestSettings.Settings(Integration.Settings, Options);
 
-    private FhirSourceCommitter Committer(IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null)
+    /// <summary>
+    /// The committer the handler uses, over the harness with the given stores in place of the in-memory store's: for a test
+    /// of one of its answers (<see cref="FhirSourceCommitter.DeleteAsync"/>, say) without a run around it.
+    /// </summary>
+    public FhirSourceCommitter Committer(
+        IOpenEhrUnitOfWork? unitOfWork = null, IIngestionStore? ingestion = null, IVersionedObjectStore? versionedObjects = null)
     {
         var options = new OpenEhrApplicationOptions();
         return new FhirSourceCommitter(
@@ -423,7 +458,7 @@ internal sealed class FhirSyncRunHarness : IDisposable
             ingestion ?? Store,
             Store,
             Store,
-            Store,
+            versionedObjects ?? Store,
             unitOfWork ?? Store,
             new ConfiguredSystemIdProvider(options),
             options,

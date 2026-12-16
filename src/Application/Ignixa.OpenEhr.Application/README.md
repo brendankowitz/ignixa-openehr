@@ -755,7 +755,15 @@ Entries are handled oldest first.
   precondition) and the attempts run out: a link that moves away before every write and back before every replan is a
   relink, never contention after which a later run would plan afresh. Once the store has refused an attempt that way,
   any later attempt that ends neither in success nor as overtaken (below) fails the same way, whatever its own problem
-  (the EHR made not modifiable after the link was restored, say). The retry is pinned to the
+  (the EHR made not modifiable after the link was restored, say). More generally, once an attempt has pinned the
+  Patient, the deletion never fails with any other problem (the committer's, such as `The Patient's EHR is not
+  modifiable.`; a store result; an ordering refusal on a retry; contention when the attempts run out) unless the EHR's
+  link, read again after that problem, is still exactly the pinned Patient's FHIR Patient link; otherwise it fails with
+  the relink text above. So one EHR_STATUS update that relinks the EHR and makes it not modifiable, landing after the
+  deletion checked the link and before planning read the EHR_STATUS again (planning refuses the locked EHR before the
+  store's atomic subject check can refuse the relink), records the relink refusal, which stands, not a problem after
+  which a later run, once the EHR is unlocked and `$commit` has stored an older version for the new Patient, would
+  plan afresh and delete that Patient's composition. The retry is pinned to the
   composition version the first attempt planned against as well: when the Patient still matches but the composition
   has another latest version that does not supersede the deletion (a `$commit` of an older FHIR version of the
   resource, for the same Patient, after the deletion was planned; a newer one supersedes it), the entry fails with `The

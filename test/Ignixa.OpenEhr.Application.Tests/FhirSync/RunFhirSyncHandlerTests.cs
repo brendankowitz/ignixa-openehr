@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
@@ -589,6 +590,103 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         next.CheckpointAdvanced.ShouldBeFalse();
         (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
         (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Fact]
+    public async Task GivenOneEhrStatusUpdateRelinksAndLocksTheEhrAfterTheDeletionsLinkCheckAndBeforeItsPlan_WhenThePlanIsRefusedAsNotModifiable_ThenTheRelinkRefusalStandsAndALaterRunNeverDeletesTheNewPatientsComposition()
+    {
+        // The deletion checks the link (p1) and pins p1; right after that read, before planning reads the EHR_STATUS again,
+        // one update relinks the EHR to p2 and locks it. Planning answers NotModifiable before the store's atomic subject
+        // check could, so the store never refuses the attempt for the subject. A pinned deletion answers no problem without
+        // the link re-verified as the pinned Patient's: here it is p2's, so the answer is the relink refusal, which stands.
+        _harness.Options.DeleteMode = FhirSyncDeleteMode.Delete;
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        string deletion = Delete("Observation", "bp", "4");
+        await _harness.ServeHistoryAsync([deletion]);
+        var statuses = new InterleavingVersionedObjectStore(_harness.Store);
+        bool interleaved = false;
+        statuses.AfterNextLatestRead(await _harness.EhrStatusUidAsync("p1"), async () =>
+        {
+            interleaved = true;
+            await _harness.RelinkAndLockAsync(from: "p1", to: "p2");
+        });
+
+        FhirSyncRunView first = (await _harness.Handler(versionedObjects: statuses).HandleAsync(new RunFhirSyncCommand(Tenant), CancellationToken.None)).Value;
+
+        interleaved.ShouldBeTrue();
+        first.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        first.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1"]);
+
+        // The EHR is unlocked, still p2's, and $commit stores v3 for p2, older than the deletion: the audit and the link
+        // agree on p2, so a run that planned afresh would delete p2's composition.
+        await _harness.SetModifiableAsync("p2", isModifiable: true);
+        (await _harness.CommitAsync(Observation("bp", "3", patient: "p2"))).Outcome.ShouldBe(CommitFhirOutcome.Updated);
+        _harness.Time.Advance(TimeSpan.FromMinutes(1));
+        await _harness.ServeHistoryAsync([deletion]);
+
+        FhirSyncRunView next = (await _harness.RunAsync()).Value;
+
+        next.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
+        next.CheckpointAdvanced.ShouldBeFalse();
+        (await ReceiptAsync("bp", "4")).ShouldBe(new SourceReceipt(Key("bp", "4"), ReceiptState.Pending, 2, RunFhirSyncHandler.PatientRelinkedError, null));
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1", "Observation/bp/_history/3"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAPinnedDeletionAttemptEndingWithAnotherProblem_WhenTheLinkMovedOrNot_ThenItIsTheRelinkRefusalOnlyWhenTheLinkIsNoLongerThePinnedPatients(
+        bool retriesRunOut)
+    {
+        // The store answers every write with one result and writes nothing: a problem the committer maps
+        // (ContributionAlreadyExists), or an association conflict every attempt replans after until the attempts run out
+        // (contention). When the EHR is relinked to p2 at the last write, after that attempt's link check and pin, the answer
+        // is the relink refusal; when the link is still p1's, the problem is returned unchanged.
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp", "1"))]);
+        _harness.ServePatient("p1");
+        (await _harness.RunAsync()).Value.Counts.Committed.ShouldBe(1);
+        CommitResult answer = retriesRunOut ? new CommitResult.AssociationConflict(null) : new CommitResult.ContributionAlreadyExists(Guid.NewGuid());
+        int lastWrite = retriesRunOut ? FhirSourceCommitter.MaxAttempts : 1;
+        bool relink = false;
+        int writes = 0;
+        IEnforcesSubjectLinkIdentity store = Substitute.For<IEnforcesSubjectLinkIdentity>();
+        store.CommitAsync(Arg.Any<TenantId>(), Arg.Any<ContributionWrite>(), Arg.Any<IngestionWrite?>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                if (++writes == lastWrite && relink)
+                {
+                    await _harness.RelinkAsync(from: "p1", to: "p2");
+                }
+
+                return answer;
+            });
+        FhirSourceCommitter committer = _harness.Committer(unitOfWork: store);
+        DateTimeOffset lastUpdated = Updated.AddMinutes(1);
+
+        OpenEhrResult<FhirSourceDeletion> unmoved = await committer.DeleteAsync(Tenant, Key("bp", "4"), lastUpdated, refusedBefore: false, CancellationToken.None);
+
+        writes.ShouldBe(lastWrite);
+        unmoved.IsSuccess.ShouldBeFalse();
+        OpenEhrProblem.AlreadyExists problem = unmoved.Problem.ShouldBeOfType<OpenEhrProblem.AlreadyExists>();
+        if (!retriesRunOut)
+        {
+            problem.ShouldBe(ContributionCommitter.Map(answer).Problem);
+        }
+
+        writes = 0;
+        relink = true;
+
+        OpenEhrResult<FhirSourceDeletion> moved = await committer.DeleteAsync(Tenant, Key("bp", "4"), lastUpdated, refusedBefore: false, CancellationToken.None);
+
+        writes.ShouldBe(lastWrite);
+        moved.IsSuccess.ShouldBeFalse();
+        moved.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
+        (await _harness.SourceVersionsAsync("bp")).ShouldBe(["Observation/bp/_history/1"]);
     }
 
     [Fact]
