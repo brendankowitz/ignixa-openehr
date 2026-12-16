@@ -66,7 +66,9 @@ any other CLR type is a programmer error and throws. The optional meta `_execute
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
 it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
 
-## FHIR Connect operations (Api contract for Bison, task 23)
+<a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
+
+## FHIR Connect operations (Api contract)
 
 The built-in FHIR integration (ADR 2612) as the Api serves it. Every operation is a Medino request whose handler returns
 an `OpenEhrResult<T>`; the Api maps the request, sends it, and streams the result with the Application's static writer
@@ -440,7 +442,9 @@ as the extension `http://ignixa.org/fhir/StructureDefinition/fhir-connect-fideli
 the engine produced no Bundle (an engine-level fatal issue) the response is still 200:
 `{"resourceType":"Bundle","type":"collection","entry":[{"resource": OperationOutcome}]}`.
 
-## FHIR sync job (Api/Web contract for Bison, task 24)
+<a id="fhir-sync-job-apiweb-contract-for-bison-task-24"></a>
+
+## FHIR sync job (Api/Web contract)
 
 The sync job polls each configured tenant's FHIR source (the FHIR integration's `SourceBaseUrl` for the tenant) for
 its system-level history and commits every resource version through the same committer as `$commit`
@@ -448,7 +452,6 @@ its system-level history and commits every resource version through the same com
 rest (p23b), and the Api README, [FHIR sync job](../Ignixa.OpenEhr.Api/README.md#fhir-sync-job), is the reference for it:
 the Web host schedules the runs (`FhirSyncHostedService`, a `BackgroundService`) and exports the metrics, and the Api
 serves the failed-receipts listing (`GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts`, `FhirSyncAdminEndpoints`).
-The heading's "contract for Bison" is kept only so that links to its anchor still work.
 
 ### Configuration (`OpenEhr:FhirSync`)
 
