@@ -170,6 +170,71 @@ public abstract class SubjectLinkPreconditionContractTests : OpenEhrStoreContrac
         (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
     }
 
+    // F167: a backdated write is a programmer error that a store throws, but only once the preconditions before it have
+    // passed. The subject precondition is one of them (CheckEhr, the subject link, the contribution uid, then the
+    // backdating checks), so a write that is both backdated and names a mismatching subject reports the mismatch. The
+    // control in each case (the same write stating no subject) shows the write is backdated: it throws.
+    [Fact]
+    public async Task GivenAContributionCommittedBeforeItsExistingEhrWasCreated_WhenItExpectsAMismatchingSubject_ThenSubjectLinkMismatchIsReportedBeforeTheBackdatingIsThrown()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectB, minutes: 5);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion(versionId: "1");
+        ContributionWrite backdated = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(4), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(4))]);
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, backdated, null, CancellationToken.None));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            Expecting(backdated, SubjectA),
+            TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid, TestRm.At(10)),
+            CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, backdated, compositionUid, receipt);
+    }
+
+    [Fact]
+    public async Task GivenAVersionCommittedBeforeTheVersionItFollows_WhenItExpectsAMismatchingSubject_ThenSubjectLinkMismatchIsReportedBeforeTheBackdatingIsThrown()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(5)));
+        ContributionWrite backdated = TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(4));
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, backdated, null, CancellationToken.None));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, Expecting(backdated, SubjectA), null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
+        (await stores.Contributions.GetAsync(Tenant1, ehr.EhrId, backdated.Uid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .ShouldNotBeNull().Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task GivenANewEhrWhoseContributionIsCommittedBeforeItIsCreated_WhenItExpectsAMismatchingSubject_ThenSubjectLinkMismatchIsReportedBeforeTheBackdatingIsThrown()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        var ehrId = Guid.NewGuid();
+        ContributionWrite backdated = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(4),
+            [TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), SubjectB, TestRm.At(5))],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(5)));
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, backdated, null, CancellationToken.None));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, Expecting(backdated, SubjectA), null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehrId));
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectB, CancellationToken.None)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenACommitExpectsASubject_ThenEhrNotFoundIsReportedFirst()
     {
