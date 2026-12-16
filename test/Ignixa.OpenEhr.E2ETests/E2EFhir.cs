@@ -41,7 +41,14 @@ internal static class E2EFhir
     public static async Task<string> PutObservationAsync(string id, string subjectReference, int systolic, CancellationToken cancellationToken)
     {
         JsonNode written = await PutAsync($"Observation/{id}", E2EFhirData.BloodPressureObservation(id, subjectReference, systolic: systolic), cancellationToken);
-        return written["meta"]?["versionId"]?.GetValue<string>().ShouldNotBeNull($"the FHIR server's answer to PUT Observation/{id} has no meta.versionId")!;
+        return VersionId(written, $"the FHIR server's answer to PUT Observation/{id}");
+    }
+
+    /// <summary>The <c>meta.versionId</c> of a FHIR resource; fails naming <paramref name="answer"/> and what is missing (<c>meta</c> or <c>meta.versionId</c>).</summary>
+    public static string VersionId(JsonNode resource, string answer)
+    {
+        JsonNode meta = resource["meta"].ShouldNotBeNull($"{answer} has no meta");
+        return meta["versionId"].ShouldNotBeNull($"{answer} has no meta.versionId").GetValue<string>();
     }
 
     /// <summary>POSTs <paramref name="fhirJson"/> to <c>/tenant/{tenantId}/fhir-connect/$commit?templateId=Blood%20Pressure</c>.</summary>
@@ -78,7 +85,8 @@ internal static class E2EFhir
         }
 
         error["code"].ShouldNotBeNull().GetValue<int>().ShouldBe((int)status);
-        return [.. error["errors"].ShouldNotBeNull().AsArray().Select(e => e?["value"]?.GetValue<string>() ?? string.Empty)];
+        return [.. error["errors"].ShouldNotBeNull().AsArray().Select((entry, i) =>
+            entry.ShouldNotBeNull($"errors[{i}] of the {(int)status} answer is null")["value"].ShouldNotBeNull($"errors[{i}] of the {(int)status} answer has no value").GetValue<string>())];
     }
 
     /// <summary>

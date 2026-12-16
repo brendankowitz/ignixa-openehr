@@ -28,11 +28,11 @@ public sealed class FhirConnectE2ETests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
         JsonNode counts = await E2EFhir.ReadJsonAsync(response, timeout.Token);
-        counts["engineRegistered"]!.GetValue<bool>().ShouldBeTrue();
-        counts["mappableTemplates"]!.GetValue<int>().ShouldBe(1);
+        counts["engineRegistered"].ShouldNotBeNull("the reload counts have no engineRegistered").GetValue<bool>().ShouldBeTrue();
+        counts["mappableTemplates"].ShouldNotBeNull("the reload counts have no mappableTemplates").GetValue<int>().ShouldBe(1);
 
         // The template was provisioned at startup, so a reload finds it unchanged.
-        counts["templatesProvisioned"]!.GetValue<int>().ShouldBe(0);
+        counts["templatesProvisioned"].ShouldNotBeNull("the reload counts have no templatesProvisioned").GetValue<int>().ShouldBe(0);
     }
 
     [E2EFact]

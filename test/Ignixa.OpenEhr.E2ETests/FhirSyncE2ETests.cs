@@ -51,12 +51,12 @@ public sealed class FhirSyncE2ETests
         string patientId = E2EFhirData.NewId();
         string firstId = E2EFhirData.NewId();
         await E2EFhir.PutPatientAsync(patientId, timeout.Token);
-        await E2EFhir.PutObservationAsync(firstId, $"Patient/{patientId}", timeout.Token);
+        (await E2EFhir.PutObservationAsync(firstId, $"Patient/{patientId}", timeout.Token)).ShouldBe("1");
         string ehrId = await WaitForEhrAsync(patientId, timeout.Token);
         string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(firstId, "1"), timeout.Token);
 
         string markerId = E2EFhirData.NewId();
-        await E2EFhir.PutObservationAsync(markerId, $"Patient/{patientId}", timeout.Token);
+        (await E2EFhir.PutObservationAsync(markerId, $"Patient/{patientId}", timeout.Token)).ShouldBe("1");
         await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(markerId, "1"), timeout.Token);
 
         RevisionHistory history = (await Client.GetCompositionRevisionHistoryAsync(ehrId, ObjectVersionId.Parse(firstUid).ObjectIdPart, timeout.Token)).Value;
@@ -73,7 +73,7 @@ public sealed class FhirSyncE2ETests
         string patientId = E2EFhirData.NewId();
         string observationId = E2EFhirData.NewId();
         await E2EFhir.PutPatientAsync(patientId, timeout.Token);
-        await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", timeout.Token);
+        (await E2EFhir.PutObservationAsync(observationId, $"Patient/{patientId}", timeout.Token)).ShouldBe("1");
         string ehrId = await WaitForEhrAsync(patientId, timeout.Token);
         string firstUid = await WaitForCompositionAsync(ehrId, E2EFhirData.ObservationVersion(observationId, "1"), timeout.Token);
 
@@ -96,7 +96,9 @@ public sealed class FhirSyncE2ETests
             {
                 try
                 {
-                    return (await Client.GetEhrBySubjectAsync(patientId, E2EFhir.SourceBase, token)).Value.EhrId?.Value;
+                    // A 200 is the EHR, so it must carry its id; a missing one fails here rather than polling to the bound.
+                    return (await Client.GetEhrBySubjectAsync(patientId, E2EFhir.SourceBase, token)).Value.EhrId
+                        .ShouldNotBeNull($"the EHR of FHIR Patient {patientId} has no ehr_id").Value;
                 }
                 catch (OpenEhrApiException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
                 {

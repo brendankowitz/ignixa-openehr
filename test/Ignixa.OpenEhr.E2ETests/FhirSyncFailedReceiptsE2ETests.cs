@@ -44,16 +44,16 @@ public sealed class FhirSyncFailedReceiptsE2ETests
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
         JsonNode body = await E2EFhir.ReadJsonAsync(response, timeout.Token);
         JsonNode receipt = body["receipts"].ShouldNotBeNull().AsArray().ShouldHaveSingleItem().ShouldNotBeNull();
-        receipt["resourceType"]!.GetValue<string>().ShouldBe("Observation");
-        receipt["id"]!.GetValue<string>().ShouldBe(observationId);
-        receipt["versionId"]!.GetValue<string>().ShouldBe("1");
+        receipt["resourceType"].ShouldNotBeNull("the receipt has no resourceType").GetValue<string>().ShouldBe("Observation");
+        receipt["id"].ShouldNotBeNull("the receipt has no id").GetValue<string>().ShouldBe(observationId);
+        receipt["versionId"].ShouldNotBeNull("the receipt has no versionId").GetValue<string>().ShouldBe("1");
 
         // The stack sets MaxAttempts to 2: the receipt is failed for good on the second failed attempt.
-        receipt["attempts"]!.GetValue<int>().ShouldBe(2);
-        receipt["lastError"]!.GetValue<string>().ShouldBe("The FHIR source has no Patient the resource names (404 or 410).");
+        receipt["attempts"].ShouldNotBeNull("the receipt has no attempts").GetValue<int>().ShouldBe(2);
+        receipt["lastError"].ShouldNotBeNull("the receipt has no lastError").GetValue<string>().ShouldBe("The FHIR source has no Patient the resource names (404 or 410).");
 
         // The page is full, so it names the key to continue after.
-        body["next"]!.GetValue<string>().ShouldBe($"Observation/{observationId}/_history/1");
+        body["next"].ShouldNotBeNull("the full page has no next key").GetValue<string>().ShouldBe($"Observation/{observationId}/_history/1");
     }
 
     [E2EFact]
