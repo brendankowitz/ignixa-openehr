@@ -1263,15 +1263,25 @@ describe('transformMarkdown links', () => {
           });
         }
 
-        // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL): a URL on one
-        // line and a here-string terminator `"@` on a later one are not one authority. Real userinfo is still refused.
-        describe('a data-code attribute, its lines joined by DEL', () => {
+        // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL), and only check-build
+        // reads that split (the button exists only in built pages). Raw HTML in a Markdown source never holds Expressive
+        // Code's output, so a hand-written `data-code` is any other attribute: not split, a DEL no boundary.
+        describe('a hand-written data-code attribute, its lines joined by DEL', () => {
           const DEL = '\u007F';
           const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
           const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+          // The shape of Expressive Code's copy button in dist/ (see check-build.test.mjs), written by hand.
+          const copyButton = (...lines) =>
+            `<div class="expressive-code"><figure class="frame"><div class="copy"><button data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">c</button></div></figure></div>`;
 
-          it('accepts a URL on one line and a `"@` on a later one, leaving the HTML byte-identical', () => {
-            const body = `${codeBlock(...SNIPPET)}\n`;
+          it('reads it as one value: a URL on one line and a `"@` on a later one is refused, in any markup', () => {
+            assert.throws(() => transform(`# T\n\n${codeBlock(...SNIPPET)}\n`), refusedAs('data-code', HAS));
+            assert.throws(() => transform(`# T\n\n${codeBlock('x http://x', '"@')}\n`), refusedAs('data-code', HAS));
+            assert.throws(() => transform(`# T\n\n${copyButton(...SNIPPET)}\n`), refusedAs('data-code', HAS));
+          });
+
+          it('accepts a data-code with no URL before an @, leaving the HTML byte-identical', () => {
+            const body = `${codeBlock('$body = @"', '{"code":"1234-5"}', '"@', 'see https://example.org/a@b')}\n`;
             assert.ok(transform(`# T\n\n${body}`).endsWith(body));
           });
 
@@ -1282,7 +1292,7 @@ describe('transformMarkdown links', () => {
           });
 
           // A DEL or C0 control is no boundary of an authority: a browser percent-encodes it into userinfo, so the URL is
-          // refused wherever it sits in a larger value of any attribute but `data-code`.
+          // refused wherever it sits in a larger value of any attribute.
           it('refuses a DEL or a C0 control inside the userinfo of a URL, alone or embedded in a larger value', () => {
             for (const control of ['\u007F', '\u0001', '\u001F']) {
               assert.throws(() => transform(`# T\n\n<div data-src="https://u${control}:p@host/">x</div>\n`), refusedAs('data-src', HAS), JSON.stringify(control));

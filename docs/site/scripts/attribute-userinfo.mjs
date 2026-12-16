@@ -347,20 +347,22 @@ const CODE_LINE_SEPARATOR = '\u007F';
 const SRCDOC_ATTRIBUTE = 'srcdoc';
 
 /**
- * The reason the value of the attribute `written` is refused (valueReason), or undefined. The value of `data-code`, and
- * of no other attribute, is read line by line: Expressive Code's copy button stores a code block there with its lines
- * joined by DEL, and a URL on one line (`"system":"http://loinc.org"`) must not read as one authority with a later
- * line's `"@`, which ends a PowerShell here-string. Each line goes through the same scan as any value (the URL search, the
- * CSS pass, data: decoding), and the lines share one decoding budget, as one attribute.
+ * The reason the value of the attribute `written` is refused (valueReason), or undefined. With `codeLines`, the value
+ * of `data-code`, and of no other attribute, is read line by line: Expressive Code's copy button stores a code block
+ * there with its lines joined by DEL, and a URL on one line (`"system":"http://loinc.org"`) must not read as one
+ * authority with a later line's `"@`, which ends a PowerShell here-string. Each line goes through the same scan as any
+ * value (the URL search, the CSS pass, data: decoding), and the lines share one decoding budget, as one attribute.
+ * The caller sets `codeLines` only for an element Expressive Code generated, so a hand-written `data-code` is read
+ * whole, like any other value.
  *
  * The limit: a line is judged alone, so a URL deliberately split across DEL-joined lines (`x https://u` | `:p@host/`) is
  * not read as one URL; and a line's own control characters other than DEL are read by the normal scan, as in any value.
  * Everywhere else a DEL or C0 control is no boundary: `title="x https://u<DEL>:p@host/"` is refused, as a browser percent-encodes the control
  * into the userinfo.
  */
-function valueUserinfo(written, value) {
+function valueUserinfo(written, value, codeLines) {
   const budget = new Budget();
-  if (written.toLowerCase() !== CODE_ATTRIBUTE) {
+  if (!codeLines || written.toLowerCase() !== CODE_ATTRIBUTE) {
     return valueReason(written, value, 0, false, budget);
   }
   for (const line of value.split(CODE_LINE_SEPARATOR)) {
@@ -407,15 +409,17 @@ export function* rawElements(root) {
 }
 
 /**
- * Every attribute of the parse5 element `element` whose value textUserinfo refuses, in order, named as the parser
- * names it (`xlink:href` for a prefixed SVG attribute); a name that is not printable is given by a fixed phrase.
+ * Every attribute of the parse5 element `element` whose value is refused (valueUserinfo), in order, named as the
+ * parser names it (`xlink:href` for a prefixed SVG attribute); a name that is not printable is given by a fixed phrase.
  * @param {import('parse5').DefaultTreeAdapterMap['element']} element
+ * @param {{ codeLines?: boolean }} [options] `codeLines`: the element is Expressive Code's copy button, so its
+ *   `data-code` holds a code block's lines joined by DEL and is judged line by line; false by default
  * @returns {{ attribute: string, reason: string }[]}
  */
-export function attributeUserinfo(element) {
+export function attributeUserinfo(element, { codeLines = false } = {}) {
   return element.attrs.flatMap(({ name, prefix, value }) => {
     const written = prefix === undefined ? name : `${prefix}:${name}`;
-    const reason = valueUserinfo(written, value);
+    const reason = valueUserinfo(written, value, codeLines);
     if (reason === undefined) {
       return [];
     }

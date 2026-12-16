@@ -29,15 +29,21 @@ describe('textUserinfo', () => {
 
   // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL). The getting-started
   // guide's PowerShell block holds `"system":"http://loinc.org"` on one line and a here-string terminator `"@` on a later
-  // one; read as one authority, the `@` is a false positive. Only that attribute is split into lines.
+  // one; read as one authority, the `@` is a false positive. Only that attribute is split into lines, and only when the
+  // caller says the element is Expressive Code's (`codeLines`): a hand-written `data-code` is any other value.
   describe('a data-code attribute, its lines joined by DEL', () => {
     const DEL = '\u007F';
     const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
-    const problems = (name, value) => attributeUserinfo({ attrs: [{ name, value }] });
+    const problems = (name, value) => attributeUserinfo({ attrs: [{ name, value }] }, { codeLines: true });
 
     it('is judged per line: a URL on one line and a `"@` on a later one is no userinfo', () => {
       assert.deepEqual(problems('data-code', SNIPPET.join(DEL)), []);
       assert.deepEqual(problems('DATA-CODE', SNIPPET.join(DEL)), []);
+    });
+
+    it('is not split for an element the caller does not say is Expressive Code', () => {
+      assert.deepEqual(attributeUserinfo({ attrs: [{ name: 'data-code', value: SNIPPET.join(DEL) }] }), [{ attribute: 'data-code', reason: HAS }]);
+      assert.deepEqual(attributeUserinfo({ attrs: [{ name: 'data-code', value: SNIPPET.join(DEL) }] }, { codeLines: false }), [{ attribute: 'data-code', reason: HAS }]);
     });
 
     it('still finds real userinfo on one line, alone or among DEL-joined lines', () => {

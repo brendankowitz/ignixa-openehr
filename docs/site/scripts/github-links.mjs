@@ -131,6 +131,29 @@ export function extractRepoLinks(html) {
  */
 export const cssUserinfo = (css) => cssUrls(css).find(({ value }) => hasUserinfo(value));
 
+/** Whether the parse5 element `element`'s `class` attribute holds the token `token` (split on ASCII whitespace). */
+const hasClass = (element, token) =>
+  element.attrs?.some(({ name, value }) => name === 'class' && value.split(/[\t\n\f\r ]+/).includes(token)) ?? false;
+
+/**
+ * Whether the parse5 element `element` is Expressive Code's copy button, as Starlight's build writes it: a `<button>`
+ * in a `<div class="copy">`, inside an element of class `expressive-code` (`<div class="expressive-code"><figure>...
+ * <div class="copy"><button data-code="...">`). Only that button's `data-code` holds a code block's lines joined by DEL.
+ * @param {import('parse5').DefaultTreeAdapterMap['element']} element
+ */
+function isExpressiveCodeCopyButton(element) {
+  const parent = element.parentNode;
+  if (element.tagName !== 'button' || parent?.tagName !== 'div' || !hasClass(parent, 'copy')) {
+    return false;
+  }
+  for (let ancestor = parent.parentNode; ancestor; ancestor = ancestor.parentNode) {
+    if (hasClass(ancestor, 'expressive-code')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Every attribute of `html` that holds userinfo, and every `<style>` element whose CSS does, template content included.
  * The page is read as the HTML parser gives it (rawElements): every attribute as written, entities decoded, not as hast
@@ -154,7 +177,7 @@ export function findUserinfoUrls(html) {
   for (const element of rawElements(parsedPage(() => parseRawDocument(html)))) {
     const start = element.sourceCodeLocation ?? undefined;
     const report = (problem) => found.push({ problem, line: start?.startLine, column: start?.startCol });
-    for (const { attribute, reason } of attributeUserinfo(element)) {
+    for (const { attribute, reason } of attributeUserinfo(element, { codeLines: isExpressiveCodeCopyButton(element) })) {
       report(`${attribute} attribute ${reason}`);
     }
     if (element.tagName === 'style') {

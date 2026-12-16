@@ -263,18 +263,33 @@ describe('userinfoProblems', () => {
   // Expressive Code's copy button stores a code block in `data-code`, its lines joined by U+007F (DEL). The getting-started
   // guide's PowerShell block holds `"system":"http://loinc.org"` on one line and a here-string terminator `"@` on a later
   // one; read as one authority, the `@` is a false positive. A real URL with userinfo in a code line is still refused.
+  // Only Expressive Code's own attribute is split: a <button> in a `copy` <div> inside an `expressive-code` container,
+  // as dist/ holds it; a data-code anywhere else is a hand-written value like any other.
   describe('a data-code attribute of Expressive Code, its lines joined by DEL', () => {
     const DEL = '\u007F';
-    const codeBlock = (...lines) => `<div data-code="${lines.join(DEL).replaceAll('"', '&quot;')}">x</div>`;
+    const encode = (lines) => lines.join(DEL).replaceAll('"', '&quot;');
+    const codeBlock = (...lines) => `<div data-code="${encode(lines)}">x</div>`;
+    // The structure of a code block in dist/ (dist/index.html, Expressive Code under Starlight).
+    const expressiveCode = (...lines) =>
+      `<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="powershell"><code><div class="ec-line"><div class="code">x</div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="${encode(lines)}"><div></div></button></div></figure></div>`;
     const SNIPPET = ['$body = @"', '{"system":"http://loinc.org","code":"1234-5"}', '"@', 'Invoke-RestMethod -Body $body'];
+    const BUTTON_AT = '1:255';
 
-    it('reports nothing for a URL on one line and a `"@` on a later one', () => {
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET)), []);
+    it("reports nothing for a URL on one line and a `\"@` on a later one in Expressive Code's copy button", () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode(...SNIPPET)), []);
     });
 
-    it('still reports real userinfo on a single code line, alone or among DEL-joined lines', () => {
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock('curl https://user:pw@host/')), [at('1:1', 'data-code')]);
-      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2))), [at('1:1', 'data-code')]);
+    it("still reports real userinfo on a single code line of Expressive Code's button, alone or among DEL-joined lines", () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode('curl https://user:pw@host/')), [at(BUTTON_AT, 'data-code')]);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, expressiveCode(...SNIPPET.slice(0, 2), 'curl https://user:pw@host/', ...SNIPPET.slice(2))), [at(BUTTON_AT, 'data-code')]);
+    });
+
+    it('does not split a data-code outside that structure: it is read whole, a DEL no boundary', () => {
+      assert.deepEqual(userinfoProblems(PAGE_PATH, codeBlock(...SNIPPET)), [at('1:1', 'data-code')]);
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<button data-code="${encode(SNIPPET)}">c</button>`), [at('1:1', 'data-code')], 'a button outside Expressive Code');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="copy"><button data-code="${encode(SNIPPET)}">c</button></div>`), [at('1:19', 'data-code')], 'a copy div outside Expressive Code');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="frame"><button data-code="${encode(SNIPPET)}">c</button></div></div>`), [at('1:49', 'data-code')], 'a button not in a copy div');
+      assert.deepEqual(userinfoProblems(PAGE_PATH, `<div class="expressive-code"><div class="copy"><p data-code="${encode(SNIPPET)}">c</p></div></div>`), [at('1:48', 'data-code')], 'not a button');
     });
   });
 
