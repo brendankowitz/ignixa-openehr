@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { checkDist, conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
+import { agentNameProblems, checkDist, conformancePageProblems, repoLinkProblems, showPath, syncedPageTitleProblems, userinfoProblems } from './check-build.mjs';
 
 // check-build prints to the public build log, so a message gives a location (the page, and line:column where there is an
 // element) and a fixed reason, never text read from the page or its source: a title, a cell, a link.
@@ -425,6 +425,53 @@ describe('userinfoProblems', () => {
   });
 });
 
+// F211: published pages name no agent. A name is matched in visible text only, as a whole capitalised word; the report
+// gives where it starts and the name, which is from the fixed list, never the text around it.
+describe('agentNameProblems', () => {
+  const PAGE_PATH = 'dist/guides/x/index.html';
+  const NAMES = ['Anvil', 'Auk', 'Bison', 'Cormorant', 'Falcon', 'Gannet', 'Heron', 'Ibis', 'Kite', 'Merlin', 'Petrel', 'Rook', 'Tern', 'Wren'];
+  const at = (where, name) => `${PAGE_PATH}:${where}: names agent ${name}`;
+
+  it('reports a name in text by page, line:column of the name and the name, never the text around it', () => {
+    const problems = agentNameProblems(PAGE_PATH, '<p>Owner: Tern</p>\n<ul>\n  <li>reviewed by\n  Wren, and Tern\'s notes</li></ul>');
+    assert.deepEqual(problems, [at('1:11', 'Tern'), at('4:3', 'Wren'), at('4:13', 'Tern')]);
+    assert.doesNotMatch(problems.join('\n'), /Owner|reviewed|notes/);
+  });
+
+  it('reports each of the fourteen names', () => {
+    for (const name of NAMES) {
+      assert.deepEqual(agentNameProblems(PAGE_PATH, `<p>${name}</p>`), [at('1:4', name)], name);
+    }
+  });
+
+  // Text is read as a browser shows it, so a name spelled with a character reference is found; its position in the
+  // source is not the decoded one, so it is given where its text starts.
+  it('reports a name spelled with a character reference, where its text starts', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<p>a &amp; T&#101;rn</p>'), [at('1:4', 'Tern')]);
+  });
+
+  // The title is shown in the tab and in search results; <noscript> text is shown without JavaScript.
+  it('reports a name in the title and in <noscript> text', () => {
+    assert.deepEqual(agentNameProblems(PAGE_PATH, '<head><title>Kite</title></head><body><noscript><p>Ibis</p></noscript></body>'), [at('1:14', 'Kite'), at('1:52', 'Ibis')]);
+  });
+
+  it('does not match a name in an attribute, script, style, template or comment, in lowercase, plural or inside a word', () => {
+    const html = [
+      '<h2 id="fhir-connect-operations-api-contract-for-bison-task-23">FHIR Connect operations</h2>',
+      '<a href="#fhir-connect-operations-api-contract-for-bison-task-23">the contract</a>',
+      '<abbr title="Kite">k</abbr> <p data-agent="Heron" aria-label="Rook" class="Wren">x</p> <img alt="Merlin" src="x.png">',
+      '<p>Bisons and Kites, a lowercase kite and bison, Ternary, KiteProbe, MerlinX</p>',
+      '<script>const Tern = "Wren";</script> <style>.Wren::after { content: "Tern" }</style>',
+      '<template><p>Owner: Tern</p></template> <!-- Owner: Tern --> <noscript><style>.Ibis{}</style></noscript>',
+    ].join('\n');
+    assert.deepEqual(agentNameProblems(PAGE_PATH, html), []);
+  });
+
+  it('escapes the page path', () => {
+    assert.deepEqual(agentNameProblems('dist/a\x1b[2J/index.html', '<p>Tern</p>'), ['dist/a\\x1b[2J/index.html:1:4: names agent Tern']);
+  });
+});
+
 // main() runs this over dist/; it is tested on a temporary folder so the per-page wiring is covered, not only the
 // per-page checks.
 describe('checkDist', () => {
@@ -504,6 +551,11 @@ describe('checkDist', () => {
       'dist/utf8bom.css:1:15: CSS URL or string has userinfo',
     ]);
     assert.equal(result.stylesheetCount, 7);
+  });
+
+  it('reports a page whose text names an agent, by dist/ page, line:column and the name', async () => {
+    const result = await checkPages({ 'a/index.html': '<p id="bison">clean</p>', 'b/index.html': '<main>\n<p>Owner: Tern</p></main>' });
+    assert.deepEqual(result.problems, ['dist/b/index.html:2:11: names agent Tern']);
   });
 
   it('reports nothing for a dist of clean pages', async () => {

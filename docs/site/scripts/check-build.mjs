@@ -1,11 +1,13 @@
 // Post-build assertion: the synced canonical docs, the project README pages and every sidebar page made it into dist/,
 // the conformance page shows the committed report's totals and runner checks, and every link to a file of this
 // repository on GitHub (blob, tree, edit and raw URLs) names a path git tracks, and no attribute (its CSS and decoded
-// data: payloads included) or <style> CSS URL of any page, nor any URL or string of a stylesheet, has userinfo.
+// data: payloads included) or <style> CSS URL of any page, nor any URL or string of a stylesheet, has userinfo, and no
+// page's shown text names an agent (F211).
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromHtml } from 'hast-util-from-html';
+import { parse } from 'parse5';
 import { sidebar } from '../sidebar.mjs';
 import { parseConformanceReport } from '../src/lib/conformance.mjs';
 import { primaryRunnerCheckTable } from './conformance-page.mjs';
@@ -163,6 +165,73 @@ export function userinfoProblems(page, html) {
   return found.map(({ problem, line, column }) => `${showPath(page)}${line === undefined ? '' : `:${line}:${column}`}: ${problem}`);
 }
 
+// F211: the agents that worked on this repository, by name. Published pages describe the product, not who built it.
+// Whole capitalised words only: `\b` keeps a name inside a word (`KiteProbe`, `Ternary`) and a plural (`Bisons`,
+// `Kites`, ordinary words) out, and case keeps out the lowercase word (`kite`) and a legacy anchor id (`...-bison-...`).
+const AGENT_NAME = /\b(?:Anvil|Auk|Bison|Cormorant|Falcon|Gannet|Heron|Ibis|Kite|Merlin|Petrel|Rook|Tern|Wren)\b/g;
+// A <script>'s or <style>'s text is code, not shown. A <template>'s content is in `content`, not `childNodes`.
+const UNSHOWN_TEXT = new Set(['script', 'style']);
+
+/**
+ * Every text node of the parse5 tree `root` that the page shows, in document order: not a script's or style's, and not
+ * in a template's content. Attributes and comments are not text nodes. Walked with a stack, so no depth fails it.
+ */
+function* shownTexts(root) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node.nodeName === '#text') {
+      yield node;
+    } else if (!UNSHOWN_TEXT.has(node.tagName)) {
+      const children = node.childNodes ?? [];
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        pending.push(children[i]);
+      }
+    }
+  }
+}
+
+/**
+ * Every agent name in the shown text of `html`, with where it starts: exactly when the text is written in the source as
+ * it is shown, else where its text starts (a character reference or a CR LF before the name moves it), and nowhere for
+ * text the parser placed without a source position. Parsed with scripting off, so `<noscript>` content, which a
+ * browser without JavaScript shows, is read as elements: its text counts and its `<style>` does not.
+ * @param {string} html
+ * @returns {{ name: string, line: number | undefined, column: number | undefined }[]}
+ */
+function agentNames(html) {
+  const found = [];
+  for (const text of shownTexts(parse(html, { sourceCodeLocationInfo: true, scriptingEnabled: false }))) {
+    const location = text.sourceCodeLocation ?? undefined;
+    const exact = location !== undefined && html.slice(location.startOffset, location.endOffset) === text.value;
+    for (const { 0: name, index } of text.value.matchAll(AGENT_NAME)) {
+      if (!exact) {
+        found.push({ name, line: location?.startLine, column: location?.startCol });
+        continue;
+      }
+      const before = text.value.slice(0, index);
+      const lineStart = before.lastIndexOf('\n');
+      const line = location.startLine + before.split('\n').length - 1;
+      found.push({ name, line, column: lineStart === -1 ? location.startCol + index : index - lineStart });
+    }
+  }
+  return found;
+}
+
+/**
+ * The agent names (F211) in one built page's shown text (agentNames), one problem per name, by position and the name,
+ * which is from the fixed list. Never the text around it: the result goes to the public build log.
+ * @param {string} page the page's path, for messages
+ * @param {string} html the built page
+ */
+export function agentNameProblems(page, html) {
+  const found = readPage(agentNames, html);
+  if (found === UNREADABLE) {
+    return [`${showPath(page)}: ${UNPARSABLE}`];
+  }
+  return found.map(({ name, line, column }) => `${showPath(page)}${line === undefined ? '' : `:${line}:${column}`}: names agent ${name}`);
+}
+
 /**
  * The userinfo in one stylesheet of dist/: its url()s and strings are read as a `<style>` element's text is, and
  * judged the same way (cssUserinfo). One problem at most, where the first one with userinfo starts (its line:column in
@@ -204,7 +273,8 @@ function stylesheetEncoding(bytes) {
 
 /**
  * The checks that run on every HTML page and stylesheet under `distDir`, in path order: a page's links to this
- * repository on GitHub (repoLinkProblems) and its URLs with userinfo (userinfoProblems), and a stylesheet's
+ * repository on GitHub (repoLinkProblems), its URLs with userinfo (userinfoProblems) and the agent names in its text
+ * (agentNameProblems), and a stylesheet's userinfo
  * (stylesheetProblems), its bytes decoded by the CSS encoding rules (decodeStylesheet). A file is named `dist/<path>`,
  * `/`-separated, whatever `distDir` is called, as the build log shows it.
  * @param {string} distDir the build output folder
@@ -231,7 +301,7 @@ export async function checkDist(distDir, { tracked }) {
     pageCount += 1;
     const { problems: broken, count } = repoLinkProblems(shown, text, tracked);
     repoLinkCount += count;
-    problems.push(...broken, ...userinfoProblems(shown, text));
+    problems.push(...broken, ...userinfoProblems(shown, text), ...agentNameProblems(shown, text));
   }
   return { problems, pageCount, stylesheetCount, repoLinkCount };
 }
@@ -290,7 +360,7 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no attribute (its CSS and decoded data: payloads included) or <style> CSS URL or string in them, nor any CSS URL or string in the ${stylesheetCount} stylesheets, has userinfo)`,
+    `check-build: ok (${SYNCED_PAGES.length} titled synced pages, a page for every synced doc and project README, the ADR and reference indexes, all sidebar entries present in dist/, the conformance page shows ${report.summary.passed} passed, ${report.summary.namedExceptions} named exceptions and runner checks ${report.runnerChecks.map((c) => c.id).join(', ')}, and ${repoLinkCount} GitHub repository links in ${pageCount} pages name tracked paths, and no attribute (its CSS and decoded data: payloads included) or <style> CSS URL or string in them, nor any CSS URL or string in the ${stylesheetCount} stylesheets, has userinfo, and no shown text in them names an agent)`,
   );
 }
 
