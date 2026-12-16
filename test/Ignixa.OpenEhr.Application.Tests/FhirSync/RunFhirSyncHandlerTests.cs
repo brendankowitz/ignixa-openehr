@@ -22,6 +22,10 @@ namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
 
 public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
 {
+    // The receipt texts the README documents, as literals (a change to a handler constant must fail these tests).
+    private const string RefusedText = "The FHIR resource version was refused: not admitted, no Patient of this source, or not conformant to the template.";
+    private const string PatientNotAdmittedText = "The FHIR Connect engine did not admit the FHIR source's Patient.";
+
     // The FHIR Connect engine's cap on a source's UTF-8 bytes as written compactly (SourceLimits.MaxSourceBytes, internal
     // to Core): a source past it is refused whole as a limit (input-limit).
     private const int EngineCompactInputBytes = 4 * 1024 * 1024;
@@ -1817,8 +1821,8 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
     /// </summary>
     public static TheoryData<string, string> PatientAdmissionRefusals() => new()
     {
-        { "a security label", RunFhirSyncHandler.RefusedError },
-        { "a meta the engine does not admit", RunFhirSyncHandler.PatientNotAdmittedError },
+        { "a security label", RefusedText },
+        { "a meta the engine does not admit", PatientNotAdmittedText },
     };
 
     [Theory]
@@ -1940,7 +1944,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
         (await CheckpointAsync()).ShouldBe(checkpoint);
         _harness.Source.Requested.ShouldContain($"{Base}/Patient/p1");
-        (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.RefusedError, null));
+        (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, RefusedText, null));
         (await AssociationAsync("hr")).ShouldBeNull();
     }
 
@@ -1975,7 +1979,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
         {
             view.Counts.ShouldBe(FhirSyncCounts.None with { Failed = 1 });
             view.ShouldSatisfyAllConditions(v => v.CheckpointAdvanced.ShouldBeFalse(), v => v.Reason.ShouldBe(RunFhirSyncHandler.PendingFailures));
-            (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, RunFhirSyncHandler.PatientNotAdmittedError, null));
+            (await ReceiptAsync("hr", "1")).ShouldBe(new SourceReceipt(Key("hr", "1"), ReceiptState.Pending, 1, PatientNotAdmittedText, null));
             (await AssociationAsync("hr")).ShouldBeNull();
         }
         else

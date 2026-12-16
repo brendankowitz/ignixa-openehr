@@ -751,10 +751,12 @@ Entries are handled oldest first.
   (`$resource.entry.resource.ofType(Patient).name.family` in a model that starts at the Bundle), following no
   reference, so a probe that maps nothing and reports no `unresolved-reference` issue does not show that the Patient
   cannot add content. The cost: every resource that names a readable Patient costs one Patient read, even one the
-  mappings do not cover. When such a probe maps nothing and reports no loss (the test below), the Patient can add
-  content only through the Bundle's Patient entry, and a Patient read that gives no usable bytes of it (404 or 410,
-  too large, not that Patient) has none to add, so such a read failure **skips** the entry, as before F215b, rather
-  than failing it (F220, table below). A Patient that is read is always converted with the resource, and every
+  mappings do not cover. When such a probe maps nothing and reports no loss (the test below), the job's policy is that a
+  Patient read giving no usable bytes (404 or 410, too large, or not that Patient: an identity or version mismatch,
+  a duplicate `meta.versionId` included, checked before any conversion) **skips** the entry, as before F215b, rather
+  than failing it (F220, table below): there is no Patient for the hydration to add. This is a policy, not a proof:
+  a mapping can need the hydration Bundle without reading the Patient entry (one gated on the resource entry's
+  `fullUrl`, say), and such a resource is skipped too when its Patient cannot be read. A Patient that is read is always converted with the resource, and every
   admission refusal (a Patient not admitted alone, one withheld for a security label, a hydration Bundle not admitted)
   **fails** the entry as before F220, whatever the probe maps (F220-r2: **Known limits**); a hydration that names no
   subject yet carries something (content, a loss) is refused (F220-r1). The read's own failures decide only when the
@@ -1197,8 +1199,9 @@ A store that does not declare `IEnforcesSubjectLinkIdentity`, or does not implem
   content, a loss or a fatal or error issue fails with the committer's refusal. A transport failure still stops the
   run. Reading each Patient once per run (a per-run Patient-read cache, keyed by the Patient's URL and version,
   discarded with the run) is follow-up F220b.
-- **Known behaviour: a security-labelled or malformed Patient fails an otherwise unmapped resource (F220-r2, by design:
-  fail-closed).** A Patient that is read is always converted with the resource, and an admission refusal is never taken
+- **Known behaviour: a Patient the engine withholds or rejects at admission fails an otherwise unmapped resource
+  (F220-r2, by design: fail-closed).** (A Patient rejected before any conversion, as not that Patient, for example a
+  duplicate `meta.versionId`, is a read failure and skips, above.) A Patient that is read is always converted with the resource, and an admission refusal is never taken
   as "the Patient adds nothing": the engine may refuse the hydration Bundle for a limit (its 4 MiB compact-input cap)
   before it looks at the Patient's security label, or drop only a malformed Patient's entry (a `meta` with a duplicate
   member, say) and still map the resource's own entry. So a resource the mappings do not cover, whose Patient the engine
