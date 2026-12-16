@@ -297,7 +297,8 @@ describe('userinfoProblems', () => {
       ['iframe srcdoc', `<iframe srcdoc="<img src='${URL}'>"></iframe>`, ':1:1', 'srcdoc', HAS],
       ['iframe srcdoc, entity-encoded', '<iframe srcdoc="&lt;img src=&apos;//MARKER&#64;example.org/a.png&apos;&gt;"></iframe>', ':1:1', 'srcdoc', HAS],
       ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, ':1:1', 'href', HAS],
-      ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", ':1:1', 'href', HAS],
+      // The CSS escape is read in the data: URL's payload, which is scanned a level down, plain as it is.
+      ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", ':1:1', 'href', DATA],
       ['link href data:text/css with @import, percent-encoded', '<link rel="stylesheet" href="data:text/css,@import%20\'https://MARKER%3Apw%40example.org/x.css\';">', ':1:1', 'href', DATA],
       ['object data data:text/html', `<object data="data:text/html,<img src='${URL}'>"></object>`, ':1:1', 'data', HAS],
       ['object data data:text/html, base64', `<object data="data:text/html;base64,${b64(`<img src='${URL}'>`)}"></object>`, ':1:1', 'data', DATA],

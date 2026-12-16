@@ -9,62 +9,108 @@ import { cssUrls } from './css-urls.mjs';
 const USERINFO = 'has userinfo';
 const DATA_USERINFO = 'has a data: URL with userinfo';
 const DATA_BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
-/** Decoded data: payload, in UTF-16 code units (bytes, for base64), summed over one attribute value. */
+/** data: payloads, in UTF-16 code units (Latin-1 bytes, once percent- or base64-decoded), summed over one attribute value. */
 const MAX_DECODED = 1024 * 1024;
-/** data: URLs within data: URLs. */
+/** Payloads within payloads: a data: URL's payload is scanned at level 1, a data: URL's in that at level 2. */
 const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
-const PERCENT_ESCAPE = /%[0-9a-f]{2}/i;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
 const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
 const BASE64_RUN = /^[A-Za-z0-9+/=\t\n\f\r ]*/;
+const BASE64_SPACE = /[\t\n\f\r ]/g;
 // A printable attribute name; any other (a tokenizer accepts control characters in one) is not shown in a log.
 const PRINTABLE_NAME = /^[A-Za-z_:][A-Za-z0-9_:.-]*$/;
 
-/** `text` with each `%XX` decoded to the byte it names, as one Latin-1 code unit: the ASCII a scan looks for is exact. */
-const percentDecode = (text) => text.replace(PERCENT_ESCAPES, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+/** What is left of MAX_DECODED for one attribute value. A payload is charged before it is decoded, never after. */
+class Budget {
+  #left = MAX_DECODED;
 
-/**
- * The texts the data: URLs of `text` decode to, which hold what a browser reads from them. `text` has the tabs and line
- * breaks the URL parser drops removed, and `starts` are the indices of its `data:` schemes.
- * - If anything from the first `data:` on has a percent-escape, that whole rest, decoded once, is the one text: the
- *   browser decodes a data: URL's body before anything else, and a data: URL nested in it is decoded at the next level.
- *   The rest may run past the URL (into prose, or a sibling URL, decoded twice): judging too much fails closed.
- * - Otherwise, each data: URL whose header holds `;base64` gives the base64 run after its comma, decoded as Latin-1.
- * A data: URL with neither decodes to itself, which is already scanned.
- */
-function* dataPayloads(text, starts) {
-  const rest = text.slice(starts[0]);
-  if (PERCENT_ESCAPE.test(rest)) {
-    yield percentDecode(rest);
-    return;
-  }
-  for (const [i, start] of starts.entries()) {
-    const url = text.slice(start + 'data:'.length, starts[i + 1] ?? text.length);
-    const comma = url.indexOf(',');
-    if (comma !== -1 && BASE64_HEADER.test(url.slice(0, comma))) {
-      yield Buffer.from(BASE64_RUN.exec(url.slice(comma + 1))[0], 'base64').toString('latin1');
+  /** Whether `size` more code units fit, counting them if they do. */
+  take(size) {
+    if (size > this.#left) {
+      return false;
     }
+    this.#left -= size;
+    return true;
   }
 }
 
-/** The reason `text`, at `depth` data: URLs deep, is refused, or undefined: userinfo in it, or in what its data: URLs decode to. */
-function scanText(text, depth, budget) {
+// The payload decoders. Each knows the size of its output before it decodes, and decodes only if `budget` takes it:
+// undefined means the payload does not fit, so nothing past the budget is ever built.
+
+/** `raw` with each `%XX` decoded to the byte it names, as one Latin-1 code unit: each escape turns three units into one. */
+function percentPayload(raw, budget) {
+  let escapes = 0;
+  for (const _ of raw.matchAll(PERCENT_ESCAPES)) {
+    escapes += 1;
+  }
+  return budget.take(raw.length - 2 * escapes) ? raw.replace(PERCENT_ESCAPES, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))) : undefined;
+}
+
+/**
+ * The base64 run `run` decoded as Latin-1. Whitespace is dropped and the data ends at its first `=`, as a browser's
+ * decoder reads it, so the output is floor(3/4) of the characters left.
+ */
+function base64Payload(run, budget) {
+  const data = run.replace(BASE64_SPACE, '').split('=', 1)[0];
+  return budget.take(Math.floor((data.length * 3) / 4)) ? Buffer.from(data, 'base64').toString('latin1') : undefined;
+}
+
+/** `raw` as it stands: a payload neither percent-escaped nor base64 is still a payload, charged and scanned a level deeper. */
+const plainPayload = (raw, budget) => (budget.take(raw.length) ? raw : undefined);
+
+/**
+ * The reason `text`, at `depth` payloads deep, is refused, or undefined: userinfo in it, or in the payload of a data:
+ * URL in it, scanned at the next level (scan). With `decode` false, only the text itself is judged.
+ * `text` is read with the tabs and line breaks the URL parser drops removed. A data: URL's payload starts after the
+ * first comma that follows its scheme, before the next `data:`, and is read as one of:
+ * - percent-decoded, to the end of the text, if a percent-escape follows that comma: a browser decodes a data: URL's
+ *   body before it reads anything in it, so a data: URL in it, escaped or not, is decoded once more at the next level,
+ *   which reads every later data: URL; none is read at this level. It may run past the URL (into a sibling, decoded
+ *   twice): judging too much fails closed. A base64 one is decoded from its scheme, its header and all, so its base64
+ *   is decoded at the next level.
+ * - otherwise, up to the next `data:` or the end of the text: its base64 run decoded, if its header holds `;base64`, or
+ *   as it stands. So a data: URL in a list (`srcset`, several `url()`s) is read beside the one before it, not in it.
+ * Each payload is charged to `budget` before it is decoded, and one that would be scanned past MAX_DEPTH is refused,
+ * undecoded, as is one the budget cannot take.
+ */
+function scanText(text, depth, budget, decode = true) {
   if (containsUserinfoUrl(text)) {
     return depth === 0 ? USERINFO : DATA_USERINFO;
   }
-  const plain = text.replace(/[\t\n\r]/g, '');
-  const starts = Array.from(plain.matchAll(DATA_SCHEME), (match) => match.index);
-  if (starts.length === 0) {
+  if (!decode) {
     return undefined;
   }
-  for (const payload of dataPayloads(plain, starts)) {
-    budget.left -= payload.length;
-    if (depth === MAX_DEPTH || budget.left < 0) {
+  const plain = text.replace(/[\t\n\r]/g, '');
+  const starts = Array.from(plain.matchAll(DATA_SCHEME), (match) => match.index);
+  let lastEscape = -1;
+  for (const match of plain.matchAll(PERCENT_ESCAPES)) {
+    lastEscape = match.index;
+  }
+  for (const [i, start] of starts.entries()) {
+    const end = starts[i + 1] ?? plain.length;
+    const comma = plain.indexOf(',', start + 'data:'.length);
+    if (comma === -1 || comma >= end) {
+      continue; // no payload before the next data: URL
+    }
+    if (depth === MAX_DEPTH) {
+      return DATA_BOUND;
+    }
+    const base64 = BASE64_HEADER.test(plain.slice(start, comma));
+    const toEnd = lastEscape > comma;
+    let payload;
+    if (toEnd) {
+      payload = percentPayload(plain.slice(base64 ? start : comma + 1), budget);
+    } else if (base64) {
+      payload = base64Payload(BASE64_RUN.exec(plain.slice(comma + 1, end))[0], budget);
+    } else {
+      payload = plainPayload(plain.slice(comma + 1, end), budget);
+    }
+    if (payload === undefined) {
       return DATA_BOUND;
     }
     const reason = scan(payload, depth + 1, budget);
-    if (reason !== undefined) {
+    if (reason !== undefined || toEnd) {
       return reason;
     }
   }
@@ -72,16 +118,20 @@ function scanText(text, depth, budget) {
 }
 
 /**
- * The reason `text` is refused, or undefined: the text itself, then each CSS url and CSS string in it read as CSS
- * (cssUrls, which decodes CSS escapes such as `\40 ` for `@`), each with its data: URLs decoded (scanText).
+ * The reason `text` is refused, or undefined: the text itself, its data: URLs decoded (scanText), then each CSS url and
+ * CSS string in it read as CSS (cssUrls, which decodes CSS escapes such as `\40 ` for `@`). The first pass has read
+ * every data: URL of the text as written, a url()'s among them, and a CSS value differs from what it read only by a
+ * CSS escape, so the data: URLs of a CSS value are decoded (and charged) again only when the text holds a `\`: a
+ * url() data: payload counts once against the budget, and `url(d\61ta:...)` is still decoded.
  */
 function scan(text, depth, budget) {
   const reason = scanText(text, depth, budget);
   if (reason !== undefined) {
     return reason;
   }
+  const escaped = text.includes('\\');
   for (const { value } of cssUrls(text)) {
-    const cssReason = scanText(value, depth, budget);
+    const cssReason = scanText(value, depth, budget, escaped);
     if (cssReason !== undefined) {
       return cssReason;
     }
@@ -91,14 +141,13 @@ function scan(text, depth, budget) {
 
 /**
  * Why `text` would be refused as an attribute value, as the rest of a sentence (`<attribute> attribute <reason>`), or
- * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: URL in
- * either decodes to text that does, at any depth; or decoding its data: URLs goes past 1 MiB in all, or past 4 levels
- * of data: URLs within data: URLs, which fails closed. The decoded text is scanned as text, never parsed as HTML.
- * The reason is fixed: it never quotes the text.
+ * undefined: it, or a CSS url or string in it, holds a URL with userinfo (containsUserinfoUrl); or a data: payload in
+ * either does, at any depth; or its data: payloads come to more than 1 MiB in all, or nest more than 4 deep, which fails
+ * closed. A payload is scanned as text, never parsed as HTML. The reason is fixed: it never quotes the text.
  * @param {string} text
  */
 export function textUserinfo(text) {
-  return scan(text, 0, { left: MAX_DECODED });
+  return scan(text, 0, new Budget());
 }
 
 // The scan reads the HTML parser's own tree (parse5, which hast is built from), not hast: hast coerces attributes into
