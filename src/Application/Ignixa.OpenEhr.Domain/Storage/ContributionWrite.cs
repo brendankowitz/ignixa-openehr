@@ -121,7 +121,9 @@ public sealed record ContributionWrite
     /// (ordinal). Every store must check a stated precondition in the same lock or transaction that applies the
     /// contribution, after <see cref="CommitResult.EhrNotFound"/> and <see cref="CommitResult.EhrAlreadyExists"/> and
     /// before every other precondition: on a mismatch it returns <see cref="CommitResult.SubjectLinkMismatch"/> and
-    /// applies nothing (the ingestion write included). The opt-in <c>SubjectLinkPreconditionContractTests</c> suite of the
+    /// applies nothing (the ingestion write included). The commit-time checks that throw <see cref="ArgumentException"/>
+    /// (a time earlier than the EHR's creation or than the version followed) come after it, so a backdated write whose
+    /// stated subject mismatches answers <see cref="CommitResult.SubjectLinkMismatch"/>. The opt-in <c>SubjectLinkPreconditionContractTests</c> suite of the
     /// DataLayer test support is that obligation's test, and a store enforces the precondition once it subscribes to
     /// that suite. A store either declares that it enforces it (its unit of work is
     /// <see cref="IEnforcesCommitPreconditions"/>) or is never given it: a store that has not subscribed would ignore it,

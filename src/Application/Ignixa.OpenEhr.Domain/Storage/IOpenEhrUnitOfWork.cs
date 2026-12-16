@@ -32,7 +32,8 @@ public interface IOpenEhrUnitOfWork
     /// check or the link disagree with the stored status. The same snapshot's root uid must be the version uid (an
     /// OBJECT_VERSION_ID equal to <see cref="VersionWrite.Uid"/>, ADR 2612): the store refuses content naming another or
     /// no uid rather than storing it or restamping it. Commit times never run backwards: once the EHR is known (it exists,
-    /// or for a new EHR does not yet), the contribution's and every version's <c>TimeCommitted</c> must not be earlier
+    /// or for a new EHR does not yet) and a stated subject precondition has passed (a mismatch is answered first, as
+    /// <see cref="CommitResult.SubjectLinkMismatch"/>), the contribution's and every version's <c>TimeCommitted</c> must not be earlier
     /// than the EHR's creation time (<see cref="NewEhrWrite.TimeCreated"/> for a new EHR), and once an update's or
     /// delete's expected preceding version is known to be the latest, its <c>TimeCommitted</c> must not be earlier than
     /// that version's (checked before <see cref="CommitResult.AlreadyDeleted"/>, so a backdated delete naming a latest

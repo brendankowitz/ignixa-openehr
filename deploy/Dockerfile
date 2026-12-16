@@ -31,13 +31,18 @@ COPY src/Application/Ignixa.OpenEhr.Domain/Ignixa.OpenEhr.Domain.csproj src/Appl
 COPY src/DataLayer/Ignixa.OpenEhr.DataLayer.InMemory/Ignixa.OpenEhr.DataLayer.InMemory.csproj src/DataLayer/Ignixa.OpenEhr.DataLayer.InMemory/
 COPY src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/Ignixa.OpenEhr.DataLayer.SqlServer.csproj src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/
 COPY src/Core/Ignixa.OpenEhr.Aql/Ignixa.OpenEhr.Aql.csproj src/Core/Ignixa.OpenEhr.Aql/
+COPY src/Core/Ignixa.OpenEhr.Fhir.DataTypes/Ignixa.OpenEhr.Fhir.DataTypes.csproj src/Core/Ignixa.OpenEhr.Fhir.DataTypes/
+COPY src/Core/Ignixa.OpenEhr.FhirConnect/Ignixa.OpenEhr.FhirConnect.csproj src/Core/Ignixa.OpenEhr.FhirConnect/
 COPY src/Core/Ignixa.OpenEhr.Paths/Ignixa.OpenEhr.Paths.csproj src/Core/Ignixa.OpenEhr.Paths/
 COPY src/Core/Ignixa.OpenEhr.Rm/Ignixa.OpenEhr.Rm.csproj src/Core/Ignixa.OpenEhr.Rm/
 COPY src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj src/Core/Ignixa.OpenEhr.Serialization/
 COPY src/Core/Ignixa.OpenEhr.Templates/Ignixa.OpenEhr.Templates.csproj src/Core/Ignixa.OpenEhr.Templates/
 RUN dotnet restore src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj --source "${NUGET_SOURCE}"
 
-# Layer 2: sources. The repository's own policy applies unchanged (warnings are errors, analyzers at latest-All).
+# Layer 2: sources, and the vendored files they link (the FHIR Connect schemas the FhirConnect project embeds; the
+# wildcard that links them builds silently without them). The repository's own policy applies unchanged (warnings
+# are errors, analyzers at latest-All).
+COPY vendor/fhirconnect-spec/schemas/ vendor/fhirconnect-spec/schemas/
 COPY src/ src/
 RUN dotnet publish src/Application/Ignixa.OpenEhr.Web/Ignixa.OpenEhr.Web.csproj \
         -c Release --no-restore -p:UseAppHost=false -o /app/publish

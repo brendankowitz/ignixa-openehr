@@ -175,6 +175,34 @@ public abstract class SubjectLinkIdentityPreconditionContractTests : OpenEhrStor
         (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
     }
 
+    // F167: the whole link is checked where the key is, before the backdating checks, so a write that is both backdated and
+    // names a link the EHR does not have reports the mismatch. The control (the same write stating no link) throws.
+    [Fact]
+    public async Task GivenTheLinksSchemeChangedAndAContributionCommittedBeforeItsEhrWasCreated_WhenACommitExpectsTheFirstLink_ThenSubjectLinkMismatchIsReportedBeforeTheBackdatingIsThrown()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA, minutes: 5);
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.Contribution(ehr.EhrId, TestRm.At(6), [TestWrites.UpdateEhrStatusVersion(ehr.StatusUid, 2, SubjectA, TestRm.At(6), scheme: OtherScheme)]));
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion(versionId: "1");
+        ContributionWrite backdated = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(4), [TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(4))]);
+        await Should.ThrowAsync<ArgumentException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, backdated, null, CancellationToken.None));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            Expecting(backdated, TestRm.LinkOf(SubjectA)),
+            TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid, TestRm.At(10)),
+            CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.SubjectLinkMismatch(ehr.EhrId));
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, backdated, compositionUid, receipt);
+    }
+
     [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenACommitExpectsALink_ThenEhrNotFoundIsReportedFirst()
     {

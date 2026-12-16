@@ -7,7 +7,8 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 
 /// <summary>
 /// One resource version of a history page, as <see cref="FhirHistoryWalker"/> read it: its identity, which is all the
-/// host interprets of it, and the resource as raw UTF-8 JSON for the engine.
+/// walker interprets of it, and the resource as raw UTF-8 JSON for the engine (and for the version its subject reference
+/// names, which hydration reads: <see cref="FhirHydrationBundle.SubjectVersion"/>).
 /// </summary>
 /// <param name="Operation">What the entry did to the resource.</param>
 /// <param name="ResourceType">The resource type: a FHIR type name.</param>
