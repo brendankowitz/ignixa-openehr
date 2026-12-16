@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.Tracing;
+using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Extensions.Logging;
 
 namespace Ignixa.OpenEhr.Web.Tests;
@@ -11,8 +12,9 @@ namespace Ignixa.OpenEhr.Web.Tests;
 /// <summary>
 /// The FHIR sync job does not run while a process-wide HTTP EventSource that records its request URLs or headers is
 /// enabled: <c>System.Net.Http</c> at any level (<c>RequestStart</c> carries the path, so a Patient id, and no public API
-/// tells whether some session receives it), and <c>Private.InternalDiagnostics.System.Net.Http</c> or
-/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> at any level (the full URL and headers, the bearer token included;
+/// tells whether some session receives it), and <c>Private.InternalDiagnostics.System.Net.Http</c>,
+/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> or <c>Private.InternalDiagnostics.System.Net.Security</c> at any
+/// level (the full URL and headers, the bearer token included; the raw bytes sent; the plaintext of every TLS record;
 /// the raw bytes sent). It logs one fixed Error per interval and runs again once the source is disabled.
 /// </summary>
 [Collection(ProcessWideHttpEventSources.Name)]
@@ -26,6 +28,8 @@ public sealed class FhirSyncEventSourceGuardTests
     [InlineData("System.Net.Http", EventLevel.LogAlways)]
     [InlineData("Private.InternalDiagnostics.System.Net.Http", EventLevel.Critical)]
     [InlineData("Private.InternalDiagnostics.System.Net.Sockets", EventLevel.Critical)]
+    [InlineData("Private.InternalDiagnostics.System.Net.Security", EventLevel.Critical)]
+    [InlineData("Private.InternalDiagnostics.System.Net.Security", EventLevel.Verbose)]
     public async Task GivenAnEnabledSensitiveEventSource_WhenTheJobWouldRun_ThenItSkipsTheRunWithAnErrorAndRunsOnceItIsDisabled(
         string name, EventLevel level)
     {
@@ -129,10 +133,11 @@ public sealed class FhirSyncEventSourceGuardTests
         using var outbound = new HttpClient();
         await Should.ThrowAsync<HttpRequestException>(() => outbound.GetAsync(new Uri("http://127.0.0.1:1/")));
 
-        EventSource[] sources = [.. EventSource.GetSources()];
+        // The guard's own check, so every guarded source exists (it creates them) and each is found disabled.
+        string? enabled = SensitiveHttpEventSources.FirstEnabled(out bool missing);
 
-        sources.Single(source => source.Name == "System.Net.Http").IsEnabled().ShouldBeFalse();
-        sources.Single(source => source.Name == "Private.InternalDiagnostics.System.Net.Http").IsEnabled().ShouldBeFalse();
-        sources.Single(source => source.Name == "Private.InternalDiagnostics.System.Net.Sockets").IsEnabled().ShouldBeFalse();
+        enabled.ShouldBeNull();
+        missing.ShouldBeFalse();
+        EventSource.GetSources().Single(source => source.Name == "Private.InternalDiagnostics.System.Net.Security").IsEnabled().ShouldBeFalse();
     }
 }

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics.Tracing;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 
@@ -12,8 +13,10 @@ namespace Ignixa.OpenEhr.Web.Composition;
 /// <summary>
 /// The process-wide EventSources that would record the FHIR sync job's requests, which no HTTP client can opt out of:
 /// <c>System.Net.Http</c> (its <c>RequestStart</c> carries the request path, so a Patient id; the query is redacted),
-/// <c>Private.InternalDiagnostics.System.Net.Http</c> (the full URL and headers, the bearer token included) and
-/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw bytes sent), each sensitive whenever it is enabled at
+/// <c>Private.InternalDiagnostics.System.Net.Http</c> (the full URL and headers, the bearer token included),
+/// <c>Private.InternalDiagnostics.System.Net.Sockets</c> (the raw bytes sent) and
+/// <c>Private.InternalDiagnostics.System.Net.Security</c> (the plaintext of every TLS record: the request line, headers
+/// and bodies), each sensitive whenever it is enabled at
 /// all. <see cref="EventSource.IsEnabled()"/> reflects every session: an in-process <see cref="EventListener"/>, EventPipe
 /// (<c>dotnet-trace</c>, <c>dotnet-counters</c>) and ETW.
 /// </summary>
@@ -33,6 +36,11 @@ internal static class SensitiveHttpEventSources
         new("System.Net.Http", typeof(HttpClient), "System.Net.Http.HttpTelemetry", source => source.IsEnabled()),
         new("Private.InternalDiagnostics.System.Net.Http", typeof(HttpClient), "System.Net.NetEventSource", source => source.IsEnabled()),
         new("Private.InternalDiagnostics.System.Net.Sockets", typeof(Socket), "System.Net.NetEventSource", source => source.IsEnabled()),
+
+        // SslStream dumps the plaintext of every record it encrypts or decrypts (NetEventSource.DumpBuffer, up to 1024
+        // bytes, at Verbose with the Debug keyword): over https the request line, the bearer token and a token request's
+        // client_secret, which the Sockets source above sees only as ciphertext.
+        new("Private.InternalDiagnostics.System.Net.Security", typeof(SslStream), "System.Net.NetEventSource", source => source.IsEnabled()),
     ];
 
     /// <summary>
