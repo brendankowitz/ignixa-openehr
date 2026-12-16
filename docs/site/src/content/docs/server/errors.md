@@ -61,7 +61,8 @@ The Application answers with an `OpenEhrProblem`, and `OpenEhrProblemResults` ma
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` |
 
-The FHIR Connect routes map problems with no endpoint context, so `Unprocessable` is always 422 there; see
+The FHIR Connect routes and the FHIR sync failed-receipts listing map problems with no endpoint context, so
+`Unprocessable` is always 422 on the FHIR Connect routes; see
 [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints).
 
 ## Messages
@@ -70,7 +71,7 @@ The FHIR Connect routes map problems with no endpoint context, so `Unprocessable
 | --- | --- | --- |
 | 400 | `The request is not valid.` | An `Invalid` problem (the reasons are in `errors`), or a malformed request rejected by the server. |
 | 401 | `Authentication is required to access this resource.` | No or invalid token, including on unmatched routes. Carries `WWW-Authenticate: Bearer`. |
-| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant; or, for the FHIR Connect reload (`OpenEhrAdmin` policy), the caller does not hold the admin role (`AdminRole` among its `AdminRoleClaim` claims; not required in `LocalDemo`), see [Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints). |
+| 403 | `You are not authorized to access this resource.` | The token does not name the route tenant; or, for an admin endpoint (the FHIR Connect reload and the FHIR sync failed-receipts listing, `OpenEhrAdmin` policy), the caller does not hold the admin role (`AdminRole` among its `AdminRoleClaim` claims; not required in `LocalDemo`), see [Admin endpoints](/ignixa-openehr/server/authentication/#admin-endpoints). |
 | 404 | `The requested resource was not found.` | An unmatched route. |
 | 404 | `Tenant N was not found.` | The route names a tenant the host does not serve. |
 | 404 | `The EHR was not found.` | The EHR in the route, or the AQL `ehr_id`, does not exist in the tenant. |
@@ -81,14 +82,15 @@ The FHIR Connect routes map problems with no endpoint context, so `Unprocessable
 | 413 | `Payload Too Large` | A JSON body over `OpenEhr:Api:MaxJsonBodyBytes`, or a FHIR Connect body over `OpenEhr:Api:MaxFhirConnectBodyBytes`. |
 | 413 | `The template is larger than the N bytes this server accepts.` | A template upload over `OpenEhr:Api:MaxTemplateUploadBytes` (N). |
 | 415 | `The request content type is not supported; this resource consumes ....` | Content negotiation: unsupported request content type. |
-| 415 | `This resource accepts no request body.` | A request body sent to an endpoint that takes none: the reads, `DELETE` composition and the FHIR Connect reload. |
+| 415 | `This resource accepts no request body.` | A request body sent to an endpoint that takes none: the reads, `DELETE` composition, the FHIR Connect reload and the FHIR sync failed-receipts listing. |
 | 415 | `The request content type names a FHIR version this server does not accept; only FHIR R4 (fhirVersion 4.0) is accepted.` | A FHIR Connect request whose `fhirVersion` is not R4. |
 | 422, 400 | `The request content is not acceptable openEHR content.` | An `Unprocessable` problem (the findings are in `errors`); 400 on the four endpoints named under [Problem mapping](#problem-mapping), so a content error can still be told from a request error. |
 | 500 | `An unexpected error occurred. Trace id: <id>` | An unhandled exception, including a database failure. |
 | 500 | `A stored template could not be read. Trace id: <id>` | A stored template that no longer parses or cannot be encoded. |
 | 501 | `This server's storage does not execute AQL queries.` | An AQL query against the in-memory store. |
 | 501 | `This server's storage cannot commit FHIR sources safely.` | Every `$commit` when a replacement store's unit of work does not declare `IEnforcesSubjectLinkIdentity`, including one that declares only `IEnforcesCommitPreconditions`, which it extends (both shipped stores declare it); after endpoint transport checks and request-body reading, this is the first check in the Application handler, before any storage reads or writes. |
-| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload for a tenant the FHIR integration does not configure. |
+| 501 | `This server's storage cannot list FHIR ingestion receipts.` | The FHIR sync failed-receipts listing when the ingestion store does not implement the receipt query (both shipped stores do). |
+| 501 | `FHIR Connect is not configured for this tenant.` | A FHIR Connect conversion (`$toopenehr`, `$commit`, `$tofhir`) that finds no engine for the tenant; the FHIR Connect reload, and the FHIR sync failed-receipts listing, for a tenant the FHIR integration does not configure. |
 | 503 | `The server cannot run the query now; retry later.` | The AQL executor did not admit the query in time. |
 
 Other statuses use the standard reason phrase. Empty 4xx and 5xx responses from the framework, such as the 401
