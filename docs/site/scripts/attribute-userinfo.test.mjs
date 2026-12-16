@@ -98,6 +98,60 @@ describe('textUserinfo', () => {
     });
   });
 
+  describe('a data: payload in a charset other than us-ascii or utf-8', () => {
+    const UNKNOWN = 'has a data: URL with a charset the scan cannot decode, so it is refused unscanned';
+    const SECRET = 'https://u:p@h/';
+    const b64Bytes = (bytes) => Buffer.from(bytes).toString('base64');
+    const percent = (bytes) => [...Buffer.from(bytes)].map((byte) => `%${byte.toString(16).padStart(2, '0')}`).join('');
+    const utf16be = (text) => Buffer.from(text, 'utf16le').swap16();
+
+    // UTF-16 interleaves NUL bytes, so the Latin-1 reading of the bytes spells no URL.
+    it('decodes the payload in its declared charset too, and scans that text', () => {
+      assert.equal(textUserinfo(`data:text/plain;base64,${b64Bytes(Buffer.from(SECRET, 'utf16le'))}`), undefined, 'undeclared: read as Latin-1 only');
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le;base64,${b64Bytes(Buffer.from(SECRET, 'utf16le'))}`), DATA);
+      assert.equal(textUserinfo(`data:text/html; CHARSET="UTF-16LE";base64,${b64Bytes(Buffer.from(`<img src='${SECRET}'>`, 'utf16le'))}`), DATA);
+      assert.equal(textUserinfo(`data:text/css;charset=utf-16be,${percent(utf16be(`@import '${SECRET}';`))}`), DATA);
+      // ISO-2022-JP's escape sequences switch character sets and decode to nothing: `ESC ( B` hides the URL from Latin-1.
+      assert.equal(textUserinfo('data:text/plain;charset=iso-2022-jp,ht%1B(Btps:%1B(B/%1B(B/u:p@h/'), DATA);
+      assert.equal(textUserinfo('data:text/plain;charset=iso-2022-jp,ht\u001B(Btps:\u001B(B/\u001B(B/u:p@h/'), DATA, 'unescaped');
+    });
+
+    it('decodes a payload that starts with a UTF-16 byte order mark as UTF-16, as a browser sniffs it, whatever is declared', () => {
+      assert.equal(textUserinfo(`data:text/html;base64,${b64Bytes(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`<img src='${SECRET}'>`, 'utf16le')]))}`), DATA);
+      assert.equal(textUserinfo(`data:text/html;charset=utf-8;base64,${b64Bytes(Buffer.concat([Buffer.from([0xfe, 0xff]), utf16be(`<img src='${SECRET}'>`)]))}`), DATA);
+    });
+
+    it('refuses a payload in a charset TextDecoder does not know, unscanned, and accepts one with no payload', () => {
+      assert.equal(textUserinfo(`data:text/plain;charset=x-no-such-charset;base64,${b64('clean')}`), UNKNOWN);
+      assert.equal(textUserinfo('data:text/plain;charset=utf-7,clean'), UNKNOWN);
+      assert.equal(textUserinfo('data:text/plain;charset=x-no-such-charset,'), undefined);
+    });
+
+    it('accepts a clean payload in any charset, and reads us-ascii and utf-8 as Latin-1 only', () => {
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le;base64,${b64Bytes(Buffer.from('see https://example.org/a@b', 'utf16le'))}`), undefined);
+      assert.equal(textUserinfo('data:text/plain;charset=iso-8859-1,caf%E9 a@b'), undefined);
+      assert.equal(textUserinfo('data:text/plain;charset=US-ASCII,clean'), undefined);
+      assert.equal(textUserinfo('data:text/plain;charset=x-no-such-charset;charset=utf-8,clean'), UNKNOWN, 'the first charset parameter counts');
+    });
+
+    // The second reading is charged as the first is, by the bytes it decodes, before it is decoded (an upper bound on
+    // the text): payloads of 600,000 bytes in a declared charset come to 1.2 million, past the bound.
+    it('charges the decoded reading against the budget too', () => {
+      assert.equal(textUserinfo(`data:text/plain;charset=iso-8859-1;base64,${'QUFB'.repeat(170_000)}`), undefined);
+      assert.equal(textUserinfo(`data:text/plain;charset=iso-8859-1;base64,${'QUFB'.repeat(200_000)}`), BOUND);
+      // us-ascii and utf-8 are read once, as Latin-1, so charged once.
+      assert.equal(textUserinfo(`data:text/plain;charset=US-ASCII;base64,${'QUFB'.repeat(200_000)}`), undefined);
+      assert.equal(textUserinfo(`data:text/plain;charset="utf-8";base64,${'QUFB'.repeat(200_000)}`), undefined);
+    });
+
+    // The URL parser percent-encodes a non-ASCII character of the body as UTF-8 before the body is decoded, so `é` is
+    // two bytes: read as one, the UTF-16 units after it would pair the wrong bytes.
+    it('reads a non-ASCII character written in the body as its UTF-8 bytes', () => {
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le,\u00e9${percent(Buffer.from(SECRET, 'utf16le'))}`), DATA);
+      assert.equal(textUserinfo(`data:text/plain;charset=utf-16le,\u20acx${percent(Buffer.from(SECRET, 'utf16le'))}`), DATA, 'three bytes and one');
+    });
+  });
+
   it('decodes a data: URL however its scheme and base64 marker are spelled', () => {
     for (const text of [
       `DATA:text/html;BASE64,${b64(`<img src='${URL}'>`)}`,

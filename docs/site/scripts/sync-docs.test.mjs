@@ -1227,6 +1227,7 @@ describe('transformMarkdown links', () => {
           // The srcdoc document's own character references are decoded when it is read as HTML.
           ['iframe srcdoc, references in the document', '<iframe srcdoc="&lt;img src=&apos;https:&amp;#47;&amp;#47;MARKER&amp;#64;example.org/a.png&apos;&gt;"></iframe>', 'srcdoc', HAS],
           ['object data data:text/html, a reference in the payload', '<object data="data:text/html,<img src=\'https://MARKER&amp;#64;example.org/a.png\'>"></object>', 'data', DATA],
+          ['img src data: in a declared UTF-16 charset', `<img src="data:text/plain;charset=utf-16le;base64,${Buffer.from(URL, 'utf16le').toString('base64')}">`, 'src', DATA],
           ['link href data:text/css with @import', `<link rel="stylesheet" href="data:text/css,@import '${URL}';">`, 'href', HAS],
           // The CSS escape is read in the data: URL's payload, which is scanned a level down, plain as it is.
           ['link href data:text/css with @import, CSS-escaped', "<link rel=\"stylesheet\" href=\"data:text/css,@import 'https://MARKER\\40 example.org/x.css';\">", 'href', DATA],

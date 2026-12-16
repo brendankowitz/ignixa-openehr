@@ -12,6 +12,7 @@ const USERINFO = 'has userinfo';
 const DATA_USERINFO = 'has a data: URL with userinfo';
 const DATA_BOUND = 'has a data: URL that decodes past the scan bounds (1 MiB decoded, 4 levels of nesting), so it is refused unscanned';
 const HTML_BOUND = 'has HTML nested past the scan bounds (4 levels of srcdoc documents and data: URLs), so it is refused unscanned';
+const CHARSET_UNKNOWN = 'has a data: URL with a charset the scan cannot decode, so it is refused unscanned';
 /** data: payloads, in UTF-16 code units (Latin-1 bytes, once percent- or base64-decoded), summed over one attribute value. */
 const MAX_DECODED = 1024 * 1024;
 /**
@@ -22,6 +23,8 @@ const MAX_DEPTH = 4;
 const DATA_SCHEME = /data:/gi;
 const PERCENT_ESCAPES = /%([0-9a-f]{2})/gi;
 const BASE64_HEADER = /;[\t\n\f\r ]*base64/i;
+// A data: header's first `charset` parameter (MIME parameter names are case-insensitive), its value quoted or not.
+const CHARSET_PARAMETER = /;[\t\n\f\r ]*charset[\t\n\f\r ]*=(?:"([^"]*)"?|([^;]*))/i;
 // A base64 body as written in a URL: base64 characters, whitespace and percent-escapes (`%2B`, `%2F`, `%3D`). One
 // character class, not an alternation, so a long run costs no regexp backtracking stack; a `%` that starts no escape
 // stays a `%` when decoded, which ends the data.
@@ -160,21 +163,103 @@ function scanText(text, depth, data, budget, decode = true) {
     if (depth === MAX_DEPTH) {
       return DATA_BOUND;
     }
-    const base64 = BASE64_HEADER.test(plain.slice(start, comma));
+    const header = plain.slice(start, comma);
+    const base64 = BASE64_HEADER.test(header);
     const toEnd = !base64 && lastEscape > comma;
+    const body = base64 ? BASE64_RUN.exec(plain.slice(comma + 1, end))[0] : plain.slice(comma + 1, toEnd ? plain.length : end);
     let payload;
     if (base64) {
-      payload = base64Payload(BASE64_RUN.exec(plain.slice(comma + 1, end))[0], budget);
+      payload = base64Payload(body, budget);
     } else if (toEnd) {
-      payload = percentPayload(plain.slice(comma + 1), budget);
+      payload = percentPayload(body, budget);
     } else {
-      payload = plainPayload(plain.slice(comma + 1, end), budget);
+      payload = plainPayload(body, budget);
     }
     if (payload === undefined) {
       return DATA_BOUND;
     }
-    const reason = scanPayload(payload, depth + 1, budget);
+    const bytes = () => (base64 ? Buffer.from(payload, 'latin1') : bodyBytes(body));
+    const reason = scanPayload(payload, depth + 1, budget) ?? charsetUserinfo(header, payload, bytes, depth + 1, budget);
     if (reason !== undefined || toEnd) {
+      return reason;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The bytes a browser reads from the data: URL body `body` (not base64): its UTF-8 encoding, as the URL parser
+ * percent-encodes a non-ASCII character as UTF-8, with each `%XX` then decoded to the byte it names.
+ * @param {string} body
+ */
+function bodyBytes(body) {
+  const utf8 = Buffer.from(body, 'utf8');
+  const bytes = Buffer.alloc(utf8.length);
+  let length = 0;
+  for (let i = 0; i < utf8.length; i += 1) {
+    const high = utf8[i] === 0x25 ? hexDigit(utf8[i + 1]) : -1;
+    const low = high === -1 ? -1 : hexDigit(utf8[i + 2]);
+    if (low === -1) {
+      bytes[length] = utf8[i];
+    } else {
+      bytes[length] = high * 16 + low;
+      i += 2;
+    }
+    length += 1;
+  }
+  return bytes.subarray(0, length);
+}
+
+/**
+ * The encodings a browser may decode the bytes of the data: payload `payload` with, besides the Latin-1 reading the
+ * scan makes: the charset its header `header` declares (its first `charset` parameter, quoted or not, any case), unless
+ * us-ascii or utf-8, which read every ASCII byte as Latin-1 does and so spell no URL it misses; and the UTF-16 a byte
+ * order mark at its start selects, which an HTML, CSS or XML decoder sniffs before any declared charset.
+ * @returns {Set<string>} the labels, as TextDecoder takes them
+ */
+function payloadEncodings(header, payload) {
+  const labels = new Set();
+  const declared = CHARSET_PARAMETER.exec(header);
+  const label = declared?.[1] ?? declared?.[2] ?? '';
+  const name = label.replace(/[\t\n\f\r ]/g, '').toLowerCase();
+  if (name !== '' && name !== 'us-ascii' && name !== 'utf-8') {
+    labels.add(label);
+  }
+  if (payload.startsWith('\xFE\xFF')) {
+    labels.add('utf-16be');
+  } else if (payload.startsWith('\xFF\xFE')) {
+    labels.add('utf-16le');
+  }
+  return labels;
+}
+
+/**
+ * The reason the data: payload `payload`, at `depth`, is refused when read in another encoding (payloadEncodings), or
+ * undefined. Its bytes (from `bytes`, built only if an encoding applies) are decoded with TextDecoder, replacing what an
+ * encoding cannot decode as a browser does, and the text is scanned as the payload is (scanPayload) unless it is the
+ * Latin-1 reading itself. Each reading is charged its bytes, an upper bound on the text TextDecoder makes from them,
+ * before it is decoded. A label TextDecoder does not know (`utf-7`, a misspelling) refuses a payload that is not empty,
+ * unscanned: it cannot be read as the browser reads it.
+ */
+function charsetUserinfo(header, payload, bytes, depth, budget) {
+  if (payload === '') {
+    return undefined;
+  }
+  let data;
+  for (const label of payloadEncodings(header, payload)) {
+    let decoder;
+    try {
+      decoder = new TextDecoder(label);
+    } catch {
+      return CHARSET_UNKNOWN;
+    }
+    data ??= bytes();
+    if (!budget.take(data.length)) {
+      return DATA_BOUND;
+    }
+    const text = decoder.decode(data);
+    const reason = text === payload ? undefined : scanPayload(text, depth, budget);
+    if (reason !== undefined) {
       return reason;
     }
   }
