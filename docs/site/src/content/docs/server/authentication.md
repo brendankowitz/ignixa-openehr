@@ -130,6 +130,9 @@ Never put `LocalDemo` in an appsettings file. Use the `LocalDemo` launch profile
 The FHIR sync job authenticates to each tenant's FHIR source as `OpenEhr:FhirSync:Tenants:{i}:Auth` says: `None`,
 `Bearer` with a static token, or `ClientCredentials`, which posts the client id and secret to an `https` token endpoint
 (`http` only for a loopback host), caches the token until shortly before it expires, and on a 401 renews it and
-retries once. The token and the secret are never logged or echoed, and a configuration failure names their keys only.
+retries once. The server never writes the token or the secret to its own logs or responses, and a configuration failure
+names their keys only. .NET's runtime HTTP EventSources can still record them if a diagnostics session enables them: the
+job skips a run while one is enabled, but checks only at the start of each run, so keep them disabled where the job runs
+([HTTP EventSource guard](/ignixa-openehr/reference/api/#http-eventsource-guard-f172)).
 See [Configuration](/ignixa-openehr/server/configuration/#fhir-sync-job) and the
 [Application reference, Outbound security](/ignixa-openehr/reference/application/#outbound-security-summary).
