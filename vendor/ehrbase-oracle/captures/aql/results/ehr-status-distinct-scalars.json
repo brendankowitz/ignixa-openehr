@@ -1,0 +1,42 @@
+{
+  "id": "ehr-status-distinct-scalars",
+  "title": "Distinct EHR_STATUS name, archetype node id and subject scheme",
+  "features": [
+    "ehr-status",
+    "distinct"
+  ],
+  "q": "SELECT DISTINCT s/name/value, s/archetype_node_id, s/subject/external_ref/id/scheme FROM EHR_STATUS s",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT s/name/value, s/archetype_node_id, s/subject/external_ref/id/scheme FROM EHR_STATUS s",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "s/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "s/archetype_node_id",
+        "name": "#1"
+      },
+      {
+        "path": "s/subject/external_ref/id/scheme",
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        "EHR Status",
+        "openEHR-EHR-EHR_STATUS.generic.v1",
+        "local"
+      ]
+    ]
+  }
+}

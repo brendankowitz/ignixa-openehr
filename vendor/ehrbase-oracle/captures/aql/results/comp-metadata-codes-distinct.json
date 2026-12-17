@@ -1,0 +1,43 @@
+{
+  "id": "comp-metadata-codes-distinct",
+  "title": "Distinct language, territory and category codes",
+  "features": [
+    "composition-metadata",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT c/language/code_string, c/territory/code_string, c/category/defining_code/code_string FROM COMPOSITION c ORDER BY c/language/code_string, c/territory/code_string, c/category/defining_code/code_string",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/language/code_string, c/territory/code_string, c/category/defining_code/code_string FROM COMPOSITION c ORDER BY c/language/code_string ASC, c/territory/code_string ASC, c/category/defining_code/code_string ASC",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "c/language/code_string",
+        "name": "#0"
+      },
+      {
+        "path": "c/territory/code_string",
+        "name": "#1"
+      },
+      {
+        "path": "c/category/defining_code/code_string",
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        "en",
+        "UY",
+        "433"
+      ]
+    ]
+  }
+}

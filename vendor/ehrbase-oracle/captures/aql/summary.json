@@ -1,9 +1,9 @@
 {
   "stack": "B (AQL corpus)",
-  "queries": 172,
+  "queries": 203,
   "outcomes": {
-    "result": 116,
-    "refused": 44,
+    "result": 141,
+    "refused": 50,
     "empty": 12
   },
   "results": [
@@ -1793,6 +1793,374 @@
       "status": 200,
       "outcome": "result",
       "rows": 5
+    },
+    {
+      "id": "agg-magnitude-count-min-max",
+      "features": [
+        "count",
+        "min",
+        "max"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-real-range",
+      "features": [
+        "count",
+        "min",
+        "max",
+        "where-and",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-sum-filtered",
+      "features": [
+        "sum",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-one-ehr",
+      "features": [
+        "min",
+        "max",
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "order-magnitude-desc-limit",
+      "features": [
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "order-magnitude-desc-offset",
+      "features": [
+        "order-by",
+        "limit",
+        "offset"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "top-backward-magnitude-probe",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "top-forward-desc-probe",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "matches-not-template",
+      "features": [
+        "matches",
+        "where-not",
+        "composition-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 18
+    },
+    {
+      "id": "like-template-pattern-probe",
+      "features": [
+        "like",
+        "distinct",
+        "composition-metadata",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "like-not-template-count-probe",
+      "features": [
+        "like",
+        "where-not",
+        "count",
+        "composition-metadata",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-integer-ordinal-distinct",
+      "features": [
+        "where-compare",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "where-datetime-same-offset",
+      "features": [
+        "temporal-compare",
+        "count",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-scalar-filter",
+      "features": [
+        "ehr-status",
+        "where-and",
+        "where-compare",
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "ehr-status-distinct-scalars",
+      "features": [
+        "ehr-status",
+        "distinct"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-not-matches-count",
+      "features": [
+        "ehr-status",
+        "matches",
+        "where-not",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-id-not-equal-count",
+      "features": [
+        "ehr-metadata",
+        "where-compare",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "select-typed-literals-with-path",
+      "features": [
+        "select-literal",
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "comp-metadata-codes-distinct",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "order-template-desc-name-asc",
+      "features": [
+        "order-by",
+        "like",
+        "limit",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "version-ehr-status-audit",
+      "features": [
+        "version",
+        "ehr-status"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-latest-ehr-status-count",
+      "features": [
+        "version",
+        "ehr-status",
+        "count",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-all-versions-ehr-status-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "ehr-status",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-all-versions-count-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "count",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "like-observation-text-not",
+      "features": [
+        "like",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "like-name-suffix-and-not",
+      "features": [
+        "like",
+        "where-and",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-metadata-mixed-predicate",
+      "features": [
+        "composition-metadata",
+        "count",
+        "distinct",
+        "matches",
+        "where-and",
+        "where-or"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-temporal-aggregate-for-composer",
+      "features": [
+        "composition-metadata",
+        "min",
+        "max",
+        "like"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "eval-count-distinct-ehrs-by-units",
+      "features": [
+        "ehr-metadata",
+        "contains",
+        "count",
+        "distinct",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-min-max-ordinal-exclusion",
+      "features": [
+        "contains",
+        "min",
+        "max",
+        "matches",
+        "where-not"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-distinct-composer-prefix-page",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "like",
+        "where-and",
+        "where-compare",
+        "order-by",
+        "limit",
+        "offset"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 4
     }
   ]
 }

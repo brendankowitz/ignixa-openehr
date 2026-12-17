@@ -1,0 +1,17 @@
+{
+  "id": "top-backward-magnitude-probe",
+  "title": "Deprecated TOP n BACKWARD over an ordered numeric path",
+  "features": [
+    "top",
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT TOP 3 BACKWARD ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Cannot parse SELECT TOP 3 BACKWARD ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude: Deprecated keyword 'TOP' not implemented. Use 'LIMIT'."
+  }
+}

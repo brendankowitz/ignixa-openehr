@@ -1,0 +1,32 @@
+{
+  "id": "ehr-id-not-equal-count",
+  "title": "Count of EHRs excluding one ehr_id",
+  "features": [
+    "ehr-metadata",
+    "where-compare",
+    "count"
+  ],
+  "q": "SELECT COUNT(e/ehr_id/value) FROM EHR e WHERE e/ehr_id/value != '{{EHR:EHR10}}'",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(e/ehr_id/value) FROM EHR e WHERE e/ehr_id/value != '{{EHR:EHR10}}'",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        9
+      ]
+    ]
+  }
+}
