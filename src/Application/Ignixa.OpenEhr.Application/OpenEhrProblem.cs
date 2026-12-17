@@ -21,9 +21,12 @@ namespace Ignixa.OpenEhr.Application;
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
 /// there. Every write of an EHR, EHR_STATUS, composition or contribution (a FHIR <c>$commit</c> included) can also meet a
 /// collision of a server-generated uid (EHR id, versioned object uid, contribution uid) with an existing one, which is
-/// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. Only the AQL endpoints (ad-hoc and stored), the
-/// stored query definition endpoints, the item tag endpoints and the FHIR Connect operations return
-/// <see cref="NotSupported"/>, and only the AQL endpoints (ad-hoc and stored) return <see cref="ServiceUnavailable"/>.
+/// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
+/// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
+/// tag endpoints, the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
+/// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
+/// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
+/// and no other request returns it. Only the AQL endpoints (ad-hoc and stored) return <see cref="ServiceUnavailable"/>.
 /// The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
