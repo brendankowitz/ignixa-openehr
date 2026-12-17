@@ -95,11 +95,18 @@ public abstract record CommitResult
     public sealed record ContributionAlreadyExists(Guid ContributionUid) : CommitResult;
 
     /// <summary>
-    /// The contribution writes a composition, so it requires a modifiable EHR
+    /// The contribution writes a composition or a FOLDER, so it requires a modifiable EHR
     /// (<see cref="ContributionWrite.RequiresModifiableEhr"/>), but the EHR's latest EHR_STATUS before the contribution
     /// (for a new EHR, the EHR_STATUS it is created with) has <c>is_modifiable</c> false.
     /// </summary>
     public sealed record EhrNotModifiable(Guid EhrId) : CommitResult;
+
+    /// <summary>
+    /// The contribution creates a FOLDER in EHR <paramref name="EhrId"/>, which already has a directory (see
+    /// <see cref="IFolderStore"/>), also when that directory's latest version is a deletion. Checked with the version's
+    /// own preconditions, after <see cref="VersionedObjectAlreadyExists"/>. The Application answers it 409.
+    /// </summary>
+    public sealed record DirectoryAlreadyExists(Guid EhrId) : CommitResult;
 
     /// <summary>
     /// The contribution states <see cref="ContributionWrite.ExpectedTemplates"/>, and the template
