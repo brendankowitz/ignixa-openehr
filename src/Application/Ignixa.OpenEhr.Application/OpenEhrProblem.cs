@@ -23,10 +23,18 @@ namespace Ignixa.OpenEhr.Application;
 /// collision of a server-generated uid (EHR id, versioned object uid, contribution uid) with an existing one, which is
 /// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
 /// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
-/// tag endpoints, the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
+/// tag endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
+/// FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
-/// and no other request returns it. Only the AQL endpoints (ad-hoc and stored) return <see cref="ServiceUnavailable"/>.
+/// and no other request returns it (the template upload never does, whatever the storage). Only the AQL endpoints (ad-hoc
+/// and stored) return <see cref="ServiceUnavailable"/>.
+/// The composition and contribution writes, and FHIR <c>$commit</c>, validate each COMPOSITION against its template
+/// outside the store's transaction and state the revisions they validated against; a template replaced or deleted
+/// between the check and the commit makes the commit check again, once for the composition and contribution routes
+/// (a second change is <see cref="AlreadyExists"/>, 409, "The composition's template changed while it was being committed;
+/// retry the request.", and a template the COMPOSITION no longer conforms to is the ordinary 422) and within its attempts
+/// for <c>$commit</c> (its contention 409 once they are spent).
 /// The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
@@ -157,7 +165,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the COMPOSITION breaks an RM rule,
 /// or does not conform to its template: it names none, the tenant has not provisioned it, or the template validator
 /// reports a finding): 422. <see cref="EhrNotFound"/>: 404.
-/// <see cref="NotModifiable"/>: 409.
+/// <see cref="NotModifiable"/>: 409. <see cref="AlreadyExists"/> (the template changed again while the composition was
+/// being committed): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -173,7 +182,8 @@ namespace Ignixa.OpenEhr.Application;
 /// when it is the latest), never 422 for the template.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
 /// composition with the uid): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale
-/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid.
+/// <c>If-Match</c>): 412, <c>ETag</c> = latest version uid. <see cref="AlreadyExists"/> (the template changed again while the
+/// update was being committed): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -213,7 +223,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="Invalid"/> (a version's preceding version is the latest and is the last version number
 /// (<c>int.MaxValue</c>), which no version can follow): 400. Last, the store's atomic checks:
 /// <see cref="AlreadyExists"/> (the contribution uid, or a created versioned object's uid, is already used, or another EHR
-/// has the subject): 409.
+/// has the subject, or a version's template changed again while the contribution was being committed): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -322,13 +332,41 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/> UTF-8 bytes, also a fixed message, so no template is
 /// stored that the get route's segment bound refuses); or a blank concept): 400. A
 /// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
-/// <see cref="AlreadyExists"/>
-/// (the tenant has a template with the template id): 409.
+/// A template id the tenant already has (<see cref="OpenEhrApplicationOptions.TemplateReupload"/>): with the default
+/// policy (<c>ReplaceUnreferenced</c>), the stored text again is success (201, the stored template's metadata, nothing
+/// changed); different text replaces the template (201, the new metadata) when the storage can replace templates and no
+/// stored composition uses it, else <see cref="AlreadyExists"/> (409): "A template with this template id already exists in
+/// the tenant and is used by stored compositions, so it cannot be replaced." when one does, "A template with this template
+/// id already exists in the tenant." when the storage cannot (never 501). With the <c>Reject</c> policy every upload of a
+/// taken id is that last <see cref="AlreadyExists"/> (409).
 /// </description>
 /// </item>
 /// <item>
-/// <term><c>GET /definition/template/adl1.4</c></term>
-/// <description>200 with the tenant's templates ordered by template id (ordinal). No problem case.</description>
+/// <term><c>GET /definition/template/adl1.4</c> (<c>ListTemplatesQuery</c>: <c>template_id</c>, <c>concept</c>,
+/// <c>offset</c>, <c>fetch</c>)</term>
+/// <description>
+/// 200 with the tenant's templates ordered by template id (ordinal), those the patterns select, paged.
+/// <see cref="Invalid"/> (a negative <c>offset</c> or <c>fetch</c>: "offset and fetch must not be negative."): 400, before
+/// anything is read.
+/// </description>
+/// </item>
+/// <item>
+/// <term>Template replacement (an admin route of the Api, a later task; <c>ReplaceTemplateCommand</c>)</term>
+/// <description>
+/// Success (the status is the Api route's) with the new template's metadata. <see cref="NotSupported"/> (the template store does not implement
+/// <c>ITemplateLifecycle</c> or the unit of work is not <c>IEnforcesTemplateRevisions</c>): 501, before anything is read.
+/// <see cref="Invalid"/> (the upload's OPT refusals, with its texts; or the OPT's template id is not the request's,
+/// ordinally): 400. <see cref="NotFound"/> (the tenant has no template with the id): 404. <see cref="AlreadyExists"/> (a
+/// stored composition uses the template: "The template is used by stored compositions, so it cannot be replaced."): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term>Template deletion (an admin route of the Api, a later task; <c>DeleteTemplateCommand</c>)</term>
+/// <description>
+/// Success (the status is the Api route's) with the deleted template's metadata. <see cref="NotSupported"/> (as for the replacement): 501, before anything is
+/// read. <see cref="NotFound"/>: 404. <see cref="AlreadyExists"/> (a stored composition uses the template: "The template
+/// is used by stored compositions, so it cannot be deleted."): 409.
+/// </description>
 /// </item>
 /// <item>
 /// <term><c>GET /definition/template/adl1.4/{template_id}</c></term>
@@ -419,7 +457,8 @@ namespace Ignixa.OpenEhr.Application;
 /// the resource is associated with another EHR, or the COMPOSITION breaks an RM rule or its template): 422, never
 /// answered 400. <see cref="NotModifiable"/> (the Patient's EHR): 409. <see cref="Invalid"/> (the associated
 /// composition's latest version is the last version number, <c>int.MaxValue</c>): 400. <see cref="AlreadyExists"/>
-/// (concurrent commits invalidated every attempt; a stale version is planned again, never answered
+/// (concurrent commits invalidated every attempt, a template replaced or deleted after an attempt's template check
+/// included; a stale version is planned again, never answered
 /// <see cref="VersionConflict"/>; or a committed receipt's contribution does not hold exactly one composition version
 /// with content, so there is nothing to replay whoever the Patient is: "The committed FHIR resource version cannot be
 /// replayed."): 409. The two receipt answers differ in cause and come in a fixed order: the receipt's contribution is
@@ -467,9 +506,10 @@ public abstract record OpenEhrProblem
 
     /// <summary>
     /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
-    /// versioned object exists, the tenant already has a template with the template id, or a FHIR <c>$commit</c> was
-    /// invalidated by concurrent commits on every attempt it is allowed or found a committed receipt it cannot replay.
-    /// HTTP 409 on every endpoint.
+    /// versioned object exists, the tenant already has a template with the template id (or one stored compositions use,
+    /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
+    /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
+    /// it cannot replay. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 
@@ -543,7 +583,9 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all; the
     /// stored query requests (definition and execution) when the storage does not implement <c>IStoredQueryStore</c>; the
-    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the template replacement and deletion
+    /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
+    /// <c>IEnforcesTemplateRevisions</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
     /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement

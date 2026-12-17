@@ -231,6 +231,108 @@ and writes are Api work over these requests; they are not implemented here. Tag 
 non-ASCII characters), which the header encoding must escape, and a header value is not subject to the body's bounds
 until the Api has built the `SetItemTagsCommand` from it.
 
+<a id="template-lifecycle"></a>
+
+## Template lifecycle
+
+Operational templates are provisioned by upload (`POST /definition/template/adl1.4`, `UploadTemplateCommand`), listed
+(`GET /definition/template/adl1.4`, `ListTemplatesQuery`) and read (`GetTemplateQuery`) as before; C-DOMAIN@3 adds
+replacing and deleting a template while no stored composition uses it, as two administrative requests
+(`ReplaceTemplateCommand`, `DeleteTemplateCommand`; their routes are the Api owner's later task), a re-upload policy for
+the upload route, and a commit precondition that keeps a composition from being stored against template text it was not
+validated with. Every answer is a `TemplateView`, the ITS-REST TemplateMetadata: `template_id`, `concept`,
+`archetype_id`, `created_timestamp` (a whole millisecond).
+
+**Referenced.** A template is *referenced* while some COMPOSITION version stored in the tenant names its template id
+(ordinal, trailing whitespace included) as `archetype_details.template_id`: in any EHR, at any point of its history (an
+older version of a composition since moved to another template, and the versions of a logically deleted composition,
+count). Versions are never removed today, so a referenced template stays referenced; only a physical delete of the
+compositions (a later task) frees it. The store decides it atomically with the change (`ITemplateLifecycle`).
+
+**Re-upload.** An upload of a template id the tenant already has follows `OpenEhrApplicationOptions.TemplateReupload`
+(`TemplateReuploadPolicy`). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
+the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below) and no stored composition uses it,
+answering the new metadata; a template deleted between the add and the replacement is added again, once. `Reject` is the
+v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. Why the default replaces: the
+openEHR conformance suite (CNF) expects 201 for an identical re-upload (NE-013, 33 tests; NE-010 `has_composition` and
+`has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
+Elements"). The CNF `upload_opt-valid_opt_twice_conflict` suite expects 409 for an identical re-upload, which ITS-REST
+lists only as an optional response; it now fails, and the conformance owner records it as an upstream exception.
+
+| Upload of a taken template id | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| `ReplaceUnreferenced`, the stored text | (none) | 201 | the stored template's metadata |
+| `ReplaceUnreferenced`, other text, unreferenced, storage can replace | (none) | 201 | the new metadata |
+| `ReplaceUnreferenced`, other text, referenced | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
+| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject` | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
+
+**Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
+checked as upload checks it (`TemplateUploadRules`, the same texts) and must name the request's template id; its
+`created_timestamp` is now. `DeleteTemplateCommand(TenantId, TemplateId)` deletes it and answers its metadata. Both
+answer 501 first, before anything is read, unless the storage can change templates safely: the injected `ITemplateStore`
+implements `ITemplateLifecycle` and the injected `IOpenEhrUnitOfWork` declares `IEnforcesTemplateRevisions` (type checks
+on the injected instances, so a decorator keeps the capability only by implementing both). On success the catalog's entry
+is evicted (a replacement then installs its own parse and revision), so a composition committed after the answer is
+validated against the new text, or refused as naming an unknown template.
+
+| Outcome (in this order) | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Replaced or deleted | (none) | the route's success status | the new, or the deleted, template's metadata |
+| The storage cannot change templates safely | `NotSupported` | 501 | `This server's storage cannot replace or delete templates.` |
+| Replace: the OPT fails the upload rules | `Invalid` | 400 | the upload's texts |
+| Replace: the OPT names another template id (ordinal) | `Invalid` | 400 | `The template's template id is not the template id of the request.` |
+| The tenant has no template with the id | `NotFound` | 404 | `The tenant has no template with this template id.` |
+| Replace: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
+| Delete: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
+
+**Revision precondition.** A writer validates a COMPOSITION against its template outside the store's transaction, so a
+replacement or deletion between the check and the commit would otherwise store a composition against text it was never
+validated with. Each template's `TemplateRevision` is the lower-case hex SHA-256 of its stored text as strict UTF-8 (no
+BOM added, the text's own U+FEFF kept, no normalisation; `TemplateRevision.Of`, the one definition the application and
+every store use), so a deleted template added again with the same text keeps its revision. The `TemplateCatalog` caches
+each parse with the revision of the very text it parsed, and the `TemplateGate` reports the revision of every template it
+validated against. The four writers (`CreateCompositionHandler`, `UpdateCompositionHandler`, `CommitContributionHandler`
+and `FhirSourceCommitter`, which `$commit` and the FHIR sync job share) give them to the `ContributionCommitter`, which
+states them as `ContributionWrite.ExpectedTemplates` only to a unit of work that declares `IEnforcesTemplateRevisions`
+(another would ignore them; its writes keep the v0.1 behaviour). The store checks them last of the preconditions, after
+the receipt and association checks, so a commit that fails another precondition answers that one; a template missing or
+of another revision is `CommitResult.TemplateChanged` with nothing applied. A COMPOSITION naming a template id the map does
+not state is a programmer error (`ArgumentException`).
+
+| Writer | On `TemplateChanged` | Answer once retries are spent |
+| --- | --- | --- |
+| Composition `POST`/`PUT`, contribution `POST` (`TemplateCheckedCommit`) | evict the catalog entry, check the templates again (findings: the ordinary 422) and commit again, once | `AlreadyExists` 409, `The composition's template changed while it was being committed; retry the request.` |
+| FHIR `$commit` and the sync job (`FhirSourceCommitter`) | evict, and plan again from the receipt read (a concurrency outcome, like a stale version), within `MaxAttempts` | the contention 409 of exhausted attempts |
+
+A contribution carrying its own uid that a replay committed meanwhile is still answered as the replay (409, the uid in
+use), whichever failure, a changed template included, its own commit met.
+
+**Listing.** `ListTemplatesQuery` keeps its positional `TenantId` and gains init properties: `TemplateIdPattern` and
+`ConceptPattern` (ITS-REST `template_id` and `concept`: `*` matches any run of characters, none included, every other
+character itself, ordinally, against the whole value; null or empty selects all; a template without a concept never
+matches a concept pattern), `Offset` (default 0) and `Fetch` (null: all). The order stays ordinal by template id, and the
+page is taken after filtering. A negative `offset` or `fetch` is `Invalid` (400) `offset and fetch must not be negative.`,
+before anything is read.
+
+**Known limit (multi-instance tier).** The precondition makes a *positive* stale validation safe on every instance: a
+COMPOSITION valid under a template's old text but committed after it changed is refused by the store and checked again
+against the stored text. A *negative* one is not: an instance whose catalog still holds the old text refuses (422) a
+COMPOSITION that is valid under the new text, and nothing reaches the store to tell it, until its entry is evicted (by the
+catalog's bound, a restart, or a commit that instance validates against the old text, which the store refuses). One instance evicts its own entry on every
+replacement and deletion it handles; cross-instance invalidation is a recorded follow-up of the M3 HA work.
+
+**For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
+DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
+`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
+store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). The referenced check needs the
+template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
+ordinally (not with `=`, which ignores trailing spaces). The revision is `TemplateRevision.Of` of the stored `nvarchar`
+text (or a stored hash written through it). A transaction under ordinary isolation does not serialise the lifecycle with
+commits: both must take an exclusive lock per tenant and template id for their whole transaction (for example
+`sp_getapplock` on a resource naming both), a commit taking the locks of all its stated templates in ordinal order of
+template id.
+
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
 ## FHIR Connect operations (Api contract)
