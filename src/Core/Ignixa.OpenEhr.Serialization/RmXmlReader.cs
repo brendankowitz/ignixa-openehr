@@ -195,13 +195,29 @@ internal sealed class RmXmlReader
         return text.Length == 1 ? text[0] : throw Error("The text is not a single Character", path, element);
     }
 
+    /// <summary>
+    /// Decodes base64 straight from the element text: <see cref="Convert.TryFromBase64Chars"/> skips the XML whitespace characters
+    /// itself, and one counting pass sizes the destination to the significant characters, so whitespace-heavy input allocates
+    /// nothing per fragment and no buffer larger than the decoded value needs.
+    /// </summary>
     private static byte[] ParseOctets(string text, RmXmlPath path, XElement element)
     {
-        var base64 = string.Concat(text.Split(XmlWhitespace, StringSplitOptions.RemoveEmptyEntries));
-        var buffer = new byte[base64.Length / 4 * 3];
-        return Convert.TryFromBase64String(base64, buffer, out var written)
-            ? buffer[..written]
-            : throw Error("The text is not base64 for an Array<Octet>", path, element);
+        var significant = text.Length;
+        foreach (var character in text)
+        {
+            if (character is ' ' or '\t' or '\r' or '\n')
+            {
+                significant--;
+            }
+        }
+
+        var buffer = new byte[significant / 4 * 3];
+        if (!Convert.TryFromBase64Chars(text, buffer, out var written))
+        {
+            throw Error("The text is not base64 for an Array<Octet>", path, element);
+        }
+
+        return written == buffer.Length ? buffer : buffer[..written];
     }
 
     private object ReadRootEnumeration(XElement root, RmTypeInfo enumeration, RmXmlPath path)
@@ -586,19 +602,24 @@ internal sealed class RmXmlReader
             }
         }
 
-        var text = new StringBuilder();
+        // Usually one text node, whose value is returned as is; only split text (CDATA beside text) is concatenated.
+        string? single = null;
+        StringBuilder? text = null;
         foreach (var node in element.Nodes())
         {
             switch (node)
             {
                 case XElement child:
                     throw Error("Element content is not allowed in a primitive value", path, child);
+                case XText content when single is null && text is null:
+                    single = content.Value;
+                    break;
                 case XText content:
-                    text.Append(content.Value);
+                    (text ??= new StringBuilder(single)).Append(content.Value);
                     break;
             }
         }
 
-        return text.ToString();
+        return text?.ToString() ?? single ?? string.Empty;
     }
 }

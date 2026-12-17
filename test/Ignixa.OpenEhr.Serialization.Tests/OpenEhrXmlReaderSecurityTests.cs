@@ -280,6 +280,22 @@ public class OpenEhrXmlReaderSecurityTests
     }
 
     [Fact]
+    public void GivenWhitespaceHeavyBase64_WhenRead_ThenItDecodesWithoutAllocatingPerFragment()
+    {
+        // One million base64 characters, each followed by whitespace: splitting on whitespace would allocate a million strings.
+        const int Groups = 250_000;
+        var xml = $"<dv_multimedia {Namespaces}><data>" + string.Concat(Enumerable.Repeat("A \tA\r\nA A\n", Groups)) + "</data><size>1</size></dv_multimedia>";
+        OpenEhrXml.Deserialize<DvMultimedia>($"<dv_multimedia {Namespaces}><data>A A A A</data><size>1</size></dv_multimedia>");
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var multimedia = OpenEhrXml.Deserialize<DvMultimedia>(xml);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        multimedia.Data.ShouldNotBeNull().Length.ShouldBe(Groups * 3);
+        allocated.ShouldBeLessThan(xml.Length * 2L * 6, $"allocated {allocated} bytes for {xml.Length} characters");
+    }
+
+    [Fact]
     public void GivenAStringLongerThanTheBudget_WhenRead_ThenItIsRejectedBeforeParsing()
     {
         var xml = $"<dv_text {Namespaces}><value>x</value></dv_text>";
