@@ -110,8 +110,9 @@ public sealed class BootstrapPendingReservationTests : IDisposable
         await AssertNotInstalledAsync(old);
     }
 
-    // The protection of the engine's templates is refused (a store answering a mismatch): the reload fails as "differs",
-    // and releases its reservation without touching the installed engine's protection.
+    // The protection of the engine's templates is refused (a store answering a mismatch to that one request; every other
+    // request reaches the store): the reload fails as "differs", makes no other "fhir-connect" request (no release of the
+    // installed engine's protection), and releases its own reservation.
     [Fact]
     public async Task GivenAReloadWhoseProtectionIsRefused_WhenItReturns_ThenItFailsAsDiffersReleasesItsReservationAndKeepsTheOldEngine()
     {
@@ -121,12 +122,16 @@ public sealed class BootstrapPendingReservationTests : IDisposable
         _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
         var store = new ObservedLifecycleStore(_harness.Store, _owners)
         {
-            ProtectOverride = owner => owner == BootstrapFhirConnectHandler.ProtectionOwner ? new TemplateProtectionResult([CopyTemplateId]) : null,
+            ProtectOverride = (owner, templates, previous) =>
+                owner == BootstrapFhirConnectHandler.ProtectionOwner && templates.Count > 0 && previous == 0
+                    ? new TemplateProtectionResult([CopyTemplateId])
+                    : null,
         };
 
         OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapOverAsync(store);
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([$"The OPT file templates/{CopyOptFile} differs from the tenant's stored template with its template id."]);
+        store.ProtectCalls(BootstrapFhirConnectHandler.ProtectionOwner).ShouldBe(1);
         await AssertNotInstalledAsync(old);
     }
 
@@ -240,10 +245,9 @@ public sealed class BootstrapPendingReservationTests : IDisposable
         _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
         (await BootstrapOverAsync(new ObservedLifecycleStore(_harness.Store, _owners))).IsSuccess.ShouldBeTrue();
         File.Delete(Path.Combine(_harness.TenantFolder(Tenant), "templates", CopyOptFile));
-        int protections = 0;
         var failing = new ObservedLifecycleStore(_harness.Store, _owners)
         {
-            ProtectOverride = owner => owner == BootstrapFhirConnectHandler.ProtectionOwner && ++protections == 2
+            ProtectOverride = (owner, _, previous) => owner == BootstrapFhirConnectHandler.ProtectionOwner && previous == 1
                 ? new TemplateProtectionResult([BloodPressureTemplateId])
                 : null,
         };
@@ -455,13 +459,29 @@ public sealed class BootstrapPendingReservationTests : IDisposable
     /// </summary>
     private sealed class ObservedLifecycleStore(InMemoryOpenEhrStore inner, OwnerSets owners) : ITemplateStore, ITemplateLifecycle
     {
+        private readonly Dictionary<string, int> _calls = new(StringComparer.Ordinal);
+
         public Func<string, Task> AfterProvision { get; init; } = _ => Task.CompletedTask;
 
         public Func<string, Task> BeforeProtect { get; init; } = _ => Task.CompletedTask;
 
         public Func<string, TemplateProtectionResult, Task> AfterProtect { get; init; } = (_, _) => Task.CompletedTask;
 
-        public Func<string, TemplateProtectionResult?> ProtectOverride { get; init; } = _ => null;
+        /// <summary>
+        /// Gets an answer that replaces the store's for a protection request, given its owner, its templates and how many
+        /// requests for that owner came before; null lets the request reach the store.
+        /// </summary>
+        public Func<string, IReadOnlyDictionary<string, TemplateRevision>, int, TemplateProtectionResult?> ProtectOverride { get; init; } =
+            (_, _, _) => null;
+
+        /// <summary>Returns how many protection requests for <paramref name="owner"/> were made through this store.</summary>
+        public int ProtectCalls(string owner)
+        {
+            lock (_calls)
+            {
+                return _calls.GetValueOrDefault(owner);
+            }
+        }
 
         public Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken) =>
             inner.AddAsync(tenantId, templateRecord, cancellationToken);
@@ -482,7 +502,14 @@ public sealed class BootstrapPendingReservationTests : IDisposable
             TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken)
         {
             await BeforeProtect(owner);
-            if (ProtectOverride(owner) is { } overridden)
+            int previous;
+            lock (_calls)
+            {
+                previous = _calls.GetValueOrDefault(owner);
+                _calls[owner] = previous + 1;
+            }
+
+            if (ProtectOverride(owner, templates, previous) is { } overridden)
             {
                 return overridden;
             }
