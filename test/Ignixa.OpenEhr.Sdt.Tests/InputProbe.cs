@@ -57,15 +57,23 @@ internal sealed class InputProbe
         return new InputProbe(WebTemplateInputBuilder.Build(rmType, null, template.Definition, "/x", context), context, "/x");
     }
 
-    /// <summary>Builds the merged coded-text-or-text inputs for the coded constraint at the given path.</summary>
+    /// <summary>
+    /// Builds the merged coded-text-or-text inputs for the <c>DV_CODED_TEXT</c> constraint at the given path and the
+    /// <c>DV_TEXT</c> alternative beside it, when there is one.
+    /// </summary>
     public static InputProbe CodedOrText(string file, string rootPath, string valuePath, WebTemplateOptions? options = null)
     {
         var template = OptFixtures.Load(file);
         var context = OptFixtures.Context(template, options);
         var path = (rootPath == "/" ? string.Empty : rootPath) + valuePath;
-        CObject constraint = OptFixtures.Single(template, path);
+        var alternatives = template.FindByPath(path).ToArray();
         return new InputProbe(
-            WebTemplateInputBuilder.BuildCodedTextOrText(constraint, OptFixtures.Root(template, rootPath), path, context),
+            WebTemplateInputBuilder.BuildCodedTextOrText(
+                alternatives.Single(candidate => candidate.RmTypeName == "DV_CODED_TEXT"),
+                alternatives.SingleOrDefault(candidate => candidate.RmTypeName == "DV_TEXT"),
+                OptFixtures.Root(template, rootPath),
+                path,
+                context),
             context,
             path);
     }

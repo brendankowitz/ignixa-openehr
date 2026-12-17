@@ -191,11 +191,23 @@ public class WebTemplateCodedInputTests
         var template = OptFixtures.Load(OptFixtures.BloodPressure);
         var context = OptFixtures.Context(template);
 
-        var inputs = WebTemplateInputBuilder.BuildCodedTextOrText(null, template.Definition, "/x", context).Inputs;
+        var inputs = WebTemplateInputBuilder.BuildCodedTextOrText(null, null, template.Definition, "/x", context).Inputs;
 
         // listOpen qualifies a list; a free-text code has none.
         OptFixtures.Json(inputs).ShouldBe(
             "[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"},{\"suffix\":\"other\",\"type\":\"TEXT\"}]");
+    }
+
+    [Fact]
+    public void GivenCodedTextOrTextChoiceWithTextPattern_WhenMerged_ThenOtherIsPlainTextAndThePatternIsReported()
+    {
+        var probe = InputProbe.CodedOrText(OptFixtures.InputConstraints, Cluster, "/items[at0024]/value");
+
+        probe.Json.ShouldBe(
+            "[{\"suffix\":\"code\",\"type\":\"CODED_TEXT\",\"list\":["
+            + "{\"value\":\"at0030\",\"label\":\"Low\",\"localizedLabels\":{\"en\":\"Low\"}},{\"value\":\"at0031\",\"label\":\"High\",\"localizedLabels\":{\"en\":\"High\"}}],"
+            + "\"listOpen\":true},{\"suffix\":\"other\",\"type\":\"TEXT\"}]");
+        probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/value", "unrepresented-constraint", Unrepresented)]);
     }
 
     [Fact]

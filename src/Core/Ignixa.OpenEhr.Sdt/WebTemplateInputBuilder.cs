@@ -90,10 +90,27 @@ internal static class WebTemplateInputBuilder
 
     /// <summary>
     /// Returns the inputs of an element whose value is either coded text or text (Simplified Formats 4.7): the coded text
-    /// inputs with the <c>code</c> list open, then <c>other</c> for the free text.
+    /// inputs with a listed <c>code</c> open, then <c>other</c> for the free text. <c>other</c> is plain text, so any
+    /// constraint of the text alternative is reported as unrepresented.
     /// </summary>
-    public static WebTemplateValueInputs BuildCodedTextOrText(CObject? codedConstraint, CArchetypeRoot owner, string path, WebTemplateGenerationContext context) =>
-        Inputs([.. WebTemplateCodedInputs.CodedText(codedConstraint, owner, path, context, openList: true), new WebTemplateInput(WebTemplateInputType.Text) { Suffix = "other" }]);
+    /// <param name="codedConstraint">The <c>DV_CODED_TEXT</c> alternative, or <see langword="null"/> when unconstrained.</param>
+    /// <param name="textConstraint">The <c>DV_TEXT</c> alternative, or <see langword="null"/> when unconstrained.</param>
+    /// <param name="owner">The archetype root whose terms label local codes.</param>
+    /// <param name="path">The value node's aqlPath, shared by both alternatives.</param>
+    /// <param name="context">The generation context.</param>
+    public static WebTemplateValueInputs BuildCodedTextOrText(
+        CObject? codedConstraint, CObject? textConstraint, CArchetypeRoot owner, string path, WebTemplateGenerationContext context)
+    {
+        var coded = WebTemplateCodedInputs.CodedText(codedConstraint, owner, path, context, openList: true);
+        var text = new WebTemplateValueConstraint(textConstraint, path, context);
+        if (text.Primitive<CString>("value") is { List.Count: > 0 } or { Pattern: not null } or { AssumedValue: not null })
+        {
+            text.Unrepresented("value");
+        }
+
+        text.ReportUnread();
+        return Inputs([.. coded, new WebTemplateInput(WebTemplateInputType.Text) { Suffix = "other" }]);
+    }
 
     /// <summary>Returns a text input constrained by <paramref name="text"/>: its list, <c>list_open</c>, pattern and assumed value.</summary>
     public static WebTemplateInput StringInput(string? suffix, CString? text, string path, WebTemplateGenerationContext context)
