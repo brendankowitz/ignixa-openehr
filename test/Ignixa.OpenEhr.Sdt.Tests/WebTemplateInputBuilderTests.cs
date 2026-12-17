@@ -123,6 +123,15 @@ public class WebTemplateInputBuilderTests
     }
 
     [Fact]
+    public void GivenProportionTypeOutsideZeroToFourOnly_WhenInputsBuilt_ThenAllFiveTypesAreAllowedWithWarning()
+    {
+        var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0019]/value");
+
+        probe.Result.ProportionTypes.ShouldBe(["ratio", "unitary", "percent", "fraction", "integer_fraction"]);
+        probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/type", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
+
+    [Fact]
     public void GivenProportionIsIntegralConstraint_WhenInputsBuilt_ThenItIsReportedAsUnrepresented()
     {
         var probe = InputProbe.Of(OptFixtures.ProportionIsIntegral, Minimal2Action, "/description[at0001]/items[at0002]/value");

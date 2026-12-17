@@ -226,17 +226,23 @@ internal static class WebTemplateInputBuilder
             }
         }
 
+        // A type outside 0..4 or a type range names no proportion kind the web template can list.
         var kinds = new List<string>();
+        var typeUnrepresented = type is { Range: not null };
         foreach (var entry in type?.List ?? [])
         {
             context.ChargeWork(1, path);
-            if (entry is >= 0 and < 5 && !kinds.Contains(ProportionKinds[entry]))
+            if (entry is < 0 or >= 5)
+            {
+                typeUnrepresented = true;
+            }
+            else if (!kinds.Contains(ProportionKinds[entry]))
             {
                 kinds.Add(ProportionKinds[entry]);
             }
         }
 
-        if (type is { Range: not null })
+        if (typeUnrepresented)
         {
             value.Unrepresented("type");
         }
