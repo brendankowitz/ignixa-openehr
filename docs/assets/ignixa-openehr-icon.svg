@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF861C" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#FF861C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flameGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#FF5A00"/>
+      <stop offset="50%" stop-color="#FF861C"/>
+      <stop offset="100%" stop-color="#FFB347"/>
+    </linearGradient>
+    <linearGradient id="blueTop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3BA3D0"/>
+      <stop offset="100%" stop-color="#258BB0"/>
+    </linearGradient>
+    <linearGradient id="blueMid" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2A96C0"/>
+      <stop offset="100%" stop-color="#1E7A9C"/>
+    </linearGradient>
+    <linearGradient id="blueBot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#258BB0"/>
+      <stop offset="100%" stop-color="#1A6F8A"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="256" cy="250" rx="90" ry="30" fill="url(#glow)"/>
+  <rect x="100" y="340" width="312" height="72" rx="18" ry="18" fill="url(#blueBot)"/>
+  <rect x="108" y="348" width="296" height="56" rx="14" ry="14" fill="#1E7A9C" opacity="0.3"/>
+  <rect x="90" y="270" width="332" height="72" rx="18" ry="18" fill="url(#blueMid)"/>
+  <rect x="98" y="278" width="316" height="56" rx="14" ry="14" fill="#258BB0" opacity="0.25"/>
+  <rect x="80" y="200" width="352" height="72" rx="18" ry="18" fill="url(#blueTop)"/>
+  <rect x="88" y="208" width="336" height="56" rx="14" ry="14" fill="#3BA3D0" opacity="0.2"/>
+  <path d="M256 70 C 230 110, 220 150, 236 180 C 220 160, 210 130, 230 100 C 200 140, 190 180, 220 210 C 200 190, 190 160, 210 130 C 180 170, 170 210, 210 240 C 230 220, 240 200, 256 240 C 272 200, 282 220, 302 240 C 342 210, 332 170, 302 130 C 322 160, 312 190, 292 210 C 322 180, 332 140, 302 100 C 282 130, 272 160, 276 180 C 292 150, 282 110, 256 70 Z" fill="url(#flameGrad)"/>
+  <path d="M256 110 C 245 140, 240 165, 250 185 C 245 170, 242 150, 250 130 C 240 155, 238 175, 252 195 C 260 175, 262 155, 256 195 C 270 175, 272 155, 262 195 C 274 175, 270 155, 262 185 C 268 165, 265 140, 256 110 Z" fill="#FFE4B5" opacity="0.85"/>
+  <line x1="190" y1="160" x2="160" y2="130" stroke="#FF861C" stroke-width="4" stroke-linecap="round"/>
+  <line x1="200" y1="140" x2="175" y2="105" stroke="#FFB347" stroke-width="3" stroke-linecap="round"/>
+  <line x1="322" y1="160" x2="352" y2="130" stroke="#FF861C" stroke-width="4" stroke-linecap="round"/>
+  <line x1="312" y1="140" x2="337" y2="105" stroke="#FFB347" stroke-width="3" stroke-linecap="round"/>
+  <line x1="175" y1="190" x2="145" y2="175" stroke="#FF861C" stroke-width="3" stroke-linecap="round"/>
+  <line x1="337" y1="190" x2="367" y2="175" stroke="#FF861C" stroke-width="3" stroke-linecap="round"/>
+</svg>
