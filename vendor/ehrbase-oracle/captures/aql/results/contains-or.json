@@ -1,0 +1,105 @@
+{
+  "id": "contains-or",
+  "title": "Compositions containing OBSERVATION or EVALUATION",
+  "features": [
+    "contains-or",
+    "order-by"
+  ],
+  "q": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR EVALUATION ev) ORDER BY c/archetype_details/template_id/value, c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR EVALUATION ev) ORDER BY c/archetype_details/template_id/value ASC, c/name/value ASC",
+      "resultsize": 18
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "C_Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "C_Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "C_Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "D_Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "D_Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "G_Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "G_Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "G_Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "H_Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "H_Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ]
+    ]
+  }
+}

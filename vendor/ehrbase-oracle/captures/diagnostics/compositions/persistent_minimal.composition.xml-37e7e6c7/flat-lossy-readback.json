@@ -1,0 +1,154 @@
+{
+  "_type": "COMPOSITION",
+  "name": {
+    "_type": "DV_TEXT",
+    "value": "Persistent minimal"
+  },
+  "archetype_details": {
+    "archetype_id": {
+      "value": "openEHR-EHR-COMPOSITION.persistent_minimal.v1"
+    },
+    "template_id": {
+      "value": "persistent_minimal.en.v1"
+    },
+    "rm_version": "1.0.4"
+  },
+  "language": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_639-1"
+    },
+    "code_string": "en"
+  },
+  "territory": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_3166-1"
+    },
+    "code_string": "UY"
+  },
+  "category": {
+    "_type": "DV_CODED_TEXT",
+    "value": "persistent",
+    "defining_code": {
+      "_type": "CODE_PHRASE",
+      "terminology_id": {
+        "_type": "TERMINOLOGY_ID",
+        "value": "openehr"
+      },
+      "code_string": "431"
+    }
+  },
+  "composer": {
+    "_type": "PARTY_IDENTIFIED",
+    "name": "Dr. Yamamoto"
+  },
+  "context": {
+    "_type": "EVENT_CONTEXT",
+    "start_time": {
+      "_type": "DV_DATE_TIME",
+      "value": "{{TIME:flat-lossy-diagnostic-reingest:sdk_default_context_start_time}}"
+    },
+    "setting": {
+      "_type": "DV_CODED_TEXT",
+      "value": "other care",
+      "defining_code": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "openehr"
+        },
+        "code_string": "238"
+      }
+    }
+  },
+  "content": [
+    {
+      "_type": "OBSERVATION",
+      "name": {
+        "_type": "DV_TEXT",
+        "value": "Minimal"
+      },
+      "archetype_details": {
+        "archetype_id": {
+          "value": "openEHR-EHR-OBSERVATION.minimal.v1"
+        },
+        "rm_version": "1.0.4"
+      },
+      "language": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "ISO_639-1"
+        },
+        "code_string": "en"
+      },
+      "encoding": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "IANA_character-sets"
+        },
+        "code_string": "UTF-8"
+      },
+      "subject": {
+        "_type": "PARTY_SELF"
+      },
+      "data": {
+        "name": {
+          "_type": "DV_TEXT",
+          "value": "Event Series"
+        },
+        "origin": {
+          "_type": "DV_DATE_TIME",
+          "value": "2019-04-16T21:08:11.384Z"
+        },
+        "events": [
+          {
+            "_type": "POINT_EVENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Cualquier evento"
+            },
+            "time": {
+              "_type": "DV_DATE_TIME",
+              "value": "2019-04-16T21:08:11.384Z"
+            },
+            "data": {
+              "_type": "ITEM_TREE",
+              "name": {
+                "_type": "DV_TEXT",
+                "value": "Arbol"
+              },
+              "items": [
+                {
+                  "_type": "ELEMENT",
+                  "name": {
+                    "_type": "DV_TEXT",
+                    "value": "text"
+                  },
+                  "value": {
+                    "_type": "DV_TEXT",
+                    "value": "vZ,spNqXNMSKVWcJwKJB.BHBWFmRGwvjZUiYMGXgHXgqOaEmS,bLIWNfjXlKvWTdsrGYTtGfzbsAGrStRcLpUpJbYqQU WLhVSkiE SsP.ZqsngRsRfLdqhgzmHMqSURAlJbeQIcLpBbHwogN UrRGeyGSlPPxUXJLjMMXgGclVTWbdmGqZMigGhCkUiMoGIFqvxuya rBpDKtTUNRKIFqpQuWwHLFTlqfXirAHBrAO.ZrhjYpVDOOAkn,JcCiC"
+                  },
+                  "archetype_node_id": "at0004"
+                }
+              ],
+              "archetype_node_id": "at0003"
+            },
+            "archetype_node_id": "at0002"
+          }
+        ],
+        "archetype_node_id": "at0001"
+      },
+      "archetype_node_id": "openEHR-EHR-OBSERVATION.minimal.v1"
+    }
+  ],
+  "archetype_node_id": "openEHR-EHR-COMPOSITION.persistent_minimal.v1",
+  "uid": {
+    "_type": "OBJECT_VERSION_ID",
+    "value": "{{COMPOSITION:flat-lossy-diagnostic-reingest}}::{{SYSTEM_ID}}::1"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "case": "minimal_observation.composition.particip-431a106c",
+  "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.ehrscape.json",
+  "sha256": "134fc2c514f49c33cc5e146582bc0efd5d22442847090eb00aefaf721a97d3fb",
+  "template_id": "minimal_observation.en.v1",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Text '2019-01-28T21:22:19,501+0000' could not be parsed, unparsed text found at index 26:2019-01-28T21:22:19,501+0000 (through reference chain: com.nedap.archie.rm.composition.Composition[\"context\"]->com.nedap.archie.rm.composition.EventContext[\"start_time\"]->com.nedap.archie.rm.datavalues.quantity.datetime.DvDateTime[\"value\"])"
+      }
+    }
+  }
+}

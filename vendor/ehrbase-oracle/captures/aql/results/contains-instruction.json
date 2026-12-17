@@ -1,0 +1,56 @@
+{
+  "id": "contains-instruction",
+  "title": "INSTRUCTION durations",
+  "features": [
+    "contains",
+    "order-by"
+  ],
+  "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM COMPOSITION c CONTAINS INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] ORDER BY i/activities[at0001]/description[at0002]/items[at0003]/value/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM COMPOSITION c CONTAINS INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] ORDER BY i/activities[at0001]/description[at0002]/items[at0003]/value/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "i/activities[at0001]/description[at0002]/items[at0003]/value/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "PT1H"
+      ],
+      [
+        "PT1H"
+      ],
+      [
+        "PT30M"
+      ],
+      [
+        "PT30M"
+      ],
+      [
+        "PT30M"
+      ],
+      [
+        "PT40M"
+      ],
+      [
+        "PT40M"
+      ],
+      [
+        "PT50M"
+      ],
+      [
+        "PT50M"
+      ]
+    ]
+  }
+}

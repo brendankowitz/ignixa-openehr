@@ -1,0 +1,204 @@
+{
+  "id": "select-dv-ordinal-object",
+  "title": "DV_ORDINAL objects",
+  "features": [
+    "object-select",
+    "order-by"
+  ],
+  "q": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/value",
+        "name": "#0"
+      },
+      {
+        "path": "ad/data[at0001]/items[at0002]/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        3,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 3",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0005"
+            }
+          },
+          "value": 3
+        }
+      ],
+      [
+        3,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 3",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0005"
+            }
+          },
+          "value": 3
+        }
+      ],
+      [
+        3,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 3",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0005"
+            }
+          },
+          "value": 3
+        }
+      ],
+      [
+        2,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 2",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0004"
+            }
+          },
+          "value": 2
+        }
+      ],
+      [
+        2,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 2",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0004"
+            }
+          },
+          "value": 2
+        }
+      ],
+      [
+        2,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 2",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0004"
+            }
+          },
+          "value": 2
+        }
+      ],
+      [
+        1,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 1",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0003"
+            }
+          },
+          "value": 1
+        }
+      ],
+      [
+        1,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 1",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0003"
+            }
+          },
+          "value": 1
+        }
+      ],
+      [
+        1,
+        {
+          "_type": "DV_ORDINAL",
+          "symbol": {
+            "_type": "DV_CODED_TEXT",
+            "value": "option 1",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "local"
+              },
+              "code_string": "at0003"
+            }
+          },
+          "value": 1
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "case": "clinical_content_validation__full.json-c0d62cd9",
+  "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/clinical_content_validation__full.json",
+  "sha256": "72759b676bf4d1ba055594fea109f5fad3aeb9973f6bd44c5888e0b087f16975",
+  "template_id": "clinical_content_validation",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "Template with template_id 'clinical_content_validation' does not exist"
+      }
+    }
+  }
+}

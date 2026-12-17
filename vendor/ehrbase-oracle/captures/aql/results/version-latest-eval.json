@@ -1,0 +1,81 @@
+{
+  "id": "version-latest-eval",
+  "title": "VERSION without predicate over evaluations",
+  "features": [
+    "version"
+  ],
+  "q": "SELECT v/uid/value, v/commit_audit/time_committed/value, c/name/value FROM VERSION v CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1] CONTAINS EVALUATION ev",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT v/uid/value, v/commit_audit/time_committed/value, c/name/value FROM VERSION v CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1] CONTAINS EVALUATION ev",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "v/uid/value",
+        "name": "#0"
+      },
+      {
+        "path": "v/commit_audit/time_committed/value",
+        "name": "#1"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        "{{COMPOSITION:EHR01/minimal_evaluation_1}}::{{SYSTEM_ID}}::3",
+        "{{TIME:EHR01/minimal_evaluation_1:v3:committed}}",
+        "C_Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR02/minimal_evaluation_2}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR02/minimal_evaluation_2:v1:committed}}",
+        "D_Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR03/minimal_evaluation_3}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR03/minimal_evaluation_3:v1:committed}}",
+        "Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR04/minimal_evaluation_4}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR04/minimal_evaluation_4:v1:committed}}",
+        "Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR05/minimal_evaluation_1}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR05/minimal_evaluation_1:v1:committed}}",
+        "C_Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR06/minimal_evaluation_2}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR06/minimal_evaluation_2:v1:committed}}",
+        "D_Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR07/minimal_evaluation_3}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR07/minimal_evaluation_3:v1:committed}}",
+        "Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR08/minimal_evaluation_4}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR08/minimal_evaluation_4:v1:committed}}",
+        "Minimal"
+      ],
+      [
+        "{{COMPOSITION:EHR09/minimal_evaluation_1}}::{{SYSTEM_ID}}::1",
+        "{{TIME:EHR09/minimal_evaluation_1:v1:committed}}",
+        "C_Minimal"
+      ]
+    ]
+  }
+}

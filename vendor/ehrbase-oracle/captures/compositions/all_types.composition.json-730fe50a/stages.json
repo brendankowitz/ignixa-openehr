@@ -1,0 +1,17 @@
+{
+  "case": "all_types.composition.json-730fe50a",
+  "source": "openehr-cnf-compositions/query/data_load/compositions/all_types.composition.json",
+  "sha256": "a0dbaa2428fe3533d28d71915c4c547064a7853099bc314ee60e3c9ae047f264",
+  "template_id": "test_all_types.en.v1",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-SECTION.test_all_types.v1]/items[at0001]/items[at0002]/items[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]/description[at0002]/items[at0003]/value: The value 2021-10-18 does not match the pattern yyyy-??-XX"
+      }
+    }
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "id": "select-null-literals",
+  "title": "NULL and literals next to a path",
+  "features": [
+    "select-null",
+    "select-literal",
+    "order-by"
+  ],
+  "q": "SELECT NULL, 1, 'x', true, 2.5, e/ehr_status/subject/external_ref/id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT NULL, 1, 'x', true, 2.5, s/subject/external_ref/id/value FROM EHR_STATUS s ORDER BY s/subject/external_ref/id/value ASC",
+      "resultsize": 10
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      },
+      {
+        "name": "#3"
+      },
+      {
+        "name": "#4"
+      },
+      {
+        "path": "s/subject/external_ref/id/value",
+        "name": "#5"
+      }
+    ],
+    "rows": [
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "10101010-1010-1010-1010-101010101010"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "11111111-1111-1111-1111-111111111111"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "22222222-2222-2222-2222-222222222222"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "33333333-3333-3333-3333-333333333333"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "44444444-4444-4444-4444-444444444444"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "55555555-5555-5555-5555-555555555555"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "66666666-6666-6666-6666-666666666666"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "77777777-7777-7777-7777-777777777777"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "88888888-8888-8888-8888-888888888888"
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5,
+        "99999999-9999-9999-9999-999999999999"
+      ]
+    ]
+  }
+}

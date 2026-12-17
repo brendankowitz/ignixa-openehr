@@ -1,0 +1,87 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "text": [
+          "XieMRsqgEziIkiEhHrTiqVVQE PtomPNctTxXVbMtXtpxisOlYApe ABijwLNlWGzTRvmHVpvw.URuP.X .vrhHTDLrwKcLnnbfgTewzgk,ndhCZaiwVTRKdjPA,HrkgPTCBvAZIahxgiaEEoKTcHXAoCRpaYaFneAOYHSHgOmGjGvFvBAVOwqXfMhZsUagInIHfaSPmZMgwVwZadM.OfaBIwA.jVTkuvtReKREoducxScQpcFNpeicCmqEqAhY"
+        ],
+        "time": [
+          "2019-04-16T21:11:52.975Z"
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "minimal2": [
+      {
+        "quantity": [
+          {
+            "|unit": "kg",
+            "|magnitude": 5.772531032562256
+          }
+        ],
+        "language": [
+          {
+            "|terminology": "ISO_639-1",
+            "|code": "en"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2019-04-16T21:11:52.97Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. House",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "26dc6910-2d69-49e6-bf52-bea5b633d5a0"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

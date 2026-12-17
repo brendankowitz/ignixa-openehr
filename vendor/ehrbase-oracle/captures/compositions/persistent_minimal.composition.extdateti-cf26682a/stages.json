@@ -1,0 +1,17 @@
+{
+  "case": "persistent_minimal.composition.extdateti-cf26682a",
+  "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.xml",
+  "sha256": "a7570b9cf85c40f9529357ab9a2318e6ef20c9effd78729c424662152490ad10",
+  "template_id": "persistent_minimal.en.v1",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-OBSERVATION.minimal.v1, 1]/data[at0001]/origin/value: Attribute value of class DV_DATE_TIME does not match existence 1..1, /content[openEHR-EHR-OBSERVATION.minimal.v1, 1]/data[at0001]/events[at0002, 1]/time/value: Attribute value of class DV_DATE_TIME does not match existence 1..1"
+      }
+    }
+  }
+}

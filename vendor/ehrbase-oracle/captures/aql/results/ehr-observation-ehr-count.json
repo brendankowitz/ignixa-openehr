@@ -1,0 +1,32 @@
+{
+  "id": "ehr-observation-ehr-count",
+  "title": "COUNT DISTINCT EHRs with observations",
+  "features": [
+    "count",
+    "distinct",
+    "contains"
+  ],
+  "q": "SELECT COUNT(DISTINCT e/ehr_id/value) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(DISTINCT e/ehr_id/value) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        9
+      ]
+    ]
+  }
+}

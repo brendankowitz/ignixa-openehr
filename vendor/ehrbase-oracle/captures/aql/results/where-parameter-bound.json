@@ -1,0 +1,44 @@
+{
+  "id": "where-parameter-bound",
+  "title": "$ehr_id and $template_id bound through query_parameters (one EHR01 composition)",
+  "features": [
+    "parameter",
+    "where-compare",
+    "where-and",
+    "ehr-metadata",
+    "composition-metadata"
+  ],
+  "q": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id AND c/archetype_details/template_id/value = $template_id",
+  "query_parameters": {
+    "ehr_id": "{{EHR:EHR01}}",
+    "template_id": "minimal_observation.en.v1"
+  },
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS COMPOSITION c[archetype_details/template_id/value='minimal_observation.en.v1'] WHERE ()",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "c/uid/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "{{COMPOSITION:EHR01/minimal_observation_1}}::{{SYSTEM_ID}}::1",
+        "minimal_observation.en.v1"
+      ]
+    ]
+  }
+}

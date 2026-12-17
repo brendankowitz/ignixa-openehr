@@ -1,0 +1,95 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "current_activity": [
+          {
+            "duration": [
+              "PT40M"
+            ],
+            "timing": [
+              {
+                "|value": "P1D",
+                "|formalism": "ISO8601"
+              }
+            ],
+            "action_archetype_id": [
+              "openEHR-EHR-ACTION\\.minimal\\.v1"
+            ]
+          }
+        ],
+        "narrative": [
+          "svXqJSSXrrZ lfhdVTSdIpHAmeEONIxgYUehlQcrdsfCGWKSZkgZKFczOTzVFfRPyeCQwWQwHxMhTzIzeKHMOjVKiuhnewiNTpIC,YwM.DeN.KncufRoAr cEGZhIajETmhZWiekFDJeKbCETm,LGJGDOMWDIAOTIGIU,HXePUbmSitQLFcubzwYhlmriXMWDctcCUYnI,jwyIBotIEEsRWemfgd,SSnpvxafYZDezAPsbULaukOKEH CNMUJ,j"
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2021-10-16T15:16:16.166-03:00"
+    ],
+    "setting": [
+      {
+        "|code": "227",
+        "|value": "emergency care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "24",
+            "|value": "sister"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Betty Bix",
+        "|function": "companion"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. House",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "fe83b4fd-db76-4dd7-9241-9bacd1587c86"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ],
+    "_name": [
+      "F_Minimal"
+    ]
+  }
+}

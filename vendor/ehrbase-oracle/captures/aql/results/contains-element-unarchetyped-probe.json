@@ -1,0 +1,16 @@
+{
+  "id": "contains-element-unarchetyped-probe",
+  "title": "ELEMENT node predicate under an unarchetyped OBSERVATION (probe)",
+  "features": [
+    "contains",
+    "boundary-probe"
+  ],
+  "q": "SELECT el/value/value FROM OBSERVATION o CONTAINS ELEMENT el[at0004]",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Parent CONTAINS expression 'OBSERVATION' must have either an archetype predicate or node predicate when containing at-code expressions"
+  }
+}

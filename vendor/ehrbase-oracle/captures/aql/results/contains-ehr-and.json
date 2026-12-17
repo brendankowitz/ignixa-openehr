@@ -1,0 +1,70 @@
+{
+  "id": "contains-ehr-and",
+  "title": "EHR containing EHR_STATUS and COMPOSITION",
+  "features": [
+    "contains-and",
+    "ehr-status",
+    "order-by"
+  ],
+  "q": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1]) WHERE c/archetype_details/template_id/value = 'minimal_admin.en.v1' ORDER BY s/subject/external_ref/id/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1 AND archetype_details/template_id/value='minimal_admin.en.v1']) ORDER BY s/subject/external_ref/id/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "s/subject/external_ref/id/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "11111111-1111-1111-1111-111111111111",
+        "A_Minimal"
+      ],
+      [
+        "22222222-2222-2222-2222-222222222222",
+        "B_Minimal"
+      ],
+      [
+        "33333333-3333-3333-3333-333333333333",
+        "Minimal"
+      ],
+      [
+        "44444444-4444-4444-4444-444444444444",
+        "A_Minimal"
+      ],
+      [
+        "55555555-5555-5555-5555-555555555555",
+        "B_Minimal"
+      ],
+      [
+        "66666666-6666-6666-6666-666666666666",
+        "Minimal"
+      ],
+      [
+        "77777777-7777-7777-7777-777777777777",
+        "A_Minimal"
+      ],
+      [
+        "88888888-8888-8888-8888-888888888888",
+        "B_Minimal"
+      ],
+      [
+        "99999999-9999-9999-9999-999999999999",
+        "Minimal"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "where-boolean-false",
+  "title": "Boolean comparison with no match",
+  "features": [
+    "where-compare",
+    "ehr-status",
+    "empty"
+  ],
+  "q": "SELECT s/uid/value FROM EHR_STATUS s WHERE s/is_modifiable = false",
+  "ordered": true,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/uid/value FROM EHR_STATUS s WHERE s/is_modifiable = false",
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "s/uid/value",
+        "name": "#0"
+      }
+    ],
+    "rows": []
+  }
+}

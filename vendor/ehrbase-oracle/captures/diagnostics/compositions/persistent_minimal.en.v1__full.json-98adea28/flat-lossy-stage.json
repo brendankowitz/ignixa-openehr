@@ -1,0 +1,49 @@
+{
+  "case": "persistent_minimal.en.v1__full.json-98adea28",
+  "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/persistent_minimal.en.v1__full.json",
+  "kind": "LOSSY diagnostic, never an expectation: ctx-adapted input with the keys below removed",
+  "input_file": "diagnostics/compositions/persistent_minimal.en.v1__full.json-98adea28/flat-lossy-input.json",
+  "dropped": {
+    "persistent_minimal/composer|id": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost",
+    "persistent_minimal/composer|id_namespace": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost"
+  },
+  "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+  "status": 204,
+  "readback_status": 200,
+  "readback_file": "diagnostics/compositions/persistent_minimal.en.v1__full.json-98adea28/flat-lossy-readback.json",
+  "canonical_roundtrip_diff": [
+    {
+      "op": "changed",
+      "path": "/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "removed",
+      "path": "/composer/external_ref",
+      "before": "<dict 4>"
+    },
+    {
+      "op": "removed",
+      "path": "/content/0/archetype_details/template_id",
+      "before": "<dict 1>"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/data/origin/value",
+      "before": "2021-09-21T21:11:27.466-03:00",
+      "after": "2021-09-21T21:11:27.522-03:00"
+    },
+    {
+      "op": "added",
+      "path": "/context",
+      "after": "<dict 3>"
+    }
+  ]
+}

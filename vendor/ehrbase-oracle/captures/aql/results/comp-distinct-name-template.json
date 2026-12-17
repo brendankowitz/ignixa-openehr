@@ -1,0 +1,93 @@
+{
+  "id": "comp-distinct-name-template",
+  "title": "DISTINCT over two columns",
+  "features": [
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT c/archetype_details/template_id/value, c/name/value FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value, c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/archetype_details/template_id/value, c/name/value FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value ASC, c/name/value ASC",
+      "resultsize": 15
+    },
+    "columns": [
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "minimal_action_2",
+        "I_Minimal"
+      ],
+      [
+        "minimal_action_2",
+        "J_Minimal"
+      ],
+      [
+        "minimal_action_2",
+        "Minimal"
+      ],
+      [
+        "minimal_admin.en.v1",
+        "A_Minimal"
+      ],
+      [
+        "minimal_admin.en.v1",
+        "B_Minimal"
+      ],
+      [
+        "minimal_admin.en.v1",
+        "Minimal"
+      ],
+      [
+        "minimal_evaluation.en.v1",
+        "C_Minimal"
+      ],
+      [
+        "minimal_evaluation.en.v1",
+        "D_Minimal"
+      ],
+      [
+        "minimal_evaluation.en.v1",
+        "Minimal"
+      ],
+      [
+        "minimal_instruction.en.v1",
+        "E_Minimal"
+      ],
+      [
+        "minimal_instruction.en.v1",
+        "F_Minimal"
+      ],
+      [
+        "minimal_instruction.en.v1",
+        "Minimal"
+      ],
+      [
+        "minimal_observation.en.v1",
+        "G_Minimal"
+      ],
+      [
+        "minimal_observation.en.v1",
+        "H_Minimal"
+      ],
+      [
+        "minimal_observation.en.v1",
+        "Minimal"
+      ]
+    ]
+  }
+}

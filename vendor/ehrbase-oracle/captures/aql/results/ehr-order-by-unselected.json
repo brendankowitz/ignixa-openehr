@@ -1,0 +1,16 @@
+{
+  "id": "ehr-order-by-unselected",
+  "title": "ORDER BY a path absent from SELECT (probe)",
+  "features": [
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT e/ehr_id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: ORDER BY: Path: s/subject/external_ref/id/value is not present in SELECT statement"
+  }
+}

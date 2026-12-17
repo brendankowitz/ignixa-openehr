@@ -1,0 +1,58 @@
+{
+  "id": "matches-not",
+  "title": "NOT MATCHES",
+  "features": [
+    "matches",
+    "where-not",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE NOT c/name/value MATCHES {'Minimal', 'A_Minimal'} ORDER BY c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE NOT c/name/value MATCHES {'Minimal', 'A_Minimal'} ORDER BY c/name/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "B_Minimal"
+      ],
+      [
+        "C_Minimal"
+      ],
+      [
+        "D_Minimal"
+      ],
+      [
+        "E_Minimal"
+      ],
+      [
+        "F_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "J_Minimal"
+      ]
+    ]
+  }
+}

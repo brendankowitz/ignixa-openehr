@@ -1,0 +1,17 @@
+{
+  "case": "alternative_types.composition.extdatetim-75d3c981",
+  "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.composition.extdatetimes.xml",
+  "sha256": "3e274edc804bd679b1baf5957de6217125acb03e8d1a1dea50a351d79bfe51a7",
+  "template_id": "alternative_types.en.v1",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-OBSERVATION.alternative_types.v1, 1]/data[at0001]/events[at0002, 1]/data[at0003]/items[at0004, 1]/value/magnitude: Attribute magnitude of class DV_COUNT does not match existence 1..1"
+      }
+    }
+  }
+}

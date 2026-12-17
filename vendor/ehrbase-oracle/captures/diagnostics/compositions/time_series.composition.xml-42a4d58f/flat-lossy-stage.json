@@ -1,0 +1,63 @@
+{
+  "case": "time_series.composition.xml-42a4d58f",
+  "source": "openehr-cnf-templates/valid_templates/time_series/time_series.composition.xml",
+  "kind": "LOSSY diagnostic, never an expectation: ctx-adapted input with the keys below removed",
+  "input_file": "diagnostics/compositions/time_series.composition.xml-42a4d58f/flat-lossy-input.json",
+  "dropped": {
+    "event_series/_participation:0/relationship|terminology": "no ctx/ default-value form; refused as an unconsumed FLAT path (stage reingest:FLAT:ctx-adapted, HTTP 400)",
+    "event_series/_participation:0/relationship|value": "no ctx/ default-value form; refused as an unconsumed FLAT path (stage reingest:FLAT:ctx-adapted, HTTP 400)",
+    "event_series/_participation:0/relationship|code": "no ctx/ default-value form; refused as an unconsumed FLAT path (stage reingest:FLAT:ctx-adapted, HTTP 400)",
+    "event_series/composer|id": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost",
+    "event_series/composer|id_namespace": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost"
+  },
+  "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+  "status": 204,
+  "readback_status": 200,
+  "readback_file": "diagnostics/compositions/time_series.composition.xml-42a4d58f/flat-lossy-readback.json",
+  "canonical_roundtrip_diff": [
+    {
+      "op": "changed",
+      "path": "/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "removed",
+      "path": "/composer/external_ref",
+      "before": "<dict 4>"
+    },
+    {
+      "op": "changed",
+      "path": "/context/participations/0/performer/_type",
+      "before": "PARTY_RELATED",
+      "after": "PARTY_IDENTIFIED"
+    },
+    {
+      "op": "removed",
+      "path": "/context/participations/0/performer/relationship",
+      "before": "<dict 3>"
+    },
+    {
+      "op": "removed",
+      "path": "/content/0/archetype_details/template_id",
+      "before": "<dict 1>"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/data/origin/value",
+      "before": "2019-07-26T02:51:58.393Z",
+      "after": "2019-07-26T02:51:58.396Z"
+    },
+    {
+      "op": "added",
+      "path": "/content/0/other_participations",
+      "after": "<list 1>"
+    }
+  ]
+}
