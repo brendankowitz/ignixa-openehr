@@ -16,7 +16,6 @@ public class WebTemplateOptionsTests
         options.MaxNodes.ShouldBe(100_000);
         options.MaxWorkUnits.ShouldBe(2_000_000);
         options.MaxTextCharacters.ShouldBe(33_554_432L);
-        options.MaxReferenceHops.ShouldBe(32);
         options.OpenEhrTermRubrics.ShouldBeNull();
         options.DefaultLanguage.ShouldBeNull();
     }
@@ -30,7 +29,6 @@ public class WebTemplateOptionsTests
         Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxNodes = value });
         Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxWorkUnits = value });
         Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxTextCharacters = value });
-        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxReferenceHops = value });
         Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateJsonOptions { MaxOutputBytes = value });
     }
 
@@ -43,20 +41,12 @@ public class WebTemplateOptionsTests
     }
 
     [Fact]
-    public void GivenReferenceHopsAboveTheResolverCap_WhenSet_ThenItIsRejected()
-    {
-        new WebTemplateOptions { MaxReferenceHops = 32 }.MaxReferenceHops.ShouldBe(32);
-        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxReferenceHops = 33 });
-        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxReferenceHops = int.MaxValue });
-    }
-
-    [Fact]
     public void GivenPositiveLimits_WhenSet_ThenTheyAreKept()
     {
-        var options = new WebTemplateOptions { MaxDepth = 1, MaxNodes = 2, MaxWorkUnits = 3, MaxTextCharacters = 4, MaxReferenceHops = 5, DefaultLanguage = "de" };
+        var options = new WebTemplateOptions { MaxDepth = 1, MaxNodes = 2, MaxWorkUnits = 3, MaxTextCharacters = 4, DefaultLanguage = "de" };
 
-        (options.MaxDepth, options.MaxNodes, options.MaxWorkUnits, options.MaxTextCharacters, options.MaxReferenceHops, options.DefaultLanguage)
-            .ShouldBe((1, 2, 3, 4L, 5, "de"));
+        (options.MaxDepth, options.MaxNodes, options.MaxWorkUnits, options.MaxTextCharacters, options.DefaultLanguage)
+            .ShouldBe((1, 2, 3, 4L, "de"));
     }
 
     [Theory]

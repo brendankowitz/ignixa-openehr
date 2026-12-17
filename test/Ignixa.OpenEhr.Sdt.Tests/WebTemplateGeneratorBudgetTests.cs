@@ -53,12 +53,17 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
-    public void GivenChainedReference_WhenReferenceHopLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    public void GivenReferenceChains_WhenTheLongestFollowsAsManyReferencesAsTheResolverAllows_ThenItGeneratesAndOneMoreIsRefused()
     {
-        var need = Usage(OptFixtures.InternalReferences).ReferenceHops;
+        // The template resolver's own hop limit (TemplateConstraintResolver.MaxHops) is the only bound on reference hops;
+        // the last reference of a chain follows the whole chain.
+        const int need = 32;
 
-        need.ShouldBe(2);
-        AssertBoundary(OptFixtures.InternalReferences, need, limit => new WebTemplateOptions { MaxReferenceHops = limit }, "reference-limit");
+        var template = WebTemplateGenerator.Generate(ReferenceChain(need));
+        var issue = WebTemplateTrees.Refusal(ReferenceChain(need + 1));
+
+        template.ByPath(OptXml.Cluster + $"/items[at1{need:D3}]/value").RmType.ShouldBe("DV_TEXT");
+        issue.ShouldBe(new WebTemplateIssue(OptXml.Cluster + "/items", "reference-limit", "An internal reference follows more references than the limit allows."));
     }
 
     [Fact]
@@ -114,15 +119,14 @@ public class WebTemplateGeneratorBudgetTests
     }
 
     [Fact]
-    public void GivenReferenceWhoseTargetPathPassesManySiblings_WhenGenerated_ThenTheResolverWorkOfTheHopReplayIsCharged()
+    public void GivenReferenceWhoseTargetPathPassesManySiblings_WhenGenerated_ThenTheResolverWorkIsCharged()
     {
         const int siblings = 200;
         var single = ReferenceWork(siblings);
         var doubled = ReferenceWork(2 * siblings);
 
-        // Per sibling on the target path: the resolver passes it once resolving the reference; the hop replay examines it
-        // once more and, since the replay descends the whole attribute, resolves the reference itself once more.
-        (doubled - single).ShouldBe(3 * siblings);
+        // Per sibling on the target path, the resolver passes it once resolving the reference.
+        (doubled - single).ShouldBe(siblings);
         var template = ReferenceThroughSiblings(siblings, withReference: true);
         AssertWorkBoundary(template, Work(template));
     }
@@ -173,6 +177,18 @@ public class WebTemplateGeneratorBudgetTests
     /// <summary>The work a reference whose target path passes <paramref name="siblings"/> elements adds to a template without it.</summary>
     private static int ReferenceWork(int siblings) =>
         Work(ReferenceThroughSiblings(siblings, withReference: true)) - Work(ReferenceThroughSiblings(siblings, withReference: false));
+
+    /// <summary>
+    /// An element followed by <paramref name="references"/> named references, each to the one before it (the first to the
+    /// element), so resolving the last follows all of them.
+    /// </summary>
+    private static OperationalTemplate ReferenceChain(int references)
+    {
+        var chain = Enumerable.Range(1, references).Select(index => OptXml.Reference("ELEMENT", $"at1{index:D3}", index == 1 ? "/items[at0001]" : $"/items[at1{index - 1:D3}]"));
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Leaf")
+            + string.Concat(Enumerable.Range(1, references).Select(index => OptXml.Term($"at1{index:D3}", "Copy " + index)));
+        return OptFixtures.Parse(OptXml.Template(OptXml.Element("at0001") + string.Concat(chain), terms));
+    }
 
     private static OperationalTemplate ReferenceThroughSiblings(int siblings, bool withReference)
     {

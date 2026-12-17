@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Sdt;
 /// Walks the template definition depth first, attributes and alternatives in template order, and applies level removal
 /// (design C.3, Simplified Formats 4.6): history and item structures always collapse, an event collapses when it is its
 /// history's only event and occurs at most once, and the children of a collapsed level are spliced into its parent in
-/// its place. Recursion through internal references is bounded by the depth, work and reference-hop limits.
+/// its place. Recursion through internal references is bounded by the depth and work limits, and each reference resolution by
+/// the resolver's own hop limit.
 /// </summary>
 internal sealed class WebTemplateWalker
 {

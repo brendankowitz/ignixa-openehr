@@ -78,11 +78,8 @@ internal sealed class WebTemplateGenerationContext
     /// <summary>Gets the deepest nesting level entered so far.</summary>
     public int DepthReached { get; private set; }
 
-    /// <summary>Gets the most internal references one resolution followed so far.</summary>
-    public int ReferenceHopsReached { get; private set; }
-
     /// <summary>Gets what the generation has used of each limit so far.</summary>
-    public WebTemplateUsage Usage => new(NodesUsed, WorkUsed, TextUsed, DepthReached, ReferenceHopsReached);
+    public WebTemplateUsage Usage => new(NodesUsed, WorkUsed, TextUsed, DepthReached);
 
     /// <summary>Creates the refusal of a generation at <paramref name="path"/> (the root's empty path is reported as <c>/</c>).</summary>
     public static WebTemplateGenerationException Refusal(string path, string code, string message) =>
@@ -97,17 +94,6 @@ internal sealed class WebTemplateGenerationContext
         }
 
         DepthReached = Math.Max(DepthReached, depth);
-    }
-
-    /// <summary>Records a reference resolution that followed <paramref name="hops"/> references; more than <see cref="WebTemplateOptions.MaxReferenceHops"/> is refused.</summary>
-    public void CountReferenceHops(int hops, string path)
-    {
-        if (hops > Options.MaxReferenceHops)
-        {
-            throw Refusal(path, WebTemplateIssueCodes.ReferenceLimit, WebTemplateIssueCodes.ReferenceLimitMessage);
-        }
-
-        ReferenceHopsReached = Math.Max(ReferenceHopsReached, hops);
     }
 
     /// <summary>Counts <paramref name="count"/> created nodes (web template nodes or input list items) against <see cref="WebTemplateOptions.MaxNodes"/>.</summary>

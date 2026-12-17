@@ -79,7 +79,28 @@ public class WebTemplateGeneratorReferenceTests
     }
 
     [Fact]
-    public void GivenReferenceWhoseTargetPathPassesThroughAnotherReference_WhenGenerated_ThenBothReferencesAreCountedAsHops()
+    public void GivenReferenceWhoseTargetStepHasASiblingReferenceTheResolverSkips_WhenGenerated_ThenItGenerates()
+    {
+        // The target path of at0005 ends at the reference at0010, whose sibling at0011 is a named reference with another
+        // id and no target. Resolving at0005 never looks at at0011 (its id cannot match the step); nor does generation,
+        // as an element's null_flavour is not generated.
+        var nullFlavour = OptXml.Single(
+            "null_flavour",
+            OptXml.Reference("DV_CODED_TEXT", "at0010", "/items[at0003]/value") + OptXml.Reference("DV_CODED_TEXT", "at0011", "/items[at0099]"));
+        var items =
+            OptXml.Element("at0001", attributes: nullFlavour)
+            + OptXml.Element("at0003", "DV_CODED_TEXT")
+            + OptXml.Complex("ELEMENT", "at0004", OptXml.Single("value", OptXml.Reference("DV_CODED_TEXT", "at0005", "/items[at0001]/null_flavour[at0010]", lower: 1)));
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Holder") + OptXml.Term("at0003", "Coded")
+            + OptXml.Term("at0004", "Copy") + OptXml.Term("at0010", "Flavour") + OptXml.Term("at0011", "Broken");
+
+        var template = WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Template(items, terms)));
+
+        template.ByPath(OptXml.Cluster + "/items[at0004]/value").RmType.ShouldBe("DV_CODED_TEXT");
+    }
+
+    [Fact]
+    public void GivenReferenceWhoseTargetPathPassesThroughAnotherReference_WhenGenerated_ThenItReachesTheTargetThroughIt()
     {
         var items =
             OptXml.Complex("CLUSTER", "at0001", OptXml.Multiple("items", OptXml.Complex("CLUSTER", "at0002", OptXml.Multiple("items", OptXml.Element("at0003")))))
@@ -87,14 +108,9 @@ public class WebTemplateGeneratorReferenceTests
             + OptXml.Reference("ELEMENT", "at0005", "/items[at0004]/items[at0002]/items[at0003]");
         var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Outer") + OptXml.Term("at0002", "Inner")
             + OptXml.Term("at0003", "Leaf") + OptXml.Term("at0004", "Outer copy") + OptXml.Term("at0005", "Leaf copy");
-        var parsed = OptFixtures.Parse(OptXml.Template(items, terms));
 
-        var template = WebTemplateGenerator.Generate(parsed, new WebTemplateOptions { MaxReferenceHops = 2 });
-        var issue = WebTemplateTrees.Refusal(parsed, new WebTemplateOptions { MaxReferenceHops = 1 });
+        var template = WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Template(items, terms)));
 
-        template.Usage.ReferenceHops.ShouldBe(2);
         template.ByPath(OptXml.Cluster + "/items[at0005]/value").Name.ShouldBe("Leaf copy");
-        issue.Code.ShouldBe("reference-limit");
-        issue.Path.ShouldBe(OptXml.Cluster + "/items");
     }
 }

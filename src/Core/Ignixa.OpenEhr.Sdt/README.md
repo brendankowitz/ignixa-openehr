@@ -197,12 +197,10 @@ no members and is left out.
 
 `ARCHETYPE_INTERNAL_REF` is replaced by its target: the subtree of the target is generated at the use site with
 the use site's occurrences and path. The resolution is the one of `Ignixa.OpenEhr.Templates`
-(`TemplateConstraintResolver`). A reference that cannot be resolved is refused (`unresolved-reference`), and
-so is one that follows more than `MaxReferenceHops` references (`reference-limit`). The hop count of a reference
-is found by replaying its target path once per reference and archetype instance and is cached; the resolver does
-not report it. The replay is charged as work, including the resolver's own work inside each replayed step: a step
-descends every attribute of the step's name through the resolver (resolving each reference in it) and keeps the
-object with the step's node id.
+(`TemplateConstraintResolver`), and the resolver's work is charged to the generation. A reference whose resolution
+follows more than 32 references (`TemplateConstraintResolver.MaxHops`, counting itself and every reference its target
+path passes through or ends at) is refused with `reference-limit`; that bound is the resolver's own and is not
+configurable. Any other reference the resolver cannot resolve is refused with `unresolved-reference`.
 
 ### Template default values
 
@@ -271,7 +269,6 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 | `MaxNodes` | 100,000 | `node-limit` |
 | `MaxWorkUnits` | 2,000,000 | `work-limit` |
 | `MaxTextCharacters` | 32 Mi UTF-16 code units | `text-limit` |
-| `MaxReferenceHops` | 32 (at most 32) | `reference-limit` |
 | `OpenEhrTermRubrics` | none | |
 | `DefaultLanguage` | none (derived) | |
 
@@ -290,13 +287,13 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   than built.
 - Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` codes.
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
-  refuses the generation instead. This includes the template resolver's own work, also inside a replayed internal
-  reference step (see Internal references).
+  refuses the generation instead. This includes the template resolver's own work (see Internal references).
 - A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`. Its length,
   escapes included, is counted before the path is built, and counting stops once it is past the limit, so a long
   name predicate is refused without the path being built or the name escaped; only the part an issue path keeps is
   built for the refusal.
-- `MaxReferenceHops` cannot exceed the hop limit of the template resolver (32), which would never be reached.
+- Internal references are bounded by the template resolver's fixed hop limit (32), not by an option; a reference
+  that follows more is refused with `reference-limit` (see Internal references).
 - `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is
   refused with `output-limit` as soon as the next write would exceed it, and the stream overload copies the
   document to the stream only when it is complete.
@@ -312,7 +309,8 @@ Refusals (thrown as `WebTemplateGenerationException`; no partial template is ret
 
 | code | when |
 |---|---|
-| `depth-limit`, `node-limit`, `work-limit`, `text-limit`, `reference-limit` | the matching option is exceeded |
+| `depth-limit`, `node-limit`, `work-limit`, `text-limit` | the matching option is exceeded |
+| `reference-limit` | an internal reference follows more than 32 references (the template resolver's fixed limit) |
 | `path-limit` | an aqlPath is longer than 4096 characters |
 | `unresolved-reference` | an internal reference has no target or its target path does not resolve |
 | `invalid-node-id` | a node id or archetype id cannot be written as a path predicate |
@@ -465,8 +463,6 @@ captures in `vendor/ehrbase-oracle`):
 - `empty-name-id`: an empty or all-punctuation name gives the id `id` (EHRbase fails).
 - `id-alphabet`: ids use the Unicode-alphabetic approximation described under Ids; it can differ from Java's
   `\p{IsAlphabetic}` for characters at the edges of the property (for example other symbols or marks).
-- `reference-hops`: the hop count of an internal reference is found by replaying its target path, cached per reference
-  and archetype instance (see Internal references).
 - `same-path-elements`: two OPT `ELEMENT`s with the same node id and the same name in one attribute (for example a coded
   and a text alternative of the same data point) get the same `aqlPath` with a name predicate and ids that differ only
   by suffix; the path alone does not tell them apart.
