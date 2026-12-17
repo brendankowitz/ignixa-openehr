@@ -125,12 +125,15 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         return names.Count == 0 ? null : names;
     }
 
-    /// <summary>The listed names of a <c>DV_TEXT</c> name; none for an unconstrained value; <see langword="null"/> for a pattern or other form.</summary>
+    /// <summary>
+    /// The listed names of a <c>DV_TEXT</c> name; none for an unconstrained value; <see langword="null"/> for a pattern, an
+    /// open list (any other name is allowed too, so the node keeps its term name) or another form.
+    /// </summary>
     private IEnumerable<WebTemplateName>? TextNames(TemplateNode name, string path) =>
         name.Effective.FindAttributes("value").SelectMany(attribute => attribute.Children).ToArray() switch
         {
             [] => [],
-            [CPrimitiveObject { Item: CString { List.Count: > 0, Pattern: null } text }] =>
+            [CPrimitiveObject { Item: CString { List.Count: > 0, Pattern: null, ListOpen: not true } text }] =>
                 text.List.Select(entry => new WebTemplateName(entry, new[] { context.Entry(context.DefaultLanguage, entry, path) }.ToReadOnlyMap())),
             _ => null,
         };

@@ -102,6 +102,22 @@ public class WebTemplateGeneratorNameTests
     }
 
     [Fact]
+    public void GivenOpenListOfAllowedNames_WhenGenerated_ThenTheNodeKeepsItsTermNameAndTheOpenListIsWarned()
+    {
+        var xml = OptXml.Template(
+            OptXml.Element("at0001", attributes: OptXml.NameList(true, "Morning", "Evening")),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Reading"));
+
+        var template = WebTemplateGenerator.Generate(OptFixtures.Parse(xml));
+
+        var reading = template.ByPath(OptXml.Cluster + "/items[at0001]/value");
+        reading.Id.ShouldBe("reading");
+        reading.Name.ShouldBe("Reading");
+        template.Tree.SelfAndDescendants().Count(node => node.NodeId == "at0001").ShouldBe(1);
+        template.Warnings().ShouldBe(["unrepresented-constraint@" + OptXml.Cluster + "/items[at0001]/name"]);
+    }
+
+    [Fact]
     public void GivenTermBindings_WhenSerialized_ThenEachIsAValueAndTerminologyObjectKeyedByTerminology()
     {
         var json = WebTemplateJson.Serialize(WebTemplateTrees.Generate(OptFixtures.BloodPressure));
