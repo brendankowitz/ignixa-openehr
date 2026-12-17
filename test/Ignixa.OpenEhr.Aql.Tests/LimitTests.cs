@@ -32,6 +32,46 @@ public class LimitTests
         Aql.Parse(text).From.Variable.ShouldBe("c");
     }
 
+    [Fact]
+    public void GivenQueryOfExactlyMaximumLengthPaddedWithWhitespace_WhenRenderedAndReparsed_ThenRoundTripIsStable()
+    {
+        string query = "SELECT c FROM COMPOSITION c";
+        string text = query + new string(' ', AqlParser.MaxQueryLength - query.Length);
+
+        string rendered = Aql.Parse(text).ToString();
+
+        rendered.ShouldBe(query);
+        Aql.Parse(rendered).ToString().ShouldBe(rendered);
+    }
+
+    /// <summary>
+    /// Pins a refusal, not a goal: canonical rendering spaces out operators (<c>c/a=1</c> becomes <c>c/a = 1</c>), so a
+    /// compact query accepted at the limit can render longer than the limit, and the parser then refuses its own
+    /// rendering with <see cref="AqlIssueKind.LimitExceeded"/>. Callers that persist or re-submit rendered text must
+    /// keep the original text or budget for the growth.
+    /// </summary>
+    [Fact]
+    public void GivenCompactQueryOfExactlyMaximumLength_WhenRenderedAndReparsed_ThenRenderingExceedsTheLimitAndIsRefused()
+    {
+        const string Operand = "c/a=1";
+        const string Separator = " OR ";
+        StringBuilder text = new StringBuilder(Prefix).Append(Operand);
+        while (text.Length + Separator.Length + Operand.Length <= AqlParser.MaxQueryLength)
+        {
+            text.Append(Separator).Append(Operand);
+        }
+
+        text.Append(' ', AqlParser.MaxQueryLength - text.Length);
+        text.Length.ShouldBe(AqlParser.MaxQueryLength);
+
+        string rendered = Aql.Parse(text.ToString()).ToString();
+
+        rendered.Length.ShouldBeGreaterThan(AqlParser.MaxQueryLength);
+        AqlIssue issue = Aql.SingleIssue(rendered);
+        issue.Kind.ShouldBe(AqlIssueKind.LimitExceeded);
+        issue.Position.ShouldBe(new AqlPosition(1, 1));
+    }
+
     [Theory]
     [InlineData("(", "c/a = 1", ")")]
     [InlineData("NOT ", "c/a = 1", "")]
