@@ -41,7 +41,7 @@ internal sealed class AqlQueryParser
         AqlClassExpression from = ParseFrom();
         AqlCondition? where = AcceptKeyword("WHERE") ? ParseOrCondition() : null;
         ImmutableArray<AqlOrderBy> orderBy = ParseOrderBy();
-        (int? limit, int? offset) = ParseLimit();
+        (int? limit, int? offset) = ParseLimit(select.Top is not null);
         if (_current.Kind != TokenKind.End)
         {
             throw Syntax($"Unexpected {_current.Describe()}; expected end of query.", _current.Position);
@@ -168,10 +168,7 @@ internal sealed class AqlQueryParser
         Token select = _current;
         ExpectKeyword("SELECT");
         bool distinct = AcceptKeyword("DISTINCT");
-        if (_current.IsKeyword("TOP"))
-        {
-            throw Unsupported("TOP", "TOP is not supported; use LIMIT.", _current.Position);
-        }
+        AqlTop? top = _current.IsKeyword("TOP") ? ParseTop() : null;
 
         ImmutableArray<AqlColumn>.Builder columns = ImmutableArray.CreateBuilder<AqlColumn>();
         do
@@ -180,7 +177,31 @@ internal sealed class AqlQueryParser
         }
         while (Accept(TokenKind.Comma));
 
-        return new AqlSelect(distinct, columns.ToImmutable(), select.Position);
+        return new AqlSelect(distinct, top, columns.ToImmutable(), select.Position);
+    }
+
+    /// <summary>
+    /// Parses <c>TOP n [FORWARD | BACKWARD]</c>. Neither direction word is reserved, so it is a direction only when
+    /// what follows cannot continue a column starting with it: <c>TOP 3 forward FROM COMPOSITION forward</c> selects
+    /// the variable <c>forward</c>.
+    /// </summary>
+    private AqlTop ParseTop()
+    {
+        Token top = _current;
+        Advance();
+        int count = ParseCount("TOP", minimum: 1);
+        AqlTopDirection? direction = null;
+        if ((_current.IsKeyword("FORWARD") || _current.IsKeyword("BACKWARD"))
+            && Peek() is var next
+            && next.Kind is not (TokenKind.Slash or TokenKind.LeftBracket or TokenKind.Comma)
+            && !next.IsKeyword("AS")
+            && !next.IsKeyword("FROM"))
+        {
+            direction = _current.IsKeyword("FORWARD") ? AqlTopDirection.Forward : AqlTopDirection.Backward;
+            Advance();
+        }
+
+        return new AqlTop(count, direction, top.Position);
     }
 
     private AqlColumn ParseColumn()
@@ -189,11 +210,17 @@ internal sealed class AqlQueryParser
         IAqlColumnExpression expression;
         if (IsFunctionCall())
         {
-            expression = ParseAggregate();
+            expression = IsAggregateName(start)
+                ? ParseAggregate()
+                : ParseFunctionCall();
+        }
+        else if (start.Kind == TokenKind.Parameter)
+        {
+            throw Unsupported("parameter column", "A parameter is not supported as a column; select a literal or path.", start.Position);
         }
         else if (StartsLiteralOrParameter())
         {
-            throw Unsupported("non-path column", "Only identified paths and COUNT, MIN, or MAX are supported as columns.", start.Position);
+            expression = (AqlLiteral)ParseLiteralOrParameter()!;
         }
         else
         {
@@ -225,6 +252,8 @@ internal sealed class AqlQueryParser
             "COUNT" => AqlAggregateFunction.Count,
             "MIN" => AqlAggregateFunction.Min,
             "MAX" => AqlAggregateFunction.Max,
+            "SUM" => AqlAggregateFunction.Sum,
+            "AVG" => AqlAggregateFunction.Avg,
             _ => throw UnsupportedFunction(name),
         };
         Advance();
@@ -253,6 +282,63 @@ internal sealed class AqlQueryParser
 
         Expect(TokenKind.RightParen, "')'");
         return new AqlAggregate(function, argument, distinct, name.Position);
+    }
+
+    private static bool IsAggregateName(Token name) =>
+        name.IsKeyword("COUNT") || name.IsKeyword("MIN") || name.IsKeyword("MAX") || name.IsKeyword("SUM") || name.IsKeyword("AVG");
+
+    /// <summary>
+    /// Parses a built-in function call; the current token is its name and the next is '('. Each call is one level of
+    /// the shared nesting depth, as a parenthesis is. Arguments are literals, parameters, identified paths, and nested
+    /// built-in calls; an aggregate or unknown function, here or nested, is unsupported.
+    /// </summary>
+    private AqlFunctionCall ParseFunctionCall()
+    {
+        Token name = _current;
+        if (!AqlFunctionCall.TryParseName(name.Text, out AqlFunction function))
+        {
+            throw UnsupportedFunction(name);
+        }
+
+        Enter(name);
+        Advance();
+        Advance();
+        ImmutableArray<AqlOperand>.Builder arguments = ImmutableArray.CreateBuilder<AqlOperand>();
+        if (_current.Kind != TokenKind.RightParen)
+        {
+            do
+            {
+                Token argument = _current;
+                if (argument.Kind == TokenKind.RightParen)
+                {
+                    throw Syntax($"Expected a function argument, found {argument.Describe()}.", argument.Position);
+                }
+
+                if (function == AqlFunction.Terminology && argument.Kind is not (TokenKind.String or TokenKind.Parameter))
+                {
+                    throw Syntax($"TERMINOLOGY arguments are strings or parameters, found {argument.Describe()}.", argument.Position);
+                }
+
+                arguments.Add(IsFunctionCall() ? ParseFunctionCall() : ParseLiteralOrParameter() ?? ParseIdentifiedPath());
+            }
+            while (Accept(TokenKind.Comma));
+        }
+
+        if (_current.Kind != TokenKind.RightParen)
+        {
+            throw Syntax($"Expected ',' or ')', found {_current.Describe()}.", _current.Position);
+        }
+
+        // Validate before Advance: lexing the next token can throw and would mask this issue.
+        string? arityMismatch = AqlFunctionCall.DescribeArityMismatch(function, arguments.Count);
+        if (arityMismatch is not null)
+        {
+            throw Syntax(arityMismatch, name.Position);
+        }
+
+        Advance();
+        Exit();
+        return new AqlFunctionCall(function, arguments.ToImmutable(), name.Position);
     }
 
     private AqlClassExpression ParseFrom()
@@ -325,11 +411,6 @@ internal sealed class AqlQueryParser
             throw Syntax($"Expected an RM class name, found {type.Describe()}.", type.Position);
         }
 
-        if (type.IsKeyword("VERSION") || type.IsKeyword("VERSIONED_OBJECT"))
-        {
-            throw Unsupported("VERSION containment", $"{type.Text} containment is not supported.", type.Position);
-        }
-
         Advance();
         string? variable = null;
         if (_current.Kind == TokenKind.Identifier && !AqlSyntax.ReservedWords.Contains(_current.Text))
@@ -345,16 +426,51 @@ internal sealed class AqlQueryParser
 
         AqlOperand? archetypeId = null;
         AqlEhrIdPredicate? ehrId = null;
+        AqlPredicate? standardPredicate = null;
+        AqlVersionSelector? versionSelector = null;
         if (_current.Kind == TokenKind.LeftBracket)
         {
-            AqlPredicate predicate = ParsePredicate();
-            if (type.IsKeyword("EHR"))
+            Token open = _current;
+            BeginPredicate(open);
+            if (IsVersionSelector())
             {
-                ehrId = ToEhrId(predicate);
+                if (!type.IsKeyword("VERSION"))
+                {
+                    throw Unsupported(
+                        "class predicate other than archetype id",
+                        $"{_current.Text.ToUpperInvariant()} applies only to VERSION.",
+                        open.Position);
+                }
+
+                versionSelector = _current.IsKeyword("LATEST_VERSION") ? AqlVersionSelector.LatestVersion : AqlVersionSelector.AllVersions;
+                Advance();
+                Advance();
+                _predicateDepth--;
             }
             else
             {
-                archetypeId = ToArchetypeId(predicate);
+                AqlPredicate predicate = ParsePredicateBody(open);
+                if (type.IsKeyword("EHR"))
+                {
+                    ehrId = ToEhrId(predicate);
+                }
+                else if (type.IsKeyword("VERSION"))
+                {
+                    standardPredicate = AqlClassExpression.IsStandardPredicate(predicate)
+                        ? predicate
+                        : throw Unsupported(
+                            "VERSION archetype predicate",
+                            "VERSION takes LATEST_VERSION, ALL_VERSIONS, or a predicate on its own attributes, not an archetype id.",
+                            predicate.Position);
+                }
+                else if (AqlClassExpression.IsStandardPredicate(predicate))
+                {
+                    standardPredicate = predicate;
+                }
+                else
+                {
+                    archetypeId = ToArchetypeId(predicate);
+                }
             }
         }
 
@@ -372,8 +488,15 @@ internal sealed class AqlQueryParser
             Exit();
         }
 
-        return new AqlClassExpression(type.Text, variable, archetypeId, ehrId, contains, type.Position);
+        return new AqlClassExpression(type.Text, variable, archetypeId, ehrId, standardPredicate, versionSelector, contains, type.Position);
     }
+
+    /// <summary>
+    /// True at <c>LATEST_VERSION]</c> or <c>ALL_VERSIONS]</c>, the whole of a version selector predicate. Neither word is
+    /// reserved, so anything else after it (such as <c>/a = 1</c>) is an ordinary comparison path.
+    /// </summary>
+    private bool IsVersionSelector() =>
+        (_current.IsKeyword("LATEST_VERSION") || _current.IsKeyword("ALL_VERSIONS")) && Peek().Kind == TokenKind.RightBracket;
 
     private AqlCondition ParseOrCondition()
     {
@@ -450,6 +573,11 @@ internal sealed class AqlQueryParser
             throw Syntax($"Expected an identified path on the left of a condition, found {start.Describe()}.", start.Position);
         }
 
+        if (IsFunctionCall())
+        {
+            return ParseFunctionLeftComparison();
+        }
+
         AqlIdentifiedPath left = ParseIdentifiedPath();
         if (AcceptKeyword("LIKE"))
         {
@@ -462,41 +590,90 @@ internal sealed class AqlQueryParser
 
         if (AcceptKeyword("MATCHES"))
         {
-            return new AqlMatches(left, ParseMatchesValues(), start.Position);
+            return ParseMatches(left, start.Position);
         }
 
         AqlComparisonOperator comparisonOperator = ParseComparisonOperator()
             ?? throw Syntax($"Expected a comparison operator, LIKE, or MATCHES, found {_current.Describe()}.", _current.Position);
-        AqlOperand right = ParseLiteralOrParameter() ?? ParseIdentifiedPath();
-        return new AqlComparison(left, comparisonOperator, right, start.Position);
+        AqlOperand right = ParseComparisonRight();
+        return right is AqlFunctionCall
+            ? new AqlFunctionComparison(left, comparisonOperator, right, start.Position)
+            : new AqlComparison(left, comparisonOperator, right, start.Position);
     }
 
-    private ImmutableArray<AqlOperand> ParseMatchesValues()
+    /// <summary>
+    /// Parses <c>function op operand</c>; the current token is the function name. LIKE and MATCHES take a path on the
+    /// left only, and an aggregate is not a WHERE operand.
+    /// </summary>
+    private AqlFunctionComparison ParseFunctionLeftComparison()
+    {
+        Token start = _current;
+        AqlFunctionCall left = ParseFunctionCall();
+        if (_current.IsKeyword("LIKE") || _current.IsKeyword("MATCHES"))
+        {
+            throw Unsupported(
+                "function with LIKE or MATCHES",
+                "LIKE and MATCHES take an identified path on the left, not a function.",
+                start.Position);
+        }
+
+        AqlComparisonOperator comparisonOperator = ParseComparisonOperator()
+            ?? throw Syntax($"Expected a comparison operator after a function, found {_current.Describe()}.", _current.Position);
+        return new AqlFunctionComparison(left, comparisonOperator, ParseComparisonRight(), start.Position);
+    }
+
+    private AqlOperand ParseComparisonRight() =>
+        IsFunctionCall() ? ParseFunctionCall() : ParseLiteralOrParameter() ?? ParseIdentifiedPath();
+
+    /// <summary>
+    /// Parses the operand after MATCHES: a value list <c>{1, 'a', $p}</c>; a list holding TERMINOLOGY() calls, or a bare
+    /// TERMINOLOGY() call; or a single URI <c>{terminology://...}</c>. A URI lexes as a token only here, so it is tried
+    /// before '{' is consumed, while nothing after it has been read ahead.
+    /// </summary>
+    private AqlCondition ParseMatches(AqlIdentifiedPath left, AqlPosition position)
     {
         if (IsFunctionCall())
         {
-            throw UnsupportedFunction(_current);
+            return _current.IsKeyword("TERMINOLOGY")
+                ? new AqlMatchesTerminology(left, [ParseFunctionCall()], position)
+                : throw UnsupportedFunction(_current);
+        }
+
+        if (_current.Kind == TokenKind.LeftBrace && _peeked is null && _lexer.TryReadUri() is { } uri)
+        {
+            _current = uri;
+            Advance();
+            Expect(TokenKind.RightBrace, "'}'");
+            return new AqlMatchesUri(left, uri.Text, position);
         }
 
         Expect(TokenKind.LeftBrace, "'{' after MATCHES");
         ImmutableArray<AqlOperand>.Builder values = ImmutableArray.CreateBuilder<AqlOperand>();
+        bool terminology = false;
         do
         {
             Token start = _current;
-            AqlOperand? value = ParseLiteralOrParameter();
-            if (value is null && start.Kind == TokenKind.Identifier)
+            if (IsFunctionCall())
             {
-                throw Peek().Kind == TokenKind.LeftParen
-                    ? UnsupportedFunction(start)
-                    : Unsupported("URI in MATCHES", "Terminology URIs in MATCHES are not supported.", start.Position);
+                if (!start.IsKeyword("TERMINOLOGY"))
+                {
+                    throw UnsupportedFunction(start);
+                }
+
+                values.Add(ParseFunctionCall());
+                terminology = true;
+                continue;
             }
 
-            values.Add(value ?? throw Syntax($"Expected a literal or parameter in MATCHES, found {start.Describe()}.", start.Position));
+            string expected = values.Count == 0 ? "a literal, parameter, URI, or TERMINOLOGY()" : "a literal, parameter, or TERMINOLOGY()";
+            values.Add(ParseLiteralOrParameter() ?? throw Syntax($"Expected {expected} in MATCHES, found {start.Describe()}.", start.Position));
         }
         while (Accept(TokenKind.Comma));
 
         Expect(TokenKind.RightBrace, "'}'");
-        return values.ToImmutable();
+        return terminology
+            ? new AqlMatchesTerminology(left, values.ToImmutable(), position)
+            : new AqlMatches(left, values.ToImmutable(), position);
     }
 
     private ImmutableArray<AqlOrderBy> ParseOrderBy()
@@ -527,11 +704,16 @@ internal sealed class AqlQueryParser
         return items.ToImmutable();
     }
 
-    private (int? Limit, int? Offset) ParseLimit()
+    private (int? Limit, int? Offset) ParseLimit(bool hasTop)
     {
         if (_current.IsKeyword("OFFSET"))
         {
             throw Syntax("OFFSET requires a preceding LIMIT.", _current.Position);
+        }
+
+        if (hasTop && _current.IsKeyword("LIMIT"))
+        {
+            throw Syntax("TOP cannot be combined with LIMIT; use one or the other.", _current.Position);
         }
 
         if (!AcceptKeyword("LIMIT"))
@@ -618,10 +800,21 @@ internal sealed class AqlQueryParser
     private AqlPredicate ParsePredicate()
     {
         Token open = _current;
+        BeginPredicate(open);
+        return ParsePredicateBody(open);
+    }
+
+    /// <summary>Enters a predicate at '[' and reads the token after it in predicate-head mode.</summary>
+    private void BeginPredicate(Token open)
+    {
         CheckDepth(++_predicateDepth, open);
         Debug.Assert(_peeked is null, "The token after '[' must not have been read ahead.");
         _current = Read(_lexer.NextPredicateHeadToken());
+    }
 
+    /// <summary>Parses a predicate from its first token, after <see cref="BeginPredicate"/>, through ']'.</summary>
+    private AqlPredicate ParsePredicateBody(Token open)
+    {
         AqlOperand? nodeId = null;
         AqlOperand? name = null;
         ImmutableArray<AqlPredicateComparison>.Builder comparisons = ImmutableArray.CreateBuilder<AqlPredicateComparison>();
@@ -804,7 +997,8 @@ internal sealed class AqlQueryParser
                 Advance();
                 return new AqlBooleanLiteral(token.IsKeyword("TRUE"), token.Position);
             case TokenKind.Identifier when token.IsKeyword("NULL"):
-                throw Unsupported("NULL literal", "The NULL literal is not supported; use NOT EXISTS.", token.Position);
+                Advance();
+                return new AqlNullLiteral(token.Position);
             default:
                 return null;
         }

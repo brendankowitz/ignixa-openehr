@@ -89,6 +89,35 @@ internal sealed class AqlLexer
         return new Token(AqlSyntax.IsIdentifier(text) ? TokenKind.Identifier : TokenKind.NodeId, text, start);
     }
 
+    /// <summary>
+    /// Reads a URI such as <c>terminology://snomed-ct/hierarchy?rootConceptId=50043002</c> if one starts here, ending
+    /// at whitespace, '}', or end of text. A URI is not a token anywhere else: its ':' and '/' would otherwise lex as an
+    /// invalid character and a path separator. If the text here is not a scheme followed by ':', nothing is consumed
+    /// beyond trivia and <see langword="null"/> is returned, so the caller lexes the value normally.
+    /// </summary>
+    public Token? TryReadUri()
+    {
+        SkipTrivia();
+        (int offset, int line, int column) = (_offset, _line, _column);
+        AqlPosition start = Here;
+        if (char.IsAsciiLetter(Current))
+        {
+            ReadWhile(AqlSyntax.IsUriSchemePart);
+            if (Current == ':')
+            {
+                ReadWhile(c => !char.IsWhiteSpace(c) && c != '}');
+                string text = _text[offset.._offset];
+                if (AqlSyntax.IsMatchesUri(text))
+                {
+                    return new Token(TokenKind.Uri, text, start);
+                }
+            }
+        }
+
+        (_offset, _line, _column) = (offset, line, column);
+        return null;
+    }
+
     private void SkipTrivia()
     {
         while (_offset < _text.Length)

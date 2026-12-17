@@ -7,10 +7,15 @@ using System.Collections.Immutable;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
-/// <summary>The SELECT clause; <see cref="Distinct"/> applies to whole rows.</summary>
+/// <summary>The SELECT clause; <see cref="Distinct"/> applies to whole rows. <see cref="Top"/> is null when not written.</summary>
 public sealed class AqlSelect : AqlNode
 {
     public AqlSelect(bool distinct, ImmutableArray<AqlColumn> columns, AqlPosition position)
+        : this(distinct, null, columns, position)
+    {
+    }
+
+    public AqlSelect(bool distinct, AqlTop? top, ImmutableArray<AqlColumn> columns, AqlPosition position)
         : base(position)
     {
         if (columns.IsDefaultOrEmpty)
@@ -19,12 +24,16 @@ public sealed class AqlSelect : AqlNode
         }
 
         Distinct = distinct;
+        Top = top;
         Columns = columns;
     }
 
     public bool Distinct { get; }
 
+    public AqlTop? Top { get; }
+
     public ImmutableArray<AqlColumn> Columns { get; }
 
-    public override string ToString() => "SELECT " + (Distinct ? "DISTINCT " : string.Empty) + string.Join(", ", Columns);
+    public override string ToString() =>
+        "SELECT " + (Distinct ? "DISTINCT " : string.Empty) + (Top is null ? string.Empty : Top + " ") + string.Join(", ", Columns);
 }

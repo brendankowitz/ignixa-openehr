@@ -10,4 +10,6 @@ public enum AqlAggregateFunction
     Count,
     Min,
     Max,
+    Sum,
+    Avg,
 }

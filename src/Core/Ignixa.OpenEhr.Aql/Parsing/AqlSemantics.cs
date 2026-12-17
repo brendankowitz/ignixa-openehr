@@ -30,7 +30,11 @@ internal sealed class AqlSemantics
         HashSet<string> aliases = new HashSet<string>(StringComparer.Ordinal);
         foreach (AqlColumn column in query.Select.Columns)
         {
-            semantics.Use(column.Expression as AqlIdentifiedPath ?? (column.Expression as AqlAggregate)?.Argument);
+            semantics.Use(column.Expression switch
+            {
+                AqlAggregate aggregate => aggregate.Argument,
+                IAqlColumnExpression expression => expression as AqlOperand,
+            });
             if (column.Alias is not null && !aliases.Add(column.Alias))
             {
                 semantics._issues.Add(new AqlIssue(AqlIssueKind.Semantic, $"Alias '{column.Alias}' is defined more than once in SELECT.", column.AliasPosition));
@@ -109,11 +113,44 @@ internal sealed class AqlSemantics
                 Use(comparison.Left);
                 Use(comparison.Right as AqlIdentifiedPath);
                 break;
+            case AqlFunctionComparison comparison:
+                Use(comparison.Left);
+                Use(comparison.Right);
+                break;
             case AqlLike like:
                 Use(like.Left);
                 break;
             case AqlMatches matches:
                 Use(matches.Left);
+                break;
+            case AqlMatchesUri matches:
+                Use(matches.Left);
+                break;
+            case AqlMatchesTerminology matches:
+                Use(matches.Left);
+                foreach (AqlOperand value in matches.Values)
+                {
+                    Use(value);
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Checks a path operand, or every path among a function call's arguments in source order.</summary>
+    private void Use(AqlOperand? operand)
+    {
+        switch (operand)
+        {
+            case AqlIdentifiedPath path:
+                Use(path);
+                break;
+            case AqlFunctionCall call:
+                foreach (AqlOperand argument in call.Arguments)
+                {
+                    Use(argument);
+                }
+
                 break;
         }
     }
