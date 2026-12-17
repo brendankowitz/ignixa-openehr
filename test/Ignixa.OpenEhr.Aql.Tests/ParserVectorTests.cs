@@ -11,8 +11,8 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 /// Deterministic vectors for <see cref="AqlParser.Parse"/>. Their expectations were captured from the legacy
 /// hand-written parser at oracle commit ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2, where the
 /// Superpower grammar was checked against it: 103 differential tests, including 40,000 seeded inputs, found no
-/// difference except the F18 comment cases pinned below. The legacy parser was then retired, so these literals
-/// are what keeps that agreement from drifting.
+/// difference except the comment-boundary cases pinned below. These retained vectors pin rendering and
+/// diagnostic outcomes; they do not repeat the structural comparison.
 /// </summary>
 public class ParserVectorTests
 {
