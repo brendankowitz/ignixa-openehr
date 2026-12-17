@@ -145,7 +145,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - `TOP` is deprecated in AQL 1.1 in favour of `LIMIT`, so the parser accepts either but not both. `FORWARD`/`BACKWARD` after `TOP n` is a direction unless it is followed by `/`, `[`, `,`, `AS` or `FROM`; in those cases it is the first column's variable. `DISTINCT` comes before `TOP`.
 - The `[LATEST_VERSION]` and `[ALL_VERSIONS]` VERSION selectors follow the specification's examples; its prose does not define them as grammar. Neither word is reserved.
 - `CONCAT_WS` requires a separator and at least one value. `TERMINOLOGY` arguments must be strings or parameters, because the specification defines them as service parameters rather than data.
-- A `MATCHES` URI is recognised only as the sole item in the braces, and extends to the next whitespace or `}`, so a comma written directly after it becomes part of the URI. In that position, text that starts with a scheme-like word and `:` or `/`, or with `/`, is read as a URI attempt: if it is relative or has a bad percent escape, the issue is a fixed syntax message at its start that does not repeat the text.
+- A `MATCHES` URI is recognised only as the sole item in the braces, and extends to the next whitespace or `}`, so a comma written directly after it becomes part of the URI. In that position, if the first raw run (up to whitespace, `}`, a comma, a quote or a parenthesis) holds `:` or `/` and the text is not a valid URI, the issue is a fixed syntax message at its start that does not repeat the text. This covers relative references, bad schemes and bad percent escapes. Other messages in later list items can still name the offending token.
 
 ### CNF conformance corpus
 

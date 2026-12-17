@@ -54,6 +54,17 @@ public class MatchesUriTests
     [InlineData("/relative/path")]
     [InlineData("snomed/info")]
     [InlineData("host.example/path?q=1")]
+    [InlineData("1http://x")]
+    [InlineData("-http://x")]
+    [InlineData("+x://y")]
+    [InlineData("ht_tp://x")]
+    [InlineData("h#ttp://x")]
+    [InlineData("ht%tp://x")]
+    [InlineData("h@ttp://x/y")]
+    [InlineData("$p:x")]
+    [InlineData("http//x?q:1")]
+    [InlineData("http://a/b%GG,c")]
+    [InlineData(":x")]
     public void GivenMalformedUriInQuery_WhenParsed_ThenSingleSyntaxIssueIsFixedPositionedAndDoesNotEchoTheText(string uri)
     {
         AqlIssue issue = Aql.SingleIssue($"SELECT c FROM COMPOSITION c WHERE c/a MATCHES {{ {uri} }}");
@@ -65,8 +76,6 @@ public class MatchesUriTests
 
     [Theory]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {other}", "Expected a literal, parameter, URI, or TERMINOLOGY() in MATCHES, found 'other'.")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {'a', http://x}", "Expected a literal, parameter, or TERMINOLOGY() in MATCHES, found 'http'.")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {:x}", "Unexpected character ':'.")]
     public void GivenNonUriMatchesItem_WhenParsed_ThenItKeepsTheGenericMessage(string text, string message)
     {
         Aql.SingleIssue(text).Message.ShouldBe(message);
