@@ -22,8 +22,20 @@ internal static class OptFixtures
     public const string MinimalAdmin = "cnf/valid_templates/minimal/minimal_admin.opt";
     public const string ObservationInstruction = "cnf/valid_templates/minimal_entry_combination/obs_inst.opt";
     public const string RemovedLanguage = "cnf/valid_templates/removed_optional_elements/minimal_action_removed_language.opt";
+    public const string MinimalObservation = "cnf/valid_templates/minimal/minimal_observation.opt";
+    public const string MinimalInstruction = "cnf/valid_templates/minimal/minimal_instruction.opt";
+    public const string TimeSeries = "cnf/valid_templates/time_series/time_series.opt";
+    public const string AlternativeTypes = "cnf/valid_templates/alternative_types/alternative_types.opt";
+    public const string CardinalityOfSection = "cnf/valid_templates/validation/cardinality_of_section.opt";
+    public const string CompositionEvaluation = "cnf/valid_templates/validation/composition_evaluation_test.opt";
+    public const string ClinicalContentValidation = "cnf/valid_templates/validation/clinical_content_validation.opt";
     public const string InputConstraints = "TestData/input_constraints.opt";
     public const string NoLanguageOntology = "TestData/no_language_ontology.opt";
+    public const string GeneratorShapes = "TestData/generator_shapes.opt";
+    public const string InternalReferences = "TestData/internal_references.opt";
+    public const string UnresolvedReference = "TestData/unresolved_reference.opt";
+    public const string CyclicReference = "TestData/cyclic_reference.opt";
+    public const string CollapsedEvent = "TestData/collapsed_event.opt";
 
     private static readonly ConcurrentDictionary<string, OperationalTemplate> Cache = new(StringComparer.Ordinal);
 
@@ -34,6 +46,16 @@ internal static class OptFixtures
             using var stream = File.OpenRead(Path.Combine([AppContext.BaseDirectory, .. path.Split('/')]));
             return OperationalTemplateParser.Parse(stream);
         });
+
+    /// <summary>Returns the text of the template at <paramref name="relativePath"/> under the test output directory.</summary>
+    public static string Text(string relativePath) => File.ReadAllText(Path.Combine([AppContext.BaseDirectory, .. relativePath.Split('/')]));
+
+    /// <summary>Parses template XML held in memory (not cached).</summary>
+    public static OperationalTemplate Parse(string xml)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        return OperationalTemplateParser.Parse(stream);
+    }
 
     /// <summary>Returns the archetype root at <paramref name="rootPath"/>.</summary>
     public static CArchetypeRoot Root(OperationalTemplate template, string rootPath) =>

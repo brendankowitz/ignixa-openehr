@@ -1,0 +1,124 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Sdt.Tests;
+
+/// <summary>RM attribute nodes the template does not constrain (design C.7) and the action's ISM transition (C.8).</summary>
+public class WebTemplateGeneratorEntryTests
+{
+    private const string Action = "/content[openEHR-EHR-ACTION.minimal.v1]";
+    private const string Instruction = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]";
+
+    [Fact]
+    public void GivenCompositionConstrainingNothing_WhenGenerated_ThenCategoryLanguageTerritoryComposerAndContextAreSynthesizedInThatOrder()
+    {
+        var template = WebTemplateTrees.Generate(OptFixtures.NoLanguageOntology);
+
+        template.Tree.ChildIds().ShouldBe(["category", "language", "territory", "composer", "context"]);
+        var category = template.Tree.At("category");
+        category.Name.ShouldBe("Category");
+        category.RmType.ShouldBe("DV_CODED_TEXT");
+        category.InContext.ShouldBeTrue();
+        category.InputsJson().ShouldBe("[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"}]");
+
+        var context = template.Tree.At("context");
+        context.Name.ShouldBe("Context");
+        context.RmType.ShouldBe("EVENT_CONTEXT");
+        context.NodeId.ShouldBeNull();
+        (context.Min, context.Max).ShouldBe((0, 1));
+        context.InContext.ShouldBeFalse();
+        context.Kind.ShouldBe(WebTemplateNodeKind.SyntheticAttribute);
+        context.ChildIds().ShouldBe(["start_time", "setting"]);
+        context.Children.ShouldAllBe(child => child.InContext);
+    }
+
+    [Fact]
+    public void GivenAction_WhenGenerated_ThenTheIsmTransitionComesFirstAndTheEntryContextAndTimeLast()
+    {
+        var template = WebTemplateTrees.Generate(OptFixtures.MinimalAction);
+
+        template.Tree.ChildIds().ShouldBe(["category", "minimal", "language", "territory", "composer", "context"]);
+        var action = template.Tree.At("minimal");
+        action.ChildIds().ShouldBe(["ism_transition", "multimedia", "language", "encoding", "subject", "time"]);
+        action.At("time").InContext.ShouldBeTrue();
+        action.At("time").AqlPath.ShouldBe(Action + "/time");
+    }
+
+    [Fact]
+    public void GivenActionWithTwoTransitions_WhenGenerated_ThenTheIsmTransitionUnitesTheirStepsAndStates()
+    {
+        var ism = WebTemplateTrees.Generate(OptFixtures.MinimalAction).Tree.At("minimal", "ism_transition");
+
+        ism.Name.ShouldBe("Ism_transition");
+        ism.RmType.ShouldBe("ISM_TRANSITION");
+        ism.NodeId.ShouldBeNull();
+        (ism.Min, ism.Max).ShouldBe((1, 1));
+        ism.AqlPath.ShouldBe(Action + "/ism_transition");
+        ism.InContext.ShouldBeTrue();
+        ism.ChildIds().ShouldBe(["careflow_step", "current_state", "transition"]);
+        ism.Children.ShouldAllBe(child => child.InContext && child.RmType == "DV_CODED_TEXT");
+
+        var careflowStep = ism.At("careflow_step");
+        careflowStep.Name.ShouldBe("Careflow_step");
+        (careflowStep.Min, careflowStep.Max).ShouldBe((0, 1));
+        careflowStep.AqlPath.ShouldBe(Action + "/ism_transition/careflow_step");
+        careflowStep.InputsJson().ShouldBe(
+            "[{\"suffix\":\"code\",\"type\":\"CODED_TEXT\",\"list\":["
+            + "{\"value\":\"at0003\",\"label\":\"Planned\",\"localizedLabels\":{\"en\":\"Planned\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":\"526\"},"
+            + "{\"value\":\"at0004\",\"label\":\"Completed\",\"localizedLabels\":{\"en\":\"Completed\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":\"532\"}]}]");
+
+        var currentState = ism.At("current_state");
+        (currentState.Min, currentState.Max).ShouldBe((1, 1));
+        currentState.InputsJson().ShouldBe(
+            "[{\"suffix\":\"code\",\"type\":\"CODED_TEXT\",\"list\":[{\"value\":\"526\"},{\"value\":\"532\"}],\"terminology\":\"openehr\"}]");
+
+        var transition = ism.At("transition");
+        (transition.Min, transition.Max).ShouldBe((0, 1));
+        transition.InputsJson().ShouldBe("[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"}]");
+    }
+
+    [Fact]
+    public void GivenInstruction_WhenGenerated_ThenNarrativeAndExpiryTimeAreSynthesizedAndOnlyNarrativeIsInContext()
+    {
+        var instruction = WebTemplateTrees.Generate(OptFixtures.MinimalInstruction).Tree.At("minimal");
+
+        instruction.ChildIds().ShouldBe(["current_activity", "language", "encoding", "subject", "narrative", "expiry_time"]);
+        var narrative = instruction.At("narrative");
+        narrative.RmType.ShouldBe("DV_TEXT");
+        (narrative.Min, narrative.Max).ShouldBe((1, 1));
+        narrative.InContext.ShouldBeTrue();
+        var expiry = instruction.At("expiry_time");
+        expiry.RmType.ShouldBe("DV_DATE_TIME");
+        (expiry.Min, expiry.Max).ShouldBe((0, 1));
+        expiry.AqlPath.ShouldBe(Instruction + "/expiry_time");
+        expiry.InContext.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenActivity_WhenGenerated_ThenTheConstrainedActionArchetypeIdAndTheSyntheticTimingAreInContext()
+    {
+        var activity = WebTemplateTrees.Generate(OptFixtures.MinimalInstruction).Tree.At("minimal", "current_activity");
+
+        activity.RmType.ShouldBe("ACTIVITY");
+        activity.AqlPath.ShouldBe(Instruction + "/activities[at0001]");
+        activity.ChildIds().ShouldBe(["action_archetype_id", "duration", "timing"]);
+
+        var archetypeId = activity.At("action_archetype_id");
+        archetypeId.RmType.ShouldBe("STRING");
+        archetypeId.Name.ShouldBeNull();
+        archetypeId.NodeId.ShouldBe(string.Empty);
+        (archetypeId.Min, archetypeId.Max).ShouldBe((1, 1));
+        archetypeId.AqlPath.ShouldBe(Instruction + "/activities[at0001]/action_archetype_id");
+        archetypeId.InContext.ShouldBeTrue();
+        archetypeId.InputsJson().ShouldBe("[{\"type\":\"TEXT\",\"validation\":{\"pattern\":\"openEHR-EHR-ACTION\\\\.minimal\\\\.v1\"}}]");
+
+        var timing = activity.At("timing");
+        timing.Name.ShouldBe("Timing");
+        timing.RmType.ShouldBe("DV_PARSABLE");
+        (timing.Min, timing.Max).ShouldBe((0, 1));
+        timing.InContext.ShouldBeTrue();
+        timing.Inputs.Select(input => input.Suffix).ShouldBe(["value", "formalism"]);
+    }
+}

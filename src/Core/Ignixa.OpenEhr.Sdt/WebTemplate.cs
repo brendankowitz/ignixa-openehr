@@ -45,4 +45,7 @@ public sealed class WebTemplate
 
     /// <summary>The operational template this web template was generated from.</summary>
     internal OperationalTemplate? Source { get; init; }
+
+    /// <summary>What the generation used of each limit.</summary>
+    internal WebTemplateUsage Usage { get; init; } = new(0, 0, 0, 0, 0);
 }

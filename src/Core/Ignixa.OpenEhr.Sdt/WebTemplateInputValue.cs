@@ -40,4 +40,16 @@ public sealed class WebTemplateInputValue
 
     /// <summary>Gets the constraints on this value (a unit's range and precision), or <see langword="null"/>.</summary>
     public WebTemplateValidation? Validation { get; internal init; }
+
+    /// <summary>Returns a copy with <see cref="CurrentStates"/> set.</summary>
+    internal WebTemplateInputValue WithCurrentStates(string currentStates) =>
+        new(Value)
+        {
+            Label = Label,
+            Ordinal = Ordinal,
+            LocalizedLabels = LocalizedLabels,
+            LocalizedDescriptions = LocalizedDescriptions,
+            CurrentStates = currentStates,
+            Validation = Validation,
+        };
 }

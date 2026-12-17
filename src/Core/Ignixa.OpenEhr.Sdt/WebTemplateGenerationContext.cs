@@ -68,6 +68,41 @@ internal sealed class WebTemplateGenerationContext
 
     public long TextUsed { get; private set; }
 
+    /// <summary>Gets the deepest nesting level entered so far.</summary>
+    public int DepthReached { get; private set; }
+
+    /// <summary>Gets the most internal references one resolution followed so far.</summary>
+    public int ReferenceHopsReached { get; private set; }
+
+    /// <summary>Gets what the generation has used of each limit so far.</summary>
+    public WebTemplateUsage Usage => new(NodesUsed, WorkUsed, TextUsed, DepthReached, ReferenceHopsReached);
+
+    /// <summary>Creates the refusal of a generation at <paramref name="path"/> (the root's empty path is reported as <c>/</c>).</summary>
+    public static WebTemplateGenerationException Refusal(string path, string code, string message) =>
+        new(new WebTemplateIssue(IssuePath(path), code, message));
+
+    /// <summary>Records entering nesting level <paramref name="depth"/> (the root is 1); a level past <see cref="WebTemplateOptions.MaxDepth"/> is refused.</summary>
+    public void EnterDepth(int depth, string path)
+    {
+        if (depth > Options.MaxDepth)
+        {
+            throw Refusal(path, WebTemplateIssueCodes.DepthLimit, WebTemplateIssueCodes.DepthLimitMessage);
+        }
+
+        DepthReached = Math.Max(DepthReached, depth);
+    }
+
+    /// <summary>Records a reference resolution that followed <paramref name="hops"/> references; more than <see cref="WebTemplateOptions.MaxReferenceHops"/> is refused.</summary>
+    public void CountReferenceHops(int hops, string path)
+    {
+        if (hops > Options.MaxReferenceHops)
+        {
+            throw Refusal(path, WebTemplateIssueCodes.ReferenceLimit, WebTemplateIssueCodes.ReferenceLimitMessage);
+        }
+
+        ReferenceHopsReached = Math.Max(ReferenceHopsReached, hops);
+    }
+
     /// <summary>Counts <paramref name="count"/> created nodes (web template nodes or input list items) against <see cref="WebTemplateOptions.MaxNodes"/>.</summary>
     public void ChargeNodes(int count, string path)
     {
@@ -184,9 +219,6 @@ internal sealed class WebTemplateGenerationContext
         new(ChargeText(language, path), ChargeText(value, path));
 
     private static string IssuePath(string path) => path.Length == 0 ? "/" : path;
-
-    private static WebTemplateGenerationException Refusal(string path, string code, string message) =>
-        new(new WebTemplateIssue(IssuePath(path), code, message));
 
     private void AddOntologyTerms(
         (string ArchetypeId, string Language) key,

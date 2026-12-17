@@ -1,0 +1,201 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Sdt;
+
+/// <summary>
+/// Walks the template definition depth first, attributes and alternatives in template order, and applies level removal
+/// (design C.3, Simplified Formats 4.6): history and item structures always collapse, an event collapses when it is its
+/// history's only event and occurs at most once, and the children of a collapsed level are spliced into its parent in
+/// its place. Recursion through internal references is bounded by the depth, work and reference-hop limits.
+/// </summary>
+internal sealed class WebTemplateWalker
+{
+    private const string IsmTransition = "ism_transition";
+
+    private readonly WebTemplateGenerationContext _context;
+    private readonly WebTemplateReferences _references;
+    private readonly WebTemplateNames _names;
+    private readonly WebTemplateNodeFactory _factory;
+    private readonly WebTemplateElements _elements;
+    private readonly WebTemplateIsmTransition _ismTransition;
+
+    public WebTemplateWalker(WebTemplateGenerationContext context, WebTemplateDefaultPresets defaults)
+    {
+        _context = context;
+        _references = new WebTemplateReferences(context);
+        _names = new WebTemplateNames(context, _references);
+        _factory = new WebTemplateNodeFactory(context, _references, defaults);
+        _elements = new WebTemplateElements(context, _references, _factory);
+        _ismTransition = new WebTemplateIsmTransition(context, _references, _factory);
+    }
+
+    /// <summary>Returns the root node: the template definition, at the empty path.</summary>
+    public WebTemplateNode Root()
+    {
+        const string path = "";
+        const int depth = 1;
+        var root = TemplateNode.Root(_context.Template);
+        _factory.Enter(depth, path);
+        var identity = _names.Root(root);
+        var rmType = root.Effective.RmTypeName;
+        var children = WebTemplateSiblings.Finalize(rmType, Children(root, path, depth), _context, path);
+        var draft = _factory.Draft(identity, identity.Names[0], rmType, rmType, path, root.Occurrences, WebTemplateNodeKind.Archetyped, []) with
+        {
+            Children = children.Nodes,
+            Cardinalities = children.Cardinalities,
+        };
+        return draft.ToNode(_context.ChargeText(draft.IdSource, path), []);
+    }
+
+    /// <summary>
+    /// Returns the children of a pathable node: its attributes' objects in template order (its name and an action's
+    /// <c>ism_transition</c> handled apart), then synthetic nodes for the RM attributes the template leaves out.
+    /// </summary>
+    private WebTemplateDrafts Children(TemplateNode node, string path, int depth)
+    {
+        var rmType = node.Effective.RmTypeName;
+        var isAction = WebTemplateRmTypes.Conforms(rmType, "ACTION");
+        var drafts = new WebTemplateDrafts();
+        var hasIsmTransition = false;
+        foreach (var attribute in node.Effective.Children)
+        {
+            if (attribute.RmAttributeName == "name")
+            {
+                continue;
+            }
+
+            if (isAction && attribute.RmAttributeName == IsmTransition)
+            {
+                if (!hasIsmTransition)
+                {
+                    drafts.Nodes.Add(_ismTransition.Build(node, path, depth + 1));
+                    hasIsmTransition = true;
+                }
+
+                continue;
+            }
+
+            drafts.Add(Attribute(node, rmType, attribute, path, depth + 1));
+        }
+
+        drafts.Nodes.AddRange(_factory.SyntheticAttributes(rmType, node.Effective, node.Archetype, path, depth + 1));
+        if (isAction && !hasIsmTransition)
+        {
+            drafts.Nodes.Add(_ismTransition.Build(node, path, depth + 1));
+        }
+
+        return drafts;
+    }
+
+    /// <summary>
+    /// Returns the drafts of one attribute's objects. Slots produce none. When several named nodes in the attribute share a
+    /// node id or archetype id, each gets its name in its path predicate. A non-trivial container cardinality is passed up
+    /// to the retained ancestor with the drafts it counts.
+    /// </summary>
+    private WebTemplateDrafts Attribute(TemplateNode parent, string parentRmType, CAttribute attribute, string parentPath, int depth)
+    {
+        var name = attribute.RmAttributeName;
+        var objects = _references.Children(parent, attribute, parentPath + "/" + name);
+        var events = objects.Count(node => WebTemplateRmTypes.Conforms(node.Effective.RmTypeName, "EVENT"));
+        var walks = new List<(TemplateNode Node, bool Collapses, WebTemplateIdentity Identity)>(objects.Count);
+        foreach (var node in objects.Where(node => node.Effective is not ArchetypeSlot))
+        {
+            var collapses = Collapses(node, events);
+            walks.Add((node, collapses, _names.Identify(node, parentPath, name, collapses)));
+        }
+
+        var shared = SharedPredicates(walks.Where(walk => !walk.Collapses).Select(walk => walk.Identity));
+        var inContext = WebTemplateSyntheticAttributes.IsInContext(parentRmType, name);
+        var drafts = new WebTemplateDrafts();
+        foreach (var (node, collapses, identity) in walks)
+        {
+            foreach (var nodeName in identity.Names)
+            {
+                var predicateName = nodeName is not null && identity.Predicate is { } predicate && shared.Contains(predicate) ? nodeName.Text : null;
+                var path = WebTemplatePaths.Child(parentPath, name, identity.Predicate, predicateName, _context);
+                drafts.Add(Node(node, attribute, identity, nodeName, path, depth, collapses, inContext));
+            }
+        }
+
+        if (attribute.Cardinality?.Interval is { } cardinality && IsNonTrivial(cardinality, objects.Count))
+        {
+            drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Lower ?? 0, cardinality.Upper ?? -1, [.. drafts.Nodes.Select(draft => draft.Serial)]));
+        }
+
+        return drafts;
+    }
+
+    private static bool Collapses(TemplateNode node, int eventsInAttribute)
+    {
+        var rmType = node.Effective.RmTypeName;
+        return WebTemplateRmTypes.Conforms(rmType, "HISTORY")
+            || WebTemplateRmTypes.Conforms(rmType, "ITEM_STRUCTURE")
+            || (WebTemplateRmTypes.Conforms(rmType, "EVENT") && node.Occurrences.Upper == 1 && eventsInAttribute == 1);
+    }
+
+    /// <summary>Returns the predicates that two or more generated nodes of one attribute share.</summary>
+    private static HashSet<string> SharedPredicates(IEnumerable<WebTemplateIdentity> identities) =>
+        [.. identities
+            .Where(identity => identity.Predicate is not null)
+            .SelectMany(identity => identity.Names.Select(_ => identity.Predicate!))
+            .GroupBy(predicate => predicate, StringComparer.Ordinal)
+            .Where(group => group.Skip(1).Any())
+            .Select(group => group.Key)];
+
+    /// <summary>A container cardinality matters when it requires more than one member or allows fewer than there are alternatives.</summary>
+    private static bool IsNonTrivial(Interval<int> cardinality, int alternatives) =>
+        cardinality.Lower > 1 || (cardinality.Upper is { } upper && upper < alternatives);
+
+    /// <summary>Returns the drafts one object contributes under one of its names: itself, or its children when it collapses.</summary>
+    private WebTemplateDrafts Node(
+        TemplateNode node, CAttribute attribute, WebTemplateIdentity identity, WebTemplateName? name, string path, int depth, bool collapses, bool inContext)
+    {
+        _factory.Enter(depth, path);
+        var step = new WebTemplateRouteStep(attribute.RmAttributeName, attribute, node.UseSite, node.Effective, node.Archetype, identity.Predicate);
+        var rmType = node.Effective.RmTypeName;
+        if (WebTemplateRmTypes.Conforms(rmType, "ELEMENT"))
+        {
+            return WebTemplateDrafts.Of(_elements.Build(node, identity, name, step, path, depth, inContext));
+        }
+
+        if (!WebTemplateRmTypes.IsPathable(rmType))
+        {
+            var content = _factory.Value(rmType, node, node.Archetype, path, depth);
+            return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
+            {
+                Inputs = content.Inputs,
+                ProportionTypes = content.ProportionTypes,
+                Children = content.Children,
+                InContext = inContext,
+            });
+        }
+
+        var children = Children(node, path, depth);
+        if (collapses)
+        {
+            return Spliced(children, step);
+        }
+
+        var final = WebTemplateSiblings.Finalize(rmType, children, _context, path);
+        return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
+        {
+            Children = final.Nodes,
+            Cardinalities = final.Cardinalities,
+            InContext = inContext,
+        });
+    }
+
+    /// <summary>Returns the children of a collapsed level, each reached through the level's step, with the cardinalities they carry up.</summary>
+    private static WebTemplateDrafts Spliced(WebTemplateDrafts children, WebTemplateRouteStep collapsed)
+    {
+        var spliced = new WebTemplateDrafts();
+        spliced.Nodes.AddRange(children.Nodes.Select(child => child.Through(collapsed)));
+        spliced.Cardinalities.AddRange(children.Cardinalities);
+        return spliced;
+    }
+}
