@@ -142,10 +142,14 @@ internal static class ItsXmlSchemas
             return null;
         }
 
-        var colon = xsiType.IndexOf(':', StringComparison.Ordinal);
-        var typeName = colon < 0 ? xsiType : xsiType[(colon + 1)..];
+        // An xs:QName: XSD collapses its whitespace, and its prefix (none for the default namespace) resolves in scope.
+        var qualifiedName = xsiType.Trim(' ', '\t', '\r', '\n');
+        var colon = qualifiedName.IndexOf(':', StringComparison.Ordinal);
+        var typeNamespace = root.LookupNamespace(colon < 0 ? string.Empty : qualifiedName[..colon]);
+        var typeName = qualifiedName[(colon + 1)..];
         var lineInfo = (IXmlLineInfo)root;
-        return Set.GlobalTypes.Contains(new XmlQualifiedName(typeName, Namespace))
+        return typeNamespace == Namespace
+            && Set.GlobalTypes.Contains(new XmlQualifiedName(typeName, Namespace))
             && DeclaredRootElement(typeName) is { } expected
             && expected != root.LocalName
             ? string.Create(

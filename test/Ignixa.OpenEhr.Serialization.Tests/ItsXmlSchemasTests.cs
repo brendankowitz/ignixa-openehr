@@ -82,6 +82,31 @@ public class ItsXmlSchemasTests
         errors.ShouldBe(["Error at 1:2: The root element 'x_versioned_composition' is not 'versioned_object', the global element documents/*.xsd declare for X_VERSIONED_COMPOSITION"]);
     }
 
+    [Theory]
+    [InlineData("xsi:type=\" X_VERSIONED_COMPOSITION \"")]
+    [InlineData("xsi:type=\"&#9;oe:X_VERSIONED_COMPOSITION&#10;\" xmlns:oe=\"http://schemas.openehr.org/v2\"")]
+    public void GivenAWhitespacePaddedOrPrefixedXsiType_WhenTheRootIsNamedOtherwise_ThenTheWrongRootNameIsStillAnError(string typeAttribute)
+    {
+        // XSD collapses whitespace in a QName and resolves its prefix in scope, so the validator accepts both forms as the type.
+        var xml = $"<x_versioned_composition {Header} {typeAttribute}>{VersionedObjectContent}</x_versioned_composition>";
+
+        var errors = ItsXmlSchemas.Validate(xml);
+
+        errors.ShouldBe(["Error at 1:2: The root element 'x_versioned_composition' is not 'versioned_object', the global element documents/*.xsd declare for X_VERSIONED_COMPOSITION"]);
+    }
+
+    [Fact]
+    public void GivenAnXsiTypeWhosePrefixIsInAnotherNamespace_WhenTheRootIsValidated_ThenNoOpenEhrRootNameIsDemanded()
+    {
+        // f:COMPOSITION names a type in urn:f, not the openEHR COMPOSITION, so the root-name rule does not apply (the schema
+        // validator reports the unknown type itself).
+        var xml = $"<items {Header} xmlns:f=\"urn:f\" xsi:type=\"f:COMPOSITION\" archetype_node_id=\"at1\"/>";
+
+        var errors = ItsXmlSchemas.Validate(xml);
+
+        errors.ShouldNotContain(error => error.Contains("is not 'composition'", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void GivenADeclaredRootWhoseXsiTypeHasAMoreSpecificGlobalElement_WhenValidated_ThenTheWrongRootNameIsAnError()
     {
