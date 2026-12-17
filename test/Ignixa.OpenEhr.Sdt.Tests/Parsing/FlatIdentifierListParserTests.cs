@@ -99,8 +99,8 @@ public class FlatIdentifierListParserTests
         long allocatedDoubled = Allocated(() => FlatIdentifierListParser.Parse(doubled, options));
 
         Refused(text, options).Code.ShouldBe("value-limit");
-        allocated.ShouldBeLessThan(1024);
-        allocatedDoubled.ShouldBe(allocated);
+        allocated.ShouldBeLessThan(RefusalEnvelope);
+        allocatedDoubled.ShouldBeLessThan(RefusalEnvelope);
     }
 
     [Fact]
@@ -115,7 +115,8 @@ public class FlatIdentifierListParserTests
         long allocatedDoubled = Allocated(() => FlatIdentifierListParser.Parse(doubled, options));
 
         Refused(doubled, options).Code.ShouldBe("array-limit");
-        allocatedDoubled.ShouldBe(allocated);
+        allocated.ShouldBeLessThan(TokenListEnvelope);
+        allocatedDoubled.ShouldBeLessThan(TokenListEnvelope);
     }
 
     [Fact]

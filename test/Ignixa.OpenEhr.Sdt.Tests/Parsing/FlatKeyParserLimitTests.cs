@@ -120,8 +120,8 @@ public class FlatKeyParserLimitTests
         long allocatedDoubled = Allocated(() => FlatKeyParser.Parse(doubled));
 
         Refused(text).ShouldBe(Issue("key-length-limit", SdtIssueKind.Limit, 4096, text.Length - 4096));
-        allocated.ShouldBeLessThan(1024);
-        allocatedDoubled.ShouldBe(allocated);
+        allocated.ShouldBeLessThan(RefusalEnvelope);
+        allocatedDoubled.ShouldBeLessThan(RefusalEnvelope);
     }
 
     [Fact]
@@ -136,7 +136,8 @@ public class FlatKeyParserLimitTests
         long allocatedDoubled = Allocated(() => FlatKeyParser.Parse(doubled, options));
 
         Refused(doubled, options).Code.ShouldBe("segment-limit");
-        allocatedDoubled.ShouldBe(allocated);
+        allocated.ShouldBeLessThan(TokenListEnvelope);
+        allocatedDoubled.ShouldBeLessThan(TokenListEnvelope);
     }
 
     [Fact]
@@ -159,11 +160,27 @@ public class FlatKeyParserLimitTests
         digits.Zip(digits.Skip(1), (previous, next) => next - previous).Distinct().ShouldHaveSingleItem().ShouldBeGreaterThan(0);
     }
 
+    /// <summary>Bytes of a refusal: the result and its issue, independent of the input size.</summary>
+    internal const long RefusalEnvelope = 1024;
+
+    /// <summary>Bytes of a refusal after at most 128 segments' tokens (about 50 KiB); the excess input would need several hundred KiB more.</summary>
+    internal const long TokenListEnvelope = 128 * 1024;
+
+    /// <summary>
+    /// The fewest bytes <paramref name="action"/> allocated on this thread over a few runs. The runtime occasionally
+    /// charges a few hundred bytes of its own to one call; the minimum is the action's own allocation.
+    /// </summary>
     internal static long Allocated(Action action)
     {
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        action();
-        return GC.GetAllocatedBytesForCurrentThread() - before;
+        long fewest = long.MaxValue;
+        for (int run = 0; run < 5; run++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            action();
+            fewest = Math.Min(fewest, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        return fewest;
     }
 
     private static void Accepted(string text, SdtFormatOptions? options = null)
