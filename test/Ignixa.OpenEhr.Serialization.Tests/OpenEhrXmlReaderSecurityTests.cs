@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
+using System.Xml;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization.Tests;
@@ -89,6 +90,46 @@ public class OpenEhrXmlReaderSecurityTests
         var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(stream));
 
         error.Reason.ShouldBe(Malformed);
+    }
+
+    [Fact]
+    public void GivenAStreamWhoseEncodingSignatureIsUnsupported_WhenTheParserIsCreated_ThenItIsTheMalformedError()
+    {
+        // 4C 6F A7 94 is the EBCDIC signature of "<?xm": XmlReader.Create detects it and fails before the first Read.
+        using var stream = new MemoryStream([0x4C, 0x6F, 0xA7, 0x94, .. Encoding.ASCII.GetBytes("secretBytes")]);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(stream));
+
+        error.Message.ShouldBe($"{Malformed} at /. Line 1, position 1.");
+        error.InnerException.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenMultibyteText_WhenItsBytesButNotItsCharactersExceedTheBudget_ThenTheStreamIsRejectedAndTheStringAccepted()
+    {
+        // 1,000 two-byte characters: the budget sits between the character count and the byte count.
+        var xml = $"<dv_text {Namespaces}><value>{new string('é', 1000)}</value></dv_text>";
+        var bytes = Encoding.UTF8.GetBytes(xml);
+        var options = new OpenEhrXmlReaderOptions { MaxDocumentSize = xml.Length };
+        using var stream = new MemoryStream(bytes);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(stream, options));
+        var fromString = OpenEhrXml.Deserialize<DvText>(xml, options);
+
+        bytes.Length.ShouldBeGreaterThan(xml.Length);
+        error.Message.ShouldBe($"The document is larger than the maximum of {xml.Length} bytes at /.");
+        fromString.Value.ShouldBe(new string('é', 1000));
+    }
+
+    [Fact]
+    public void GivenReaderOptions_WhenTheParserSettingsAreCreated_ThenTheyBoundDecodedCharactersAndRefuseDtds()
+    {
+        // String and stream input share these settings; for streams the byte counter applies as well.
+        var settings = OpenEhrXml.CreateReaderSettings(new OpenEhrXmlReaderOptions { MaxDocumentSize = 12_345 });
+
+        settings.MaxCharactersInDocument.ShouldBe(12_345);
+        settings.DtdProcessing.ShouldBe(DtdProcessing.Prohibit);
+        settings.CloseInput.ShouldBeFalse();
     }
 
     [Fact]

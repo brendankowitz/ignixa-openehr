@@ -176,28 +176,30 @@ public static class OpenEhrXml
         }
 
         using var text = new StringReader(xml);
-        using var reader = XmlReader.Create(text, CreateReaderSettings(options.MaxDocumentSize));
-        return Load(reader, options);
+        return Parse(settings => XmlReader.Create(text, settings), options);
     }
 
     private static XElement Load(Stream xml, OpenEhrXmlReaderOptions options)
     {
+        // Both budgets apply: the stream counts bytes, the parser counts decoded characters.
         using var budgeted = new SizeLimitedReadStream(xml, options.MaxDocumentSize);
-        using var reader = XmlReader.Create(budgeted, CreateReaderSettings(maxCharacters: 0));
-        return Load(reader, options);
+        return Parse(settings => XmlReader.Create(budgeted, settings), options);
     }
 
     /// <summary>
-    /// Builds the tree through <see cref="DepthLimitedXmlReader"/>, keeping line information and whitespace (string values are
-    /// read exactly). A parser error (malformed text, a DTD, an entity reference, invalid characters or encoding) becomes the one
-    /// fixed malformed error with only its line and position, since its own message quotes the input; the budget errors of the
-    /// wrapper and the size-limited stream are already <see cref="OpenEhrXmlException"/>s and propagate unchanged.
+    /// Creates the parser and builds the tree through <see cref="DepthLimitedXmlReader"/>, keeping line information and whitespace
+    /// (string values are read exactly). Creation is inside the same handler as loading, since <see cref="XmlReader.Create(Stream, XmlReaderSettings)"/>
+    /// already reads the start of a stream to detect its encoding. A parser error (malformed text, a DTD, an entity reference,
+    /// invalid characters or an unsupported encoding) becomes the one fixed malformed error with only its line and position, since
+    /// its own message quotes the input; the budget errors of the wrapper and the size-limited stream are already
+    /// <see cref="OpenEhrXmlException"/>s and propagate unchanged.
     /// </summary>
-    private static XElement Load(XmlReader reader, OpenEhrXmlReaderOptions options)
+    private static XElement Parse(Func<XmlReaderSettings, XmlReader> createReader, OpenEhrXmlReaderOptions options)
     {
-        using var limited = new DepthLimitedXmlReader(reader, options.MaxElements);
         try
         {
+            using var reader = createReader(CreateReaderSettings(options));
+            using var limited = new DepthLimitedXmlReader(reader, options.MaxElements);
             return XDocument.Load(limited, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Root!;
         }
         catch (XmlException ex) when (ex is not OpenEhrXmlException)
@@ -211,11 +213,11 @@ public static class OpenEhrXml
     }
 
     /// <summary>
-    /// The parser for untrusted input: DTDs are refused outright (so no entity can be declared or expanded), nothing is ever
-    /// resolved, comments and processing instructions are skipped, whitespace is kept and characters are checked.
-    /// <paramref name="maxCharacters"/> bounds string input (0, unbounded, for streams, which the byte budget bounds).
+    /// The parser for untrusted input, shared by string and stream input: DTDs are refused outright (so no entity can be declared
+    /// or expanded), nothing is ever resolved, comments and processing instructions are skipped, whitespace is kept, characters are
+    /// checked and at most <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> decoded characters are read.
     /// </summary>
-    private static XmlReaderSettings CreateReaderSettings(long maxCharacters) => new()
+    internal static XmlReaderSettings CreateReaderSettings(OpenEhrXmlReaderOptions options) => new()
     {
         DtdProcessing = DtdProcessing.Prohibit,
         XmlResolver = null,
@@ -224,7 +226,7 @@ public static class OpenEhrXml
         IgnoreWhitespace = false,
         CheckCharacters = true,
         CloseInput = false,
-        MaxCharactersInDocument = maxCharacters,
+        MaxCharactersInDocument = options.MaxDocumentSize,
     };
 
     /// <summary>
