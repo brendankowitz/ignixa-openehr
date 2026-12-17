@@ -40,7 +40,7 @@ public class WebTemplateGenerationContextTests
         context.DefaultLanguage.ShouldBe("en");
         context.Languages.ShouldBe(["en"]);
         context.Diagnostics.Issues.ShouldBe([new WebTemplateIssue("/", "no-template-language", "The template declares no language; a default language was assumed.")]);
-        context.FindTerm(OptFixtures.Root(template, ActionRoot), "at0003", "en", "/")?.Text.ShouldBe("Planned");
+        context.FindTerm(OptFixtures.Root(template, ActionRoot), "at0003", "en", "/").ShouldNotBeNull().Text.ShouldBe("Planned");
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public class WebTemplateGenerationContextTests
         context.DefaultLanguage.ShouldBe("es");
         context.Languages.ShouldBe(["es"]);
         context.Diagnostics.Issues.Single().Code.ShouldBe("no-template-language");
-        context.FindTerm(OptFixtures.Root(template, ActionRoot), "at0003", "es", "/")?.Text.ShouldBe("Planned");
+        context.FindTerm(OptFixtures.Root(template, ActionRoot), "at0003", "es", "/").ShouldNotBeNull().Text.ShouldBe("Planned");
         context.FindTerm(OptFixtures.Root(template, ActionRoot), "at0003", "en", "/").ShouldBeNull();
     }
 
@@ -64,8 +64,8 @@ public class WebTemplateGenerationContextTests
 
         context.DefaultLanguage.ShouldBe("de");
         context.Languages.ShouldBe(["de", "nb"]);
-        context.FindTerm(template.Definition, "at0000", "de", "/")?.Text.ShouldBe("Embedded");
-        context.FindTerm(template.Definition, "at0000", "nb", "/")?.Text.ShouldBe("Norsk");
+        context.FindTerm(template.Definition, "at0000", "de", "/").ShouldNotBeNull().Text.ShouldBe("Embedded");
+        context.FindTerm(template.Definition, "at0000", "nb", "/").ShouldNotBeNull().Text.ShouldBe("Norsk");
     }
 
     [Fact]
@@ -75,8 +75,8 @@ public class WebTemplateGenerationContextTests
         var context = OptFixtures.Context(template);
         var cluster = OptFixtures.Root(template, ClusterRoot);
 
-        context.FindTerm(cluster, "at0010", "en", "/")?.Text.ShouldBe("Red");
-        context.FindTerm(cluster, "at0010", "de", "/")?.Text.ShouldBe("Rot");
+        context.FindTerm(cluster, "at0010", "en", "/").ShouldNotBeNull().Text.ShouldBe("Red");
+        context.FindTerm(cluster, "at0010", "de", "/").ShouldNotBeNull().Text.ShouldBe("Rot");
         context.FindTerm(cluster, "at0010", "fr", "/").ShouldBeNull();
         context.FindTerm(cluster, "at0099", "en", "/").ShouldBeNull();
 
