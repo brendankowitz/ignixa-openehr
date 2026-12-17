@@ -1,0 +1,37 @@
+{
+  "id": "like-observation-text-not",
+  "title": "NOT LIKE over observation element text, distinct and ordered",
+  "features": [
+    "like",
+    "where-not",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE NOT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value LIKE 'f*' ORDER BY o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE NOT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value LIKE 'f*' ORDER BY o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value ASC",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "second value"
+      ],
+      [
+        "third value"
+      ]
+    ]
+  }
+}

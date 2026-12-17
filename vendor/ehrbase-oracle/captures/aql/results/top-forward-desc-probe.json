@@ -1,0 +1,17 @@
+{
+  "id": "top-forward-desc-probe",
+  "title": "Deprecated TOP n FORWARD over a descending order",
+  "features": [
+    "top",
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT TOP 2 FORWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Cannot parse SELECT TOP 2 FORWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC: Deprecated keyword 'TOP' not implemented. Use 'LIMIT'."
+  }
+}

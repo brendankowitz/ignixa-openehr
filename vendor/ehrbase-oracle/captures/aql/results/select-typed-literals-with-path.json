@@ -1,0 +1,61 @@
+{
+  "id": "select-typed-literals-with-path",
+  "title": "Integer, real, boolean, string and date-time literal columns beside a path",
+  "features": [
+    "select-literal",
+    "where-compare",
+    "order-by"
+  ],
+  "q": "SELECT 42, -7.25, false, 'kg', '2021-10-12T20:29:59.258-03:00', ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude = 82.4 ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT 42, -7.25, false, 'kg', '2021-10-12T20:29:59.258-03:00', ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude = 82.4 ORDER BY ev/data[at0001]/items[at0002]/value/magnitude ASC",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      },
+      {
+        "name": "#3"
+      },
+      {
+        "name": "#4"
+      },
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/magnitude",
+        "name": "#5"
+      }
+    ],
+    "rows": [
+      [
+        42,
+        -7.25,
+        false,
+        "kg",
+        "2021-10-12T20:29:59.258-03:00",
+        82.4
+      ],
+      [
+        42,
+        -7.25,
+        false,
+        "kg",
+        "2021-10-12T20:29:59.258-03:00",
+        82.4
+      ]
+    ]
+  }
+}
