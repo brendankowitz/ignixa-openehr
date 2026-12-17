@@ -21,8 +21,9 @@ namespace Ignixa.OpenEhr.Application;
 /// Each row lists every case its handler can return on a consistent store; a case not listed for an endpoint cannot occur
 /// there. Every write of an EHR, EHR_STATUS, composition or contribution (a FHIR <c>$commit</c> included) can also meet a
 /// collision of a server-generated uid (EHR id, versioned object uid, contribution uid) with an existing one, which is
-/// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. Only the AQL endpoints and the FHIR Connect
-/// operations return <see cref="NotSupported"/>, and only the AQL endpoints return <see cref="ServiceUnavailable"/>.
+/// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. Only the AQL endpoints (ad-hoc and stored), the
+/// stored query definition endpoints, the item tag endpoints and the FHIR Connect operations return
+/// <see cref="NotSupported"/>, and only the AQL endpoints (ad-hoc and stored) return <see cref="ServiceUnavailable"/>.
 /// The <c>versioned_composition</c> routes always carry the versioned object uid, so
 /// the queries' "a versioned composition is identified by its uid" <see cref="Invalid"/> cannot occur there.
 /// </para>
@@ -286,6 +287,25 @@ namespace Ignixa.OpenEhr.Application;
 /// </description>
 /// </item>
 /// <item>
+/// <term><c>GET /ehr/{ehr_id}/tags</c> (<c>ListEhrItemTagsQuery</c>)</term>
+/// <description>
+/// 200 with the tags of every target of the EHR, filtered. <see cref="NotSupported"/> (the storage has no item tag port):
+/// 501, before anything is read. <see cref="EhrNotFound"/>: 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET</c>, <c>PUT</c> <c>/ehr/{ehr_id}/composition/{uid_based_id}/tags</c> and
+/// <c>/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags</c>, <c>DELETE .../tags/{key}</c> (<c>GetItemTagsQuery</c>,
+/// <c>SetItemTagsCommand</c>, <c>DeleteItemTagCommand</c>)</term>
+/// <description>
+/// 200 with the target's tags (<c>DELETE</c>: the number removed). <see cref="NotSupported"/> (no item tag port): 501,
+/// before anything is read. <see cref="Invalid"/>: 400, for a <c>uid_based_id</c> that is neither a version uid nor a
+/// versioned object uid and, for <c>PUT</c>, the errors of the body, each fixed and prefixed <c>tags[i]: </c>.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no such target, or, for <c>DELETE</c>, the target has
+/// no tag with the key): 404.
+/// </description>
+/// </item>
+/// <item>
 /// <term><c>POST /definition/template/adl1.4</c></term>
 /// <description>
 /// The handler answers success with the template's metadata (<c>TemplateView</c>), which is what the Api renders from,
@@ -328,7 +348,48 @@ namespace Ignixa.OpenEhr.Application;
 /// not start with an EHR, or names an EHR id of its own; or a construct, value or result size the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
-/// refused to admit the query now; retry later): 503.
+/// refused to admit the query now; retry later): 503. The AQL guardrails
+/// (<see cref="OpenEhrApplicationOptions.AqlMaxFetch"/>, <see cref="OpenEhrApplicationOptions.AqlMaxLimit"/>) add
+/// <see cref="Invalid"/> 400 for a <c>fetch</c> or a <c>LIMIT</c> above the configured maximum, with a fixed sentence that
+/// states the maximum.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>PUT /definition/query/{name}[/{version}]</c> (<c>query_type</c>; <c>StoreQueryCommand</c>)</term>
+/// <description>
+/// 200 with the stored query (<c>StoredQueryView</c>). <see cref="NotSupported"/> (the storage has no stored query port):
+/// 501, before the input is read. <see cref="Invalid"/>: 400, with one fixed sentence that quotes no submitted value, for
+/// a name that is not a qualified query name, a version that is not <c>M</c>, <c>M.m</c> or <c>M.m.p</c>, a
+/// <c>query_type</c> other than <c>AQL</c>, a query that is empty or not valid AQL (named as for the ad-hoc query), or a
+/// next version that would pass <c>int.MaxValue</c> in the patch. <see cref="AlreadyExists"/> (the exact name and version
+/// exist, or a concurrent writer kept taking the chosen version): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/query/{name pattern}</c> (<c>ListStoredQueriesQuery</c>)</term>
+/// <description>
+/// 200 with every version of every matching query. <see cref="NotSupported"/> (no stored query port): 501, before the
+/// pattern is read. <see cref="Invalid"/> (a pattern with characters other than ASCII letters, digits and
+/// <c>_ . : -</c>, or over 255 characters): 400.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /definition/query/{name}/{version}</c> (<c>GetStoredQueryQuery</c>)</term>
+/// <description>
+/// 200 with the stored query. <see cref="NotSupported"/> (no stored query port): 501, before the input is read.
+/// <see cref="Invalid"/> (a name or a version that is not valid): 400. <see cref="NotFound"/> (the tenant has no stored
+/// query with the name and a matching version): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /query/{name}[/{version}]</c>, <c>POST /query/{name}[/{version}]</c> (<c>ExecuteStoredQuery</c>)</term>
+/// <description>
+/// 200 with the RESULT_SET, which carries the query's name. <see cref="NotSupported"/> (the storage has no stored query
+/// port: 501, before the input is read; or, as for the ad-hoc query, it does not execute AQL at all: 501).
+/// <see cref="Invalid"/> (a name or a version that is not valid: 400; then every <see cref="Invalid"/> of the ad-hoc query
+/// above, since the stored text is run by the ad-hoc handler). <see cref="NotFound"/> (the tenant has no stored query with
+/// the name and a matching version): 404. <see cref="EhrNotFound"/> and <see cref="ServiceUnavailable"/> as for the
+/// ad-hoc query.
 /// </description>
 /// </item>
 /// <item>
@@ -477,8 +538,9 @@ public abstract record OpenEhrProblem
     public sealed record Unprocessable(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
     /// <summary>
-    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all, and
-    /// the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all; the
+    /// stored query requests (definition and execution) when the storage does not implement <c>IStoredQueryStore</c>; the
+    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
     /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement
