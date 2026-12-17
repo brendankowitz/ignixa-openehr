@@ -35,32 +35,40 @@ internal sealed partial class AqlGrammar
     private static readonly TokenListParser<K, AqlPredicate?> NoPredicate = Constant<AqlPredicate?>(null);
 
     private readonly AqlPosition _end;
+    private readonly Action _ensureStack;
     private readonly TokenListParser<K, AqlOperand> _value;
     private readonly TokenListParser<K, AqlIdentifiedPath> _identifiedPath;
     private readonly TokenListParser<K, AqlOperand> _pathOperand;
 
-    private AqlGrammar(AqlPosition end)
+    private AqlGrammar(AqlPosition end, Action ensureStack)
     {
         _end = end;
+        _ensureStack = ensureStack;
         _value = ReadValue;
         _identifiedPath = IdentifiedPath();
         _pathOperand = _identifiedPath.Select(path => (AqlOperand)path);
     }
 
+    /// <summary>Parses <paramref name="text"/> with the runtime's stack check, <see cref="RuntimeHelpers.EnsureSufficientExecutionStack"/>.</summary>
+    /// <inheritdoc cref="Parse(string, Action)" path="/exception"/>
+    public static AqlParseResult Parse(string text) => Parse(text, RuntimeHelpers.EnsureSufficientExecutionStack);
+
     /// <summary>
     /// Parses <paramref name="text"/>, already known to be non-null and within the length limit
     /// (<see cref="AqlParser.Parse"/> owns that boundary). Every malformed-input outcome is an AQL issue.
+    /// <paramref name="ensureStack"/> runs on each entry to a nesting level and signals too little stack by throwing
+    /// <see cref="InsufficientExecutionStackException"/>, which becomes a <see cref="AqlIssueKind.LimitExceeded"/> issue.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The grammar failed softly, which only a defect in this grammar can cause. It is not reported as a
     /// syntax issue about the user's text, and it is not converted into a result. Its message is fixed and
     /// repeats nothing from the text.
     /// </exception>
-    public static AqlParseResult Parse(string text)
+    internal static AqlParseResult Parse(string text, Action ensureStack)
     {
         var tokenizer = new AqlTokenizer();
         TokenList<K> tokens = tokenizer.Tokenize(text);
-        var grammar = new AqlGrammar(tokenizer.EndPosition);
+        var grammar = new AqlGrammar(tokenizer.EndPosition, ensureStack);
         try
         {
             CheckCurrent(tokens);
@@ -132,7 +140,7 @@ internal sealed partial class AqlGrammar
         // already deep stack can run out of room before reaching it. Fixed text, as nothing here is query-derived.
         try
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
+            _ensureStack();
         }
         catch (InsufficientExecutionStackException)
         {
