@@ -113,6 +113,24 @@ public class WebTemplateDefaultValuesTests
         WebTemplateDefaultValues.Map(Default("DV_TEXT", "<value>x</value>" + deep), "DV_TEXT").ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("\n", "")]
+    [InlineData("", "\n")]
+    [InlineData("\r\n  ", "\r\n")]
+    public void GivenWhitespaceAroundTheRootElement_WhenMapped_ThenItIsIgnored(string before, string after) =>
+        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", before + "<default_value><value>x</value></default_value>" + after), "DV_TEXT")
+            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x"))]);
+
+    [Fact]
+    public void GivenDefaultLongerThanOneMebiCharacters_WhenMapped_ThenItIsUnmappable()
+    {
+        var withinLimit = "<default_value><value>" + new string('x', (1024 * 1024) - 64) + "</value></default_value>";
+        var oversized = "<default_value><value>" + new string('x', 1024 * 1024) + "</value></default_value>";
+
+        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", withinLimit), "DV_TEXT").ShouldNotBeNull();
+        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", oversized), "DV_TEXT").ShouldBeNull();
+    }
+
     [Fact]
     public void GivenDefaultForMissingSuffix_WhenApplied_ThenItIsUnmappable()
     {

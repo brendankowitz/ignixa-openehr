@@ -184,7 +184,12 @@ internal static class WebTemplateDefaultValues
 
                         break;
                     case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.SignificantWhitespace or XmlNodeType.Whitespace:
-                        open[^1].Text.Append(reader.Value);
+                        // Outside the root only whitespace is well-formed; it belongs to no element.
+                        if (open.Count > 0)
+                        {
+                            open[^1].Text.Append(reader.Value);
+                        }
+
                         break;
                     case XmlNodeType.EndElement:
                         Close(open, leaves);
