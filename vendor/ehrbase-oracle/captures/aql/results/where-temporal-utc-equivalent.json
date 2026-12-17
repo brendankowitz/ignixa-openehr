@@ -1,0 +1,32 @@
+{
+  "id": "where-temporal-utc-equivalent",
+  "title": "Same instant written in UTC",
+  "features": [
+    "temporal-compare",
+    "where-compare"
+  ],
+  "q": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-16T13:16:16.166Z'",
+  "ordered": false,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-16T13:16:16.166Z'",
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/context/start_time/value",
+        "name": "#1"
+      }
+    ],
+    "rows": []
+  }
+}

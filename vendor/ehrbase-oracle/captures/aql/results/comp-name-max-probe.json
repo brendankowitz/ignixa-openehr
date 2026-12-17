@@ -1,0 +1,17 @@
+{
+  "id": "comp-name-max-probe",
+  "title": "MAX/MIN over a string path (probe)",
+  "features": [
+    "max",
+    "min",
+    "boundary-probe"
+  ],
+  "q": "SELECT MAX(c/name/value), MIN(c/name/value) FROM COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SELECT: Aggregate function MAX is not supported for path c/name/value (COUNT only)"
+  }
+}

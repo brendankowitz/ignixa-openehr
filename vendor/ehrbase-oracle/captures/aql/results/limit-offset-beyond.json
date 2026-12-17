@@ -1,0 +1,31 @@
+{
+  "id": "limit-offset-beyond",
+  "title": "OFFSET past the end",
+  "features": [
+    "limit",
+    "offset",
+    "empty"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value LIMIT 5 OFFSET 100",
+  "ordered": true,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value ASC LIMIT 5 OFFSET 100",
+      "fetch": 5,
+      "offset": 100,
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": []
+  }
+}

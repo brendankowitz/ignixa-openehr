@@ -1,0 +1,69 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "ordinal": [
+          {
+            "|code": "at0003",
+            "|ordinal": 1,
+            "|value": "option 1"
+          }
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2019-01-28T21:22:19.851Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. Robot",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "0d69597d-6057-4694-bf1a-1719ce463723"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ],
+    "_name": [
+      "Cache Test"
+    ]
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "id": "where-temporal-range",
+  "title": "Date-time closed range",
+  "features": [
+    "temporal-compare",
+    "where-and",
+    "order-by"
+  ],
+  "q": "SELECT c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value >= '2021-10-16T15:16:16.166-03:00' AND c/context/start_time/value <= '2021-10-16T18:16:16.166-03:00' ORDER BY c/context/start_time/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/context/start_time/value FROM COMPOSITION c WHERE (c/context/start_time/value >= '2021-10-16T15:16:16.166-03:00' AND c/context/start_time/value <= '2021-10-16T18:16:16.166-03:00') ORDER BY c/context/start_time/value ASC",
+      "resultsize": 13
+    },
+    "columns": [
+      {
+        "path": "c/context/start_time/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T16:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T16:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T18:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T18:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T18:16:16.166-03:00"
+      ]
+    ]
+  }
+}

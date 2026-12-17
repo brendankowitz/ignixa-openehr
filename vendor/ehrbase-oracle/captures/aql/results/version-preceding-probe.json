@@ -1,0 +1,16 @@
+{
+  "id": "version-preceding-probe",
+  "title": "VERSION preceding_version_uid (probe)",
+  "features": [
+    "version",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/preceding_version_uid/value FROM VERSION v CONTAINS COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SELECT: VERSION path v/preceding_version_uid/value is not supported"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "case": "minimal_admin.composition.extdatetimes.x-f6ae0cf7",
+  "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.composition.extdatetimes.xml",
+  "sha256": "5715549ff98d6eab211489a661b7f284aebf86731e4fe067ac4ea62b04bc2271",
+  "template_id": "minimal_admin.en.v1",
+  "template_opt": "openehr-cnf-templates/valid_templates/minimal/minimal_admin_updated.opt",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 204,
+      "version_uid": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    },
+    "read:JSON": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid} Accept: application/json",
+      "status": 200,
+      "content_type": "application/json",
+      "file": "variants/compositions/minimal_admin.composition.extdatetimes.x-f6ae0cf7/canonical.json"
+    },
+    "read:XML": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid} Accept: application/xml",
+      "status": 200,
+      "content_type": "application/xml",
+      "file": "variants/compositions/minimal_admin.composition.extdatetimes.x-f6ae0cf7/canonical.xml"
+    },
+    "read:FLAT": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=FLAT Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.flat.schema+json",
+      "file": "variants/compositions/minimal_admin.composition.extdatetimes.x-f6ae0cf7/flat.json"
+    },
+    "read:STRUCTURED": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=STRUCTURED Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.structured.schema+json",
+      "file": "variants/compositions/minimal_admin.composition.extdatetimes.x-f6ae0cf7/structured.json"
+    },
+    "reingest:FLAT": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "flat.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/minimal/_uid",
+          "before": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [minimal/setting|code, minimal/setting|value, minimal/start_time, minimal/setting|terminology]"
+      }
+    },
+    "reingest:STRUCTURED": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "structured.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/minimal/_uid",
+          "before": "<list 1>"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=STRUCTURED&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [minimal/minimal/ordinal|value, minimal/setting|code, minimal/setting|value, minimal/start_time, minimal/setting|terminology, minimal/minimal/ordinal|ordinal]"
+      }
+    },
+    "reingest:FLAT:ctx-adapted": {
+      "kind": "adapted, value-preserving: emitted context keys renamed to SDK ctx/ keys",
+      "key_map": {
+        "minimal/start_time": "ctx/time",
+        "minimal/setting|code": "ctx/setting"
+      },
+      "implied_dropped": [
+        "minimal/setting|value",
+        "minimal/setting|terminology"
+      ],
+      "unmapped_kept": [],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/composer/external_ref/id/scheme: Attribute scheme of class GENERIC_ID does not match existence 1..1"
+      }
+    },
+    "reingest:FLAT:lossy-diagnostic": {
+      "kind": "LOSSY diagnostic, never an expectation; details only under diagnostics/",
+      "status": 204,
+      "diagnostic_log": "diagnostics/variants/minimal_admin.composition.extdatetimes.x-f6ae0cf7/flat-lossy-stage.json"
+    }
+  }
+}

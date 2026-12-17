@@ -1,0 +1,77 @@
+{
+  "id": "comp-name-counts",
+  "title": "Compositions per name with aliases",
+  "features": [
+    "count",
+    "grouping",
+    "alias"
+  ],
+  "q": "SELECT c/name/value AS name, COUNT(c/uid/value) AS n FROM COMPOSITION c",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value AS name, COUNT(c/uid/value) AS n FROM COMPOSITION c",
+      "resultsize": 11
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "name"
+      },
+      {
+        "name": "n"
+      }
+    ],
+    "rows": [
+      [
+        "A_Minimal",
+        3
+      ],
+      [
+        "B_Minimal",
+        3
+      ],
+      [
+        "C_Minimal",
+        3
+      ],
+      [
+        "D_Minimal",
+        2
+      ],
+      [
+        "E_Minimal",
+        3
+      ],
+      [
+        "F_Minimal",
+        2
+      ],
+      [
+        "G_Minimal",
+        3
+      ],
+      [
+        "H_Minimal",
+        2
+      ],
+      [
+        "I_Minimal",
+        3
+      ],
+      [
+        "J_Minimal",
+        3
+      ],
+      [
+        "Minimal",
+        18
+      ]
+    ]
+  }
+}

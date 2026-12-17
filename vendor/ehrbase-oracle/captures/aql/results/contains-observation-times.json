@@ -1,0 +1,70 @@
+{
+  "id": "contains-observation-times",
+  "title": "Observation origin and event time",
+  "features": [
+    "contains",
+    "temporal-compare",
+    "order-by"
+  ],
+  "q": "SELECT o/data[at0001]/origin/value, o/data[at0001]/events[at0002]/time/value FROM OBSERVATION o ORDER BY o/data[at0001]/events[at0002]/time/value, o/data[at0001]/origin/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT o/data[at0001]/origin/value, o/data[at0001]/events[at0002]/time/value FROM OBSERVATION o ORDER BY o/data[at0001]/events[at0002]/time/value ASC, o/data[at0001]/origin/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "o/data[at0001]/origin/value",
+        "name": "#0"
+      },
+      {
+        "path": "o/data[at0001]/events[at0002]/time/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.352-03:00",
+        "2021-09-22T22:06:22.359-03:00"
+      ]
+    ]
+  }
+}

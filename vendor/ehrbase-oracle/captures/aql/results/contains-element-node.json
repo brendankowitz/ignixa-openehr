@@ -1,0 +1,57 @@
+{
+  "id": "contains-element-node",
+  "title": "ELEMENT node predicate under an archetyped OBSERVATION",
+  "features": [
+    "contains",
+    "predicate",
+    "order-by"
+  ],
+  "q": "SELECT el/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS ELEMENT el[at0004] ORDER BY el/value/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT el/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS ELEMENT el[at0004] ORDER BY el/value/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "el/value/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "first value"
+      ],
+      [
+        "first value"
+      ],
+      [
+        "first value"
+      ],
+      [
+        "fourth value"
+      ],
+      [
+        "fourth value"
+      ],
+      [
+        "second value"
+      ],
+      [
+        "second value"
+      ],
+      [
+        "third value"
+      ],
+      [
+        "third value"
+      ]
+    ]
+  }
+}

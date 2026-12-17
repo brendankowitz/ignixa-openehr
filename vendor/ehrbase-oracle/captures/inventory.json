@@ -1,0 +1,2078 @@
+{
+  "description": "Every file of vendor/openehr-cnf-templates and vendor/openehr-cnf-compositions with its use by this oracle or the reason it is excluded.",
+  "files": [
+    {
+      "source": "openehr-cnf-compositions/.gitattributes",
+      "sha256": "02d38066f7c1e9e39d90e62057aa86121f4ef20d4fbc5ac819dec3c7dd976dd5",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-compositions/LICENSE",
+      "sha256": "8bd9509f6a24d9633287fd100dd643693e9db3a7717d51521904adc3baa1cd1a",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-compositions/LICENSE-Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-compositions/SOURCE.md",
+      "sha256": "f47d5500955e919893b7e34000be8aa0991abb88c693d647c173985b96f43c27",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/cardinality_of_section__full.json",
+      "sha256": "66e4f562a4cc745c1258e1870c1f1827e7c928af74e829b00afdd8fe9eeb2ffa",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "cardinality_of_section",
+      "case": "cardinality_of_section__full.json-944f8333",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/clinical_content_validation__full.json",
+      "sha256": "72759b676bf4d1ba055594fea109f5fad3aeb9973f6bd44c5888e0b087f16975",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "clinical_content_validation",
+      "case": "clinical_content_validation__full.json-c0d62cd9",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/composition_evaluation_test__full.json",
+      "sha256": "d76a5df18f94d9b761867454761a7b930e13828b07f30371b8791561e90eaf65",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "composition_evaluation_test",
+      "case": "composition_evaluation_test__full.json-a8d7ff95",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full.json",
+      "sha256": "64b7131e81810a941fa32ba84629660ceba937cca6a302a0495a7003cb8aabe6",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "nested.en.v1",
+      "case": "nested.en.v1__full.json-a6271859",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json",
+      "sha256": "5a977f102932ccfb710eb4b1da7924a9d20d7ffe97a49c76e22f3203bf3f4d75",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "nested.en.v1",
+      "case": "nested.en.v1__full_without_links.json-bb2a8789",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__invalid_opt_doesnt_exist.json",
+      "sha256": "04b0fe7090aadac18285b73843a423b22698f9aa9016313c744d8dda24e78247",
+      "kind": "COMPOSITION",
+      "excluded": "CNF names this fixture invalid (negative test)"
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__invalid_wrong_structure.json",
+      "sha256": "dc8a6e5bb48f2958ca3c8977695ba4fd0373cf00b295bf1a3bf482a08090c120",
+      "kind": "COMPOSITION",
+      "excluded": "CNF names this fixture invalid (negative test)"
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/persistent_minimal.en.v1__full.json",
+      "sha256": "402d156d33e9e65aa50e741749b63a9022091261cbd22d513018ff67761482ec",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "persistent_minimal.en.v1",
+      "case": "persistent_minimal.en.v1__full.json-98adea28",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/persistent_minimal.en.v1__full_without_links.json",
+      "sha256": "88ca8b84fd708cfce3f929d942ddc4a15df0c0c493ca5d2c9a0ef30c71b64e8f",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "persistent_minimal.en.v1",
+      "case": "persistent_minimal.en.v1__full_without_l-f1dd6bf5",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/persistent_minimal.en.v1__invalid_wrong_structure.json",
+      "sha256": "ed203018e766543f9cfeea24b7d209e886f6404dd81a7728c6f0150661d5cbe0",
+      "kind": "COMPOSITION",
+      "excluded": "CNF names this fixture invalid (negative test)"
+    },
+    {
+      "source": "openehr-cnf-compositions/compositions/valid/minimal_evaluation_1.composition.json",
+      "sha256": "7b3e4cf3645e4314608ecf4cfa3317dba7bce7dd7d06759d8a4a95459a0a1ceb",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation_1.composition.json-e5370821",
+      "uses": [
+        "format-capture",
+        "aql-version-update"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.creation.json",
+      "sha256": "38061c238fa47c4960dda82b9a3de59778e0e005957f4ff435decc1f3e34421b",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json",
+      "sha256": "e87d6e4960d2ec68691a8461bd267010de9914b992509d100eb84abff972ce85",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.amendment.complete.json",
+      "sha256": "dce78ac247d0a1edc155c14cd072c853e3b270b4d84b2eb6717c15ac7af049dc",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.amendment.incomplete.json",
+      "sha256": "f88784bbd6347b60a98b7d3d3c1ce83e4f1f1050dadd1177eb9274244725516d",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.creation_amendment.json",
+      "sha256": "a33fe4099db5910225ec8d1727508609e16a53d165d05999a3d1e65293848e8f",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.creation_deleted.json",
+      "sha256": "277f29f6eaf4ddbfc749b0e4cdd81129b3154fe5fb42d2d43dac15688596f3a2",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.creation_modification.json",
+      "sha256": "2ce44761493364fa28ff3c86140a2c4ad84136fb4fa0e92f4ba990dd5a775bab",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.deleted.deleted.json",
+      "sha256": "4ef50f3460794f5c45a4110c84dcf39db4138f04879974587a2fe15c4995b76e",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.json",
+      "sha256": "3448d7102c74384fb8d0a2dfddf87ad3f366863082ee289cb16fcfb9ad6a3f43",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.modification.complete.json",
+      "sha256": "51c3740b6803abdbe80f3c3a14e13025ad8fc4c3b3a1cc0be4f37e254ebc464f",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_admin.contribution.modification.incomplete.json",
+      "sha256": "a1acf48168451634b5c836688164e3ec7a97e30b26c3266e43eeb68090f1f603",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_evaluation.contribution.json",
+      "sha256": "e670cc626d793012a948ccb77bfb33027bee4f287a9c4572a97559127a600c8a",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_instruction.contribution.json",
+      "sha256": "8de5efd33fb943da3806506db20de300d27d0e3cc1f4c02cccff165fa25c63ab",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/minimal_observation.contribution.json",
+      "sha256": "0d1d773e568ad5e4c99af77ce6fe21c231a4f72344b95077691f8ac0c87737e1",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal/status.contribution.modification.json",
+      "sha256": "65ba69abac406c80399b41f6744d2199b228700754a65c2ce6ce9175ddab8339",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal_persistent/minimal_persistent.contribution.json",
+      "sha256": "df0ff74a5ff27d0eb7d2cc7abf45f73b6af759d56f64db3d1e69254702cb5597",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/contributions/valid/minimal_persistent/minimal_persistent.contribution.modification.json",
+      "sha256": "a47a99b3098f0c0ec4a80280e4efa20a39cc9ef288347030b8ebb58fe8f0f4a5",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-compositions/data_load/compositions/minimal_action2_1.composition.json",
+      "sha256": "2d0e1764cd9fb89fb8d10c19398bddf9dc482a11786157ca29ad90b9dacb06c3",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_1.composition.json-5b8382ff",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/data_load/compositions/minimal_action2_2.composition.json",
+      "sha256": "dedac650e7723293a8e852b904e44820ddbccfd1edb1c06f30515fbf4edfd468",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_2.composition.json-9616194d",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/data_load/compositions/minimal_action2_3.composition.json",
+      "sha256": "6cc4f76ad9434215f3b84b3b926e9f84a74f58e596cad6b5ecf975b0f4680eac",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_3.composition.json-c0dc1195",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/000_ehr_status.json",
+      "sha256": "3771ebecbbfa1324ee50fd8718c6e20529711e5d61e092fab6769397270e6b1b",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/000_ehr_status_with_other_details.json",
+      "sha256": "fde193c706b5ba60364a61c880c5715dea2defcbfdaddbf3762d4b99e72b1296",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/002_ehr_status_with_other_details_item_tree.json",
+      "sha256": "84c9d125074a99641d446044cb3af70348b84f213c7e8d77fd3c15b96dfb8ab0",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/003_ehr_status_with_other_details_item_list.json",
+      "sha256": "bf1ffde62df56c08f98797fb363417943896a5bfe584c82f8a928f8e8c5024c9",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/004_ehr_status_with_other_details_item_single.json",
+      "sha256": "9610ac039021e2b073d9bc1d0a1b53cc8a5680fe22b86f97c877329b6d182046",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/005_ehr_status_with_other_details_item_table.json",
+      "sha256": "b6248100753640356e4077bfb6aa671820bf03308cad9779bf690a30dc796884",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/ehr/valid/ehr_can_not_be_modifyable.json",
+      "sha256": "22e93ea1346db225251b1152ca9903cbc1253401a661fef58bc789a86b230385",
+      "kind": "EHR_STATUS",
+      "excluded": "EHR_STATUS fixture; EHR creation is exercised only to seed the AQL corpus"
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/all_types.composition.json",
+      "sha256": "a0dbaa2428fe3533d28d71915c4c547064a7853099bc314ee60e3c9ae047f264",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "test_all_types.en.v1",
+      "case": "all_types.composition.json-730fe50a",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/all_types_v2.composition.json",
+      "sha256": "0440a22f161961fd637c7869c83a68d3d6fd9889b95d8f55e6e72bc6676c87fa",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "Test_all_types_v2",
+      "case": "all_types_v2.composition.json-7ce290bb",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_1.composition.json",
+      "sha256": "c974f46a29f1608e3c1206079444932a11b76f70fe9836f4d1ab0bfd6f18fa35",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_1.composition.json-4409aeb0",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_2.composition.json",
+      "sha256": "ce40efe131fbf6512ce7899ae8e02bbe2bac19f0061455adccacb15a9cf8b6c5",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_2.composition.json-535e8a7b",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_3.composition.json",
+      "sha256": "6cc4f76ad9434215f3b84b3b926e9f84a74f58e596cad6b5ecf975b0f4680eac",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action2_3.composition.json-d6e132a9",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_1.composition.json",
+      "sha256": "77d64a5be53d3b29ba4045f6e2786489591476d7de99bd66065f0eb3cf8bd91f",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_admin.en.v1",
+      "case": "minimal_admin_1.composition.json-4b836e9f",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_2.composition.json",
+      "sha256": "7c4434d0b3115f155803936c742f7410900fde23ccd36c0c8c416425574d0a74",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_admin.en.v1",
+      "case": "minimal_admin_2.composition.json-d3707d77",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_3.composition.json",
+      "sha256": "57a8d79c96a79c38bfe361436e3df848be21e8ac158a4e6d688349edbba88e8e",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_admin.en.v1",
+      "case": "minimal_admin_3.composition.json-84bb35c9",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_1.composition.json",
+      "sha256": "eacefd3a6d5e900b5f471dab0d682424b3041ad5fb951b8b6a654c413f5020cd",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation_1.composition.json-15b939c2",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_2.composition.json",
+      "sha256": "238e9eb7bd8fda6d606d9bc4e2e313814924cfc3bdd1c116e85d173a8526f8bb",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation_2.composition.json-3337e150",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_3.composition.json",
+      "sha256": "ce25de89d04b3e7ff7dca23e2c09fab48ad5f4dff8619f6809ea0ef3be75c8e4",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation_3.composition.json-f458db63",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_4.composition.json",
+      "sha256": "d9880b85258a52bdc3dc643a0dc8118bd2b8d8460e838e8d5fb10f757e3b562b",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation_4.composition.json-7ece353c",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_1.composition.json",
+      "sha256": "937fd950886942423487c127e59202074ee4e8a8da4272125e366d1aa3e540d2",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction_1.composition.json-57c65135",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_2.composition.json",
+      "sha256": "64615c5b500a77763cb9572c7eae734e65a8d1ae8e72d9a160da97ac217e206d",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction_2.composition.json-a3d49756",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_3.composition.json",
+      "sha256": "88a3af076a90b68d3ea1a8fa091d28b35fdc3bb313691e02a957948bafae81d1",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction_3.composition.json-4312708e",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_4.composition.json",
+      "sha256": "305e25710467a1a4b1e77276459ae23e77f07e4acac57990caeddfb376599257",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction_4.composition.json-d8782bee",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_1.composition.json",
+      "sha256": "777584677db408abcfa00763da690ecd1ab243a395c8a0fe76a9b0b7bba86e95",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation_1.composition.json-c4d53373",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_2.composition.json",
+      "sha256": "d37ec93c3c307f01e12d941f83ebdde18fe43b194db607d744df88a65efb1fa2",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation_2.composition.json-a14647d1",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_3.composition.json",
+      "sha256": "d0d5c3e8e14bfc8b6580a1d04f2bced2417a35e20ecfbcf0af76fa131013bb69",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation_3.composition.json-5a4da573",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_4.composition.json",
+      "sha256": "74fc2b8c23a1dd3aa0caa0dba5fcfe789d49f68c84f199bcf58a7a915e1458bb",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation_4.composition.json-79f00a8d",
+      "uses": [
+        "format-capture",
+        "aql-seed"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_01.json",
+      "sha256": "979a7fa7b8e49270f9c67f73874bc25dc93236307ad3f3a2c740df02b124b32e",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_02.json",
+      "sha256": "a43c3d4df1d472955e27f40deaab24c803552386d97ea46044852d0475fe6557",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_03.json",
+      "sha256": "f5db1691cb7d2d34494aab4ffe69151d7fb389a6ff6e9dfa47fa65ae8ca27a68",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_04.json",
+      "sha256": "4c2ee75b8c59d95cc06d5e5a2ff3331c562116ab595051658d6cf1d6c7714b9f",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_05.json",
+      "sha256": "72840dddd5ae838a1161d490a31ec260f8e362f985cd15a08b1984f2a104aac6",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_06.json",
+      "sha256": "cf16dd5f65c86cc92562d4e435adda9ec90d36ee54dc820bde74a5139cc81d1d",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_07.json",
+      "sha256": "39a9bbb9cc71a7c6ae84db6ea290dd57a0419147f29d290c10f015d069abac6d",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_08.json",
+      "sha256": "39b86c228372327606fb7b6395ed9b125b6e2ba305d615793361ce13a6b23c04",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_09.json",
+      "sha256": "2fd11e3db0a954058dc17592daaa0dab7e75b78364e0eceb0da4d8a449f3ae6f",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_10.json",
+      "sha256": "2753d62232b2d4f6b255a44a0fd01522fd363729580dc5c2963ac278601fb64f",
+      "kind": "EHR_STATUS",
+      "uses": [
+        "aql-seed-ehr"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/.gitattributes",
+      "sha256": "8d6573a21ecce18918bc2477dbd7c35fc2748c92e9ebce588092c578bf471afa",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-templates/.gitignore",
+      "sha256": "64301f659a32a7dd3fc8fa84069cee09ca7c34190778c340bf29391786f83fab",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-templates/LICENSE",
+      "sha256": "8bd9509f6a24d9633287fd100dd643693e9db3a7717d51521904adc3baa1cd1a",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-templates/LICENSE-Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-templates/SOURCE.md",
+      "sha256": "63fc1a18f670adfcf88ab40e5aed230c14819a2a1e134a1d301e54a888a39627",
+      "kind": "vendor-metadata",
+      "excluded": "vendoring provenance/licensing metadata, not a fixture"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/alien_tags/minimal_action.opt",
+      "sha256": "6cc8fd9ccaa9449996e4738755163fd71255edc0e267cfdf69525a0044d17620",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/empty_file/empty_file.opt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/empty_file/empty_xml.opt",
+      "sha256": "438dfb090d7b19182669908a891186368d4af5b019a9e7168e4c08c92827b54d",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/empty_file/empty_xml_template.opt",
+      "sha256": "b7db983f53313dffdb495a9e99b4d24767b6a6e5ba6b081d4955368a26336797",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.invalid.xml",
+      "sha256": "bf12b42771d1b646348898e97274b85ab51abd16b16c5f536833220802f00df3",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_concept_twice_1.opt",
+      "sha256": "ddbafc4c7a0c9945316b533e9b63a13e93b288551793946b986d3b144a94b156",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_concept_twice_2.opt",
+      "sha256": "bb5ffd7488c9738b6e2199e38e4b2fcee363e3312ffb78b828092cc0cfdcac7f",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_definition_twice.opt",
+      "sha256": "b7784a9b7828b78a39ed8aa225c5c7111b3ff00401564026c953d664609644b6",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_template-id_twice_1.opt",
+      "sha256": "c934658da17e9e7ea1dccdaa40896d36989968dcdcf1c49e82dc22ef45aa08c8",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_template-id_twice_2.opt",
+      "sha256": "ed0f52bbd1b390c7ff64588df468eee0c66cb5578770fcdffc2c15e38f0c3d6c",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/multiple_elements/minimal_action_template-id_twice_3.opt",
+      "sha256": "22db1664fb59e731015634ade7c8ca962fb9ac7134f5c869407b8dced722b7d2",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/nested/nested.composition.extdatetimes.invalid.xml",
+      "sha256": "61fbb168061f2f19030e65084bbb24cb2a2ec72f1a3bf50de55ade2735a10665",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_mandatory_elements/minimal_action_removed_concept.opt",
+      "sha256": "43e2732b495eacadd7b50cfe1b397bed357a3c945448b034db88bbde87f85404",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_mandatory_elements/minimal_action_removed_concept_value.opt",
+      "sha256": "0c1542a008df5cf224377ddfa17bc1b258fce10ac8fa4e2a342d131fee38183a",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_mandatory_elements/minimal_action_removed_definition.opt",
+      "sha256": "c5824ecf338b50df480730054509ba29628db06e9ad7f454b54075d2974b3e36",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_mandatory_elements/minimal_action_removed_description_and_concept.opt",
+      "sha256": "d8bc440c79d83550013674c43d86367c27e74ef00e93b8c3a45b2caaec3a08f1",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_template_id/invalid_readme.txt",
+      "sha256": "87bdd6957b2cae181a83777141ee0e831e1c56c07cda0293702d28699293915d",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_template_id/minimal_admin_invalid_1.opt",
+      "sha256": "caa2ea6cab31e22f5651a20d6aca374913b7216c37d58b5ac7a87f9fbfdedccf",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_template_id/minimal_admin_invalid_2.opt",
+      "sha256": "e3900f67a787a13cfd13228f54b75d590d4aedd6727e909e5faeb0acfc47cb77",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_template_id/minimal_admin_invalid_3.opt",
+      "sha256": "8c52e744fd35e77ab8c2c548ec882a889a8c3a058279975d1e9dc8faa8fb6856",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/invalid_templates/removed_template_id/minimal_admin_invalid_4.opt",
+      "sha256": "5fdf6954b9355bc15d03f156c367690802f8cdfdca87450f44f80322acab46f8",
+      "kind": "negative-template-fixture",
+      "excluded": "CNF invalid_templates corpus (negative tests); the oracle captures accepted behaviour only"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types.oet",
+      "sha256": "6ec91755f2b272bd7ee3b450443bbfff4772a9648d08c20c0ffada85875bea6a",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types.opt",
+      "sha256": "03c38178c7cee422514bab83c64b55cd2143d445df47179835d78c308c6b75fd",
+      "kind": "OPT",
+      "template_id": "test_all_types.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types_v2.oet",
+      "sha256": "72df94196d46d70c7e273af15a4429ae6f6492526eeffcc16a390539a17b814a",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types_v2.opt",
+      "sha256": "70b16678adac4297a036ca69e8255da5cd9408e00830b1de18974ffdb77aabff",
+      "kind": "OPT",
+      "template_id": "Test_all_types_v2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/all_types.contribution-no-multimedia.json",
+      "sha256": "394b556a794a564015e45e14ca8c0ec05c529e0da16cf565820b96f7b0f957c0",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/ehrn_vital_signs.v2.opt",
+      "sha256": "6be4474026ce6b362d7539d95128235bb88c9ac7ac05af5f427c9da234b82bc2",
+      "kind": "OPT",
+      "template_id": "ehrn_vital_signs.v2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-ACTION.test_all_types.v1.adl",
+      "sha256": "e5f6aea4bf2352aec64d8229cf91ad16cac7f2b8898813104dc2063a95af9c0e",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-ADMIN_ENTRY.test_all_types.v1.adl",
+      "sha256": "72a96f67f6b503763924d48a66824424a2e607d22d2c07fad5091d6743e6897d",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-CLUSTER.test_all_types.v1.adl",
+      "sha256": "65054824f1e6537945b16fed26966b3d65410a99566d101f12de440424be0088",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-COMPOSITION.test_all_types.v1.adl",
+      "sha256": "2738cdd6d3292b4a6642c5e1ad14bb574cc2c3ae1b709d63be90ed595938aac3",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-EVALUATION.test_all_types.v1.adl",
+      "sha256": "638ad1a3b3a4e3d04b56c9ac7330463231036bc012b0612d33f0563a4cd4204d",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-INSTRUCTION.test_all_types.v1.adl",
+      "sha256": "a8d1f392fc36dff6dfb8bf94e883f4833cd4fd9d6591fd417e65fee72ee9d3eb",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-OBSERVATION.test_all_types.v1.adl",
+      "sha256": "2ba52194b604f3f97daf68fcbb7504405749dbb165ca413f31568fa3967f31aa",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-OBSERVATION.test_all_types.v2.adl",
+      "sha256": "3931059f3225a8937da69b4d8579d71dc0b40fa8928de446da45f62f6dfa18a7",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/openEHR-EHR-SECTION.test_all_types.v1.adl",
+      "sha256": "048348be610eb41211eea5b3b628cfdd31d28c1854b665ac30f2c17a2a30f7f0",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.composition.extdatetimes.xml",
+      "sha256": "3e274edc804bd679b1baf5957de6217125acb03e8d1a1dea50a351d79bfe51a7",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "alternative_types.en.v1",
+      "case": "alternative_types.composition.extdatetim-75d3c981",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.composition.xml",
+      "sha256": "24b64f4e43203ad62d206df2e093c76f159903f836111d838eba16960d203513",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "alternative_types.en.v1",
+      "case": "alternative_types.composition.xml-62dd0ee9",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.contribution.json",
+      "sha256": "c14d73d193045f62204af3f60bdb0a709029a4b1cf6981bbc660784c3e5c6fce",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.oet",
+      "sha256": "0a3ddfbbb1ce951b523b0be386522c99152a0c711e2595a8647aaefdf34c8d64",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.opt",
+      "sha256": "4cccf7e184de4b7a81db70227a641b7447d5313f853652d3156348e2d3a1951f",
+      "kind": "OPT",
+      "template_id": "alternative_types.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.version.xml",
+      "sha256": "a678294ed3005b73bd3034f7a9f38cb644a061e86752d8f4b4bce02a193baf45",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "alternative_types.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/openEHR-EHR-COMPOSITION.alternative_types.v1.adl",
+      "sha256": "a9fb29b585ff0ee3488fe778fb03117e6462cd8e906386d3345a2e1df95e5776",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/openEHR-EHR-OBSERVATION.alternative_types.v1.adl",
+      "sha256": "03ee286c51e01bed285e39e26ac47634c813080d4fafd850461777d0725c575e",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case.opt",
+      "sha256": "5758939e94da36f6848ac2e3035432eaa10a026141e1abe2c73aa081a8ee2752",
+      "kind": "OPT",
+      "template_id": "Case",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case2.opt",
+      "sha256": "ae3bc8c861436ba2269e220f96ed9e7741d91c4c0f7b5d3c71b94b9b2565bac8",
+      "kind": "OPT",
+      "template_id": "Case",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case_composition.xml",
+      "sha256": "1c7227b6bcf75a1dac893b7f9843103d62be1ccce3499f73aac232959757b1a2",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "Case",
+      "case": "case_composition.xml-e344aa24",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case_composition_updated.xml",
+      "sha256": "72d718280c45fcf09cc01eaf4229022fc5d55504a10f5f7a4bfa8ebaaf5ba655",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "Case",
+      "case": "case_composition_updated.xml-38c6fc19",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/invalid_contributions/multiple_valid_and_invalid_compos.json",
+      "sha256": "7d06c9a08627dbdef34a1ef4bfbb879a7d9b19697d1e0c382701e2afda192d73",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/invalid_contributions/no_versions.json",
+      "sha256": "ef6e3b61853b3a861eeb7df3b751b1aa85ecc00d812261d6632811d116e347e3",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/invalid_contributions/ref_to_non_existent_OPT.json",
+      "sha256": "257530a83e84e6c7894a0f770899a58e27554f3debb1c1b1a87e1069a5749bfa",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/Minimal action.oet",
+      "sha256": "052b0f23ab48d2f543b23af1c5672e7f094cea445f9801e0aaa651c6b03a0b4f",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/Minimal admin.oet",
+      "sha256": "cd5355196246669888bd491371afe5b0e5d4a3d7c81ebe69d39d7ea5c985a172",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/Minimal evaluation.oet",
+      "sha256": "15b87f76d730bf2e579fc8a0a08f37ef806b0c6a69699f777c0d5af2f9142fe6",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/Minimal instruction.oet",
+      "sha256": "9ef8369eb36cf2c0b3c585ee414657c9882ca01adb25b0346175152d31296d04",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/Minimal observation.oet",
+      "sha256": "7a5cf6c79808d555c9513462c288a5b98922a3c14edd681718548c577e7efda2",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache.opt",
+      "sha256": "35acbc2d8b056db8028dd435f7835683bb0d2035e7c22eed4536792c1a140da9",
+      "kind": "OPT",
+      "template_id": "cache_test.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache_composition.xml",
+      "sha256": "a00928b400efa09756ead9b6104121efa511dc9ca681784ec53613f8a3ccaeba",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "cache_test.v1",
+      "case": "cache_composition.xml-5359e746",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache_composition_updated.xml",
+      "sha256": "8cad2f2c8410cec29ce7d24141145d3895764c182bdff0613a178290076cb03a",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "cache_test.v1",
+      "case": "cache_composition_updated.xml-72840371",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache_updated.opt",
+      "sha256": "288b4ee8285b640b77f4642787f5aefe7f46c17c2a01a390966b023864d4a9ba",
+      "kind": "OPT",
+      "template_id": "cache_test.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action.composition.extdatetimes.xml",
+      "sha256": "408acf622f75d47a6b5449b6f8e83cba5eb89e4c943e3c6d9e022b716ebc15b2",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_action.en.v1",
+      "case": "minimal_action.composition.extdatetimes.-97ee92ae",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action.opt",
+      "sha256": "98b9282aee8ce1d03bbbd9776246506d0af90c50bc4d1f59677537b75e93228b",
+      "kind": "OPT",
+      "template_id": "minimal_action.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action.version.xml",
+      "sha256": "4bc08b45605879e9502e0e95360d31b7b8498b78540e1609f2de119afb301607",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_action.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.es.opt",
+      "sha256": "aa42eb1e3ae2a7fee23ad18430f4aa4e25c53e87e4ca2c558c3dad5f9e41c2e0",
+      "kind": "OPT",
+      "template_id": "Minimal action 2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.instance.composition.json",
+      "sha256": "5737bf9b3e0af6edb6a0745a7ecfe25ff148bae810d89c2eb6a5ab60dcbc2320",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_action_2",
+      "case": "minimal_action_2.instance.composition.js-a5accf6f",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.instance.composition.xml",
+      "sha256": "8744e0306e89b3cf0b3e554bff52f898948bbb7020dcf5c2d781759f4b920b9c",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "Minimal action 2",
+      "case": "minimal_action_2.instance.composition.xm-12ed53d7",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.instance.version.xml",
+      "sha256": "956deeea883464804569baa95153dba214f8cc74dee18ccfb777927879fbb803",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "Minimal action 2",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.oet",
+      "sha256": "6f36ef4ac6deb03ecd2aecfa63616a0c60326805fb5596588b599cccc92d0954",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.opt",
+      "sha256": "435bc5dc7fb1843fc33db9ac95b208697c53e8b8a8e37c1bdfde7240d5b81569",
+      "kind": "OPT",
+      "template_id": "minimal_action_2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2_with_proportion_is_integral.opt",
+      "sha256": "946fe7efa5f41a4ca0ddb9c4b6fe2b61884ccf61a3f6218cf3b3b212c81cdc3c",
+      "kind": "OPT",
+      "template_id": "minimal_action_2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.composition.extdatetimes.xml",
+      "sha256": "5715549ff98d6eab211489a661b7f284aebf86731e4fe067ac4ea62b04bc2271",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_admin.en.v1",
+      "case": "minimal_admin.composition.extdatetimes.x-f6ae0cf7",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.amendment.complete.json",
+      "sha256": "4c9e49caee9f4112b894ccb6fa27ee0e6f52284ca420039d8b2bff70cc79dadc",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.amendment.incomplete.json",
+      "sha256": "595e53e076dbf8433b0f59d9bd2473ecd4726e93dd2e436e30923db01bb69ba4",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.creation_amendment.json",
+      "sha256": "bf79b97d5205f20328e7d533c0c5fe1131537b3332a0cb3b75ab66bc20838999",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.creation_deleted.json",
+      "sha256": "e1088deec743fe89431f7aa57b3a0b27f45cc20e0266048e62e1b3add4a9bc07",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.creation_modification.json",
+      "sha256": "553ca54ad159ecf4db5b2f46ed34ca8bee3e9f49c3b66220a2cccdecc34ff248",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.deleted.deleted.json",
+      "sha256": "4965d765e0c0633dbf1c303132c64304e2f6b03ee20d36d4ec6e498386a278be",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.json",
+      "sha256": "5820e91b5e0ac3c56227b7e060f50a660daafecf62605a9e90c0fb68feeb021f",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.modification.complete.json",
+      "sha256": "821a1ec4385702221f34c7084964e0d25b6f28db71bfbcdc6e62a2358ed1f0ff",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.contribution.modification.incomplete.json",
+      "sha256": "b4e21e27078be8c244afe20354baa271ce76def836295cafc16a8333c17e65de",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.opt",
+      "sha256": "6d53b2915e4d3b5e35bf9d0c76b891d2aa4598ac8d7179b76a8007cf3d483392",
+      "kind": "OPT",
+      "template_id": "minimal_admin.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.version.xml",
+      "sha256": "68f60a81c0a2109d3849a582d9ba4fdf2a516fb596d09b9dea151763ffa320f3",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_admin.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin_updated.opt",
+      "sha256": "08d9492d7998d22d4931b6d9a407b1a9d7c15c71f1034123eb01e6b685914622",
+      "kind": "OPT",
+      "template_id": "minimal_admin.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.composition.participations.extdatetimes.xml",
+      "sha256": "c9a3c3702e22d11ed58c920f073979be447fcf96b2d16d40f771f753f921829e",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation.composition.participa-8325c186",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.composition.participations.xml",
+      "sha256": "60307202df806217ef5d500b6f7cbcbb436e528db6b48b387bd41c9ed5fee55d",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_evaluation.en.v1",
+      "case": "minimal_evaluation.composition.participa-d90eab71",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.contribution.json",
+      "sha256": "a7bebb17502a52c3f5f2d64ae2bd403633c58586dcc4f5407c157b4734b6c743",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.opt",
+      "sha256": "729136ab6f75b0a3393ceb0425424b1a878bacffb2f1556fe4ae7d1c80ab4b5f",
+      "kind": "OPT",
+      "template_id": "minimal_evaluation.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.version.participations.xml",
+      "sha256": "de85e343ab956768b3e42ba71a09df3ccd7146ebfef02fe55d95abffa62019e4",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_evaluation.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.version.xml",
+      "sha256": "4b885e63f805e77591424cababb89169ed72028c8f51598fbbce48b0bebfd6a1",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_evaluation.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.composition.participations.extdatetime.xml",
+      "sha256": "2c84b9538e08bef1a20702737672757e2536054e5636221e10048fd92706d75d",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction.composition.particip-f34ebe6e",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.composition.participations.xml",
+      "sha256": "f31b7501349eb1e3d3765a2339f8b93a7c620cc55dceed25e511fdf1b83265f7",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_instruction.en.v1",
+      "case": "minimal_instruction.composition.particip-27c86d1b",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.contribution.json",
+      "sha256": "a6eccda16910a404c4a6751c6dc0b97532699ac9d714f5fa3dbafbf15a0ec818",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.opt",
+      "sha256": "6d5a63afa1cf2ee535fcd07540d74aab234541d5c6a2194ad2b9cf3eb68b5759",
+      "kind": "OPT",
+      "template_id": "minimal_instruction.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.version.participations.xml",
+      "sha256": "1481ec3f0eba2856751876180ff3aa0c128660ea49ffea0206351cdc40e43740",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_instruction.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.version.xml",
+      "sha256": "9bc5e03c3a25efd298a073a7aa2cb01118c068c2393a879a4004b919f4a1e29e",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_instruction.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.ehrbase.json",
+      "sha256": "7cfdbf8150ac7165bd59be6f7238d934fe04f086f355773eeff643ec3f80fe44",
+      "kind": "COMPOSITION (legacy `@type` JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-83b81433",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.ehrscape.json",
+      "sha256": "134fc2c514f49c33cc5e146582bc0efd5d22442847090eb00aefaf721a97d3fb",
+      "kind": "COMPOSITION (JSON)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-431a106c",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.v2.xml",
+      "sha256": "bdd0479cf1a51d0f1180155090e005549702e97e8cffc34ef999073b7da53f30",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-cbea7c30",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.xml",
+      "sha256": "67b28a57fe341b7d24add23fea2a0d9b15b8a50a3b9188ac421856fea7bfe74a",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-f963fc06",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes_Berlin_time_zone.xml",
+      "sha256": "f21b48433cf56ae0401ed83128f6719de70ba04666386fc5b8d7bc0f556e158e",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-5e44544f",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes_FIXED_EXAMPLE.xml",
+      "sha256": "bb8b6dd7fcc58b6f84164b046cd26b9dc58e6e1adb0b3edcc60b7ba847f566a2",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-4fea97fa",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes_no_time_zone.xml",
+      "sha256": "50939653af21171110ccad2b540d89806f747b0355c592af5bb74f29339a7a01",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-a41ed75b",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes_utc.xml",
+      "sha256": "de8ba4213fa073fcc767030202f2afc9ce36b06ab69d7a3020ef6791eb457e04",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-e3ab6870",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.xml",
+      "sha256": "eb76cd4a0d4f6c3839e7e02d6ba8e8c6653e00702469bae0d37bac3d29b01e97",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "case": "minimal_observation.composition.particip-3f4357d3",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.contribution.json",
+      "sha256": "a7a5be513ed2c0078a87b207e6dc37db5575bf11b1ea1e5ddc1ba6c9f51a69eb",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.opt",
+      "sha256": "f04d92a562441a8db6c828c997224ac1d2d3e0debee0d67a380e1d84d9178eb7",
+      "kind": "OPT",
+      "template_id": "minimal_observation.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.version.participations.xml",
+      "sha256": "6c44e5948e6a0d429bb400dbfe798afc0a3c74fc782cf8ecf9639be87b97c357",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.version.xml",
+      "sha256": "530777798b5839355a074264f07606adeb11d7b0f5db1e5092d2eab4fa38acfd",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "minimal_observation.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-ACTION.minimal.v1.adl",
+      "sha256": "c0c400120e9f4490830cb18973c752cc2d5cb6b8ad0c766d90ca942aeee02e86",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-ACTION.minimal_2.v1.adl",
+      "sha256": "325d15c46fa227db4f97cd2606b8cb232d0ec2224e77e6affdffe37a4aff16bb",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-ADMIN_ENTRY.minimal.v1.adl",
+      "sha256": "fae2660627b1c0ae46deeabab442b2d3c7d717cc933e851c656de82e2c6a36d7",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-COMPOSITION.minimal.v1.adl",
+      "sha256": "d2ee64a1b49410a05013f9743d4952a79fb6b6e57bbe641f374d79563789a0ec",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-EVALUATION.minimal.v1.adl",
+      "sha256": "71984762fcb9b067bda6d7be25570f0b6b5eccc2a3cba2016dd230bac817d2e2",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-INSTRUCTION.minimal.v1.adl",
+      "sha256": "65d96b7c8b2c38fb187c5d62872b3086435ac70bb11e6214a296ba61bbad6e53",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/openEHR-EHR-OBSERVATION.minimal.v1.adl",
+      "sha256": "704d043ea90669baf272d2fca41e5cd89248c0f50f2e13ddfa2fedfe6ee7eb0a",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/test.xml",
+      "sha256": "a7a47e012b8203e261cbd1a911d225bb87c5d5ae2a744e2f1366dcf56f891b25",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "AddictionAlcoholTemplate",
+      "case": "test.xml-ba698594",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.composition.xml",
+      "sha256": "0a90cfb5957d9e774325a9baf3c518d40029f23d835c2e35692fbde75316512d",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_act.en.v1",
+      "case": "obs_act.composition.xml-0d722339",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.oet",
+      "sha256": "cfa114b1973056aac527e27c75f5c037aaa10227ec1ba4aa671159cc716c177c",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.opt",
+      "sha256": "52e896cb10dca18b3c5a643c42674323e9f29a44c5ba5dd0d6fe2699194472a0",
+      "kind": "OPT",
+      "template_id": "obs_act.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.version.xml",
+      "sha256": "94f79e949ab26b09baa99c7465eac4b72ee01daef83732428f53ca6726bce4b2",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "obs_act.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.composition.extdatetimes.xml",
+      "sha256": "14fbdee50e6a06b4773fd1158e2cffb496656b099f1025bbda3c6330834693dd",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_admin.en.v1",
+      "case": "obs_admin.composition.extdatetimes.xml-bdcec3c9",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.composition.xml",
+      "sha256": "c12b1c4e80dc01d66bebe8fd429f3f0b079469e08ba710eaa5d3040a239e983a",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_admin.en.v1",
+      "case": "obs_admin.composition.xml-657e6d33",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.contribution.altdvcodedtext.json",
+      "sha256": "f79bcfa2741c995e79ffee8e5c9379aeb3c7758325e5865544fe40697cbbbe77",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.contribution.json",
+      "sha256": "b47c22126674c0a1f9fa443e99b52552f2be3bc8717bc8480401668cd6a8332d",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.contribution.null_flavour.json",
+      "sha256": "9b3b2beca7cbdb7782682ba5912c511b2e3959d711d601545538b6b54cd3348e",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.oet",
+      "sha256": "97de18b839cec569950c523784b06d0fc021e4e49d4f50859f0b307bbf47ffbb",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.opt",
+      "sha256": "699b308ce91e7ef22ee886ee0c22536d2845028b161ff2dfa49b288bf6eec037",
+      "kind": "OPT",
+      "template_id": "obs_admin.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.version.xml",
+      "sha256": "f8f19b97f8b79ac7080f16116186667be701ddaba036b1b9ad4bbcfd55812665",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "obs_admin.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.composition.extdatetimes.xml",
+      "sha256": "fb6fc37ed298bc10413fda274a39df49a56d3d68d6da45cd13fe57383c8db9ce",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_eva.en.v1",
+      "case": "obs_eva.composition.extdatetimes.xml-503e6155",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.composition.xml",
+      "sha256": "776237028429104937459fc2bd438f806c10a9b918a2604aadb37ea301fb12a5",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_eva.en.v1",
+      "case": "obs_eva.composition.xml-4e5e7c18",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.contribution.json",
+      "sha256": "0222bdc1e75ccf022cff3f6701e77ed161f8e53dd7d2fc620d47f07bf6da179b",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.oet",
+      "sha256": "d1f0f379690e4f350ce8b16aed9f58c1b1107471ac6d55abf85110eca4d836fa",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.opt",
+      "sha256": "22ea6874b0c3755e336a9598036b8f594560a742621c8ab8b45c4ddce1f20db7",
+      "kind": "OPT",
+      "template_id": "obs_eva.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.version.xml",
+      "sha256": "efae33fbe6a54aadf5a620a5e06b348ce2bf77c1f0474d885544554231a40939",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "obs_eva.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.composition.extdatetimes.xml",
+      "sha256": "71ee6c936847726ca2c51e76709754820158cd5fd8639f9630f4d901c42af35d",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_inst.en.v1",
+      "case": "obs_inst.composition.extdatetimes.xml-3dc08989",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.composition.xml",
+      "sha256": "6394dee7663ef55eb02475a34ba26086c78dccb86fc53ff2a344d9b625d31386",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "obs_inst.en.v1",
+      "case": "obs_inst.composition.xml-cf562c3d",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.contribution.json",
+      "sha256": "e54a312d02152b025df17fefc33cc2d8e1c08ebcb4390a491c2c4bb4be8a5c69",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.oet",
+      "sha256": "56f419d9acc8027fa76331fd8673b4619a583d0e7d3c4272dcc89f5644e6879b",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.opt",
+      "sha256": "2e731d164358404d12e875eee9f3204b545f73ed611330d72bcaed6ed94db4dc",
+      "kind": "OPT",
+      "template_id": "obs_inst.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.version.xml",
+      "sha256": "5d08d3519673f948833df07b4caec8adc2ef5611eedcbb18a93a201888673ad7",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "obs_inst.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/minimal_persistent.contribution.json",
+      "sha256": "e8a03a889f802315fcec3f312e05659f26c56fe7dd52dbafb8c8bd9193a2315f",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/openEHR-EHR-COMPOSITION.persistent_minimal.v1.adl",
+      "sha256": "4f93ff7f162dc92690178fb8ab873887bc3972e90105e71f46a27619280dcbd7",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent minimal all entries.oet",
+      "sha256": "40b77b4add534db42dc31c516e2901c04f03ded08905d31f708a1d41f8321a4c",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent minimal.oet",
+      "sha256": "11a1b4b91528123d6e03e86aea10d2165722f4f427a38aae5ee599c2077c313e",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.invalid.xml",
+      "sha256": "2cba83e6ebfd7d1845984966d4fdeee7fc054c63f8f14e18d53f6a4e12a0bfec",
+      "kind": "COMPOSITION",
+      "excluded": "CNF names this fixture invalid (negative test)"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.v2.xml",
+      "sha256": "088ad3408109967745507793df14d0140240967877676ad6b638bf6e109bebd9",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal.en.v1",
+      "case": "persistent_minimal.composition.extdateti-bd590591",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.v2_2.xml",
+      "sha256": "913253ec51eff309c10da23de457b4649f1d1e9108d810b66d265f792f68ecb1",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal_2.en.v1",
+      "case": "persistent_minimal.composition.extdateti-5440cb2f",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.extdatetime.xml",
+      "sha256": "a7570b9cf85c40f9529357ab9a2318e6ef20c9effd78729c424662152490ad10",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal.en.v1",
+      "case": "persistent_minimal.composition.extdateti-cf26682a",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.composition.xml",
+      "sha256": "ca78ffb14534f16b3d75b9cce2e1c0483be3e9c08a902df78c655bf6b33f32fa",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal.en.v1",
+      "case": "persistent_minimal.composition.xml-37e7e6c7",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.opt",
+      "sha256": "00e21bbfed26aee314d253343b60eb728aabf2d52986d030fd30860f0b0270f8",
+      "kind": "OPT",
+      "template_id": "persistent_minimal.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.version.xml",
+      "sha256": "c33dddd787d606515745bf1a2540e146924cce508d629f8fc3eee15c5c9359a4",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "persistent_minimal.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_2.opt",
+      "sha256": "3095dc62fcc8e7bc76acc07794a1e32fe5da6fd41f21d3c9fb7a7d162246f8e1",
+      "kind": "OPT",
+      "template_id": "persistent_minimal_2.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.composition.extdatetimes.xml",
+      "sha256": "829299783a1944d1cdb1225acbc11854d4c3a98763b7a6e2d728a681864fe7cf",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "case": "persistent_minimal_all_entries.compositi-03fd5d4b",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.composition.xml",
+      "sha256": "aa29ec11d23cce0ce13595469a3b018559760deffe6a7e1818036f81db29ea7a",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "case": "persistent_minimal_all_entries.compositi-25297f7d",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.opt",
+      "sha256": "befeea865acbe4b73dd635c5076182ca4b4c868e0cb83aa33bafebfe5a269957",
+      "kind": "OPT",
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.version.xml",
+      "sha256": "448ea3aa6f2338514d361d8d7f6e47fd77035285ba42350c52ecc54aed3f7f4a",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.composition.extdatetimes.invalid.xml",
+      "sha256": "61fbb168061f2f19030e65084bbb24cb2a2ec72f1a3bf50de55ade2735a10665",
+      "kind": "COMPOSITION",
+      "excluded": "CNF names this fixture invalid (negative test)"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.composition.extdatetimes.optdoesntexist.xml",
+      "sha256": "7bf0c1e0bbdcde1812890680e7a028e03bd38a0ccb127d29964d7279dfdd3410",
+      "kind": "COMPOSITION",
+      "excluded": "references a template_id that is absent by design (negative test)"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.composition.extdatetimes.xml",
+      "sha256": "3ab913dc981871cfaac3bb80e5b56272edc95a486441d00da320cb05feecbba9",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "nested.en.v1",
+      "case": "nested.composition.extdatetimes.xml-8e3948d1",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.composition.xml",
+      "sha256": "00cb88a8e44e0c62050f0445f56eaa40b279581eb8adf3946aec2d31e4aa8be9",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "nested.en.v1",
+      "case": "nested.composition.xml-bd246628",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.contribution.json",
+      "sha256": "03df65f52d814f32d12ed706845caa1bc5c2cd70171af000c0b4057e1acadf50",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.oet",
+      "sha256": "dee39c6bc393659aabe1d7d262396d35cd0b5572e053c4dec11f30229d5ac157",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.opt",
+      "sha256": "bf1df4c48ed7dcd8ceae6b23c34598accb062783f3af2f176edb8e8f946464e3",
+      "kind": "OPT",
+      "template_id": "nested.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.version.xml",
+      "sha256": "ebebcd81a68f90163dbc42ba14504aef126d9af8eced6de292cd841be4f45e0f",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "nested.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-CLUSTER.nested.v1.adl",
+      "sha256": "c4a505d91957722b4ed079567804746161908664d99d14b34869ffa4b32fe125",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-CLUSTER.nested2.v1.adl",
+      "sha256": "c329bd6b3d2f53a2b58cd8998020d2cedaf114aa41a29ef7f6a276a00f079fc9",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-COMPOSITION.nesting.v1.adl",
+      "sha256": "af321db35c2263c2241656ac8d5b208ffde174f084345be1ee9921f7cb7641ba",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-INSTRUCTION.nested.v1.adl",
+      "sha256": "475e97da8f7f628b4de476dea9e7a66b9ab6f769fc3020e2cbbac64f67fa233e",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-ITEM_TREE.nested.v1.adl",
+      "sha256": "472b9d84b201b87d0f2348a0efd40e9fe8586e2fff1fb872d26728bbc701d962",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/openEHR-EHR-SECTION.nested.v1.adl",
+      "sha256": "eb1baabe19721dba477c67fdd8c6a6f479d317acc07e25e454a3bc0414905a56",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/removed_optional_elements/minimal_action_removed_language.opt",
+      "sha256": "fd9f4303b7563fe3aaa00fe7b3afe2dcaaa333ef1b07b6438c37deffb7df417a",
+      "kind": "OPT",
+      "template_id": "minimal_action.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/openEHR-EHR-COMPOSITION.event_series.v1.adl",
+      "sha256": "6e8c89372726f9e31621cfb1eab33f89a1975d5a7f2db336f4b40faf0f949fcc",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/openEHR-EHR-OBSERVATION.time_series.v1.adl",
+      "sha256": "654aaf3037df4394f888454f14abd576a7a4c6fd7a8867d3a897e845ef138063",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.composition.extdatetimes.xml",
+      "sha256": "48113cec6b2ed80a03d98983629ae26351b080aad1c8621073cff1dfdd9eb311",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "time_series.en.v1",
+      "case": "time_series.composition.extdatetimes.xml-73ac8b53",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.composition.xml",
+      "sha256": "740eb628526e210bdf47433b9a7f66ae733a7fda5adfa22299408f20b6800f8e",
+      "kind": "COMPOSITION (XML)",
+      "template_id": "time_series.en.v1",
+      "case": "time_series.composition.xml-42a4d58f",
+      "uses": [
+        "format-capture"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.contribution.json",
+      "sha256": "57bdd1746afc2b4de374461acb3d05fc8221fc8d12f11059f8feeeb4ca83875d",
+      "kind": "CONTRIBUTION",
+      "excluded": "CONTRIBUTION document; the contribution API is outside m1-12a"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.oet",
+      "sha256": "0b5ac4488236ddf5ef9c769ef253648093e86d653458ba06373f0932fd2a11d9",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.opt",
+      "sha256": "aeb2f9ad458f9c531ca34ce158776b9397c6b453dc064339014a2c54cdd6189a",
+      "kind": "OPT",
+      "template_id": "time_series.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.version.xml",
+      "sha256": "39daed1c998e6979e6e0474c88d1e744885601e02cd7f694524d6dce625020d8",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "time_series.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/cardinality_of_section.opt",
+      "sha256": "ef5245e0cbf414c51630af66c20cede82fd0c84a534b12e82a2f23bcee8b8813",
+      "kind": "OPT",
+      "template_id": "cardinality_of_section",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/clinical_content_validation.opt",
+      "sha256": "7f6c572cd64de92704563129ec3dac50fa431ae8ee62eaa7e8dafed5c55345df",
+      "kind": "OPT",
+      "template_id": "clinical_content_validation",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/composition_evaluation_test.opt",
+      "sha256": "56d07530c39a9566d76099516974e956da1b9c65df08c432cf6c2ae69b2213bc",
+      "kind": "OPT",
+      "template_id": "composition_evaluation_test",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v1 instance.xml",
+      "sha256": "258e2c1daaba6479e92cbeb51e5bbdf429a83079ac4f32d8df73cd54bf267817",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "test_versioned.en.v1",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v1.oet",
+      "sha256": "e66f09a80a5d98c55ba03faabd04d52a225af8888f09728a03b8ef82e9cf5748",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v1.opt",
+      "sha256": "b4874038722bf8451c2dfdd598d95bdddaba9e316157f1bfcb1b5de6a4275669",
+      "kind": "OPT",
+      "template_id": "test_versioned.en.v1",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v2 instance.xml",
+      "sha256": "1a96cd9e048dfa480b65f88252eb687f696769828fcb232a7b4172b08f93f691",
+      "kind": "ORIGINAL_VERSION (XML)",
+      "template_id": "test_versioned.en.v2",
+      "excluded": "VERSION wrapper for versioning/contribution conformance, not a standalone COMPOSITION"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v2.oet",
+      "sha256": "005ffe4ccbe65bbe5a81e9c58a76e5f4269c4aa17f66d1572ae8b37173d8a572",
+      "kind": "OET",
+      "excluded": "Ocean template design source; the OPT is the uploadable artifact"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v2.opt",
+      "sha256": "e67d8c3d3595b3a3a66cb9e3d1e695fd6949dba31504fc3503c0bd09352c1162",
+      "kind": "OPT",
+      "template_id": "test_versioned.en.v2",
+      "uses": [
+        "template-upload",
+        "web-template"
+      ]
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/openEHR-EHR-COMPOSITION.test_versioned.v1.adl",
+      "sha256": "a8d60e137f4855bf50f90c73b1eca3a6ba5e92bdbc259a73970d23f03f510ba9",
+      "kind": "ADL",
+      "excluded": "ADL 1.4 archetype source; EHRbase ingests the flattened OPT instead"
+    }
+  ]
+}

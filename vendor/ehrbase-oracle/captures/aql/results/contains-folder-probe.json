@@ -1,0 +1,16 @@
+{
+  "id": "contains-folder-probe",
+  "title": "FOLDER containment (probe)",
+  "features": [
+    "contains",
+    "boundary-probe"
+  ],
+  "q": "SELECT f FROM EHR e CONTAINS FOLDER f",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: CONTAINS FOLDER is an experimental feature and currently disabled."
+  }
+}

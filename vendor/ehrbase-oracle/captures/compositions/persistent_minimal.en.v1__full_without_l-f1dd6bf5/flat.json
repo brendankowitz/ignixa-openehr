@@ -1,0 +1,19 @@
+{
+  "persistent_minimal/category|terminology": "openehr",
+  "persistent_minimal/category|code": "431",
+  "persistent_minimal/category|value": "persistent",
+  "persistent_minimal/minimal:0/text": "mZuaaqmqaTrdKLzBlCGGpgGMPwKviHMXm,xZLQTTUPViNByMBMOvJNEgwdLxIoYlmGyPEFspiXJvlIlvYThXru.aOxzCjeqKc.sUdDCuBfkzlNvpBzHXIcJOdkvJGpUgAfijSPGXKKGyQuPQRtdGQFGJNnDWlfNTbnsJQSDod,GVIaeYSkvWs EhedKs.tJickka,zbAYQvdVbyuXolfVgTtvj.liDyRNW,vXxTsGAwWsKXvx O..MfwvaHStwDOdCgkph.JOumFVkcWBSjPUvqNUMX.jejUkv jmfkZgsf.",
+  "persistent_minimal/minimal:0/time": "2021-09-21T21:11:27.522-03:00",
+  "persistent_minimal/minimal:0/language|terminology": "ISO_639-1",
+  "persistent_minimal/minimal:0/language|code": "en",
+  "persistent_minimal/minimal:0/encoding|code": "UTF-8",
+  "persistent_minimal/minimal:0/encoding|terminology": "IANA_character-sets",
+  "persistent_minimal/language|code": "en",
+  "persistent_minimal/language|terminology": "ISO_639-1",
+  "persistent_minimal/territory|code": "UY",
+  "persistent_minimal/territory|terminology": "ISO_3166-1",
+  "persistent_minimal/composer|id_namespace": "DEMOGRAPHIC",
+  "persistent_minimal/composer|id": "79a14a08-10ef-400a-962f-d2442c184967",
+  "persistent_minimal/composer|name": "composer test value",
+  "persistent_minimal/_uid": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+}

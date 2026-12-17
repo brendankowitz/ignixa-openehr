@@ -1,0 +1,17 @@
+{
+  "id": "version-all-versions-probe",
+  "title": "VERSION[ALL_VERSIONS] (probe)",
+  "features": [
+    "version",
+    "all-versions",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/uid/value, c/name/value FROM VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only VERSION queries without predicate or on LATEST_VERSION supported"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "id": "contains-event-type",
+  "title": "EVENT within an OBSERVATION",
+  "features": [
+    "contains",
+    "order-by"
+  ],
+  "q": "SELECT ev2/time/value, ev2/name/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS EVENT ev2 ORDER BY ev2/time/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev2/time/value, ev2/name/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS EVENT ev2 ORDER BY ev2/time/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "ev2/time/value",
+        "name": "#0"
+      },
+      {
+        "path": "ev2/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ],
+      [
+        "2021-09-22T22:06:22.359-03:00",
+        "Cualquier evento"
+      ]
+    ]
+  }
+}

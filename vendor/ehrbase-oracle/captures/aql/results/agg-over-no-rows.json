@@ -1,0 +1,41 @@
+{
+  "id": "agg-over-no-rows",
+  "title": "COUNT, SUM and MAX over no rows",
+  "features": [
+    "count",
+    "sum",
+    "max",
+    "empty-aggregate"
+  ],
+  "q": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude > 1000",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude > 1000",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        0,
+        null,
+        null
+      ]
+    ]
+  }
+}

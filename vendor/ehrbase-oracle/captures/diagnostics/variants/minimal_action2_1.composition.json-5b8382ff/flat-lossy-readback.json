@@ -1,0 +1,201 @@
+{
+  "_type": "COMPOSITION",
+  "name": {
+    "_type": "DV_TEXT",
+    "value": "Minimal"
+  },
+  "archetype_details": {
+    "archetype_id": {
+      "value": "openEHR-EHR-COMPOSITION.minimal.v1"
+    },
+    "template_id": {
+      "value": "minimal_action_2"
+    },
+    "rm_version": "1.0.4"
+  },
+  "language": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_639-1"
+    },
+    "code_string": "en"
+  },
+  "territory": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+      "_type": "TERMINOLOGY_ID",
+      "value": "ISO_3166-1"
+    },
+    "code_string": "UY"
+  },
+  "category": {
+    "_type": "DV_CODED_TEXT",
+    "value": "event",
+    "defining_code": {
+      "_type": "CODE_PHRASE",
+      "terminology_id": {
+        "_type": "TERMINOLOGY_ID",
+        "value": "openehr"
+      },
+      "code_string": "433"
+    }
+  },
+  "composer": {
+    "_type": "PARTY_IDENTIFIED",
+    "name": "Dr. Yamamoto"
+  },
+  "context": {
+    "_type": "EVENT_CONTEXT",
+    "start_time": {
+      "_type": "DV_DATE_TIME",
+      "value": "2021-10-12T20:29:59.258-03:00"
+    },
+    "setting": {
+      "_type": "DV_CODED_TEXT",
+      "value": "emergency care",
+      "defining_code": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "openehr"
+        },
+        "code_string": "227"
+      }
+    },
+    "participations": [
+      {
+        "_type": "PARTICIPATION",
+        "function": {
+          "_type": "DV_TEXT",
+          "value": "legal guardian consent author"
+        },
+        "mode": {
+          "_type": "DV_CODED_TEXT",
+          "value": "not specified",
+          "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {
+              "_type": "TERMINOLOGY_ID",
+              "value": "openehr"
+            },
+            "code_string": "193"
+          }
+        },
+        "performer": {
+          "_type": "PARTY_IDENTIFIED",
+          "name": "Alexandra Alamo"
+        }
+      }
+    ]
+  },
+  "content": [
+    {
+      "_type": "ACTION",
+      "name": {
+        "_type": "DV_TEXT",
+        "value": "Minimal 2"
+      },
+      "archetype_details": {
+        "archetype_id": {
+          "value": "openEHR-EHR-ACTION.minimal_2.v1"
+        },
+        "rm_version": "1.0.4"
+      },
+      "language": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "ISO_639-1"
+        },
+        "code_string": "en"
+      },
+      "encoding": {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {
+          "_type": "TERMINOLOGY_ID",
+          "value": "IANA_character-sets"
+        },
+        "code_string": "UTF-8"
+      },
+      "subject": {
+        "_type": "PARTY_SELF"
+      },
+      "other_participations": [
+        {
+          "_type": "PARTICIPATION",
+          "function": {
+            "_type": "DV_TEXT",
+            "value": "legal guardian consent author"
+          },
+          "mode": {
+            "_type": "DV_CODED_TEXT",
+            "value": "not specified",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "openehr"
+              },
+              "code_string": "193"
+            }
+          },
+          "performer": {
+            "_type": "PARTY_IDENTIFIED",
+            "name": "Alexandra Alamo"
+          }
+        }
+      ],
+      "time": {
+        "_type": "DV_DATE_TIME",
+        "value": "2021-10-12T20:29:59.329-03:00"
+      },
+      "description": {
+        "_type": "ITEM_TREE",
+        "name": {
+          "_type": "DV_TEXT",
+          "value": "Tree"
+        },
+        "items": [
+          {
+            "_type": "ELEMENT",
+            "name": {
+              "_type": "DV_TEXT",
+              "value": "Proportion"
+            },
+            "value": {
+              "_type": "DV_PROPORTION",
+              "numerator": 3.0,
+              "denominator": 1.0,
+              "type": 3,
+              "precision": 1
+            },
+            "archetype_node_id": "at0002"
+          }
+        ],
+        "archetype_node_id": "at0001"
+      },
+      "ism_transition": {
+        "_type": "ISM_TRANSITION",
+        "current_state": {
+          "_type": "DV_CODED_TEXT",
+          "value": "planned",
+          "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {
+              "_type": "TERMINOLOGY_ID",
+              "value": "openehr"
+            },
+            "code_string": "526"
+          }
+        }
+      },
+      "archetype_node_id": "openEHR-EHR-ACTION.minimal_2.v1"
+    }
+  ],
+  "archetype_node_id": "openEHR-EHR-COMPOSITION.minimal.v1",
+  "uid": {
+    "_type": "OBJECT_VERSION_ID",
+    "value": "{{COMPOSITION:flat-lossy-diagnostic-reingest}}::{{SYSTEM_ID}}::1"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "id": "matches-reals",
+  "title": "MATCHES a real list",
+  "features": [
+    "matches",
+    "order-by"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude MATCHES {79.3, 82.4, 100.0} ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude MATCHES {79.3, 82.4, 100.0} ORDER BY ev/data[at0001]/items[at0002]/value/magnitude ASC",
+      "resultsize": 4
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/magnitude",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        79.3
+      ],
+      [
+        79.3
+      ],
+      [
+        82.4
+      ],
+      [
+        82.4
+      ]
+    ]
+  }
+}

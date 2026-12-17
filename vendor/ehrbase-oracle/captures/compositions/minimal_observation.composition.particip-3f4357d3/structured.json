@@ -1,0 +1,79 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "text": [
+          "TPotpy aIrPSDqxNSgCjDhUCTVFapWcRYWDOp,XEQIcbbpkmVElpqlSLuyX.iMOTQQOUDBIlAsEHyJdGkJgaoLKAKpjRJdeTvDc.SvaRDUJTuSKZeTJ,aHVKEhndUErlHWePfG.zUmlqYCfyIgsPETGBpCBo,QLDjJxOjhQkakhWF OnIaezEWLpKn,oT,,MWqDVloABgQIL.z  BEzE,ffuCqEOWB,cFEj.HDZNJXCHWhAF LuykrCtGnGSPEK"
+        ],
+        "time": [
+          "2019-01-28T21:22:19.562Z"
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2019-01-28T21:22:19.501Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "10",
+            "|value": "mother"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Martha Stewart",
+        "|function": "legal guardian"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. House",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "1f31861a-b5fd-4052-b00b-32893371fcd4"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "case": "composition_evaluation_test__full.json-a8d7ff95",
+  "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/composition_evaluation_test__full.json",
+  "sha256": "d76a5df18f94d9b761867454761a7b930e13828b07f30371b8791561e90eaf65",
+  "template_id": "composition_evaluation_test",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "Provided Id 0c8b48d8-9480-4346-b91b-b785a60a4121::{{SYSTEM_ID}}::1 is not a ObjectVersionId"
+      }
+    }
+  }
+}

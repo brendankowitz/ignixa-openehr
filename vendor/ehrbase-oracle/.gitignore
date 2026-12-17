@@ -1,0 +1,4 @@
+# Unfinished or superseded generator output (see tools/generate_oracle.py run).
+/.*.staging/
+/.*.retired/
+__pycache__/

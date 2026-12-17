@@ -1,0 +1,16 @@
+{
+  "id": "where-angle-not-equal-probe",
+  "title": "<> operator (probe)",
+  "features": [
+    "where-compare",
+    "boundary-probe"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value <> 'Minimal'",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 65 extraneous input '>' expecting {NULL, CONTAINS, STRING_FUNCTION_ID, NUMERIC_FUNCTION_ID, DATE_TIME_FUNCTION_ID, TERMINOLOGY, PARAMETER, BOOLEAN, IDENTIFIER, INTEGER, REAL, SCI_INTEGER, SCI_REAL, DATE, TIME, DATETIME, STRING, '-'}"
+  }
+}
