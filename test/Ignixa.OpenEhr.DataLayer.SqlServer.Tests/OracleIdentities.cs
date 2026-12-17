@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 /// <summary>
 /// The values the oracle corpus writes as placeholders (<c>{{EHR:EHR01}}</c>, <c>{{COMPOSITION:EHR01/x}}</c>,
-/// <c>{{CONTRIBUTION:EHR01/x:v3}}</c>, <c>{{EHR_STATUS:EHR01}}</c>, <c>{{TIME:...}}</c>, <c>{{SYSTEM_ID}}</c>) because
+/// <c>{{CONTRIBUTION:EHR01/x:v3}}</c>, <c>{{CONTRIBUTION:EHR01:ehr_status:v1}}</c>, <c>{{EHR_STATUS:EHR01}}</c>, <c>{{TIME:...}}</c>, <c>{{SYSTEM_ID}}</c>) because
 /// EHRbase generates them, here as the identifiers and times the seeder chose for Ignixa. Expanding a placeholder is the
 /// only identity normalization the differential test performs; an unregistered placeholder throws, so a capture that
 /// relies on one the seeder does not define fails loudly.

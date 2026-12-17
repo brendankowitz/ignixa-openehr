@@ -53,7 +53,9 @@ internal static class OracleSeeder
             status.Uid = uid;
             var version = new VersionWrite(
                 VersionedObjectKind.EhrStatus, statusUid, VersionOperation.Create, uid, null, AuditAt(created, 1), OpenEhrTerms.Complete, created, status);
-            await CommitAsync(store, tenant, ehrId, IdFor(ehr.Key + "/ehr_status:contribution"), created, version, new NewEhrWrite(ehrId, SystemId, created), cancellationToken);
+            Guid statusContributionUid = IdFor(ehr.Key + "/ehr_status:contribution");
+            identities.Register($"CONTRIBUTION:{ehr.Key}:ehr_status:v1", statusContributionUid.ToString("D"));
+            await CommitAsync(store, tenant, ehrId, statusContributionUid, created, version, new NewEhrWrite(ehrId, SystemId, created), cancellationToken);
         }
 
         int minute = 0;
