@@ -145,6 +145,16 @@ public class WebTemplateInputBuilderTests
     }
 
     [Fact]
+    public void GivenDurationPatternWithWeeksAndTimeFields_WhenInputsBuilt_ThenWeekAndTheTimeSideMinuteAreInputs() =>
+        InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0022]/value").Json
+            .ShouldBe("[" + DurationField("day") + "," + DurationField("week") + "," + DurationField("hour") + "," + DurationField("minute") + "]");
+
+    [Fact]
+    public void GivenDateOnlyDurationPattern_WhenInputsBuilt_ThenThereAreNoTimeFields() =>
+        InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0023]/value").Json
+            .ShouldBe("[" + DurationField("year") + "," + DurationField("month") + "," + DurationField("day") + "]");
+
+    [Fact]
     public void GivenDurationRange_WhenInputsBuilt_ThenTheRangeIsReportedAsUnrepresented()
     {
         var probe = InputProbe.Of(OptFixtures.BloodPressure, BpRoot, "/data[at0001]/events[at1042]/width");

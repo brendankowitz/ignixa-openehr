@@ -150,6 +150,19 @@ public class WebTemplateCodedInputTests
     }
 
     [Fact]
+    public void GivenOrdinalWithAssumedValue_WhenInputsBuilt_ThenTheSymbolCodeIsTheDefault()
+    {
+        var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0021]/value");
+
+        probe.Json.ShouldBe(
+            "[{\"type\":\"CODED_TEXT\",\"list\":["
+            + "{\"value\":\"at0030\",\"label\":\"Low\",\"ordinal\":1,\"localizedLabels\":{\"en\":\"Low\"}},"
+            + "{\"value\":\"at0031\",\"label\":\"High\",\"ordinal\":2,\"localizedLabels\":{\"en\":\"High\"}}],"
+            + "\"defaultValue\":\"at0031\"}]");
+        probe.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenOrdinalWithoutRows_WhenInputsBuilt_ThenItIsOneCodedTextWithoutList() =>
         InputProbe.Of("cnf/valid_templates/alternative_types/alternative_types.opt", "/content[openEHR-EHR-OBSERVATION.alternative_types.v1]",         AllTypesItems + "[at0004]/value", alternative: "DV_ORDINAL")
             .Json.ShouldBe("[{\"type\":\"CODED_TEXT\"}]");
