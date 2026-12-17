@@ -24,7 +24,7 @@ pwsh test/Ignixa.OpenEhr.Paths.Tests/Oracle/New-LegacyPathStructures.ps1
 
 Uses a new, uniquely named scratch directory under the system temporary directory.
 #>
-#Requires -Version 7.1
+#Requires -Version 7.2
 param(
     [string] $Commit = '208a66210aa549fc91617100c113da3712df8216add73aed98e629d55ee57111',
     [string] $Scratch = (Join-Path ([IO.Path]::GetTempPath()) "paths-oracle-$([Guid]::NewGuid().ToString('N'))")
