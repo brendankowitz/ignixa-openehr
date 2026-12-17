@@ -329,6 +329,9 @@ public sealed class BootstrapPendingReservationTests : IDisposable
 
         _owners.PendingOwners().Count.ShouldBe(Reloads + 1);
         _owners.PendingOwnersHoldingAnything().ShouldBeEmpty();
+
+        // The mirror says every pending owner was released; the store itself must have no entry left for any of them.
+        _harness.Store.ProtectionOwners(Tenant).ShouldBe([BootstrapFhirConnectHandler.ProtectionOwner]);
         _owners.Of(BootstrapFhirConnectHandler.ProtectionOwner)
             .ShouldBe(_harness.Registry.InstalledTemplates(Tenant).Keys, ignoreOrder: true);
         _owners.Of(BootstrapFhirConnectHandler.ProtectionOwner)

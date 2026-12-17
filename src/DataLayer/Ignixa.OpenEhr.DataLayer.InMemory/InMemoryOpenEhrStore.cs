@@ -386,6 +386,16 @@ public sealed class InMemoryOpenEhrStore :
             },
             cancellationToken);
 
+    /// <summary>
+    /// Returns the owners (ordinal order) that protect any of <paramref name="tenantId"/>'s templates. For tests: no port
+    /// lists owners, and a released owner must leave no entry behind.
+    /// </summary>
+    internal IReadOnlyList<string> ProtectionOwners(TenantId tenantId)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        return (_tenants.GetValueOrDefault(tenantId) ?? NoData).ProtectionOwners();
+    }
+
     // A read never creates a tenant: an unknown tenant is read as an empty one, so it answers "not found" (and still
     // validates its arguments).
     private Task<T?> Read<T>(TenantId tenantId, Func<TenantState, T?> read, CancellationToken cancellationToken) =>

@@ -311,6 +311,15 @@ internal sealed class TenantState
         }
     }
 
+    // The owners with a protected set; a released owner has none, so it is not listed.
+    public IReadOnlyList<string> ProtectionOwners()
+    {
+        lock (_gate)
+        {
+            return [.. _protections.Keys.Order(StringComparer.Ordinal)];
+        }
+    }
+
     // Every record is decided against the state before any is applied, then all are applied, so the call is one atomic step.
     // The records' revisions were taken before the lock (StoredTemplate); a record without one (unpaired surrogate) matches
     // nothing stored.
