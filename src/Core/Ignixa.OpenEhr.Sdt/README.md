@@ -140,15 +140,18 @@ written as a predicate (it contains `[`, `]`, `/`, `,` or `'`) is refused with `
 ### Synthetic RM attribute nodes and inContext
 
 For a locatable node (and for `EVENT_CONTEXT`, `ISM_TRANSITION` and `INSTRUCTION_DETAILS`) the generator adds
-one node for each RM attribute the OPT does not give an object (or prohibit) that is mandatory in the RM, or
-is one of `ACTIVITY.timing`, `INSTRUCTION.expiry_time`, `ISM_TRANSITION.transition` and `COMPOSITION.context`.
+one node for each RM attribute the OPT does not give an object (or prohibit) that is mandatory in the RM, is
+required by the OPT (an object-less attribute constraint with existence lower bound 1 or more), or is one of
+`ACTIVITY.timing`, `INSTRUCTION.expiry_time`, `ISM_TRANSITION.transition` and `COMPOSITION.context`.
 It never adds `name`, `archetype_node_id`, `HISTORY.origin`, `ELEMENT.value`, `ACTION.ism_transition` or an
 attribute whose type is locatable. A synthetic node is named after its attribute with the first letter in
-upper case (`Start_time`), has `min` 1 when the attribute is mandatory (or the template existence requires
-it) and 0 otherwise, has `max` -1 for a container and 1 otherwise, has the inputs of its type, and
+upper case (`Start_time`), has `min` 1 when the attribute is mandatory or the template existence requires
+it and 0 otherwise, has `max` -1 for a container and 1 otherwise, has the inputs of its type, and
 recursively gets its own synthetic nodes (`context` gets `start_time` and `setting`). A composition's
 synthetic nodes are written in the order `category`, `language`, `territory`, `composer`, `context`, after
-the nodes from the OPT.
+the nodes from the OPT. An attribute whose type is locatable that the OPT requires without giving it an object
+(`protocol` with existence 1..1 and no object) gets no node, since a locatable's structure comes from its
+archetype; it is warned (`unrepresented-constraint`) at its path.
 
 `inContext` is `true` for these direct children, by parent type: `COMPOSITION` `language`, `territory`,
 `composer`, `category`; `ENTRY` `language`, `encoding`, `subject`, `provider`, `other_participations`;
@@ -198,6 +201,14 @@ values) also set a `defaultValue`. A default that matches no node, cannot be rea
 not carry is warned (`unrepresented-constraint`). Because the inputs have no leaf for the text or terminology of
 a coded value or the value of an ordinal, a coded-text or ordinal default always carries that warning, even
 though its code is applied.
+
+Each default is read once per generation, on the first node it matches, and the result is reused by every other
+node it matches (one object generated under several names is several nodes on one name-free path). Reading builds
+the path of local names of each leaf element only while it fits the longest field path
+(`symbol/defining_code/code_string`); a leaf below a longer path, such as one under a very long element name, is
+counted as a field the inputs do not carry without its path being built, so reading is linear in the XML. A default
+is read with a document type declaration prohibited, no external resolution, at most 64 levels of nesting and at
+most 1 Mi characters; XML outside those bounds cannot be read and is warned.
 
 ### Inputs
 
@@ -253,9 +264,14 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   uses depth.
 - Nodes counts every node created (removed and synthetic ones too) and every input list item.
 - Work counts one unit per constraint object or attribute visited, reference step, term lookup, name
-  alternative, sibling id assignment and binding, and one per KiB of default value XML. Work is charged before
-  it is done.
-- Text counts the generated ids, names, maps, paths, labels and binding values when they are created.
+  alternative, sibling id assignment and binding; one per KiB of default value XML, plus one, for each default
+  once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
+  and one per current state given to each step, so a long step list times a long state list is refused rather
+  than built.
+- Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` strings.
+- Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
+  refuses the generation instead. The template resolver's own work inside a replayed internal reference step is
+  not counted (see Internal references).
 - A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`.
 - `MaxReferenceHops` cannot exceed the hop limit of the template resolver (32), which would never be reached.
 - `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is
@@ -300,7 +316,8 @@ range that the fixed `unitary`/`percent` denominator replaces; a proportion type
 range; a second alternative where one is read; an open or pattern name list, or a `name` that is neither a string
 list nor local codes; an explicit `name` constraint on the root; an interval attribute other than `lower` and
 `upper`; an `ISM_TRANSITION` attribute other than the three parts, or transitions that constrain a part in
-different forms; a constraint reference, or a value set with a code list; a template default that cannot be mapped.
+different forms; a constraint reference, or a value set with a code list; a template default that cannot be mapped;
+an attribute of a locatable type that the OPT requires without giving it an object.
 
 ## openEHR terminology rubrics
 
