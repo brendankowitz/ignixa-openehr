@@ -21,17 +21,20 @@ implementation.
 
 1. refuses a negative `offset` or `fetch`;
 2. parses `q` with the Core AQL parser (`Ignixa.OpenEhr.Aql`);
-3. when `ehr_id` is given, requires a FROM that starts with an EHR naming no EHR id of its own (binding over an explicit
+3. applies the AQL guardrails (below): refuses a `fetch` or `LIMIT` above a configured maximum, and applies a configured
+   default `fetch`;
+4. when `ehr_id` is given, requires a FROM that starts with an EHR naming no EHR id of its own (binding over an explicit
    one would replace the author's filter), requires that EHR to exist in the tenant, and binds it as an implicit
    `ehr_id/value` predicate;
-4. runs the query on the store's `IAqlExecutor`, passing `offset` and `fetch` through unchanged;
-5. maps the outcome:
+5. runs the query on the store's `IAqlExecutor`, passing `offset` and `fetch` through unchanged;
+6. maps the outcome:
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Rows | (none: `AqlResultSet`) | 200 | RESULT_SET |
 | Negative `offset` or `fetch` | `Invalid` | 400 | `offset and fetch must not be negative.` |
 | `q` does not parse (any issue kind) | `Invalid` | 400 | `The AQL query is not valid (line L, column C).`, from the first issue; `The AQL query is not valid.` if it has no position |
+| `fetch` or `LIMIT` above a configured maximum | `Invalid` | 400 | see "AQL guardrails" |
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
 | Executor `NotSupported`, scope `Query` | `Invalid` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
@@ -59,12 +62,88 @@ result adds its 16 bytes after them), so such a query can be refused although it
 A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
-`_generator`, `fetch` and `offset` when the request gave them, and `resultsize`, the number of rows written), `q` (the
+`_generator`, `fetch` (the request's, or the configured default) and `offset` when the request gave them, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
 any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
-it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
+it knows the request URL. `name` (the qualified name) is written at the top level, before `q`, as the ITS-REST Query API
+places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have
+none).
+
+**AQL guardrails.** Three optional `OpenEhrApplicationOptions` bound what a query may ask for; all are null (off) by
+default, so a server without them behaves as before. They apply, in `ExecuteAqlQueryHandler`, after the paging check and
+the parse and before the `ehr_id` scoping and the executor, so stored queries (which delegate to it) are bound alike.
+
+| Option | Effect | Problem | HTTP | Text |
+| --- | --- | --- | --- | --- |
+| `AqlDefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
+| `AqlMaxFetch` | a request `fetch` above it is refused and nothing runs | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
+| `AqlMaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
+
+`{N}` is the configured maximum, server configuration rather than a submitted value, so the text may state it. Each
+option is a positive integer or null (set to zero or a negative number it throws `ArgumentOutOfRangeException`). A
+default above the maximum `fetch` is a configuration error: the module resolves `AqlGuardrails` (a snapshot of the three
+options) when the container is built, so `Build()` fails with an `InvalidOperationException` naming both options rather
+than the first query.
+
+<a id="stored-queries"></a>
+
+## Stored queries
+
+ITS-REST 1.1.0 Definition and Query APIs: a stored query is one version of one named AQL query. Four requests serve it;
+the Api (task m1-10c) maps the ITS-REST routes to them: `PUT /definition/query/{name}[/{version}]` (`query_type`
+default `AQL`) to `StoreQueryCommand`, `GET /definition/query/{name pattern}` to `ListStoredQueriesQuery`,
+`GET /definition/query/{name}/{version}` to `GetStoredQueryQuery`, and `GET` and `POST /query/{name}[/{version}]`
+(`query_parameters`, `offset`, `fetch`, `ehr_id`) to `ExecuteStoredQuery`. A `StoredQueryView` is the resource: `name`
+(the qualified name), `type` (`AQL`), `version`, `saved` (a whole millisecond) and `q`.
+
+**Names.** `[{namespace}::]{query-name}`; the namespace (a reverse domain name such as `org.openehr`) and the
+`query-name` each match `[a-zA-Z0-9_.-]+`; at most one `::`; at most 255 characters
+(`QualifiedQueryName.MaxLength`); a `query-name` of `aql` (any case) is reserved for the ad-hoc route and refused in every
+namespace. Names are kept exactly as given and compared ordinally: `Compositions` and `compositions` are different queries.
+
+**Versions.** `major.minor.patch`, numeric only (no pre-release or build text), no leading zero except `0`, each part
+within `int`. Versions order numerically, so `1.0.10` is later than `1.0.9`. A version in a read or execute request may
+be a prefix, `M` or `M.m` (or none, or empty): it selects the highest stored version with that prefix, and none selects
+the highest version of the name.
+
+**Storing.** A whole version is stored as given. With none, or a prefix, the handler chooses the next version: the
+highest stored version of the name matching the prefix with its patch incremented (`1.0.9` becomes `1.0.10`); when none
+matches, the prefix completed with zeros (none: `1.0.0`; `2`: `2.0.0`; `2.1`: `2.1.0`). The store's add is the arbiter,
+so when a concurrent writer takes the chosen version the handler chooses again from what the store now holds, at most
+three attempts in all. A stored query is never replaced.
+
+**Listing.** The pattern is empty or null (all queries), contains `::` (the one query with exactly that qualified name:
+`org.openehr::compositions` lists all its versions) or is a prefix of the qualified name (`org.openehr` lists every query
+whose name starts with it, so also `org.openehrx`). Only ASCII letters, digits and `_ . : -` are accepted, at most 255
+characters. The result is ordered by qualified name (ordinal), then version ascending (numeric); every version of every
+matching query is listed.
+
+**Executing.** `ExecuteStoredQuery` resolves the stored text as `GetStoredQueryQuery` does and sends
+`ExecuteAqlQuery` with it and the request's parameters, `offset`, `fetch` and `ehr_id` to the ad-hoc handler (injected as
+`IRequestHandler<ExecuteAqlQuery, ...>`), so every check, the guardrails and the mapping above are the ad-hoc ones and
+its problems are returned unchanged. The `AqlResultSet` carries the query's qualified name.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Stored, listed, read or executed | (none) | 200 | the view, the list or the RESULT_SET |
+| The storage has no stored query port (checked first, before any input is read, so nothing is read or written) | `NotSupported` | 501 | `This server's storage does not support stored queries.` |
+| The name is not a qualified query name | `Invalid` | 400 | `The qualified query name is not valid.` |
+| The version is not `M`, `M.m` or `M.m.p` | `Invalid` | 400 | `The query version is not a valid SEMVER version or prefix.` |
+| `query_type` is not `AQL` (any case; none is `AQL`) | `Invalid` | 400 | `Only the AQL query type is supported.` |
+| `q` is empty, blank or does not parse | `Invalid` | 400 | the ad-hoc sentence: `The AQL query is not valid (line L, column C).` (or without the position) |
+| The next version would pass `int.MaxValue` in the patch | `Invalid` | 400 | `The query version cannot be incremented.` |
+| The list pattern has other characters or is over 255 characters | `Invalid` | 400 | `The query name pattern is not valid.` |
+| The exact name and version exist (or a concurrent writer kept taking the chosen one) | `AlreadyExists` | 409 | `A stored query with this name and version already exists.` |
+| No stored query of the tenant has that name and a matching version | `NotFound` | 404 | `The tenant has no stored query with this name and version.` |
+
+The texts are fixed and never quote a submitted value. Handlers find the port by a type check on the injected
+`ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
+implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
+`StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
+implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
+found in another. The port has no delete; removing a stored query is a later capability.
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
