@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Reflection;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
@@ -11,17 +12,36 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 /// Deterministic vectors for <see cref="AqlParser.Parse"/>. Their expectations were captured from the legacy
 /// hand-written parser at oracle commit ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2, where the
 /// Superpower grammar was checked against it: 103 differential tests, including 40,000 seeded inputs, found no
-/// difference except the comment-boundary cases pinned below. These retained vectors pin rendering and
-/// diagnostic outcomes; they do not repeat the structural comparison.
+/// difference except the comment-boundary (F18) cases pinned below. Every vector pins its rendering or ordered
+/// diagnostics; every one that parses is also compared node by node (type, position, values, child order, features)
+/// with <see cref="LegacyParserStructures"/>, which the legacy parser generated.
 /// </summary>
 public class ParserVectorTests
 {
     private const string Prefix = "SELECT c FROM COMPOSITION c WHERE c/a MATCHES {";
+    private const string Query = "SELECT c FROM X c";
+    private const string UriComment = "--note:x";
+    private const string BooleanThenComment = Prefix + "TRUE" + UriComment + "\n}";
     private const string UriMessage =
         "A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.";
 
-    // F18 (old -> new). The legacy parser kept "TRUE--note:x}" whole as a URI item. A "--" after a complete value now
-    // starts a comment, so on one line it swallows the closing brace.
+    /// <summary>Boundary inputs that parse, by name. Flat sequences are not depth-limited.</summary>
+    internal static readonly IReadOnlyList<(string Name, string Text)> SuccessfulBoundaries =
+    [
+        ("query at the length limit", Query.PadRight(65_536)),
+        ("3000 OR operands", Query + " WHERE " + string.Join(" OR ", Enumerable.Repeat("NOT c/a=1", 3000))),
+        ("10000 MATCHES items", Prefix + string.Join(',', Enumerable.Repeat("1", 10000)) + "}"),
+        ("10000 path segments", "SELECT c" + Repeat("/x", 10000) + " FROM X c"),
+        ("mixed nesting at the limit", MixedNesting(32)),
+        ("containment nesting at the limit", ContainmentNesting(32)),
+        ("predicate nesting at the limit", PredicateNesting(32)),
+    ];
+
+    public static TheoryData<string> SuccessfulBoundaryNames => [.. SuccessfulBoundaries.Select(boundary => boundary.Name)];
+
+    // Classified F18 exception (legacy success -> refusal): the legacy parser kept "TRUE--note:x}" whole as a URI item.
+    // A "--" after a complete value now starts a comment, so on one line it swallows the closing brace. There is no
+    // structure to compare; the issue is the pinned behaviour.
     [Theory]
     [InlineData("TRUE--note:x", 61)]
     [InlineData("FALSE--note:x", 62)]
@@ -33,18 +53,21 @@ public class ParserVectorTests
         issue.ShouldBe(new AqlIssue(AqlIssueKind.Syntax, "Expected '}', found end of query.", new AqlPosition(1, endColumn)));
     }
 
-    // F18: a complete first value ends before '--', even if the entire run would be a valid URI (TRUE--note:x has the
-    // scheme TRUE). The legacy parser silently returned a URI here.
+    // Classified F18 exception (legacy URI -> list): a complete first value ends before '--', even if the entire run
+    // would be a valid URI (TRUE--note:x has the scheme TRUE). The legacy parser silently returned a URI here, so the
+    // structure is compared with the legacy parse of the same text without the comment, which has the same positions.
     [Fact]
     public void GivenBooleanFollowedByUriLikeComment_WhenParsed_ThenTheValueIsNotReinterpretedAsAUri()
     {
-        AqlMatches list = AqlParser.Parse(Prefix + "TRUE--note:x\n}").Query.ShouldNotBeNull().Where.ShouldBeOfType<AqlMatches>();
+        AqlQuery query = AqlParser.Parse(BooleanThenComment).Query.ShouldNotBeNull();
 
-        list.Values.ShouldHaveSingleItem().ShouldBeOfType<AqlBooleanLiteral>().Value.ShouldBeTrue();
+        query.Where.ShouldBeOfType<AqlMatches>().Values.ShouldHaveSingleItem().ShouldBeOfType<AqlBooleanLiteral>().Value.ShouldBeTrue();
+        AqlStructure.Canonical(query).ShouldBe(LegacyParserStructures.CommentFree[WithoutComment(BooleanThenComment)]);
     }
 
-    // F18: for TRUE/FALSE/NULL the legacy parser rejected the comma on the next line (it had read a URI); the other
-    // values were never URIs and always read as a list. All of them are a list now.
+    // Classified F18 exception (for TRUE/FALSE/NULL, legacy refusal -> list): the legacy parser rejected the comma on
+    // the next line (it had read a URI); the other values were never URIs and always read as a list. All of them are a
+    // list now, structurally identical to the legacy parse of the same text without the comment.
     [Theory]
     [InlineData("true")]
     [InlineData("FaLsE")]
@@ -56,15 +79,18 @@ public class ParserVectorTests
     [InlineData("'x:y'")]
     public void GivenCompleteValue_WhenCommentLooksLikeUri_ThenItRemainsAList(string value)
     {
-        AqlMatches list = AqlParser.Parse(Prefix + value + "--note:x\r\n, $second}").Query.ShouldNotBeNull().Where.ShouldBeOfType<AqlMatches>();
+        AqlQuery query = AqlParser.Parse(CommentedList(value)).Query.ShouldNotBeNull();
 
+        AqlMatches list = query.Where.ShouldBeOfType<AqlMatches>();
         list.Values.Length.ShouldBe(2);
         list.Values[1].Position.ShouldBe(new AqlPosition(2, 3));
         list.ToString().ShouldBe(Aql.Where($"c/a MATCHES {{{value}, $second}}").ToString());
+        AqlStructure.Canonical(query).ShouldBe(LegacyParserStructures.CommentFree[WithoutComment(CommentedList(value))]);
     }
 
-    // F18: a URI-like run without a complete value before '--' gets fixed Syntax at its start. The legacy parser
-    // echoed an identifier, or reported a parameter, number or exponent problem about the prefix.
+    // Classified F18 exception (legacy diagnostic -> fixed Syntax): a URI-like run without a complete value before '--'
+    // gets fixed Syntax at its start. The legacy parser echoed an identifier, or reported a parameter, number or
+    // exponent problem about the prefix. Both refuse, so there is no structure to compare.
     [Theory]
     [InlineData("private--note/path")]
     [InlineData("a--b:x%ZZ")]
@@ -133,17 +159,23 @@ public class ParserVectorTests
     [InlineData("SELECT c FROM VERSION c[at1]", "Unsupported 1:24 [VERSION archetype predicate] VERSION takes LATEST_VERSION, ALL_VERSIONS, or a predicate on its own attributes, not an archetype id.")]
     [InlineData("SELECT c FROM X c NOT CONTAINS #", "Unsupported 1:19 [NOT CONTAINS] NOT CONTAINS is not supported.")]
     [InlineData("SELECT c FROM X c AND Y y WHERE #", "Unsupported 1:15 [multiple FROM roots] FROM has a single root class; combine classes beneath it with CONTAINS.")]
-    public void GivenVector_WhenParsed_ThenOutcomeMatches(string text, string expected) =>
-        Describe(AqlParser.Parse(text)).ShouldBe(expected);
+    public void GivenVector_WhenParsed_ThenOutcomeMatches(string text, string expected)
+    {
+        AqlParseResult result = AqlParser.Parse(text);
+
+        Describe(result).ShouldBe(expected);
+        if (result.Query is { } query)
+        {
+            AqlStructure.Canonical(query).ShouldBe(LegacyParserStructures.Vectors[text]);
+        }
+    }
 
     [Fact]
     public void GivenBoundaryInputs_WhenParsed_ThenOutcomesMatch()
     {
-        const string Query = "SELECT c FROM X c";
         const string TooDeep = "Nesting exceeds the maximum depth of 32.";
         const string TooLong = "The query is 65537 characters long; the maximum is 65536.";
 
-        Outcome(Query.PadRight(65_536)).ShouldBe("ok");
         Outcome(Query.PadRight(65_537)).ShouldBe("LimitExceeded 1:1 " + TooLong);
         Outcome("@" + new string('(', 65_536)).ShouldBe("LimitExceeded 1:1 " + TooLong);
         Outcome(Query + " WHERE " + Repeat("NOT ", 33) + "#").ShouldBe("LimitExceeded 1:153 " + TooDeep);
@@ -152,11 +184,16 @@ public class ParserVectorTests
         Outcome(Query + Repeat("[x", 32) + "[#").ShouldBe("LimitExceeded 1:82 " + TooDeep);
         Outcome(Query + " WHERE c MATCHES {" + Repeat("MATCHES{", 8000))
             .ShouldBe("Syntax 1:36 Expected a literal, parameter, URI, or TERMINOLOGY() in MATCHES, found 'MATCHES'.");
+    }
 
-        // Flat sequences are not depth-limited.
-        Outcome(Query + " WHERE " + string.Join(" OR ", Enumerable.Repeat("NOT c/a=1", 3000))).ShouldBe("ok");
-        Outcome(Prefix + string.Join(',', Enumerable.Repeat("1", 10000)) + "}").ShouldBe("ok");
-        Outcome("SELECT c" + Repeat("/x", 10000) + " FROM X c").ShouldBe("ok");
+    [Theory]
+    [MemberData(nameof(SuccessfulBoundaryNames))]
+    public void GivenSuccessfulBoundaryInput_WhenParsed_ThenStructureMatchesLegacyParser(string name)
+    {
+        AqlParseResult result = AqlParser.Parse(SuccessfulBoundaries.Single(boundary => boundary.Name == name).Text);
+
+        result.Issues.ShouldBeEmpty();
+        AqlStructure.Canonical(result.Query.ShouldNotBeNull()).ShouldBe(LegacyParserStructures.Boundaries[name]);
     }
 
     // Parentheses, NOT and function calls share one budget; CONTAINS has its own; predicates are counted apart.
@@ -165,15 +202,57 @@ public class ParserVectorTests
     [InlineData(33, "LimitExceeded 1:108 Nesting exceeds the maximum depth of 32.", "LimitExceeded 1:211 Nesting exceeds the maximum depth of 32.", "LimitExceeded 1:122 Nesting exceeds the maximum depth of 32.")]
     public void GivenNestingAtAndPastTheLimit_WhenParsed_ThenOnlyPastItIsRefused(int depth, string mixed, string containment, string predicates)
     {
-        const string Query = "SELECT c FROM X c";
-
-        Outcome(Query + " WHERE " + Repeat("NOT (", 15) + Repeat("ABS(", depth - 30) + "c" + Repeat(")", depth - 30) + "=1" + Repeat(")", 15))
-            .ShouldBe(mixed);
-        Outcome(Query + Repeat(" CONTAINS (X", 16) + Repeat(" CONTAINS Y", depth - 32) + Repeat(")", 16))
-            .ShouldBe(containment);
-        Outcome(Query + " WHERE " + Repeat("(", 32) + "c" + Repeat("[a", depth) + Repeat("=1]", depth) + "=1" + Repeat(")", 32))
-            .ShouldBe(predicates);
+        Outcome(MixedNesting(depth)).ShouldBe(mixed);
+        Outcome(ContainmentNesting(depth)).ShouldBe(containment);
+        Outcome(PredicateNesting(depth)).ShouldBe(predicates);
     }
+
+    // The fixtures hold exactly the rows that parse, so a row cannot drop out of the structural comparison unnoticed.
+    [Fact]
+    public void GivenLegacyStructureFixtures_WhenListed_ThenTheyCoverExactlyTheRowsThatParse()
+    {
+        string[] parsing = VectorRows().Where(row => row.Expected.StartsWith("ok: ", StringComparison.Ordinal)).Select(row => row.Text).ToArray();
+
+        parsing.Length.ShouldBe(17);
+        LegacyParserStructures.Vectors.Keys.Order(StringComparer.Ordinal).ShouldBe(parsing.Order(StringComparer.Ordinal));
+        LegacyParserStructures.Boundaries.Keys.Order(StringComparer.Ordinal).ShouldBe(SuccessfulBoundaries.Select(b => b.Name).Order(StringComparer.Ordinal));
+        LegacyParserStructures.CommentFree.Keys.Order(StringComparer.Ordinal).ShouldBe(CommentFreeTexts().Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The rows of <see cref="GivenVector_WhenParsed_ThenOutcomeMatches"/>.</summary>
+    internal static IEnumerable<(string Text, string Expected)> VectorRows() => InlineRows(nameof(GivenVector_WhenParsed_ThenOutcomeMatches))
+        .Select(row => ((string)row[0], (string)row[1]));
+
+    /// <summary>
+    /// The F18 list texts with the URI-like comment removed: the boolean one and every
+    /// <see cref="GivenCompleteValue_WhenCommentLooksLikeUri_ThenItRemainsAList"/> row.
+    /// </summary>
+    internal static IEnumerable<string> CommentFreeTexts() => CommentedTexts().Select(WithoutComment);
+
+    /// <summary>The F18 texts whose value is followed by a URI-like comment, as the tests parse them.</summary>
+    internal static IEnumerable<string> CommentedTexts() =>
+        InlineRows(nameof(GivenCompleteValue_WhenCommentLooksLikeUri_ThenItRemainsAList))
+            .Select(row => CommentedList((string)row[0]))
+            .Prepend(BooleanThenComment);
+
+    // The comment ends line 1, so removing it moves nothing that the AST records.
+    internal static string WithoutComment(string text) => text.Replace(UriComment, string.Empty, StringComparison.Ordinal);
+
+    private static string CommentedList(string value) => Prefix + value + UriComment + "\r\n, $second}";
+
+    private static IEnumerable<object[]> InlineRows(string method)
+    {
+        MethodInfo test = typeof(ParserVectorTests).GetMethod(method).ShouldNotBeNull();
+        return test.GetCustomAttributes<InlineDataAttribute>().SelectMany(row => row.GetData(test));
+    }
+
+    private static string MixedNesting(int depth) =>
+        Query + " WHERE " + Repeat("NOT (", 15) + Repeat("ABS(", depth - 30) + "c" + Repeat(")", depth - 30) + "=1" + Repeat(")", 15);
+
+    private static string ContainmentNesting(int depth) => Query + Repeat(" CONTAINS (X", 16) + Repeat(" CONTAINS Y", depth - 32) + Repeat(")", 16);
+
+    private static string PredicateNesting(int depth) =>
+        Query + " WHERE " + Repeat("(", 32) + "c" + Repeat("[a", depth) + Repeat("=1]", depth) + "=1" + Repeat(")", 32);
 
     private static string Outcome(string text)
     {
