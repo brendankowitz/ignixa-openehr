@@ -24,6 +24,9 @@ public static class OpenEhrTestRm
     /// <summary>The archetype of every built COMPOSITION, the root of <see cref="TemplateOptXml"/>.</summary>
     public const string CompositionArchetypeId = "openEHR-EHR-COMPOSITION.test.v1";
 
+    /// <summary>The archetype node id of every built FOLDER.</summary>
+    public const string FolderArchetypeId = "openEHR-EHR-FOLDER.generic.v1";
+
     /// <summary>The <c>GENERIC_ID</c> scheme of the subject external reference id <see cref="EhrStatus"/> builds by default.</summary>
     public const string SubjectScheme = "test";
 
@@ -110,6 +113,34 @@ public static class OpenEhrTestRm
             Category = OpenEhrCoded("433", "event"),
             Composer = new PartyIdentified { Name = "Test composer" },
             Content = [],
+        };
+
+    /// <summary>
+    /// Creates a directory FOLDER named <paramref name="name"/> with one sub-folder (<c>episodes</c>) that holds one item, an
+    /// OBJECT_REF to a composition, so a round trip covers nested folders and items.
+    /// </summary>
+    public static Folder Folder(string name = "root") =>
+        new()
+        {
+            Name = new DvText { Value = name },
+            ArchetypeNodeId = FolderArchetypeId,
+            Folders =
+            [
+                new Folder
+                {
+                    Name = new DvText { Value = "episodes" },
+                    ArchetypeNodeId = FolderArchetypeId,
+                    Items =
+                    [
+                        new ObjectRef
+                        {
+                            Namespace = "local",
+                            Type = "VERSIONED_COMPOSITION",
+                            Id = new HierObjectId { Value = "8f1f6d3c-4a2b-4c5d-9e6f-708192a3b4c5" },
+                        },
+                    ],
+                },
+            ],
         };
 
     /// <summary>Returns the OPT 1.4 XML of the template every built COMPOSITION conforms to.</summary>

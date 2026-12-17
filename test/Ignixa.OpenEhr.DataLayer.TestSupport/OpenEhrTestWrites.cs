@@ -118,6 +118,50 @@ public static class OpenEhrTestWrites
             WithUid(OpenEhrTestRm.EhrStatus(subject, isModifiable, scheme: scheme, partyType: partyType), uid));
     }
 
+    public static VersionWrite CreateFolderVersion(Guid folderUid, DateTimeOffset time, string name = "root")
+    {
+        ObjectVersionId uid = OpenEhrTestRm.VersionId(folderUid, 1);
+        return new VersionWrite(
+            VersionedObjectKind.Folder,
+            folderUid,
+            VersionOperation.Create,
+            uid,
+            null,
+            OpenEhrTestRm.Audit(time),
+            OpenEhrTerms.Complete,
+            time,
+            WithUid(OpenEhrTestRm.Folder(name), uid));
+    }
+
+    public static VersionWrite UpdateFolderVersion(
+        Guid folderUid, int trunk, DateTimeOffset time, string name = "root", ObjectVersionId? expectedPreceding = null)
+    {
+        ObjectVersionId uid = OpenEhrTestRm.VersionId(folderUid, trunk);
+        return new VersionWrite(
+            VersionedObjectKind.Folder,
+            folderUid,
+            VersionOperation.Update,
+            uid,
+            expectedPreceding ?? OpenEhrTestRm.VersionId(folderUid, trunk - 1),
+            OpenEhrTestRm.Audit(time, OpenEhrTerms.Modification, OpenEhrTerms.ModificationRubric),
+            OpenEhrTerms.Complete,
+            time,
+            WithUid(OpenEhrTestRm.Folder(name), uid));
+    }
+
+    public static VersionWrite DeleteFolderVersion(
+        Guid folderUid, int trunk, DateTimeOffset time, ObjectVersionId? expectedPreceding = null) =>
+        new(
+            VersionedObjectKind.Folder,
+            folderUid,
+            VersionOperation.Delete,
+            OpenEhrTestRm.VersionId(folderUid, trunk),
+            expectedPreceding ?? OpenEhrTestRm.VersionId(folderUid, trunk - 1),
+            OpenEhrTestRm.Audit(time, OpenEhrTerms.Deleted, OpenEhrTerms.DeletedRubric),
+            OpenEhrTerms.LifecycleDeleted,
+            time,
+            null);
+
     /// <summary>Wraps <paramref name="versions"/> in a contribution to <paramref name="ehrId"/>.</summary>
     public static ContributionWrite Contribution(
         Guid ehrId,
@@ -159,6 +203,15 @@ public static class OpenEhrTestWrites
     public static ContributionWrite UpdateEhrStatus(
         Guid ehrId, Guid statusUid, int trunk, SubjectKey? subject, DateTimeOffset time) =>
         Contribution(ehrId, time, [UpdateEhrStatusVersion(statusUid, trunk, subject, time)]);
+
+    public static ContributionWrite CreateFolder(Guid ehrId, Guid folderUid, DateTimeOffset time, string name = "root") =>
+        Contribution(ehrId, time, [CreateFolderVersion(folderUid, time, name)]);
+
+    public static ContributionWrite UpdateFolder(Guid ehrId, Guid folderUid, int trunk, DateTimeOffset time, string name = "root") =>
+        Contribution(ehrId, time, [UpdateFolderVersion(folderUid, trunk, time, name)]);
+
+    public static ContributionWrite DeleteFolder(Guid ehrId, Guid folderUid, int trunk, DateTimeOffset time) =>
+        Contribution(ehrId, time, [DeleteFolderVersion(folderUid, trunk, time)]);
 
     /// <summary>Creates the key of version <paramref name="versionId"/> of source resource <paramref name="logicalId"/>.</summary>
     public static SourceVersionKey SourceVersion(

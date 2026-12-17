@@ -33,6 +33,11 @@ internal sealed class TenantState
 
     // Versioned object uids are unique within a tenant (a primary key), whichever EHR owns the object.
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
+
+    // Each EHR's directory (IFolderStore): the uid of its one FOLDER versioned object, set with the commit that creates it
+    // and never removed (a logical delete keeps it). A physical delete of a directory must remove the link together with
+    // its versions and contributions, under this same lock.
+    private readonly Dictionary<Guid, Guid> _directoryByEhr = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
     // Each template with the revision of its text, taken when it was stored (StoredTemplate), so commits never hash text.
     private readonly Dictionary<string, StoredTemplate> _templates = new(StringComparer.Ordinal);
@@ -184,6 +189,14 @@ internal sealed class TenantState
         lock (_gate)
         {
             return FindObject(ehrId, uid)?.Versions.Select(v => v.ToRecord()).ToArray() ?? [];
+        }
+    }
+
+    public Guid? GetDirectoryUid(Guid ehrId)
+    {
+        lock (_gate)
+        {
+            return _directoryByEhr.TryGetValue(ehrId, out Guid directoryUid) ? directoryUid : null;
         }
     }
 
@@ -768,8 +781,14 @@ internal sealed class TenantState
     {
         if (write.Operation == VersionOperation.Create)
         {
-            return _objects.ContainsKey(write.VersionedObjectUid)
-                ? new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid)
+            if (_objects.ContainsKey(write.VersionedObjectUid))
+            {
+                return new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid);
+            }
+
+            // An EHR has one directory, whatever its versions say: a deleted one is restored by an update, not replaced.
+            return write.Kind == VersionedObjectKind.Folder && _directoryByEhr.ContainsKey(contribution.EhrId)
+                ? new CommitResult.DirectoryAlreadyExists(contribution.EhrId)
                 : null;
         }
 
@@ -917,6 +936,10 @@ internal sealed class TenantState
         {
             _objects[write.VersionedObjectUid] =
                 new StoredVersionedObject(write.VersionedObjectUid, version.EhrId, write.Kind, version);
+            if (write.Kind == VersionedObjectKind.Folder)
+            {
+                _directoryByEhr[version.EhrId] = write.VersionedObjectUid;
+            }
         }
         else
         {
