@@ -128,10 +128,11 @@ public class WebTemplateCodedInputTests
         probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/defining_code", "unrepresented-constraint", Unrepresented)]);
     }
 
+    // A local terminology names no terminology to look codes up in, as for listed local codes.
     [Fact]
-    public void GivenTerminologyWithoutCodes_WhenInputsBuilt_ThenCodeAndValueAreTextInThatTerminology() =>
+    public void GivenLocalTerminologyWithoutCodes_WhenInputsBuilt_ThenCodeAndValueAreTextWithoutTerminology() =>
         InputProbe.Of(OptFixtures.AllTypes, AllTypesObservation, AllTypesItems + "[at0005]/value").Json.ShouldBe(
-            "[{\"suffix\":\"code\",\"type\":\"TEXT\",\"terminology\":\"local\"},{\"suffix\":\"value\",\"type\":\"TEXT\",\"terminology\":\"local\"}]");
+            "[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"}]");
 
     [Fact]
     public void GivenUnconstrainedCodedText_WhenInputsBuilt_ThenCodeAndValueAreText() =>

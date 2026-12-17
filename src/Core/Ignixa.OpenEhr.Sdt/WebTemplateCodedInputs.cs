@@ -124,19 +124,23 @@ internal static class WebTemplateCodedInputs
         }
     }
 
-    private static (WebTemplateInput Code, WebTemplateInput Value) FreeText(string? terminology, CodePhrase? assumed, string path, WebTemplateGenerationContext context) =>
-        (
+    /// <summary>Free-text <c>code</c> and <c>value</c> inputs; a <c>local</c> terminology is left out, as for listed local codes.</summary>
+    private static (WebTemplateInput Code, WebTemplateInput Value) FreeText(string? terminology, CodePhrase? assumed, string path, WebTemplateGenerationContext context)
+    {
+        var named = terminology is null or Local ? null : terminology;
+        return (
             new WebTemplateInput(WebTemplateInputType.Text)
             {
                 Suffix = "code",
-                Terminology = terminology is null ? null : context.ChargeText(terminology, path),
+                Terminology = named is null ? null : context.ChargeText(named, path),
                 DefaultValue = Default(assumed, path, context),
             },
             new WebTemplateInput(WebTemplateInputType.Text)
             {
                 Suffix = "value",
-                Terminology = terminology is null ? null : context.ChargeText(terminology, path),
+                Terminology = named is null ? null : context.ChargeText(named, path),
             });
+    }
 
     private static WebTemplateInput CodeList(CCodePhrase phrase, CArchetypeRoot owner, string path, WebTemplateGenerationContext context)
     {
