@@ -16,7 +16,7 @@ The openEHR XML Schemas (ITS-XML) for the Reference Model 1.1.0 and the BASE 1.2
 
 ## Verification
 
-Each file was downloaded from `raw.githubusercontent.com` at the pinned commit. Its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were then checked against the upstream tree listing at that commit. All 16 match. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce the SHA-1 ids below; recompute SHA-1 over `blob <size>\0<bytes>` instead. `.gitattributes` sets `-text`, so Git stores the bytes unchanged on every platform. The repository root `.gitignore` was checked with `git check-ignore --no-index -v` over every file here, and it ignores none of them.
+Each file was downloaded from `raw.githubusercontent.com` at the pinned commit. Its git blob id (SHA-1 of `blob <size>\0<bytes>`) and size were then checked against the upstream tree listing at that commit. All 16 match. This repository uses SHA-256 object ids, so `git hash-object` here will not reproduce the SHA-1 ids below; recompute SHA-1 over `blob <size>\0<bytes>` instead. `.gitattributes` sets `-text`, so Git stores the bytes unchanged on every platform, and `-whitespace` for the upstream files, so their verbatim trailing whitespace (in `Demographic.xsd`, `Ehr.xsd` and the RM `README.adoc`) is not reported by `git diff --check`; `SOURCE.md` and `.gitattributes` themselves keep the default whitespace checks and use LF line endings. The repository root `.gitignore` was checked with `git check-ignore --no-index -v` over every file here, and it ignores none of them.
 
 ## Files
 
