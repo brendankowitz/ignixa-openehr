@@ -347,27 +347,54 @@ public class OpenEhrXmlReaderSecurityTests
         read.Value.ShouldNotBeNull().Length.ShouldBe(10_000);
     }
 
-    public static TheoryData<string, string, string, string> InputThatMustNotBeQuoted() => new()
+    public static TheoryData<string, string, string, string> InputThatMustNotBeQuoted()
     {
-        { "unknown element", $"<dv_text {Namespaces}><secretElement/></dv_text>", "DV_TEXT", "secretElement" },
-        { "unknown xsi:type", $"<element {Namespaces} archetype_node_id=\"at1\"><value xsi:type=\"SECRET_TYPE\"/></element>", "ELEMENT", "SECRET_TYPE" },
-        { "xsi:nil", $"<element {Namespaces} archetype_node_id=\"at1\"><name xsi:nil=\"secretNil\"/></element>", "ELEMENT", "secretNil" },
-        { "unknown attribute", $"<dv_text {Namespaces} secretAttribute=\"secretValue\"/>", "DV_TEXT", "secret" },
-        { "bad value", $"<dv_boolean {Namespaces}><value>secretValue</value></dv_boolean>", "DV_BOOLEAN", "secretValue" },
-        { "duplicate hash key", $"<translation_details {Namespaces}><author id=\"secretKey\">a</author><author id=\"secretKey\">b</author></translation_details>", "TRANSLATION_DETAILS", "secretKey" },
-        { "foreign root", "<secretRoot xmlns=\"urn:secret\"/>", "COMPOSITION", "secret" },
-    };
+        var unknownElement = $"<dv_text {Namespaces}><secretElement/></dv_text>";
+        var unknownType = $"<element {Namespaces} archetype_node_id=\"at1\"><value xsi:type=\"SECRET_TYPE\"/></element>";
+        var nil = $"<element {Namespaces} archetype_node_id=\"at1\"><name xsi:nil=\"secretNil\"/></element>";
+        var unknownAttribute = $"<dv_text {Namespaces} secretAttribute=\"secretValue\"/>";
+        var badValue = $"<dv_boolean {Namespaces}><value>secretValue</value></dv_boolean>";
+        var duplicateKey = $"<translation_details {Namespaces}><author id=\"secretKey\">a</author><author id=\"secretKey\">b</author></translation_details>";
+        var foreignRoot = "<secretRoot xmlns=\"urn:secret\"/>";
+
+        // The complete message: fixed reason, matched path, and the 1-based position of the offending element or attribute name.
+        return new()
+        {
+            { "unknown element", unknownElement, "DV_TEXT", $"Unknown element for RM type DV_TEXT at /dv_text. Line 1, position {Position(unknownElement, "<secretElement") + 1}." },
+            { "unknown xsi:type", unknownType, "ELEMENT", $"The xsi:type names no registered RM type at /element/value. Line 1, position {Position(unknownType, "xsi:type=\"SECRET")}." },
+            { "xsi:nil", nil, "ELEMENT", $"xsi:nil is not allowed at /element/name. Line 1, position {Position(nil, "xsi:nil")}." },
+            {
+                "unknown attribute", unknownAttribute, "DV_TEXT",
+                $"An XML attribute is not allowed on an element of RM type DV_TEXT at /dv_text. Line 1, position {Position(unknownAttribute, "secretAttribute")}."
+            },
+            {
+                "bad value", badValue, "DV_BOOLEAN",
+                $"The text is not a Boolean (true, false, 1 or 0) at /dv_boolean/value. Line 1, position {Position(badValue, "<value>") + 1}."
+            },
+            {
+                "duplicate hash key", duplicateKey, "TRANSLATION_DETAILS",
+                $"Two Hash entries have the same id at /translation_details/author[1]/@id. Line 1, position {duplicateKey.LastIndexOf("<author", StringComparison.Ordinal) + 2}."
+            },
+            {
+                "foreign root", foreignRoot, "COMPOSITION",
+                $"The root element is not in an openEHR namespace (http://schemas.openehr.org/v2 or http://schemas.openehr.org/v1) at /composition. Line 1, position 2."
+            },
+        };
+    }
 
     [Theory]
     [MemberData(nameof(InputThatMustNotBeQuoted))]
-    public void GivenAnInvalidDocument_WhenRead_ThenTheMessageQuotesNoInput(string caseName, string xml, string rmTypeName, string secret)
+    public void GivenAnInvalidDocument_WhenRead_ThenTheCompleteMessageIsTheFixedReasonPathAndLocation(string caseName, string xml, string rmTypeName, string message)
     {
         var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize(xml, rmTypeName), caseName);
 
-        error.Message.ShouldNotContain(secret, Case.Insensitive, caseName);
+        error.Message.ShouldBe(message, caseName);
+        error.Message.ShouldNotContain("secret", Case.Insensitive, caseName);
         error.InnerException.ShouldBeNull(caseName);
     }
 
+    /// <summary>The 1-based position of <paramref name="text"/> in a one-line document.</summary>
+    private static int Position(string xml, string text) => xml.IndexOf(text, StringComparison.Ordinal) + 1;
     /// <summary>The text a parser with <paramref name="settings"/> reads from <paramref name="xml"/>, or the empty string when it refuses it.</summary>
     private static string LoadText(string xml, XmlReaderSettings settings)
     {
