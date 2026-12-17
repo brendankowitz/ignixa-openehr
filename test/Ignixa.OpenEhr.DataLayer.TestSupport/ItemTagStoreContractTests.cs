@@ -227,6 +227,30 @@ public abstract class ItemTagStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenTagsOnSeveralVersionsOfOneObject_WhenListedByEhr_ThenTheContainerComesFirstThenTheVersionsInNumericOrder()
+    {
+        Scene scene = await CreateSceneAsync();
+        for (int trunk = 2; trunk <= 10; trunk++)
+        {
+            await CommitAsync(
+                scene.StoreSet,
+                Tenant1,
+                OpenEhrTestWrites.UpdateComposition(scene.EhrId, scene.CompositionUid, trunk, OpenEhrTestRm.At(trunk)));
+        }
+
+        // One key everywhere and set in reverse, so only the target decides the order; "10" sorts before "2" as text.
+        await ReplaceAsync(scene, scene.CompositionVersion(10), Tag("k", "v10"));
+        await ReplaceAsync(scene, scene.CompositionVersion(2), Tag("k", "v2"));
+        await ReplaceAsync(scene, scene.CompositionVersion(1), Tag("k", "v1"));
+        await ReplaceAsync(scene, scene.Composition, Tag("k", "container"));
+
+        IReadOnlyList<ItemTagRecord> listed = await ByEhrAsync(scene);
+
+        listed.Select(r => r.Tag.Value).ShouldBe(["container", "v1", "v2", "v10"]);
+        listed.Select(r => r.Target.TrunkVersion).ShouldBe([null, 1, 2, 10]);
+    }
+
+    [Fact]
     public async Task GivenFilters_WhenListedByEhr_ThenEachSelectsByExactTextAndTheyCombine()
     {
         Scene scene = await CreateSceneAsync();
