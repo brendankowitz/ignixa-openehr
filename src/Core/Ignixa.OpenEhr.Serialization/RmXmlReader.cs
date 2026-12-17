@@ -48,18 +48,12 @@ internal sealed class RmXmlReader
     private static readonly char[] XmlWhitespace = [' ', '\t', '\r', '\n'];
 
     private readonly XNamespace _namespace;
+    private readonly RmXmlNamespaceScope _scope;
 
-    /// <summary>
-    /// The in-scope namespace bindings of the element being read: prefix to the stack of URIs its enclosing declarations bind,
-    /// innermost last. Kept along the walk (<see cref="EnterScope"/>, <see cref="ExitScope"/>) so an <c>xsi:type</c> prefix resolves in
-    /// constant time; walking the ancestors' attributes for every lookup would make a document with many declarations and many
-    /// typed descendants quadratic within every budget.
-    /// </summary>
-    private readonly Dictionary<string, List<string>> _bindings = new(StringComparer.Ordinal);
-
-    private RmXmlReader(XNamespace ns)
+    private RmXmlReader(XNamespace ns, RmXmlNamespaceScope scope)
     {
         _namespace = ns;
+        _scope = scope;
     }
 
     /// <summary>How an element is reached, which decides the XML attributes it may carry besides namespace declarations and <c>xsi:type</c>.</summary>
@@ -76,7 +70,11 @@ internal sealed class RmXmlReader
     }
 
     /// <exception cref="OpenEhrXmlException">The tree does not describe a value of <paramref name="staticType"/>.</exception>
-    public static object Read(XElement root, RmTypeInfo staticType)
+    public static object Read(XElement root, RmTypeInfo staticType) => Read(root, staticType, new RmXmlNamespaceScope());
+
+    /// <summary>Reads with a caller-supplied namespace scope, whose counters the tests inspect afterwards.</summary>
+    /// <inheritdoc cref="Read(XElement, RmTypeInfo)"/>
+    internal static object Read(XElement root, RmTypeInfo staticType, RmXmlNamespaceScope scope)
     {
         var path = RmXmlPath.Root(RmXml.RootElementName(staticType));
         if (!RmXml.IsOpenEhrNamespace(root.Name.NamespaceName))
@@ -87,11 +85,13 @@ internal sealed class RmXmlReader
                 root);
         }
 
-        var reader = new RmXmlReader(root.Name.Namespace);
-        reader.EnterScope(root);
-        return staticType.IsEnumeration
+        var reader = new RmXmlReader(root.Name.Namespace, scope);
+        scope.Enter(root);
+        var value = staticType.IsEnumeration
             ? reader.ReadRootEnumeration(root, staticType, path)
             : reader.ReadObject(root, RmObjectSlot.ForRoot(staticType), null, Role.Root, path);
+        scope.Exit(root);
+        return value;
     }
 
     private static OpenEhrXmlException Error(string reason, RmXmlPath path, XObject location)
@@ -309,7 +309,7 @@ internal sealed class RmXmlReader
     }
 
     /// <summary>
-    /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_bindings"/>): an unprefixed name, or one whose prefix maps
+    /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_scope"/>): an unprefixed name, or one whose prefix maps
     /// to the document's openEHR namespace, names an RM type; one in the XML Schema namespace names a built-in type.
     /// </summary>
     private (bool IsXmlSchema, string LocalName) ResolveXsiType(XAttribute typeAttribute, RmXmlPath path)
@@ -328,7 +328,7 @@ internal sealed class RmXmlReader
             return (false, localName);
         }
 
-        var ns = LookupNamespace(prefix) ?? throw Error("The xsi:type prefix is not declared", path, typeAttribute);
+        var ns = _scope.Lookup(prefix) ?? throw Error("The xsi:type prefix is not declared", path, typeAttribute);
         if (ns == _namespace.NamespaceName)
         {
             return (false, localName);
@@ -337,42 +337,6 @@ internal sealed class RmXmlReader
         return ns == RmXml.XsNamespace
             ? (true, localName)
             : throw Error("The xsi:type is in neither the document's openEHR namespace nor the XML Schema namespace", path, typeAttribute);
-    }
-
-    /// <summary>The URI a prefix is bound to where the current element is read; <c>xml</c> is bound implicitly.</summary>
-    private string? LookupNamespace(string prefix) =>
-        _bindings.TryGetValue(prefix, out var uris) && uris.Count > 0 ? uris[^1]
-        : prefix == "xml" ? XNamespace.Xml.NamespaceName
-        : null;
-
-    /// <summary>Binds the prefixes an element declares, shadowing outer bindings of the same prefixes.</summary>
-    private void EnterScope(XElement element)
-    {
-        foreach (var attribute in element.Attributes())
-        {
-            if (attribute.IsNamespaceDeclaration && attribute.Name.Namespace == XNamespace.Xmlns)
-            {
-                if (!_bindings.TryGetValue(attribute.Name.LocalName, out var uris))
-                {
-                    _bindings.Add(attribute.Name.LocalName, uris = []);
-                }
-
-                uris.Add(attribute.Value);
-            }
-        }
-    }
-
-    /// <summary>Unbinds what <see cref="EnterScope"/> bound for the same element, restoring the outer bindings.</summary>
-    private void ExitScope(XElement element)
-    {
-        foreach (var attribute in element.Attributes())
-        {
-            if (attribute.IsNamespaceDeclaration && attribute.Name.Namespace == XNamespace.Xmlns)
-            {
-                var uris = _bindings[attribute.Name.LocalName];
-                uris.RemoveAt(uris.Count - 1);
-            }
-        }
     }
 
     private static void ReadXmlAttributes(XElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, Role role, RmXmlPath path)
@@ -524,9 +488,9 @@ internal sealed class RmXmlReader
     /// </summary>
     private object ReadSingle(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
     {
-        EnterScope(element);
+        _scope.Enter(element);
         var value = ReadValue(element, logical, storage, xsdTypeName, role, path);
-        ExitScope(element);
+        _scope.Exit(element);
         return value;
     }
 
