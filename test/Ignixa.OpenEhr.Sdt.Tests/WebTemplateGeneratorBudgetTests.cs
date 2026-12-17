@@ -127,7 +127,48 @@ public class WebTemplateGeneratorBudgetTests
         AssertWorkBoundary(template, Work(template));
     }
 
+    [Fact]
+    public void GivenANamePredicateWhoseEscapedNameReachesThePathLimit_WhenGenerated_ThenItPassesAndOneCharacterMoreIsRefused()
+    {
+        // Each quote is written escaped as two characters, so the limit is reached by the escaped length of the name.
+        var shortest = WebTemplateGenerator.Generate(NamedTwice("'")).Tree.SelfAndDescendants().Max(node => node.AqlPath.Length);
+        var extra = ArchetypePath.MaxLength - shortest;
+        var quotes = new string('\'', extra / 2);
+        var name = quotes + new string('x', extra - (2 * quotes.Length));
+
+        var longest = WebTemplateGenerator.Generate(NamedTwice("'" + name));
+        longest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length).ShouldBe(ArchetypePath.MaxLength);
+
+        var issue = WebTemplateTrees.Refusal(NamedTwice("'" + name + "x"));
+        issue.Code.ShouldBe("path-limit");
+        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
+        issue.Path.ShouldStartWith(OptXml.Cluster + "/items[at0001,'\\'\\'");
+    }
+
+    [Fact]
+    public void GivenANamePredicateFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
+    {
+        const int length = 4 * 1024 * 1024;
+        var template = NamedTwice(new string('x', length));
+        WebTemplateGenerator.Generate(NamedTwice("warm-up"));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var refusal = Should.Throw<WebTemplateGenerationException>(() => WebTemplateGenerator.Generate(template));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        refusal.Issue.Code.ShouldBe("path-limit");
+
+        // The path would hold the 4 Mi character name (8 MiB of UTF-16); the refusal allocates less than half of that.
+        allocated.ShouldBeLessThan(length);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>An element of the inline cluster whose name is constrained to <paramref name="name"/> or <c>o</c>, so its path carries the name.</summary>
+    private static OperationalTemplate NamedTwice(string name) =>
+        OptFixtures.Parse(OptXml.Template(
+            OptXml.Element("at0001", attributes: OptXml.NameList(false, name, "o")),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Named")));
 
     /// <summary>The work a reference whose target path passes <paramref name="siblings"/> elements adds to a template without it.</summary>
     private static int ReferenceWork(int siblings) =>

@@ -284,7 +284,10 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
   refuses the generation instead. This includes the template resolver's own work, also inside a replayed internal
   reference step (see Internal references).
-- A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`.
+- A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`. Its length,
+  escapes included, is counted before the path is built, and counting stops once it is past the limit, so a long
+  name predicate is refused without the path being built or the name escaped; only the part an issue path keeps is
+  built for the refusal.
 - `MaxReferenceHops` cannot exceed the hop limit of the template resolver (32), which would never be reached.
 - `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is
   refused with `output-limit` as soon as the next write would exceed it, and the stream overload copies the
