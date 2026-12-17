@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// Reads the constrained attributes of one value constraint (such as a <c>DV_COUNT</c>'s <c>magnitude</c>) for its
 /// inputs, and reports every constraint the inputs cannot express as <c>unrepresented-constraint</c>, so nothing is
-/// dropped silently. Reading an object costs one work unit; <see cref="ReportUnread"/> costs one per attribute.
+/// dropped silently. Reading an attribute costs one work unit; <see cref="ReportUnread"/> costs one per attribute.
 /// </summary>
 internal sealed class WebTemplateValueConstraint
 {
@@ -30,13 +30,19 @@ internal sealed class WebTemplateValueConstraint
     }
 
     /// <summary>
-    /// Returns the object constraining <paramref name="attribute"/>, or <see langword="null"/>. Only the first is used: further
-    /// alternatives are reported as unrepresented.
+    /// Returns the object constraining <paramref name="attribute"/>, or <see langword="null"/>, for one work unit charged
+    /// before the attributes are scanned. Only the first is used: further alternatives are reported as unrepresented.
     /// </summary>
     public CObject? Child(string attribute)
     {
         _read.Add(attribute);
-        var objects = _constraint?.FindAttributes(attribute).SelectMany(constrained => constrained.Children).Take(2).ToArray() ?? [];
+        if (_constraint is null)
+        {
+            return null;
+        }
+
+        _context.ChargeWork(1, _path);
+        var objects = _constraint.FindAttributes(attribute).SelectMany(constrained => constrained.Children).Take(2).ToArray();
         if (objects.Length == 0)
         {
             return null;
@@ -47,7 +53,6 @@ internal sealed class WebTemplateValueConstraint
             Unrepresented(attribute);
         }
 
-        _context.ChargeWork(1, _path);
         return objects[0];
     }
 
