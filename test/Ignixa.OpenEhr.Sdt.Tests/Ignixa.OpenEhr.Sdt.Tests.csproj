@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Core/Ignixa.OpenEhr.Sdt/Ignixa.OpenEhr.Sdt.csproj" />
+    <ProjectReference Include="../../src/Core/Ignixa.OpenEhr.Templates/Ignixa.OpenEhr.Templates.csproj" />
+    <ProjectReference Include="../../src/Core/Ignixa.OpenEhr.Paths/Ignixa.OpenEhr.Paths.csproj" />
+  </ItemGroup>
+
+  <!-- The vendored openEHR CNF templates and the openFHIR fixtures are the fixture corpus; copied under cnf/ and openfhir/ in the test output. -->
+  <ItemGroup>
+    <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt" Link="openfhir/Blood Pressure.opt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openfhir-fixtures/kds/laborbericht/KDS_Laborbericht.opt" Link="openfhir/KDS_Laborbericht.opt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Original test content and golden snapshots authored in this repository (MIT). -->
+    <None Update="TestData/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Golden/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
