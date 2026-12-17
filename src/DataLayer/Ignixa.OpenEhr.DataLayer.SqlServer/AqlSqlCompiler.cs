@@ -114,6 +114,7 @@ internal sealed partial class AqlSqlCompiler
         AqlFeature.SelectDistinct or AqlFeature.Top or AqlFeature.ColumnAlias or AqlFeature.PathColumn
         or AqlFeature.LiteralColumn or AqlFeature.NullLiteral
         or AqlFeature.CountStar or AqlFeature.CountPath or AqlFeature.CountDistinct or AqlFeature.Min or AqlFeature.Max
+        or AqlFeature.Sum or AqlFeature.Avg
         or AqlFeature.Contains or AqlFeature.ContainmentAnd or AqlFeature.ContainmentOr
         or AqlFeature.ArchetypePredicate or AqlFeature.EhrIdPredicate or AqlFeature.EhrIdPath
         or AqlFeature.WhereAnd or AqlFeature.WhereOr or AqlFeature.WhereNot or AqlFeature.Exists
@@ -1474,32 +1475,39 @@ internal sealed partial class AqlSqlCompiler
         }
     }
 
-    private AqlProjection Aggregate(AqlAggregate function, List<string> select)
+    /// <summary>
+    /// Lowers one aggregate column into <paramref name="select"/> through an explicit mapping per function, so no
+    /// function is ever emitted as another (M1-F8).
+    /// </summary>
+    private AqlProjection Aggregate(AqlAggregate function, List<string> select) => function.Function switch
     {
-        if (function.Function == AqlAggregateFunction.Count)
-        {
-            if (function.Argument is null)
-            {
-                select.Add("COUNT_BIG(*)");
-                return new AqlProjection(AqlProjectionKind.Count, "COUNT");
-            }
+        AqlAggregateFunction.Count => Count(function, select),
+        AqlAggregateFunction.Min => Extreme(function.Argument!, "MIN", select),
+        AqlAggregateFunction.Max => Extreme(function.Argument!, "MAX", select),
+        AqlAggregateFunction.Sum => Total(function.Argument!, AqlProjectionKind.Sum, "SUM", select),
+        AqlAggregateFunction.Avg => Total(function.Argument!, AqlProjectionKind.Average, "AVG", select),
+        _ => throw new AqlNotSupportedException($"The aggregate function {function.Function} is not supported."),
+    };
 
-            ValueRef reference = CountArgument(function.Argument);
-            string present = $"{reference.T} IS NOT NULL AND {reference.T} <> 0";
-            string distinctKey = reference.NodeKey ?? $"CONCAT({reference.T}, N':', DATALENGTH({reference.V}), N':', {reference.V} COLLATE {Bin2})";
-            select.Add(function.Distinct
-                ? $"COUNT_BIG(DISTINCT CASE WHEN {present} THEN {distinctKey} END)"
-                : $"COUNT_BIG(CASE WHEN {present} THEN 1 END)");
+    private AqlProjection Count(AqlAggregate function, List<string> select)
+    {
+        if (function.Argument is null)
+        {
+            select.Add("COUNT_BIG(*)");
             return new AqlProjection(AqlProjectionKind.Count, "COUNT");
         }
 
-        string name = function.Function switch
-        {
-            AqlAggregateFunction.Min => "MIN",
-            AqlAggregateFunction.Max => "MAX",
-            _ => throw new AqlNotSupportedException("Unsupported SQL Server AQL aggregate function."),
-        };
-        AqlIdentifiedPath argument = function.Argument!;
+        ValueRef reference = CountArgument(function.Argument);
+        string present = $"{reference.T} IS NOT NULL AND {reference.T} <> 0";
+        string distinctKey = reference.NodeKey ?? $"CONCAT({reference.T}, N':', DATALENGTH({reference.V}), N':', {reference.V} COLLATE {Bin2})";
+        select.Add(function.Distinct
+            ? $"COUNT_BIG(DISTINCT CASE WHEN {present} THEN {distinctKey} END)"
+            : $"COUNT_BIG(CASE WHEN {present} THEN 1 END)");
+        return new AqlProjection(AqlProjectionKind.Count, "COUNT");
+    }
+
+    private ValueRef AggregatedScalar(AqlIdentifiedPath argument, string name)
+    {
         ValueRef target = Resolve(argument);
         if (target.Shape != ValueShape.Scalar)
         {
@@ -1510,6 +1518,13 @@ internal sealed partial class AqlSqlCompiler
         {
             throw new AqlNotSupportedException($"{name} of the EHR is not supported; select a scalar path such as {argument.Variable}/ehr_id/value.");
         }
+
+        return target;
+    }
+
+    private AqlProjection Extreme(AqlIdentifiedPath argument, string name, List<string> select)
+    {
+        ValueRef target = AggregatedScalar(argument, name);
 
         // Seven columns: the number, text and instant extremes, then how many numbers, strings, instants and others
         // were seen, which tells the materializer what the extremes mean and whether the path mixes kinds.
@@ -1524,6 +1539,24 @@ internal sealed partial class AqlSqlCompiler
         select.Add($"COUNT_BIG(CASE WHEN {instant} THEN 1 END)");
         select.Add($"COUNT_BIG(CASE WHEN {target.T} IS NOT NULL AND {target.T} NOT IN (0, 1, 2) THEN 1 END)");
         return new AqlProjection(AqlProjectionKind.MinMax, name);
+    }
+
+    /// <summary>
+    /// SUM and AVG share four columns: the sums of the exact numbers' truncated integer parts (<c>decimal(38,0)</c>)
+    /// and of their fractions (<c>decimal(38,18)</c>), then the counts of numbers and of other values. Each number is
+    /// below 1e20 with at most 18 places, so neither SQL sum can overflow below 1e18 rows, and no partial sum's order
+    /// can make SQL refuse a total the materializer can return. The materializer adds the two sums exactly and, for
+    /// AVG, divides by the count only when the quotient needs no rounding; SQL <c>AVG</c> is never emitted.
+    /// </summary>
+    private AqlProjection Total(AqlIdentifiedPath argument, AqlProjectionKind kind, string name, List<string> select)
+    {
+        ValueRef target = AggregatedScalar(argument, name);
+        string number = ExactNumber(target);
+        select.Add($"SUM(CONVERT(decimal(38, 0), ROUND({number}, 0, 1)))");
+        select.Add($"SUM(CONVERT({NumberText}, {number} % 1))");
+        select.Add($"COUNT_BIG(CASE WHEN {target.T} = {JsonNumber} THEN 1 END)");
+        select.Add($"COUNT_BIG(CASE WHEN {target.T} IS NOT NULL AND {target.T} NOT IN (0, 2) THEN 1 END)");
+        return new AqlProjection(kind, name);
     }
 
     private ValueRef CountArgument(AqlIdentifiedPath argument)

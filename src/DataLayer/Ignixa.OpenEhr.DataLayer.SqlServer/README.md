@@ -16,6 +16,8 @@ When an offset-bearing stored `DV_DATE_TIME` is evaluated chronologically (a com
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
+`SUM` and `AVG` are exact in that domain and ignore missing values; over no values they return `null` and `COUNT` returns 0. SQL Server sums the integer parts and the fractions separately, so totals never overflow and SQL `AVG` is never used. The materializer returns `AVG` only when the exact mean has at most 18 decimal places, never rounding it, and either result only when it fits 28 significant digits. A path that also yields a string, date-time, Boolean, object or array, or an unsupported number, returns `NotSupported` for the whole query.
+
 `SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.
 
 Separate from output bounds, the SQL compiler checks static shape budgets on every AST before lowering or resolving a connection:

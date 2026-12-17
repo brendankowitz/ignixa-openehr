@@ -15,8 +15,6 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class AqlSqlCompilerAdmissionTests
 {
     [Theory]
-    [InlineData("SELECT SUM(c/name/value) FROM COMPOSITION c", "SUM")]
-    [InlineData("SELECT AVG(c/name/value) FROM COMPOSITION c", "AVG")]
     [InlineData("SELECT LENGTH(c/name/value) FROM COMPOSITION c", nameof(AqlFeature.StringFunction))]
     [InlineData("SELECT ABS(-1) FROM COMPOSITION c", nameof(AqlFeature.NumericFunction))]
     [InlineData("SELECT CURRENT_DATE() FROM COMPOSITION c", nameof(AqlFeature.TemporalFunction))]
@@ -41,13 +39,13 @@ public sealed class AqlSqlCompilerAdmissionTests
     [Fact]
     public void GivenUnsupportedFeatureAndOverBudgetAst_WhenCompiling_ThenTheFeatureIsRefusedFirst()
     {
-        AqlQuery query = Parse("SELECT SUM(c/name/value), c/uid/value FROM COMPOSITION c");
+        AqlQuery query = Parse("SELECT TERMINOLOGY('lookup', 'local', 'code=x'), c/uid/value FROM COMPOSITION c");
         var options = new SqlServerAqlOptions { MaxProjectedPaths = 1 };
 
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
             () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100, options));
 
-        error.Message.ShouldContain(nameof(AqlFeature.Sum));
+        error.Message.ShouldContain(nameof(AqlFeature.TerminologyFunction));
     }
 
     [Fact]

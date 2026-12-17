@@ -28,6 +28,15 @@ internal enum AqlProjectionKind
     /// <c>decimal(38,18)</c> or <c>bit</c>.
     /// </summary>
     Literal,
+
+    /// <summary>
+    /// Four columns: the sum of the numbers' integer parts as <c>decimal(38,0)</c>, the sum of their fractions as
+    /// <c>decimal(38,18)</c>, then the counts of numbers and of other values. Read as their exact total.
+    /// </summary>
+    Sum,
+
+    /// <summary>The four columns of <see cref="Sum"/>, read as the exact quotient of the total by the count of numbers.</summary>
+    Average,
 }
 
 /// <summary>One selected column's reader layout; <see cref="Function"/> names the aggregate in messages.</summary>
