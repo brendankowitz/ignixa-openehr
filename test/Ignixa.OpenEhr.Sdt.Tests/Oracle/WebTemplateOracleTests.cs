@@ -35,6 +35,30 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void GivenEveryUpload_WhenItsOptIsLinkedToItsCapture_ThenTheOptIsTheUploadedBytesAndTheTemplateIdIsTheRecordedOne()
+    {
+        var failures = OracleCases.Uploads()
+            .Select(upload => OracleCases.ProvenanceFailure(OracleCases.Load(upload.OptFile, upload.CaptureFile), upload.Sha256, upload.TemplateId))
+            .OfType<string>()
+            .ToArray();
+
+        failures.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAnUploadRecordForADifferentOpt_WhenCheckedForProvenance_ThenTheFailureNamesTheCaseAndBothMismatches()
+    {
+        var upload = OracleCases.Uploads().Single(candidate => candidate.OptFile == MinimalObservationOpt);
+        var other = OracleCases.Uploads().First(candidate => candidate.OptFile != MinimalObservationOpt);
+        var oracleCase = OracleCases.Load(upload.OptFile, upload.CaptureFile);
+
+        OracleCases.ProvenanceFailure(oracleCase, upload.Sha256, upload.TemplateId).ShouldBeNull();
+        OracleCases.ProvenanceFailure(oracleCase, other.Sha256, other.TemplateId).ShouldBe(
+            $"{oracleCase.Name}: '{MinimalObservationOpt}' has SHA-256 {upload.Sha256}, the upload log recorded {other.Sha256}; "
+            + $"generated templateId '{oracleCase.TemplateId}', the upload log recorded template_id '{other.TemplateId}'");
+    }
+
+    [Fact]
     public void GivenEveryCapture_WhenComparedWithTheGeneratedWebTemplate_ThenEveryDifferenceIsClassifiedByExactlyOneRule()
     {
         var table = OracleRuleTable.Load();
