@@ -80,7 +80,7 @@ the parse and before the `ehr_id` scoping and the executor, so stored queries (w
 | Option | Effect | Problem | HTTP | Text |
 | --- | --- | --- | --- | --- |
 | `DefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
-| `MaxFetch` | a request `fetch` above it is refused and nothing runs; a request with no `fetch` is not bounded by it (only `DefaultFetch` bounds such a request) | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
+| `MaxFetch` | a request `fetch` above it is refused and nothing runs; a request with no `fetch` is not bounded by it, only by the query's `LIMIT` (see `MaxLimit`) or, for a query without one, by `DefaultFetch` | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
 | `MaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
 
 `{N}` is the configured maximum, server configuration rather than a submitted value, so the text may state it. Each
@@ -310,16 +310,27 @@ newer change. A load that read the store before an eviction or publication is no
 longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
 holds always come from one text (`CatalogTemplate.Parse`).
 
-**Known limit (bootstrapped FHIR Connect templates).** Replacing or deleting a template the tenant's installed FHIR
-Connect engine was built over (one the FHIR integration's bootstrap provisioned) does not rebuild that engine, which
-keeps the old parse: `$commit` and the sync job compose against the old structure (a COMPOSITION the new text refuses is
-422, and after a deletion the template is not known), and `$tofhir` maps the old structure. Every later reload of the
-tenant then fails as "differs", since the bootstrap OPT file no longer matches the stored text (after a deletion a
-reload adds the file's text again, unless another upload took the id). Once a stored composition uses the new text,
-restoring the original is refused (referenced), so the reload stays failing until the bootstrap files change. Remedy:
-update the tenant's bootstrap OPT file to the new text and reload, or do not replace or delete bootstrapped templates.
-A follow-up is recorded: refuse replacing or deleting a template the installed engine uses, or reload the engine on
-such a change. Nothing enforces this today.
+**Known limit (bootstrapped FHIR Connect templates).** The tenant's installed FHIR Connect engine keeps the parses it was
+built over, and nothing rebuilds it when one of those templates (one the FHIR integration's bootstrap provisioned)
+changes. Three paths change one: `ReplaceTemplateCommand`, `DeleteTemplateCommand`, and, under the default
+`ReplaceUnreferenced` policy, a plain upload (`POST /definition/template/adl1.4`) of different text under the template id
+while no stored composition uses it. Until the engine is rebuilt, `$commit` and the sync job compose against the old
+structure (a COMPOSITION the new text refuses is 422, and after a deletion the template is not known), and `$tofhir`
+maps the old structure. The two kinds of change then differ:
+
+- **Replaced** (by the admin request or by an upload): every later reload of the tenant fails as "differs", since the
+  bootstrap OPT file no longer matches the stored text. Remedy: update the tenant's bootstrap OPT file to the new text
+  and reload; or, while no stored composition uses the new text, restore the original text (replace or upload it again)
+  and reload. Once a composition uses the new text the original is refused (referenced), so only the file update helps.
+- **Deleted**: the engine is stale until the next reload, which adds the file's text again and rebuilds the engine, so a
+  reload fixes it. Only if another upload took the id with different text meanwhile does that reload fail as "differs"
+  (the replaced case's remedy then applies).
+
+Mitigation: for a tenant with bootstrapped templates, set `TemplateUploadOptions.Reupload` to `Reject`, so an upload
+never replaces a template, and do not replace or delete bootstrapped templates. A follow-up is recorded: refuse
+replacing or deleting a template the installed engine uses, by every path (the replace and delete requests and an
+upload's replacement), or rebuild the engine on such a change. Nothing enforces this today.
+
 **Revision precondition.** A writer validates a COMPOSITION against its template outside the store's transaction, so a
 replacement or deletion between the check and the commit would otherwise store a composition against text it was never
 validated with. Each template's `TemplateRevision` is the lower-case hex SHA-256 of its stored text as strict UTF-8 (no
@@ -482,9 +493,13 @@ upload route's re-upload policy: bootstrap never replaces a template); one it ha
 unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
 one stored with other text then is the "differs" failure. One deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
-tenant, the result of the one that started last wins. A template the bootstrap provisioned and an administrator later replaced or deleted leaves
-the installed engine on the old parse and makes every later reload fail as "differs" until the tenant's OPT file is
-updated to the new text (see the known limit under [Template lifecycle](#template-lifecycle)).
+tenant, the result of the one that started last wins. A template the bootstrap provisioned that is later changed (by
+`ReplaceTemplateCommand`, `DeleteTemplateCommand`, or, under the default `ReplaceUnreferenced` policy, an upload of
+different text while no composition uses it) leaves the installed engine on the old parse. A replaced template makes every
+later reload fail as "differs" until the tenant's OPT file is updated to the new text (or, while no composition uses the
+new text, the original is restored); a deleted one is re-added and the engine rebuilt by the next reload, which fails as
+"differs" only if another upload took the id with different text meanwhile. See the known limit under
+[Template lifecycle](#template-lifecycle), which also names the mitigation (`TemplateUploadOptions.Reupload` = `Reject`).
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
