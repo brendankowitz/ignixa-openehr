@@ -41,12 +41,12 @@ bool ok = ArchetypePath.TryParse(text, out ArchetypePath? parsed);
 
 ### Grammar migration
 
-`ArchetypePath.Parse` still uses the hand-written `ArchetypePathParser`. The internal `ArchetypePathGrammar` is a Superpower candidate that will replace it. It is predictive and forward-only, with no `Try`, and reads steps, groups and terms in loops. The candidate must match the legacy parser exactly: the same result structure, spans and issue tuples, with the same diagnostic precedence.
+`ArchetypePath.Parse` and `TryParse` now run the internal Superpower `ArchetypePathGrammar`; their signatures and results are unchanged. It is predictive and forward-only, with no `Try`, and reads steps, groups and terms in loops. It must match the legacy hand-written `ArchetypePathParser` exactly: the same result structure, spans and issue tuples, with the same diagnostic precedence. The legacy parser stays, internal and unreachable from the public API, only as the live differential target until it is deleted.
 
 `Paths.Tests/Oracle` pins this parity:
 
 - `LegacyPathStructures.cs` holds structural snapshots generated only from the legacy parser at commit `208a6621`, by `New-LegacyPathStructures.ps1`.
-- The candidate must reproduce those snapshots, inputs derived from them, and 42,000 seeded inputs (seed `17172025`).
+- The public entry must reproduce those snapshots, and match the legacy parser called directly on inputs derived from them and on 42,000 seeded inputs (seed `17172025`).
 
 ## Reading
 

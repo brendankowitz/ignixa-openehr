@@ -6,38 +6,38 @@
 namespace Ignixa.OpenEhr.Paths.Tests.Oracle;
 
 /// <summary>
-/// Compares the Superpower candidate (<see cref="ArchetypePathGrammar"/>) with the legacy parser: against the
-/// generated fixtures, and live over derived and seeded inputs. Every public property, including spans and whole
-/// issue tuples, must match; no difference is approved.
+/// Compares the public route, <see cref="ArchetypePath.Parse"/> (now the Superpower <see cref="ArchetypePathGrammar"/>),
+/// with the legacy parser called directly: against the generated fixtures, and live over derived and seeded inputs.
+/// Every public property, including spans and whole issue tuples, must match; no difference is approved.
 /// </summary>
-public sealed class CandidateParityTests
+public sealed class PublicEntryParityTests
 {
     private const int ReportedMismatches = 20;
 
     private static readonly Func<string, ArchetypePathParseResult> Legacy = ArchetypePathParser.Parse;
-    private static readonly Func<string, ArchetypePathParseResult> Candidate = ArchetypePathGrammar.Parse;
+    private static readonly Func<string, ArchetypePathParseResult> Public = ArchetypePath.Parse;
 
     [Fact]
-    public void GivenNamedVectors_WhenParsedByCandidate_ThenStructuresMatchFixtures() =>
-        OracleCheck.NamedMismatches(Candidate).ShouldBeEmpty();
+    public void GivenNamedVectors_WhenParsedByPublicEntry_ThenStructuresMatchFixtures() =>
+        OracleCheck.NamedMismatches(Public).ShouldBeEmpty();
 
     [Fact]
-    public void GivenCallerShapes_WhenParsedByCandidate_ThenStructuresMatchFixtures() =>
-        OracleCheck.CallerMismatches(Candidate).ShouldBeEmpty();
+    public void GivenCallerShapes_WhenParsedByPublicEntry_ThenStructuresMatchFixtures() =>
+        OracleCheck.CallerMismatches(Public).ShouldBeEmpty();
 
     [Fact]
-    public void GivenTemplateCorpus_WhenParsedByCandidate_ThenStructuresMatchFixtures() =>
-        OracleCheck.TemplateMismatches(Candidate).ShouldBeEmpty();
+    public void GivenTemplateCorpus_WhenParsedByPublicEntry_ThenStructuresMatchFixtures() =>
+        OracleCheck.TemplateMismatches(Public).ShouldBeEmpty();
 
     [Fact]
     public void GivenSuccessfulParse_WhenTextRead_ThenItIsTheInputInstance() =>
-        OracleCheck.TextIdentityMismatches(PathVectors.Named.Select(vector => vector.Text).Concat(PathVectors.Callers), Candidate)
+        OracleCheck.TextIdentityMismatches(PathVectors.Named.Select(vector => vector.Text).Concat(PathVectors.Callers), Public)
             .ShouldBeEmpty();
 
     // The shapes callers build from parsed paths: each segment on its own (by span), a child appended, and a
     // single-attribute absolute path.
     [Fact]
-    public void GivenPathsDerivedFromCallerShapes_WhenParsedByBoth_ThenStructuresMatch()
+    public void GivenPathsDerivedFromCallerShapes_WhenParsedByLegacyAndPublicEntry_ThenStructuresMatch()
     {
         var derived = new List<string>();
         foreach (var text in PathVectors.Callers.Concat(PathVectors.Named.Select(vector => vector.Text)))
@@ -64,7 +64,7 @@ public sealed class CandidateParityTests
     }
 
     [Fact]
-    public void GivenSeededInputs_WhenParsedByBoth_ThenStructuresMatch()
+    public void GivenSeededInputs_WhenParsedByLegacyAndPublicEntry_ThenStructuresMatch()
     {
         var inputs = PathFuzz.Inputs(valid: 12_000, mutated: 16_000, arbitrary: 12_000, boundary: 2_000).ToList();
         inputs.Count.ShouldBe(42_000);
@@ -87,12 +87,12 @@ public sealed class CandidateParityTests
     }
 
     [Fact]
-    public void GivenFixtures_WhenParsedByCandidateConcurrently_ThenEveryParseMatches()
+    public void GivenFixtures_WhenParsedByPublicEntryConcurrently_ThenEveryParseMatches()
     {
         var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
         Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>
         {
-            foreach (var mismatch in OracleCheck.NamedMismatches(Candidate).Concat(OracleCheck.CallerMismatches(Candidate)))
+            foreach (var mismatch in OracleCheck.NamedMismatches(Public).Concat(OracleCheck.CallerMismatches(Public)))
             {
                 failures.Add(mismatch);
             }
@@ -104,7 +104,7 @@ public sealed class CandidateParityTests
     // Surrogates are compared as whole records, not through theory data: xUnit serializes theory data as UTF-8, which
     // replaces lone surrogates.
     [Fact]
-    public void GivenSurrogatesAndUnicodeWhitespace_WhenParsedByBoth_ThenStructuresMatch()
+    public void GivenSurrogatesAndUnicodeWhitespace_WhenParsedByLegacyAndPublicEntry_ThenStructuresMatch()
     {
         string[] texts =
         [
@@ -118,37 +118,37 @@ public sealed class CandidateParityTests
     }
 
     [Fact]
-    public void GivenTextsAroundTheLengthCap_WhenParsedByCandidate_ThenOnlyTheLengthIsChecked()
+    public void GivenTextsAroundTheLengthCap_WhenParsedByPublicEntry_ThenOnlyTheLengthIsChecked()
     {
         var max = "/" + new string('a', ArchetypePath.MaxLength - 1);
-        Candidate(max).Path.ShouldNotBeNull().Segments.ShouldHaveSingleItem().Span.ShouldBe(new ArchetypePathSpan(1, ArchetypePath.MaxLength - 1));
+        Public(max).Path.ShouldNotBeNull().Segments.ShouldHaveSingleItem().Span.ShouldBe(new ArchetypePathSpan(1, ArchetypePath.MaxLength - 1));
 
         // The limit is reported before any syntax: the overlong text here also ends with '/'.
         var over = new string('/', ArchetypePath.MaxLength + 7);
-        Candidate(over).Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+        Public(over).Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
             ArchetypePathIssueKind.LimitExceeded, "A path can be at most 4096 characters long.", new ArchetypePathSpan(ArchetypePath.MaxLength, 7)));
     }
 
     // Groups, terms and segments are consumed by loops, not recursion: the longest flat inputs parse fully.
     [Fact]
-    public void GivenMaximalFlatInputs_WhenParsedByCandidate_ThenEverySegmentAndPredicateIsKept()
+    public void GivenMaximalFlatInputs_WhenParsedByPublicEntry_ThenEverySegmentAndPredicateIsKept()
     {
         const int Parents = (ArchetypePath.MaxLength - 2) / 3;
         var segments = string.Concat(Enumerable.Repeat("/..", Parents)) + "/a";
-        Candidate(segments).Path.ShouldNotBeNull().Segments.Length.ShouldBe(Parents + 1);
+        Public(segments).Path.ShouldNotBeNull().Segments.Length.ShouldBe(Parents + 1);
 
         var spaced = "/a[" + new string(' ', ArchetypePath.MaxLength - 10) + "at0001]";
         spaced.Length.ShouldBe(ArchetypePath.MaxLength);
-        Candidate(spaced).Path.ShouldNotBeNull().Segments[0].NodeId.ShouldNotBeNull().Span
+        Public(spaced).Path.ShouldNotBeNull().Segments[0].NodeId.ShouldNotBeNull().Span
             .ShouldBe(new ArchetypePathSpan(ArchetypePath.MaxLength - 7, 6));
 
         var quoted = "/a[at0001,'" + new string('q', ArchetypePath.MaxLength - 13) + "']";
-        Candidate(quoted).Path.ShouldNotBeNull().Segments[0].Name.ShouldNotBeNull().Value.Length.ShouldBe(ArchetypePath.MaxLength - 13);
+        Public(quoted).Path.ShouldNotBeNull().Segments[0].Name.ShouldNotBeNull().Value.Length.ShouldBe(ArchetypePath.MaxLength - 13);
 
         // A long run of 'and' terms is read term by term; the second node id is the first conflict.
         var terms = "/a[at0001" + string.Concat(Enumerable.Repeat(" and at0002", (ArchetypePath.MaxLength - 10) / 11)) + "]";
         Mismatches([segments, spaced, quoted, terms]).ShouldBeEmpty();
-        Candidate(terms).Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+        Public(terms).Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
             ArchetypePathIssueKind.Conflict, "A segment can have only one node id.", new ArchetypePathSpan(14, 6)));
     }
 
@@ -162,7 +162,7 @@ public sealed class CandidateParityTests
             string actual;
             try
             {
-                var result = Candidate(text);
+                var result = Public(text);
                 actual = ArchetypePathStructure.Canonical(text, result)
                     + (result.Path is { } path && !ReferenceEquals(path.Text, text) ? "\nText is a copy" : string.Empty);
             }

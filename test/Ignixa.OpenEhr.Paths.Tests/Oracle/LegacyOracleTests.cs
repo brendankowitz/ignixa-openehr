@@ -38,13 +38,6 @@ public sealed class LegacyOracleTests
         OracleCheck.TemplateMismatches(Legacy).ShouldBeEmpty();
 
     [Fact]
-    public void GivenPublicEntry_WhenParsed_ThenItIsStillTheLegacyParser()
-    {
-        OracleCheck.NamedMismatches(ArchetypePath.Parse).ShouldBeEmpty();
-        OracleCheck.CallerMismatches(ArchetypePath.Parse).ShouldBeEmpty();
-    }
-
-    [Fact]
     public void GivenSuccessfulParse_WhenTextRead_ThenItIsTheInputInstance() =>
         OracleCheck.TextIdentityMismatches(PathVectors.Named.Select(vector => vector.Text).Concat(PathVectors.Callers), Legacy)
             .ShouldBeEmpty();
