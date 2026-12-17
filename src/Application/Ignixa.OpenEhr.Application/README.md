@@ -463,8 +463,10 @@ links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
 Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
 (`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
 concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing;
-each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text
-(ordinal) is unchanged. Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
+each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the
+upload route's re-upload policy: bootstrap never replaces a template); one it has with identical text (ordinal) is
+unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
+one stored with other text then is the "differs" failure. Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
 

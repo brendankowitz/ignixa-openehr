@@ -34,7 +34,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// <see cref="TemplateCatalog.Warm"/>.
 /// </summary>
 /// <remarks>
-/// A template id the tenant already has is decided by <see cref="TemplateUploadOptions.Reupload"/>. With
+/// A template id the tenant already has is <see cref="OpenEhrProblem.AlreadyExists"/> for an add-only command
+/// (<see cref="UploadTemplateCommand.AddOnly"/>, the FHIR bootstrap's); otherwise it is decided by
+/// <see cref="TemplateUploadOptions.Reupload"/>. With
 /// <see cref="TemplateReuploadPolicy.Reject"/> the upload is <see cref="OpenEhrProblem.AlreadyExists"/> and the stored
 /// template is kept. With <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/> (the default): text ordinal-equal to the
 /// stored text succeeds and changes nothing, answering the stored template's metadata (its created timestamp is the first
@@ -103,7 +105,7 @@ public sealed class UploadTemplateHandler(
 
         // The stored template is kept unless the policy replaces it, and its text may differ from this one, so nothing parsed
         // here is cached until this text is stored.
-        return _uploadOptions.Reupload == TemplateReuploadPolicy.Reject
+        return request.AddOnly || _uploadOptions.Reupload == TemplateReuploadPolicy.Reject
             ? new OpenEhrProblem.AlreadyExists(TemplateIdTaken)
             : await ReuploadAsync(request.TenantId, template, record, change, cancellationToken);
     }

@@ -50,13 +50,12 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// id must have identical text; a template the tenant already has must have identical text (ordinal); and
 /// <c>mappings/**</c> is loaded with the default load options, a fatal load issue rejecting it. So a predictable refusal
 /// stores nothing. Then each template the tenant does not have is provisioned through <see cref="UploadTemplateCommand"/>.
-/// A template the tenant has is never changed or removed. Provisioning itself is not atomic: when it is canceled, the
-/// templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. A template another request
-/// uploads under an absent template id between the comparison and the provisioning is decided by the upload's re-upload
-/// policy (<see cref="TemplateUploadOptions.Reupload"/>): the same text is provisioned (the stored template is
-/// kept); other text is a failure with <see cref="TemplateReuploadPolicy.Reject"/>, or when the storage cannot replace
-/// templates or a stored composition already uses it, and is otherwise replaced by the tenant's OPT file, the text the
-/// engine is built over. Finally the engine is built over the mappings and every bootstrapped template, with
+/// The tenant's templates are never changed or removed: provisioning only adds (<see cref="UploadTemplateCommand.AddOnly"/>,
+/// whatever the upload route's re-upload policy), and a template another request stores under an absent template id
+/// between the comparison and the provisioning is compared again, the same text counting unchanged and other text a
+/// failure. Provisioning itself is not atomic: when it is canceled, or a concurrent upload takes a template id with other
+/// text, the templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. Finally the
+/// engine is built over the mappings and every bootstrapped template, with
 /// the tenant's carried security labels and the default data-type converter, and installed (see
 /// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>
@@ -383,7 +382,8 @@ public sealed class BootstrapFhirConnectHandler
         List<string> failures = [];
         foreach (ParsedOpt opt in absent)
         {
-            OpenEhrResult<TemplateView> result = await _upload.HandleAsync(new UploadTemplateCommand(tenantId, opt.File.Text), cancellationToken).ConfigureAwait(false);
+            OpenEhrResult<TemplateView> result = await _upload.HandleAsync(
+                new UploadTemplateCommand(tenantId, opt.File.Text) { AddOnly = true }, cancellationToken).ConfigureAwait(false);
             if (result.IsSuccess)
             {
                 provisioned++;
