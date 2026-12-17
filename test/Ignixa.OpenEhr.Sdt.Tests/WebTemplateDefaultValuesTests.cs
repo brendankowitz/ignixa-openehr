@@ -29,56 +29,122 @@ public class WebTemplateDefaultValuesTests
     [Fact]
     public void GivenVitalSignsProportionDefault_WhenMappedAndApplied_ThenNumeratorAndDenominatorDefaultToZero()
     {
-        var defaults = Map(OptFixtures.Load(OptFixtures.VitalSigns).DefaultValues.Single(), "DV_PROPORTION");
+        var mapping = Map(OptFixtures.Load(OptFixtures.VitalSigns).DefaultValues.Single(), "DV_PROPORTION").ShouldNotBeNull();
         var probe = InputProbe.Of(OptFixtures.VitalSigns, PulseOximetry, SpO2);
 
-        defaults.ShouldBe([new WebTemplateInputDefault("numerator", WebTemplateScalar.FromDecimal(0.0)), new WebTemplateInputDefault("denominator", WebTemplateScalar.FromDecimal(0.0))]);
-        OptFixtures.Json(WebTemplateDefaultValues.Apply(probe.Result.Inputs, defaults!, probe.Context, probe.Path)!).ShouldBe(
+        mapping.Defaults.ShouldBe([new WebTemplateInputDefault("numerator", WebTemplateScalar.FromDecimal(0.0)), new WebTemplateInputDefault("denominator", WebTemplateScalar.FromDecimal(0.0))]);
+        mapping.Incomplete.ShouldBeFalse();
+        OptFixtures.Json(WebTemplateDefaultValues.Apply(probe.Result.Inputs, mapping.Defaults, probe.Context, probe.Path)!).ShouldBe(
             "[{\"suffix\":\"numerator\",\"type\":\"DECIMAL\",\"validation\":{\"range\":{\"minOp\":\">=\",\"min\":0.0,\"maxOp\":\"<=\",\"max\":100.0}},\"defaultValue\":0.0},"
             + "{\"suffix\":\"denominator\",\"type\":\"DECIMAL\",\"validation\":{\"range\":{\"minOp\":\">=\",\"min\":100.0,\"maxOp\":\"<=\",\"max\":100.0}},\"defaultValue\":0.0}]");
     }
 
     [Fact]
     public void GivenTextDefault_WhenMapped_ThenItIsTheValue() =>
-        Map(Default("DV_TEXT", "<value>a &amp; b</value>"), "DV_TEXT")
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("a & b"))]);
+        ShouldMap(Default("DV_TEXT", "<value>a &amp; b</value>"), "DV_TEXT", false, new WebTemplateInputDefault(null, WebTemplateScalar.FromText("a & b")));
 
     [Fact]
-    public void GivenCodedTextDefault_WhenMapped_ThenItIsTheCode() =>
-        Map(
-                Default("DV_CODED_TEXT", "<value>Green</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0011</code_string></defining_code>"),
-                "DV_CODED_TEXT")
-            .ShouldBe([new WebTemplateInputDefault("code", WebTemplateScalar.FromText("at0011"))]);
+    public void GivenTextDefaultWithMappings_WhenMapped_ThenItIsTheValueAndIncomplete() =>
+        ShouldMap(
+            Default("DV_TEXT", "<value>x</value><hyperlink><value>http://example.org</value></hyperlink><formatting>bold</formatting><mappings><match>=</match></mappings>"),
+            "DV_TEXT",
+            true,
+            new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x")));
+
+    // The input presets only the code: the coded value's own text and terminology are not carried, so it is incomplete.
+    [Fact]
+    public void GivenCodedTextDefault_WhenMapped_ThenItIsTheCodeAndIncomplete() =>
+        ShouldMap(
+            Default("DV_CODED_TEXT", "<value>Green</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0011</code_string></defining_code>"),
+            "DV_CODED_TEXT",
+            true,
+            new WebTemplateInputDefault("code", WebTemplateScalar.FromText("at0011")));
 
     [Fact]
-    public void GivenOrdinalDefault_WhenMapped_ThenItIsTheSymbolCode() =>
-        Map(
-                Default("DV_ORDINAL", "<value>2</value><symbol><value>Two</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0015</code_string></defining_code></symbol>"),
-                "DV_ORDINAL")
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("at0015"))]);
+    public void GivenCodedTextDefaultWithOnlyTheCode_WhenMapped_ThenItIsComplete() =>
+        ShouldMap(
+            Default("DV_CODED_TEXT", "<defining_code><code_string>at0011</code_string></defining_code>"),
+            "DV_CODED_TEXT",
+            false,
+            new WebTemplateInputDefault("code", WebTemplateScalar.FromText("at0011")));
 
     [Fact]
-    public void GivenQuantityDefault_WhenMapped_ThenItIsMagnitudeAndUnit() =>
-        Map(Default("DV_QUANTITY", "<magnitude> 37.5 </magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY")
-            .ShouldBe([new WebTemplateInputDefault("magnitude", WebTemplateScalar.FromDecimal(37.5)), new WebTemplateInputDefault("unit", WebTemplateScalar.FromText("Cel"))]);
+    public void GivenOrdinalDefault_WhenMapped_ThenItIsTheSymbolCodeAndIncomplete() =>
+        ShouldMap(
+            Default("DV_ORDINAL", "<value>2</value><symbol><value>Two</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0015</code_string></defining_code></symbol>"),
+            "DV_ORDINAL",
+            true,
+            new WebTemplateInputDefault(null, WebTemplateScalar.FromText("at0015")));
+
+    [Fact]
+    public void GivenQuantityDefaultWithPrecision_WhenMapped_ThenItIsMagnitudeAndUnitAndIncomplete() =>
+        ShouldMap(
+            Default("DV_QUANTITY", "<magnitude> 37.5 </magnitude><units>Cel</units><precision>1</precision>"),
+            "DV_QUANTITY",
+            true,
+            new WebTemplateInputDefault("magnitude", WebTemplateScalar.FromDecimal(37.5)),
+            new WebTemplateInputDefault("unit", WebTemplateScalar.FromText("Cel")));
 
     [Fact]
     public void GivenCountDefault_WhenMapped_ThenItIsTheMagnitude() =>
-        Map(Default("DV_COUNT", "<magnitude>3</magnitude>"), "DV_COUNT")
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromInteger(3))]);
+        ShouldMap(Default("DV_COUNT", "<magnitude>3</magnitude>"), "DV_COUNT", false, new WebTemplateInputDefault(null, WebTemplateScalar.FromInteger(3)));
 
     [Fact]
     public void GivenBooleanDefault_WhenMapped_ThenItIsTheValue() =>
-        Map(Default("DV_BOOLEAN", "<value>true</value>"), "DV_BOOLEAN")
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromBoolean(true))]);
+        ShouldMap(Default("DV_BOOLEAN", "<value>true</value>"), "DV_BOOLEAN", false, new WebTemplateInputDefault(null, WebTemplateScalar.FromBoolean(true)));
 
     [Theory]
     [InlineData("DV_DATE", "2024-02-29")]
     [InlineData("DV_TIME", "10:30:00")]
     [InlineData("DV_DATE_TIME", "2024-02-29T10:30:00Z")]
     public void GivenTemporalDefault_WhenMapped_ThenItIsTheValueText(string rmType, string value) =>
-        Map(Default(rmType, "<value>" + value + "</value>"), rmType)
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText(value))]);
+        ShouldMap(Default(rmType, "<value>" + value + "</value>"), rmType, false, new WebTemplateInputDefault(null, WebTemplateScalar.FromText(value)));
+
+    [Fact]
+    public void GivenCompleteDefault_WhenPreset_ThenTheInputsCarryItWithoutWarning()
+    {
+        var probe = InputProbe.Unconstrained("DV_QUANTITY");
+
+        var inputs = WebTemplateDefaultValues.Preset(probe.Result.Inputs, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units>"), "DV_QUANTITY", probe.Context, probe.Path);
+
+        OptFixtures.Json(inputs).ShouldBe("[{\"suffix\":\"magnitude\",\"type\":\"DECIMAL\",\"defaultValue\":37.5},{\"suffix\":\"unit\",\"type\":\"TEXT\",\"defaultValue\":\"Cel\"}]");
+        probe.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenIncompleteDefault_WhenPreset_ThenWhatMapsIsAppliedAndTheRestIsReportedAtThePath()
+    {
+        var probe = InputProbe.Unconstrained("DV_QUANTITY");
+
+        var inputs = WebTemplateDefaultValues.Preset(
+            probe.Result.Inputs, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY", probe.Context, probe.Path);
+
+        OptFixtures.Json(inputs).ShouldBe("[{\"suffix\":\"magnitude\",\"type\":\"DECIMAL\",\"defaultValue\":37.5},{\"suffix\":\"unit\",\"type\":\"TEXT\",\"defaultValue\":\"Cel\"}]");
+        probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
+
+    [Fact]
+    public void GivenUnmappableDefault_WhenPreset_ThenTheInputsAreUnchangedAndItIsReportedAtThePath()
+    {
+        var probe = InputProbe.Unconstrained("DV_COUNT");
+
+        var inputs = WebTemplateDefaultValues.Preset(probe.Result.Inputs, Default("DV_COUNT", "<magnitude>three</magnitude>"), "DV_COUNT", probe.Context, probe.Path);
+
+        inputs.ShouldBeSameAs(probe.Result.Inputs);
+        probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
+
+    [Fact]
+    public void GivenDefaultThatDoesNotFitTheInputs_WhenPreset_ThenTheInputsAreUnchangedAndItIsReportedAtThePath()
+    {
+        var probe = InputProbe.Unconstrained("DV_TEXT");
+
+        var inputs = WebTemplateDefaultValues.Preset(
+            probe.Result.Inputs, Default("DV_CODED_TEXT", "<defining_code><code_string>at0011</code_string></defining_code>"), "DV_CODED_TEXT", probe.Context, probe.Path);
+
+        inputs.ShouldBeSameAs(probe.Result.Inputs);
+        probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
 
     [Theory]
     [InlineData("DV_TEXT", "<value>x</value>", "DV_CODED_TEXT")]
@@ -118,8 +184,11 @@ public class WebTemplateDefaultValuesTests
     [InlineData("", "\n")]
     [InlineData("\r\n  ", "\r\n")]
     public void GivenWhitespaceAroundTheRootElement_WhenMapped_ThenItIsIgnored(string before, string after) =>
-        Map(new TemplateDefaultValue("/", "value", "DV_TEXT", before + "<default_value><value>x</value></default_value>" + after), "DV_TEXT")
-            .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x"))]);
+        ShouldMap(
+            new TemplateDefaultValue("/", "value", "DV_TEXT", before + "<default_value><value>x</value></default_value>" + after),
+            "DV_TEXT",
+            false,
+            new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x")));
 
     [Fact]
     public void GivenDefaultLongerThanOneMebiCharacters_WhenMapped_ThenItIsUnmappable()
@@ -192,8 +261,15 @@ public class WebTemplateDefaultValuesTests
         applied.Single().List.Count.ShouldBe(3);
     }
 
-    private static IReadOnlyList<WebTemplateInputDefault>? Map(TemplateDefaultValue value, string targetRmType) =>
+    private static WebTemplateDefaultMapping? Map(TemplateDefaultValue value, string targetRmType) =>
         WebTemplateDefaultValues.Map(value, targetRmType, OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure)), "/p");
+
+    private static void ShouldMap(TemplateDefaultValue value, string targetRmType, bool incomplete, params WebTemplateInputDefault[] expected)
+    {
+        var mapping = Map(value, targetRmType).ShouldNotBeNull();
+        mapping.Defaults.ShouldBe(expected);
+        mapping.Incomplete.ShouldBe(incomplete);
+    }
 
     private static TemplateDefaultValue Default(string rmType, string body) =>
         new(

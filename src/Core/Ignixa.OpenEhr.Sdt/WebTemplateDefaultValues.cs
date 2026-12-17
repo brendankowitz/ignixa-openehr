@@ -13,8 +13,8 @@ namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>
 /// Maps template-level default values (<see cref="OperationalTemplate.DefaultValues"/>) of simple data value types onto
-/// the inputs of the node they apply to (design C.3). A default that cannot be mapped yields <see langword="null"/>; the
-/// caller reports it as <c>unrepresented-constraint</c> at its path.
+/// the inputs of the node they apply to (design C.3). A default that cannot be mapped, or only in part, is reported as
+/// <c>unrepresented-constraint</c> at its path (<see cref="Preset"/>).
 /// </summary>
 internal static class WebTemplateDefaultValues
 {
@@ -56,9 +56,35 @@ internal static class WebTemplateDefaultValues
     }
 
     /// <summary>
+    /// Returns <paramref name="inputs"/> with the parts of <paramref name="value"/> they can carry preset, and reports
+    /// <c>unrepresented-constraint</c> at <paramref name="path"/> when the default cannot be mapped or applied (the inputs
+    /// are returned unchanged) or holds fields the inputs do not carry (what maps is still applied).
+    /// </summary>
+    /// <param name="inputs">The inputs of the node whose path the default's <see cref="CanonicalPath"/> matched.</param>
+    /// <param name="value">The template default.</param>
+    /// <param name="targetRmType">The node's RM type.</param>
+    /// <param name="context">The generation context.</param>
+    /// <param name="path">The node's path, which is the default's path.</param>
+    public static IReadOnlyList<WebTemplateInput> Preset(
+        IReadOnlyList<WebTemplateInput> inputs, TemplateDefaultValue value, string targetRmType, WebTemplateGenerationContext context, string path)
+    {
+        var mapping = Map(value, targetRmType, context, path);
+        var preset = mapping is null ? null : Apply(inputs, mapping.Defaults, context, path);
+        if (preset is null || mapping!.Incomplete)
+        {
+            context.Warn(path, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+        }
+
+        return preset ?? inputs;
+    }
+
+    /// <summary>
     /// Returns the per-input defaults of <paramref name="value"/> for a node of <paramref name="targetRmType"/>, or
     /// <see langword="null"/> when it cannot be mapped: another or an unsupported RM type, malformed or oversized XML, a
-    /// repeated or unparsable field, or none of the supported fields. Unsupported fields of a supported type are ignored.
+    /// repeated or unparsable field, or none of the supported fields. Any other leaf element of the default makes the
+    /// mapping <see cref="WebTemplateDefaultMapping.Incomplete"/>: that includes a coded value's text and terminology and an
+    /// ordinal's value, which the inputs do not carry (only the code is preset; the template's text for it may differ
+    /// from the list's label, so it is not taken as represented).
     /// </summary>
     /// <remarks>
     /// Parsing costs one work unit per KiB of XML, plus one, charged before the parser starts. Callers match
@@ -68,7 +94,7 @@ internal static class WebTemplateDefaultValues
     /// <param name="targetRmType">The RM type of the node whose path the default's canonical path matched.</param>
     /// <param name="context">The generation context.</param>
     /// <param name="path">The node's path, where the parsing charge is refused.</param>
-    public static IReadOnlyList<WebTemplateInputDefault>? Map(TemplateDefaultValue value, string targetRmType, WebTemplateGenerationContext context, string path)
+    public static WebTemplateDefaultMapping? Map(TemplateDefaultValue value, string targetRmType, WebTemplateGenerationContext context, string path)
     {
         if (value.RmTypeName != targetRmType || !Fields.TryGetValue(targetRmType, out var fields))
         {
@@ -97,7 +123,8 @@ internal static class WebTemplateDefaultValues
             defaults.Add(new WebTemplateInputDefault(suffix, scalar));
         }
 
-        return defaults.Count == 0 ? null : defaults;
+        // Each mapped field is one distinct leaf, so any further leaf is a field no input carries.
+        return defaults.Count == 0 ? null : new WebTemplateDefaultMapping(defaults, leaves.Count > defaults.Count);
     }
 
     /// <summary>
