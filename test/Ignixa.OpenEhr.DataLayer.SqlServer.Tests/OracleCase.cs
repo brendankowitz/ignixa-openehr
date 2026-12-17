@@ -67,6 +67,12 @@ internal sealed record OracleCase
     /// </summary>
     public IReadOnlyList<string> UnsupportedFragments { get; private init; } = [];
 
+    /// <summary>
+    /// Gets the phrase EHRbase's HTTP 400 message must contain, for <see cref="OracleDisposition.OracleRefused"/>; null does
+    /// not check the message. It pins which category of refusal the capture is, so a refresh that changes the error is noticed.
+    /// </summary>
+    public string? ErrorFragment { get; private init; }
+
     /// <summary>A capture whose rows Ignixa must reproduce.</summary>
     public static OracleCase Compare(
         string id, int[]? orderKeys = null, int[]? instants = null, string[]? columnNames = null) =>
@@ -95,8 +101,9 @@ internal sealed record OracleCase
     public static OracleCase NotSupported(string id, string reason, params string[] fragments) =>
         new(id, OracleDisposition.IgnixaNotSupported, reason) { UnsupportedFragments = fragments };
 
-    /// <summary>An EHRbase error probe: the capture is not a result.</summary>
-    public static OracleCase Refused(string id, string reason) => new(id, OracleDisposition.OracleRefused, reason);
+    /// <summary>An EHRbase error probe: the capture is not a result. <paramref name="errorFragment"/> categorizes the error.</summary>
+    public static OracleCase Refused(string id, string reason, string? errorFragment = null) =>
+        new(id, OracleDisposition.OracleRefused, reason) { ErrorFragment = errorFragment };
 
     /// <inheritdoc/>
     public override string ToString() => Id;

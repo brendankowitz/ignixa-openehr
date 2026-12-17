@@ -17,6 +17,11 @@ internal static class OracleCases
     private const string BareObject = "bare object";
     private const string AbstractType = "abstract RM type";
 
+    // The EHRbase 2.39.0 error messages that categorize the newer HTTP 400 probes.
+    private const string DeprecatedTop = "Deprecated keyword 'TOP' not implemented";
+    private const string TemplateIdOperators = "only support =,!= and MATCHES";
+    private const string VersionPredicate = "Only VERSION queries without predicate or on LATEST_VERSION supported";
+
     // EHR_STATUS scalars are lowered; the status as a whole and its archetyped other_details are not.
     private const string StatusOutsideScalars = "EHR_STATUS";
 
@@ -68,8 +73,29 @@ internal static class OracleCases
             "where-angle-not-equal-probe", "where-exists-and-probe", "where-exists-probe", "where-not-exists-probe",
             "where-parameter-probe", "where-temporal-unquoted", "where-terminology-probe",
         ];
-        return [.. ids.Select(id => OracleCase.Refused(id, "EHRbase 2.39.0 answered HTTP 400; the capture is an error probe, not a result."))];
+        return
+        [
+            .. ids.Select(id => OracleCase.Refused(id, "EHRbase 2.39.0 answered HTTP 400; the capture is an error probe, not a result.")),
+            .. CategorizedRefusals(),
+        ];
     }
+
+    // Refusals whose EHRbase error is pinned, so each is a named category of EHRbase limitation rather than just "HTTP 400".
+    // They are error probes only: what Ignixa does with the same syntax is covered by its parser and compiler tests.
+    private static OracleCase[] CategorizedRefusals() =>
+    [
+        // TOP is a deprecated keyword that EHRbase 2.39.0 rejects at parse time, with or without FORWARD/BACKWARD.
+        OracleCase.Refused("top-backward-magnitude-probe", "EHRbase rejects TOP ... BACKWARD at parse time and points to LIMIT.", DeprecatedTop),
+        OracleCase.Refused("top-forward-desc-probe", "EHRbase rejects TOP ... FORWARD at parse time and points to LIMIT.", DeprecatedTop),
+
+        // EHRbase supports only =, != and MATCHES on a template id.
+        OracleCase.Refused("like-not-template-count-probe", "EHRbase refuses NOT ... LIKE on archetype_details/template_id/value.", TemplateIdOperators),
+        OracleCase.Refused("like-template-pattern-probe", "EHRbase refuses LIKE on archetype_details/template_id/value.", TemplateIdOperators),
+
+        // EHRbase supports VERSION only without a predicate or with LATEST_VERSION.
+        OracleCase.Refused("version-all-versions-count-probe", "EHRbase refuses VERSION[ALL_VERSIONS] under COUNT.", VersionPredicate),
+        OracleCase.Refused("version-all-versions-ehr-status-probe", "EHRbase refuses VERSION[ALL_VERSIONS] over EHR_STATUS.", VersionPredicate),
+    ];
 
     // Plain comparisons. Order keys, instant columns and aliases are listed only where the capture needs them.
     private static OracleCase[] Compared() =>
@@ -192,6 +218,39 @@ internal static class OracleCases
         OracleCase.Compare("where-temporal-range", instants: [0]),
         OracleCase.Compare("where-text-equals"),
         OracleCase.Compare("where-text-no-match"),
+
+        // Corpus extension (31 captures, six of them refusals above): DV_QUANTITY magnitude aggregates and paging, metadata
+        // and EHR_STATUS scalar filters, NOT with MATCHES and LIKE, typed literals, and VERSION over EHR_STATUS. The
+        // capture's own query is compared with its literal rows; whether each matches is decided only by running it.
+        OracleCase.Compare("agg-magnitude-count-min-max"),
+        OracleCase.Compare("agg-magnitude-one-ehr"),
+        OracleCase.Compare("agg-magnitude-real-range"),
+        OracleCase.Compare("agg-magnitude-sum-filtered"),
+        OracleCase.Compare("comp-distinct-composer-prefix-page"),
+        OracleCase.Compare("comp-metadata-codes-distinct"),
+        OracleCase.Compare("comp-metadata-mixed-predicate"),
+        OracleCase.Compare("comp-min-max-ordinal-exclusion"),
+        OracleCase.Compare("comp-temporal-aggregate-for-composer", instants: [0, 1]),
+        OracleCase.Compare("ehr-id-not-equal-count"),
+        OracleCase.Compare("ehr-status-distinct-scalars"),
+        OracleCase.Compare("ehr-status-not-matches-count"),
+        OracleCase.Compare("ehr-status-scalar-filter"),
+        OracleCase.Compare("eval-count-distinct-ehrs-by-units"),
+        OracleCase.Compare("like-name-suffix-and-not"),
+        OracleCase.Compare("like-observation-text-not"),
+        OracleCase.Compare("matches-not-template"),
+        OracleCase.Compare("order-magnitude-desc-limit"),
+        OracleCase.Compare("order-magnitude-desc-offset"),
+        OracleCase.Compare("order-template-desc-name-asc"),
+
+        // Column 4 is a date-time literal: the capture renders it in the server zone, not as written, so it is compared as an instant.
+        OracleCase.Compare("select-typed-literals-with-path", instants: [4]),
+
+        // Column 2 is the version's commit time.
+        OracleCase.Compare("version-ehr-status-audit", instants: [2]),
+        OracleCase.Compare("version-latest-ehr-status-count"),
+        OracleCase.Compare("where-datetime-same-offset"),
+        OracleCase.Compare("where-integer-ordinal-distinct"),
     ];
 
     // A shared result that the capture reaches through syntax Ignixa does not support. The test also asserts the capture's

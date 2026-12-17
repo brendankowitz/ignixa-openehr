@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Domain.Aql;
 
@@ -17,7 +18,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// decided by the specification or by Ignixa's documented design, never by loosening the comparison.
 /// </summary>
 [Trait("Category", "Integration")]
-public sealed class SqlServerAqlOracleTests(OracleSeededDatabase seeded) : IClassFixture<OracleSeededDatabase>
+public sealed partial class SqlServerAqlOracleTests(OracleSeededDatabase seeded) : IClassFixture<OracleSeededDatabase>
 {
     private static readonly IReadOnlyDictionary<string, OracleCapture> Captures =
         OracleCorpus.LoadCaptures().ToDictionary(c => c.Id, StringComparer.Ordinal);
@@ -35,6 +36,28 @@ public sealed class SqlServerAqlOracleTests(OracleSeededDatabase seeded) : IClas
         {
             // A refused capture is an error probe: it must not be compared, and a result capture must not be waved through as one.
             (decision.Disposition == OracleDisposition.OracleRefused).ShouldBe(Captures[decision.Id].IsRefused, decision.Id);
+
+            if (decision.ErrorFragment is not null)
+            {
+                Captures[decision.Id].ErrorMessage.ShouldContain(decision.ErrorFragment, Case.Sensitive, decision.Id);
+            }
+        }
+    }
+
+    [Fact]
+    public void GivenCasesThatRunTheCapturesOwnQuery_WhenCompiling_ThenIgnixaAcceptsTheQueryWithoutASqlServer()
+    {
+        // No SQL: compiling proves only that the query is inside the supported subset, not that its rows match.
+        foreach (OracleCase decision in OracleCases.All.Where(c => c.Disposition is OracleDisposition.Compare or OracleDisposition.KnownDifference))
+        {
+            OracleCapture capture = Captures[decision.Id];
+            string aql = decision.IgnixaAql ?? capture.Query;
+            if (decision.IgnixaAql is not null)
+            {
+                CompileWithoutSql(capture.Query, capture).ShouldBeFalse($"{decision.Id}: the capture's own query is now supported, so the derivation is stale.");
+            }
+
+            CompileWithoutSql(aql, capture).ShouldBeTrue($"{decision.Id}: Ignixa does not compile the case's query.");
         }
     }
 
@@ -111,6 +134,38 @@ public sealed class SqlServerAqlOracleTests(OracleSeededDatabase seeded) : IClas
         decision.UnsupportedFragments.Any(f => reason.Contains(f, StringComparison.Ordinal))
             .ShouldBeTrue($"{decision.Id}: the reason did not contain any of [{string.Join(" | ", decision.UnsupportedFragments)}]: {reason}");
     }
+
+    private static bool CompileWithoutSql(string aql, OracleCapture capture)
+    {
+        // The compiler reads no identifiers, so any GUID stands in for a placeholder the seed would expand.
+        string standIn = Guid.Empty.ToString();
+        AqlParseResult parsed = AqlParser.Parse(PlaceholderPattern().Replace(aql, standIn));
+        if (parsed.Query is null)
+        {
+            return false;
+        }
+
+        Dictionary<string, object?> parameters = capture.Parameters.ToDictionary(
+            p => p.Key, p => ParameterValue(PlaceholderPattern().Replace(p.Value.GetRawText(), standIn)), StringComparer.Ordinal);
+        try
+        {
+            AqlSqlCompiler.Compile(parsed.Query, parameters, tenantId: 1, skip: 0, take: 1000);
+            return true;
+        }
+        catch (AqlNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static object? ParameterValue(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        return OracleRows.FromJson(document.RootElement);
+    }
+
+    [GeneratedRegex(@"\{\{[^{}]+\}\}")]
+    private static partial Regex PlaceholderPattern();
 
     private static Task<AqlExecutionResult> RunAsync(OracleSeededDatabase.Seeded database, string aql, OracleCapture capture)
     {

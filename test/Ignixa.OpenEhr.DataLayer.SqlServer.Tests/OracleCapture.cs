@@ -19,6 +19,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// <param name="Outcome"><c>result</c>, <c>empty</c> or <c>refused</c>.</param>
 /// <param name="ColumnNames">The response's column names, <c>#n</c> unless the query aliased the column.</param>
 /// <param name="Rows">The response rows, with placeholders.</param>
+/// <param name="ErrorMessage">The <c>message</c> of an HTTP error response; empty for a result.</param>
 internal sealed record OracleCapture(
     string Id,
     string Query,
@@ -26,7 +27,8 @@ internal sealed record OracleCapture(
     bool Ordered,
     string Outcome,
     IReadOnlyList<string> ColumnNames,
-    IReadOnlyList<IReadOnlyList<JsonElement>> Rows)
+    IReadOnlyList<IReadOnlyList<JsonElement>> Rows,
+    string ErrorMessage)
 {
     /// <summary>Gets a value indicating whether EHRbase refused the query, so the capture holds no result set.</summary>
     public bool IsRefused => Outcome == "refused";
@@ -48,8 +50,14 @@ internal sealed record OracleCapture(
 
         var columns = new List<string>();
         var rows = new List<IReadOnlyList<JsonElement>>();
+        string errorMessage = string.Empty;
         if (root.TryGetProperty("response", out JsonElement response))
         {
+            if (response.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String)
+            {
+                errorMessage = message.GetString()!;
+            }
+
             if (response.TryGetProperty("columns", out JsonElement columnList))
             {
                 columns.AddRange(columnList.EnumerateArray().Select(c => c.GetProperty("name").GetString()!));
@@ -68,6 +76,7 @@ internal sealed record OracleCapture(
             root.GetProperty("ordered").GetBoolean(),
             root.GetProperty("outcome").GetString()!,
             columns,
-            rows);
+            rows,
+            errorMessage);
     }
 }
