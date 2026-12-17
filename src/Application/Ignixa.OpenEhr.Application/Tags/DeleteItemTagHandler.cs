@@ -25,12 +25,13 @@ public sealed class DeleteItemTagHandler(IEhrStore ehrs, IVersionedObjectStore v
     public async Task<OpenEhrResult<ItemTagsDeleted>> HandleAsync(DeleteItemTagCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.UidBasedId);
-        ArgumentNullException.ThrowIfNull(request.Key);
         if (ItemTagRules.PortOf(_versionedObjects) is not { } store)
         {
             return new OpenEhrProblem.NotSupported(ItemTagRules.StoreNotSupported);
         }
+
+        ArgumentNullException.ThrowIfNull(request.UidBasedId);
+        ArgumentNullException.ThrowIfNull(request.Key);
 
         OpenEhrResult<UidBasedTarget> uid = UidBasedTarget.Parse(request.UidBasedId);
         if (!uid.IsSuccess)

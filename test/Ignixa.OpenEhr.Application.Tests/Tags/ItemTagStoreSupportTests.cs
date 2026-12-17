@@ -47,6 +47,32 @@ public sealed class ItemTagStoreSupportTests
     }
 
     [Fact]
+    public async Task GivenAStoreWithoutTheItemTagPort_WhenRequestMembersAreNull_ThenNotSupportedRatherThanAThrow()
+    {
+        var ehrId = Guid.NewGuid();
+        var expected = new OpenEhrProblem.NotSupported(NotSupported);
+
+        (await new GetItemTagsHandler(_ehrs, _versionedObjects)
+            .HandleAsync(new GetItemTagsQuery(Tenant, ehrId, VersionedObjectKind.Composition, null!), CancellationToken.None))
+            .Problem.ShouldBe(expected);
+        (await new SetItemTagsHandler(_ehrs, _versionedObjects)
+            .HandleAsync(new SetItemTagsCommand(Tenant, ehrId, VersionedObjectKind.Composition, null!, null!), CancellationToken.None))
+            .Problem.ShouldBe(expected);
+        (await new SetItemTagsHandler(_ehrs, _versionedObjects)
+            .HandleAsync(new SetItemTagsCommand(Tenant, ehrId, VersionedObjectKind.Composition, "uid", null!), CancellationToken.None))
+            .Problem.ShouldBe(expected);
+        (await new DeleteItemTagHandler(_ehrs, _versionedObjects)
+            .HandleAsync(new DeleteItemTagCommand(Tenant, ehrId, VersionedObjectKind.Composition, null!, null!), CancellationToken.None))
+            .Problem.ShouldBe(expected);
+        (await new DeleteItemTagHandler(_ehrs, _versionedObjects)
+            .HandleAsync(new DeleteItemTagCommand(Tenant, ehrId, VersionedObjectKind.Composition, "uid", null!), CancellationToken.None))
+            .Problem.ShouldBe(expected);
+
+        _ehrs.ReceivedCalls().ShouldBeEmpty();
+        _versionedObjects.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenAStoreWithTheItemTagPort_WhenAnyRequestIsHandled_ThenTheStoreIsTheOneThatWasInjected()
     {
         var store = Substitute.For<IVersionedObjectStore, IItemTagStore>();

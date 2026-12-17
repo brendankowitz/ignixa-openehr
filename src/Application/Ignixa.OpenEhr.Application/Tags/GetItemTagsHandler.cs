@@ -25,11 +25,12 @@ public sealed class GetItemTagsHandler(IEhrStore ehrs, IVersionedObjectStore ver
     public async Task<OpenEhrResult<IReadOnlyList<ItemTagView>>> HandleAsync(GetItemTagsQuery request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.UidBasedId);
         if (ItemTagRules.PortOf(_versionedObjects) is not { } store)
         {
             return new OpenEhrProblem.NotSupported(ItemTagRules.StoreNotSupported);
         }
+
+        ArgumentNullException.ThrowIfNull(request.UidBasedId);
 
         OpenEhrResult<UidBasedTarget> uid = UidBasedTarget.Parse(request.UidBasedId);
         if (!uid.IsSuccess)
