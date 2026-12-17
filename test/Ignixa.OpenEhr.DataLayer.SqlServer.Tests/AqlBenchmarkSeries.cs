@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
-using Ignixa.OpenEhr.Domain.Aql;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -15,7 +14,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// failing the run, when its verdict can no longer change (see <see cref="StoppedEarly"/>) or when one execution reaches
 /// the SQL command timeout (see <see cref="Timeout"/>); only a wrong result throws.
 /// </summary>
-internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds, int warmups, int sampleCount)
+internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds, int warmups, int sampleCount, bool gates = true)
 {
     // A warmup this many times over the target means every sample would be as slow, and the series is not worth running.
     private const double WarmupStopFactor = 10;
@@ -30,6 +29,13 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
 
     /// <summary>The p95 must be below this, in milliseconds.</summary>
     public double TargetMilliseconds { get; } = targetMilliseconds;
+
+    /// <summary>
+    /// Whether this series decides the benchmark verdict. A gating series takes every sample unless a warmup is hopeless or a
+    /// command times out, so its full distribution is recorded; a reported series may stop as soon as its target is missed.
+    /// An infinite target means there is nothing to compare against and the series only reports its figures.
+    /// </summary>
+    public bool Gates { get; } = gates;
 
     public int Warmups { get; } = warmups;
 
@@ -74,17 +80,17 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
     /// checks every result, warmups included, after the clock stops, so correctness is proven without being timed.
     /// </summary>
     /// <remarks>
-    /// The p95 passes only while at most <c>SampleCount - ceil(0.95 * SampleCount)</c> samples reach the target, so the
-    /// series stops as soon as one more would make a miss certain; the figures taken up to then are the evidence.
+    /// A reported (non-gating) series passes the p95 only while at most <c>SampleCount - ceil(0.95 * SampleCount)</c> samples
+    /// reach the target, so it stops as soon as one more would make a miss certain; the figures taken up to then are the evidence.
     /// </remarks>
-    public async Task RunAsync(Func<int, Task<AqlExecutionResult>> execute, Action<int, AqlExecutionResult> verify)
+    public async Task RunAsync<TResult>(Func<int, Task<TResult>> execute, Action<int, TResult> verify)
     {
         int allowedSlowSamples = SampleCount - Rank(SampleCount);
         for (int i = 0; i < Warmups + SampleCount; i++)
         {
             bool isWarmup = i < Warmups;
             long start = Stopwatch.GetTimestamp();
-            AqlExecutionResult result;
+            TResult result;
             try
             {
                 result = await execute(i);
@@ -111,7 +117,7 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
             }
 
             SamplesMilliseconds.Add(milliseconds);
-            if (SamplesMilliseconds.Count(s => s >= TargetMilliseconds) > allowedSlowSamples)
+            if (!Gates && SamplesMilliseconds.Count(s => s >= TargetMilliseconds) > allowedSlowSamples)
             {
                 StoppedEarly = FormattableString.Invariant($"after {SamplesMilliseconds.Count} samples more than {allowedSlowSamples} reached the target, so the p95 target is missed whatever follows");
                 return;

@@ -14,6 +14,9 @@ internal sealed class AqlBenchmarkReport
     /// <summary>When set to a path, <see cref="PublishAsync"/> also writes the report there.</summary>
     public const string OutputFileVariable = "IGNIXA_OPENEHR_BENCHMARK_OUTPUT";
 
+    /// <summary>When set, its value is printed at the top of the report, so a run is labelled as the baseline or the fixed compiler.</summary>
+    public const string LabelVariable = "IGNIXA_OPENEHR_BENCHMARK_LABEL";
+
     private readonly List<string> _notes = [];
     private readonly List<AqlBenchmarkSeries> _series = [];
 
@@ -30,7 +33,11 @@ internal sealed class AqlBenchmarkReport
     public string ToText()
     {
         var text = new StringBuilder();
-        text.AppendLine("AQL benchmark (ADR 2613 Decision 2); latencies are milliseconds of one SqlServerAqlExecutor.ExecuteAsync call.");
+        text.AppendLine("AQL benchmark (ADR 2613 Decision 2); latencies are milliseconds of one SqlServerAqlExecutor.ExecuteAsync call unless a series says otherwise.");
+        if (Environment.GetEnvironmentVariable(LabelVariable) is { Length: > 0 } label)
+        {
+            text.AppendLine("run label: " + label);
+        }
         foreach (string note in _notes)
         {
             text.AppendLine(note);
@@ -46,9 +53,19 @@ internal sealed class AqlBenchmarkReport
                 text.AppendLine(CultureInfo.InvariantCulture, $"  min={sorted[0]:F1} median={sorted[sorted.Length / 2]:F1} p95(nearest-rank)={series.P95Milliseconds:F1} max={sorted[^1]:F1}");
             }
 
-            string verdict = series.MeetsTarget ? "PASS" : "FAIL";
             string incomplete = series.IsComplete ? string.Empty : " (incomplete)";
-            text.AppendLine(CultureInfo.InvariantCulture, $"  target: p95 < {series.TargetMilliseconds:F0} ms => {verdict}{incomplete}");
+            if (!double.IsFinite(series.TargetMilliseconds))
+            {
+                text.AppendLine("  no target: reported only, never gates");
+            }
+            else if (series.Gates)
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"  GATE: p95 < {series.TargetMilliseconds:F0} ms => {(series.MeetsTarget ? "PASS" : "FAIL")}{incomplete}");
+            }
+            else
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"  reference target (not gating): p95 < {series.TargetMilliseconds:F0} ms => {(series.MeetsTarget ? "within" : "over")}{incomplete}");
+            }
             if (series.Timeout is { } timeout)
             {
                 string kind = timeout.IsWarmup ? "warmup" : "sample";
