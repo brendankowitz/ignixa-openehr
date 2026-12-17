@@ -22,6 +22,13 @@ internal static class OptXml
     /// <param name="compositionAttributes">Further attributes of the composition, written before <c>content</c>.</param>
     /// <param name="constraints">The template-level default value constraints.</param>
     public static string Template(string clusterItems, string terms = "", string compositionAttributes = "", string constraints = "") =>
+        Composition(Root("CLUSTER", ClusterId, Multiple("items", clusterItems), terms), compositionAttributes, constraints);
+
+    /// <summary>Returns a template whose composition holds <paramref name="compositionAttributes"/>, then <paramref name="content"/>.</summary>
+    /// <param name="content">The objects of the composition's <c>content</c> (see <see cref="Root"/>).</param>
+    /// <param name="compositionAttributes">Further attributes of the composition, written before <c>content</c>.</param>
+    /// <param name="constraints">The template-level default value constraints.</param>
+    public static string Composition(string content, string compositionAttributes = "", string constraints = "") =>
         $"""
         <?xml version="1.0" encoding="utf-8"?>
         <template xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://schemas.openehr.org/v1">
@@ -33,7 +40,7 @@ internal static class OptXml
             {Occurrences(1, 1)}
             <node_id>at0000</node_id>
             {compositionAttributes}
-            {Multiple("content", Root("CLUSTER", ClusterId, Multiple("items", clusterItems), terms))}
+            {Multiple("content", content)}
             <archetype_id><value>openEHR-EHR-COMPOSITION.sdt_inline.v1</value></archetype_id>
             <term_definitions code="at0000"><items id="text">Inline</items></term_definitions>
           </definition>
@@ -86,6 +93,15 @@ internal static class OptXml
                 + $"""<item xsi:type="C_STRING">{string.Concat(names.Select(name => $"<list>{Escaped(name)}</list>"))}{(open ? "<list_open>true</list_open>" : string.Empty)}</item></children>""", 1, 1), lower: 1),
             1,
             1);
+
+    /// <summary>A <c>CODE_PHRASE</c> constraint on <paramref name="terminology"/> listing <paramref name="codes"/>.</summary>
+    public static string CodePhrase(string terminology, params string[] codes) =>
+        $"""<children xsi:type="C_CODE_PHRASE"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences(1, 1)}<node_id />"""
+        + $"<terminology_id><value>{terminology}</value></terminology_id>{string.Concat(codes.Select(code => $"<code_list>{code}</code_list>"))}</children>";
+
+    /// <summary>A <c>DV_CODED_TEXT</c> object whose <c>defining_code</c> lists <paramref name="codes"/> of <paramref name="terminology"/>.</summary>
+    public static string CodedText(string terminology, params string[] codes) =>
+        Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", CodePhrase(terminology, codes), 1, 1), lower: 1);
 
     public static string Term(string code, string text) => $"""<term_definitions code="{code}"><items id="text">{Escaped(text)}</items></term_definitions>""";
 

@@ -10,6 +10,8 @@ public class WebTemplateGeneratorEntryTests
 {
     private const string Action = "/content[openEHR-EHR-ACTION.minimal.v1]";
     private const string Instruction = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]";
+    private const string InlineActionId = "openEHR-EHR-ACTION.sdt_inline.v1";
+    private const string InlineActionPath = "/content[" + InlineActionId + "]";
 
     [Fact]
     public void GivenCompositionConstrainingNothing_WhenGenerated_ThenCategoryLanguageTerritoryComposerAndContextAreSynthesizedInThatOrder()
@@ -149,4 +151,29 @@ public class WebTemplateGeneratorEntryTests
         (lower.Min, lower.Max).ShouldBe((1, 1));
         lower.Route.ShouldHaveSingleItem().Constraint.ShouldNotBeNull().RmAttributeName.ShouldBe("lower");
     }
+
+    [Fact]
+    public void GivenCareflowStepInTransitionsWithOverlappingStates_WhenGenerated_ThenItsCurrentStatesListEachCodeOnce()
+    {
+        var transitions = Transition("at0002", "at0003", "526", "532") + Transition("at0004", "at0003", "532");
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single("ism_transition", transitions, lower: 1, upper: 1))));
+
+        var careflowStep = WebTemplateGenerator.Generate(parsed).ByPath(InlineActionPath + "/ism_transition/careflow_step");
+
+        careflowStep.Inputs.ShouldHaveSingleItem().List.ShouldHaveSingleItem().CurrentStates.ShouldBe("526,532");
+    }
+
+    private static string InlineAction(string attributes) =>
+        OptXml.Root(
+            "ACTION",
+            InlineActionId,
+            attributes,
+            OptXml.Term("at0000", "Inline action") + OptXml.Term("at0002", "First") + OptXml.Term("at0003", "Planned") + OptXml.Term("at0004", "Second"));
+
+    /// <summary>An <c>ISM_TRANSITION</c> in the given current states with the local careflow step <paramref name="step"/>.</summary>
+    private static string Transition(string nodeId, string step, params string[] states) =>
+        OptXml.Complex(
+            "ISM_TRANSITION",
+            nodeId,
+            OptXml.Single("current_state", OptXml.CodedText("openehr", states), lower: 1, upper: 1) + OptXml.Single("careflow_step", OptXml.CodedText("local", step)));
 }

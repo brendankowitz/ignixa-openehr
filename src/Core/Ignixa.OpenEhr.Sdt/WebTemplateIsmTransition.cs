@@ -70,13 +70,13 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// </summary>
     private IReadOnlyList<WebTemplateInput> Inputs(string part, IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, CArchetypeRoot owner, string path)
     {
-        var constrained = new List<(WebTemplateInput[] Inputs, string? States)>();
+        var constrained = new List<(WebTemplateInput[] Inputs, string[] States)>();
         foreach (var (_, transition) in transitions)
         {
             foreach (var (_, value) in references.Alternatives(transition, part, path))
             {
                 var inputs = WebTemplateCodedInputs.CodedText(value.Effective, owner, path, context, openList: false);
-                constrained.Add((inputs, part == CareflowStep ? CurrentStates(transition, path) : null));
+                constrained.Add((inputs, part == CareflowStep ? CurrentStates(transition, path) : []));
             }
         }
 
@@ -98,27 +98,24 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         return constrained[0].Inputs;
     }
 
-    /// <summary>Unites the listed codes in template order; a careflow step listed by several transitions gets all their states.</summary>
-    private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string? States)> constrained, string path)
+    /// <summary>
+    /// Unites the listed codes in template order; a careflow step listed by several transitions gets all their states,
+    /// each state code once, in the order first seen.
+    /// </summary>
+    private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
     {
         var items = new List<WebTemplateInputValue>();
         var states = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (inputs, transitionStates) in constrained)
+        foreach (var (item, transitionStates) in constrained.SelectMany(alternative => alternative.Inputs[0].List.Select(item => (item, alternative.States))))
         {
-            foreach (var item in inputs[0].List)
+            context.ChargeWork(1, path);
+            if (!states.TryGetValue(item.Value, out var itemStates))
             {
-                context.ChargeWork(1, path);
-                if (!states.TryGetValue(item.Value, out var itemStates))
-                {
-                    items.Add(item);
-                    states[item.Value] = itemStates = [];
-                }
-
-                if (transitionStates is not null && !itemStates.Contains(transitionStates, StringComparer.Ordinal))
-                {
-                    itemStates.Add(transitionStates);
-                }
+                items.Add(item);
+                states[item.Value] = itemStates = [];
             }
+
+            itemStates.AddRange([.. transitionStates.Except(itemStates, StringComparer.Ordinal)]);
         }
 
         var list = items.Select(item => states[item.Value] is { Count: > 0 } itemStates
@@ -127,18 +124,15 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         return constrained[0].Inputs[0].With(list: [.. list]);
     }
 
-    /// <summary>Returns the comma-joined <c>current_state</c> codes of <paramref name="transition"/>, or <see langword="null"/> when it lists none.</summary>
-    private string? CurrentStates(TemplateNode transition, string path)
-    {
-        var codes = references.Alternatives(transition, CurrentState, path)
+    /// <summary>Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order; none when it lists none.</summary>
+    private string[] CurrentStates(TemplateNode transition, string path) =>
+        references.Alternatives(transition, CurrentState, path)
             .SelectMany(state => state.Node.Effective.FindAttributes("defining_code"))
             .SelectMany(attribute => attribute.Children)
             .OfType<CCodePhrase>()
             .SelectMany(phrase => phrase.CodeList)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        return codes.Length == 0 ? null : string.Join(',', codes);
-    }
 
     private void ReportOtherAttributes(IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, string path)
     {
