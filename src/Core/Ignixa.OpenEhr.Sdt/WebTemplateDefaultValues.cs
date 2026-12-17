@@ -60,9 +60,23 @@ internal static class WebTemplateDefaultValues
     /// <see langword="null"/> when it cannot be mapped: another or an unsupported RM type, malformed or oversized XML, a
     /// repeated or unparsable field, or none of the supported fields. Unsupported fields of a supported type are ignored.
     /// </summary>
-    public static IReadOnlyList<WebTemplateInputDefault>? Map(TemplateDefaultValue value, string targetRmType)
+    /// <remarks>
+    /// Parsing costs one work unit per KiB of XML, plus one, charged before the parser starts. Callers match
+    /// <see cref="CanonicalPath"/> against the node's path first and map only on a match, so each default is parsed at most once.
+    /// </remarks>
+    /// <param name="value">The template default.</param>
+    /// <param name="targetRmType">The RM type of the node whose path the default's canonical path matched.</param>
+    /// <param name="context">The generation context.</param>
+    /// <param name="path">The node's path, where the parsing charge is refused.</param>
+    public static IReadOnlyList<WebTemplateInputDefault>? Map(TemplateDefaultValue value, string targetRmType, WebTemplateGenerationContext context, string path)
     {
-        if (value.RmTypeName != targetRmType || !Fields.TryGetValue(targetRmType, out var fields) || ReadLeaves(value.Xml) is not { } leaves)
+        if (value.RmTypeName != targetRmType || !Fields.TryGetValue(targetRmType, out var fields))
+        {
+            return null;
+        }
+
+        context.ChargeWork((value.Xml.Length / 1024) + 1, path);
+        if (ReadLeaves(value.Xml) is not { } leaves)
         {
             return null;
         }

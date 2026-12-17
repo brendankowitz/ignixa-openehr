@@ -29,7 +29,7 @@ public class WebTemplateDefaultValuesTests
     [Fact]
     public void GivenVitalSignsProportionDefault_WhenMappedAndApplied_ThenNumeratorAndDenominatorDefaultToZero()
     {
-        var defaults = WebTemplateDefaultValues.Map(OptFixtures.Load(OptFixtures.VitalSigns).DefaultValues.Single(), "DV_PROPORTION");
+        var defaults = Map(OptFixtures.Load(OptFixtures.VitalSigns).DefaultValues.Single(), "DV_PROPORTION");
         var probe = InputProbe.Of(OptFixtures.VitalSigns, PulseOximetry, SpO2);
 
         defaults.ShouldBe([new WebTemplateInputDefault("numerator", WebTemplateScalar.FromDecimal(0.0)), new WebTemplateInputDefault("denominator", WebTemplateScalar.FromDecimal(0.0))]);
@@ -40,36 +40,36 @@ public class WebTemplateDefaultValuesTests
 
     [Fact]
     public void GivenTextDefault_WhenMapped_ThenItIsTheValue() =>
-        WebTemplateDefaultValues.Map(Default("DV_TEXT", "<value>a &amp; b</value>"), "DV_TEXT")
+        Map(Default("DV_TEXT", "<value>a &amp; b</value>"), "DV_TEXT")
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("a & b"))]);
 
     [Fact]
     public void GivenCodedTextDefault_WhenMapped_ThenItIsTheCode() =>
-        WebTemplateDefaultValues.Map(
+        Map(
                 Default("DV_CODED_TEXT", "<value>Green</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0011</code_string></defining_code>"),
                 "DV_CODED_TEXT")
             .ShouldBe([new WebTemplateInputDefault("code", WebTemplateScalar.FromText("at0011"))]);
 
     [Fact]
     public void GivenOrdinalDefault_WhenMapped_ThenItIsTheSymbolCode() =>
-        WebTemplateDefaultValues.Map(
+        Map(
                 Default("DV_ORDINAL", "<value>2</value><symbol><value>Two</value><defining_code><terminology_id><value>local</value></terminology_id><code_string>at0015</code_string></defining_code></symbol>"),
                 "DV_ORDINAL")
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("at0015"))]);
 
     [Fact]
     public void GivenQuantityDefault_WhenMapped_ThenItIsMagnitudeAndUnit() =>
-        WebTemplateDefaultValues.Map(Default("DV_QUANTITY", "<magnitude> 37.5 </magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY")
+        Map(Default("DV_QUANTITY", "<magnitude> 37.5 </magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY")
             .ShouldBe([new WebTemplateInputDefault("magnitude", WebTemplateScalar.FromDecimal(37.5)), new WebTemplateInputDefault("unit", WebTemplateScalar.FromText("Cel"))]);
 
     [Fact]
     public void GivenCountDefault_WhenMapped_ThenItIsTheMagnitude() =>
-        WebTemplateDefaultValues.Map(Default("DV_COUNT", "<magnitude>3</magnitude>"), "DV_COUNT")
+        Map(Default("DV_COUNT", "<magnitude>3</magnitude>"), "DV_COUNT")
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromInteger(3))]);
 
     [Fact]
     public void GivenBooleanDefault_WhenMapped_ThenItIsTheValue() =>
-        WebTemplateDefaultValues.Map(Default("DV_BOOLEAN", "<value>true</value>"), "DV_BOOLEAN")
+        Map(Default("DV_BOOLEAN", "<value>true</value>"), "DV_BOOLEAN")
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromBoolean(true))]);
 
     [Theory]
@@ -77,7 +77,7 @@ public class WebTemplateDefaultValuesTests
     [InlineData("DV_TIME", "10:30:00")]
     [InlineData("DV_DATE_TIME", "2024-02-29T10:30:00Z")]
     public void GivenTemporalDefault_WhenMapped_ThenItIsTheValueText(string rmType, string value) =>
-        WebTemplateDefaultValues.Map(Default(rmType, "<value>" + value + "</value>"), rmType)
+        Map(Default(rmType, "<value>" + value + "</value>"), rmType)
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText(value))]);
 
     [Theory]
@@ -91,14 +91,14 @@ public class WebTemplateDefaultValuesTests
     [InlineData("DV_TEXT", "<value>x</value><value>y</value>", "DV_TEXT")]
     [InlineData("DV_TEXT", "<value>x</value", "DV_TEXT")]
     public void GivenDefaultThatCannotBeMapped_WhenMapped_ThenItIsReportedAsUnmappable(string rmType, string body, string target) =>
-        WebTemplateDefaultValues.Map(Default(rmType, body), target).ShouldBeNull();
+        Map(Default(rmType, body), target).ShouldBeNull();
 
     [Fact]
     public void GivenDefaultWithDocumentTypeDeclaration_WhenMapped_ThenItIsRefusedWithoutExpandingIt()
     {
         var xml = "<!DOCTYPE default_value [<!ENTITY x \"boom\">]><default_value><value>&x;</value></default_value>";
 
-        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", xml), "DV_TEXT").ShouldBeNull();
+        Map(new TemplateDefaultValue("/", "value", "DV_TEXT", xml), "DV_TEXT").ShouldBeNull();
     }
 
     [Fact]
@@ -109,8 +109,8 @@ public class WebTemplateDefaultValuesTests
         var shallow = string.Concat(Enumerable.Repeat("<a>", depth - 1)) + "x" + string.Concat(Enumerable.Repeat("</a>", depth - 1));
 
         // default_value is level 1, so depth - 1 nested elements below it reach the limit exactly.
-        WebTemplateDefaultValues.Map(Default("DV_TEXT", "<value>x</value>" + shallow), "DV_TEXT").ShouldNotBeNull();
-        WebTemplateDefaultValues.Map(Default("DV_TEXT", "<value>x</value>" + deep), "DV_TEXT").ShouldBeNull();
+        Map(Default("DV_TEXT", "<value>x</value>" + shallow), "DV_TEXT").ShouldNotBeNull();
+        Map(Default("DV_TEXT", "<value>x</value>" + deep), "DV_TEXT").ShouldBeNull();
     }
 
     [Theory]
@@ -118,7 +118,7 @@ public class WebTemplateDefaultValuesTests
     [InlineData("", "\n")]
     [InlineData("\r\n  ", "\r\n")]
     public void GivenWhitespaceAroundTheRootElement_WhenMapped_ThenItIsIgnored(string before, string after) =>
-        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", before + "<default_value><value>x</value></default_value>" + after), "DV_TEXT")
+        Map(new TemplateDefaultValue("/", "value", "DV_TEXT", before + "<default_value><value>x</value></default_value>" + after), "DV_TEXT")
             .ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x"))]);
 
     [Fact]
@@ -127,8 +127,42 @@ public class WebTemplateDefaultValuesTests
         var withinLimit = "<default_value><value>" + new string('x', (1024 * 1024) - 64) + "</value></default_value>";
         var oversized = "<default_value><value>" + new string('x', 1024 * 1024) + "</value></default_value>";
 
-        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", withinLimit), "DV_TEXT").ShouldNotBeNull();
-        WebTemplateDefaultValues.Map(new TemplateDefaultValue("/", "value", "DV_TEXT", oversized), "DV_TEXT").ShouldBeNull();
+        Map(new TemplateDefaultValue("/", "value", "DV_TEXT", withinLimit), "DV_TEXT").ShouldNotBeNull();
+        Map(new TemplateDefaultValue("/", "value", "DV_TEXT", oversized), "DV_TEXT").ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenDefaultOfTheTargetType_WhenMapped_ThenParsingIsChargedOneWorkUnitPerKibiCharacterPlusOne()
+    {
+        var value = new TemplateDefaultValue("/", "value", "DV_TEXT", "<default_value><value>" + new string('x', 2048) + "</value></default_value>");
+        var context = OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure));
+
+        WebTemplateDefaultValues.Map(value, "DV_TEXT", context, "/p").ShouldNotBeNull();
+
+        // 2048 + 46 markup characters: two whole KiB, plus one.
+        context.WorkUsed.ShouldBe(3);
+        context.TextUsed.ShouldBe(0);
+    }
+
+    [Fact]
+    public void GivenDefaultOfAnotherType_WhenMapped_ThenNothingIsParsedOrCharged()
+    {
+        var context = OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure));
+
+        WebTemplateDefaultValues.Map(Default("DV_TEXT", "<value>x</value>"), "DV_CODED_TEXT", context, "/p").ShouldBeNull();
+
+        context.WorkUsed.ShouldBe(0);
+    }
+
+    [Fact]
+    public void GivenWorkLimitBelowTheParsingCost_WhenMapped_ThenItIsRefusedAtThePathBeforeParsing()
+    {
+        var value = new TemplateDefaultValue("/", "value", "DV_TEXT", "<default_value><value>" + new string('x', 2048) + "</value></default_value>");
+        var context = OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure), new WebTemplateOptions { MaxWorkUnits = 2 });
+
+        var refusal = Should.Throw<WebTemplateGenerationException>(() => WebTemplateDefaultValues.Map(value, "DV_TEXT", context, "/p"));
+
+        refusal.Issue.ShouldBe(new WebTemplateIssue("/p", "work-limit", "The web template work limit was exceeded."));
     }
 
     [Fact]
@@ -157,6 +191,9 @@ public class WebTemplateDefaultValuesTests
         applied.Single().DefaultValue.ShouldBe(WebTemplateScalar.FromText("at0015"));
         applied.Single().List.Count.ShouldBe(3);
     }
+
+    private static IReadOnlyList<WebTemplateInputDefault>? Map(TemplateDefaultValue value, string targetRmType) =>
+        WebTemplateDefaultValues.Map(value, targetRmType, OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure)), "/p");
 
     private static TemplateDefaultValue Default(string rmType, string body) =>
         new(
