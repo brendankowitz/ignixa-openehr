@@ -32,6 +32,30 @@ public class WebTemplateInputBudgetTests
     }
 
     [Fact]
+    public void GivenBloodPressurePosition_WhenInputsBuilt_ThenWorkAndTextAreTheItemizedCharges()
+    {
+        var context = InputProbe.Of(OptFixtures.BloodPressure, BpRoot, BpPosition).Context;
+
+        // Work: defining_code and value read (2), one constrained attribute checked (1), then per code one item and one
+        // term lookup in the one language (5 x 2).
+        context.WorkUsed.ShouldBe(13);
+
+        // Text per code: the code (6), its label and localized label (2 x text, plus "en"), its localized description
+        // (plus "en"): Standing 6+16+2+51+2, Sitting 6+14+2+80+2, Reclining 6+18+2+52+2, Lying 6+10+2+53+2,
+        // Lying with tilt to left 6+46+2+162+2.
+        context.TextUsed.ShouldBe(552);
+    }
+
+    [Fact]
+    public void GivenBloodPressureSystolic_WhenInputsBuilt_ThenWorkAndTextAreTheItemizedCharges()
+    {
+        var context = InputProbe.Of(OptFixtures.BloodPressure, BpRoot, "/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value").Context;
+
+        // Work: the one unit row and its term lookup. Text: "mm[Hg]" as value and label, then "en" and "mmHg".
+        (context.WorkUsed, context.TextUsed).ShouldBe((2, 18L));
+    }
+
+    [Fact]
     public void GivenCountList_WhenInputsBuilt_ThenItsValuesAreTheOnlyGeneratedText() =>
         InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0008]/value").Context.TextUsed.ShouldBe(3);
 
