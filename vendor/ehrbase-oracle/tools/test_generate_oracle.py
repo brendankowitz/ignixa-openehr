@@ -349,6 +349,120 @@ class CorpusParameterTests(unittest.TestCase):
             g.corpus_request(query, self.norm)
 
 
+class CorpusIdTests(unittest.TestCase):
+    """Corpus ids become file names, so they are validated before any request or write."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        self.norm = g.Normalizer(frozenset(), g.RunWindow(g.dt.datetime.now(g.dt.timezone.utc)))
+
+    def corpus(self, *ids) -> Path:
+        path = self.tmp / "corpus.json"
+        path.write_text(json.dumps({"queries": [
+            {"id": i, "title": "t", "features": ["count"], "q": "SELECT COUNT(e) FROM EHR e", "ordered": True}
+            for i in ids]}), encoding="utf-8")
+        return path
+
+    def test_unsafe_ids_are_refused_before_any_request_or_write(self):
+        class NoClient:
+            def call(*_, **__):
+                raise AssertionError("a query was sent")
+
+        for bad in ("../escape", "a/b", "a\\b", "Upper", "-lead", "", "a b", "a.json", "a:b", 7):
+            with self.subTest(id=bad):
+                out = g.Captures(self.tmp / "out")
+                with mock.patch.object(g, "CORPUS_FILE", self.corpus("ok-first", bad)):
+                    with self.assertRaisesRegex(g.OracleError, "corpus id"):
+                        g.run_corpus(NoClient(), self.norm, out)
+                self.assertFalse((self.tmp / "out").exists())
+                self.assertFalse((self.tmp / "escape.json").exists())
+
+    def test_the_committed_corpus_ids_are_valid(self):
+        ids = [q["id"] for q in json.loads(g.CORPUS_FILE.read_text(encoding="utf-8"))["queries"]]
+        self.assertTrue(all(g.re.fullmatch(r"[a-z0-9][a-z0-9-]*", i) for i in ids))
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_run_refuses_an_unsafe_corpus_before_docker(self):
+        with mock.patch.object(g, "CORPUS_FILE", self.corpus("../x")), \
+                mock.patch.object(g, "ensure_env", side_effect=AssertionError("run passed corpus checks")) as env:
+            code, err = cli("run", "--out", str(self.tmp / "out"))
+        self.assertEqual(code, 2, err)
+        self.assertIn("corpus id", err)
+        env.assert_not_called()
+
+
+class CaptureContainmentTests(unittest.TestCase):
+    """Captures.write writes only regular files strictly inside its root."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        self.root, self.outside = self.tmp / "root", self.tmp / "outside"
+        self.root.mkdir(), self.outside.mkdir()
+        self.out = g.Captures(self.root)
+
+    def assert_refused(self, rel) -> None:
+        with self.assertRaises(g.OracleError):
+            self.out.write(rel, "{}\n", {})
+        self.assertEqual(list(self.outside.iterdir()), [])
+        self.assertNotIn(rel, self.out.provenance)
+
+    def test_non_portable_or_escaping_paths_are_refused(self):
+        for rel in ("../outside/x.json", "a/../../outside/x.json", "/abs.json", "C:/x.json", "C:x.json",
+                    "a\\..\\x.json", "\\\\host\\share\\x.json", "a//b.json", "./a.json", "a/./b.json", "",
+                    "a/b.json:stream", "dir./x.json", "dir /x.json", "x.json.", "aux.json", "a/NUL", "a\x00b",
+                    "a\x1fb.json"):
+            with self.subTest(rel=rel):
+                self.assert_refused(rel)
+
+    def test_every_committed_capture_path_is_accepted(self):
+        manifest = json.loads((g.ORACLE_ROOT / "captures" / "manifest.json").read_text(encoding="utf-8"))
+        for entry in manifest["files"]:
+            self.out.write(entry["path"], "{}\n", {})
+        self.assertEqual(len(self.out.provenance), len(manifest["files"]))
+
+    def link_dir(self, link: Path, target: Path) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a directory symlink here: {exc}")
+
+    def test_existing_directory_symlink_is_not_followed(self):
+        self.link_dir(self.root / "link", self.outside)
+        self.assert_refused("link/x.json")
+        self.assert_refused("link/sub/x.json")
+
+    @unittest.skipUnless(sys.platform == "win32", "NTFS junctions are Windows-only")
+    def test_existing_junction_is_not_followed(self):
+        import _winapi
+        _winapi.CreateJunction(str(self.outside), str(self.root / "junction"))
+        self.assert_refused("junction/x.json")
+
+    def test_existing_file_symlink_is_not_written_through(self):
+        target = self.tmp / "target.json"
+        target.write_text("keep")
+        try:
+            (self.root / "f.json").symlink_to(target)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a file symlink here: {exc}")
+        self.assert_refused("f.json")
+        self.assertEqual(target.read_text(), "keep")
+
+    def test_existing_hard_link_is_not_written_through(self):
+        target = self.outside / "target.json"
+        target.write_text("keep")
+        g.os.link(target, self.root / "h.json")
+        with self.assertRaises(g.OracleError):
+            self.out.write("h.json", "{}\n", {})
+        self.assertEqual(target.read_text(), "keep")
+
+    def test_rewriting_an_own_file_is_allowed(self):
+        self.out.write("d/x.json", "1\n", {})
+        self.out.write("d/x.json", "2\n", {})
+        self.assertEqual((self.root / "d/x.json").read_text(), "2\n")
+
+
 class _Recorder(http.server.BaseHTTPRequestHandler):
     """Loopback test server: records each request; answers a configured redirect or status/body."""
 

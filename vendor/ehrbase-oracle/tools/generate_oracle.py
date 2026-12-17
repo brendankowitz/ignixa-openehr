@@ -617,23 +617,54 @@ def media_type(file: SourceFile) -> str:
 # Committed as vendor/ehrbase-oracle/captures/<rel> (31 characters of prefix), every repository-relative
 # path stays within 140 characters, which keeps Windows checkouts of long worktree roots under MAX_PATH.
 MAX_CAPTURE_PATH = 109
+# A capture path segment must be portable: no '.'/'..', no Windows-reserved device names, no trailing
+# dot or space (Windows strips them), no control characters, ':' (drive or alternate stream) or '\'.
+_RESERVED_SEGMENT = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
 
 class Captures:
-    """Owns the output tree; every file written is recorded for the manifest."""
+    """Owns the output tree; every file written is recorded for the manifest.
+
+    Every write lands on a regular, singly-linked file strictly inside `root`: a relative path that
+    is not portable or escapes the root, or an existing symlink, junction or hard link anywhere on
+    the way, raises OracleError before anything is created.
+    """
 
     def __init__(self, root: Path):
         self.root = root
         self.provenance: dict[str, dict] = {}
 
-    def write(self, rel: str, content, provenance: dict) -> str:
+    def _target(self, rel: str) -> Path:
+        if not isinstance(rel, str) or not rel or rel.startswith("/") or any(
+                c in rel for c in "\\:") or any(ord(c) < 32 for c in rel):
+            raise OracleError(f"capture path is not a portable relative POSIX path: {rel!r}")
+        parts = rel.split("/")
+        for part in parts:
+            if part in ("", ".", "..") or part != part.rstrip(" .") or _RESERVED_SEGMENT.fullmatch(part):
+                raise OracleError(f"capture path has an unsafe segment {part!r}: {rel!r}")
         if len(rel) > MAX_CAPTURE_PATH:
             raise OracleError(f"capture path exceeds {MAX_CAPTURE_PATH} characters ({len(rel)}): {rel}")
+        path = self.root
+        for part in parts:  # before mkdir, which would otherwise create directories through a link
+            path = path / part
+            if _is_link(path):
+                raise OracleError(f"refusing to write {rel}: {path} is a symlink or junction")
+        return path
+
+    def write(self, rel: str, content, provenance: dict) -> str:
+        path = self._target(rel)
         text = content if isinstance(content, str) else to_json(content)
         if "\r" in text:
             text = text.replace("\r\n", "\n")
-        path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.parent.resolve().is_relative_to(self.root.resolve()):
+            raise OracleError(f"refusing to write {rel}: it resolves outside {self.root}")
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            raise OracleError(f"refusing to write {rel}: the existing entry is not a singly-linked regular file")
         path.write_bytes(text.encode("utf-8"))
         self.provenance[rel] = provenance
         return rel
@@ -1247,13 +1278,23 @@ def corpus_request(query: dict, norm: "Normalizer") -> dict:
     return body
 
 
-def run_corpus(client: Client, norm: Normalizer, out: Captures) -> None:
-    corpus = json.loads(CORPUS_FILE.read_text(encoding="utf-8"))
-    ids = [q["id"] for q in corpus["queries"]]
+CORPUS_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def load_corpus() -> list[dict]:
+    """The corpus queries, with every id checked before it is used as a file name."""
+    queries = json.loads(CORPUS_FILE.read_text(encoding="utf-8"))["queries"]
+    ids = [q.get("id") for q in queries]
+    if bad := [i for i in ids if not isinstance(i, str) or not CORPUS_ID.fullmatch(i)]:
+        raise OracleError(f"aql_corpus.json: corpus id must match ^{CORPUS_ID.pattern}$: {bad[:5]!r}")
     if len(ids) != len(set(ids)):
-        raise OracleError("duplicate query ids in aql_corpus.json")
+        raise OracleError("aql_corpus.json: duplicate corpus ids")
+    return queries
+
+
+def run_corpus(client: Client, norm: Normalizer, out: Captures) -> None:
     summary = []
-    for query in corpus["queries"]:
+    for query in load_corpus():
         resp = client.call("POST", OPENEHR + "/query/aql",
                            body=json.dumps(corpus_request(query, norm)).encode("utf-8"),
                            content_type="application/json")
@@ -1371,6 +1412,7 @@ def run(out_dir: Path, replace: bool) -> None:
     staging = out_dir.with_name(f".{out_dir.name}.staging")
     if staging.exists():
         raise OracleError(f"{staging} exists (output of an unfinished run); inspect and remove it")
+    load_corpus()  # fail fast: stack B would otherwise reject a bad corpus only after stacks A and C
     env = ensure_env()
     client = Client(env)
     window = RunWindow(dt.datetime.now(dt.timezone.utc))
