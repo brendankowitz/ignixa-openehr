@@ -172,15 +172,16 @@ public class WebTemplateCodedInputTests
     }
 
     [Fact]
-    public void GivenUnconstrainedCodedTextOrTextChoice_WhenMerged_ThenCodeIsOpenTextThenValueThenOther()
+    public void GivenUnconstrainedCodedTextOrTextChoice_WhenMerged_ThenCodeThenValueThenOtherAreTextWithoutListOpen()
     {
         var template = OptFixtures.Load(OptFixtures.BloodPressure);
         var context = OptFixtures.Context(template);
 
         var inputs = WebTemplateInputBuilder.BuildCodedTextOrText(null, template.Definition, "/x", context).Inputs;
 
+        // listOpen qualifies a list; a free-text code has none.
         OptFixtures.Json(inputs).ShouldBe(
-            "[{\"suffix\":\"code\",\"type\":\"TEXT\",\"listOpen\":true},{\"suffix\":\"value\",\"type\":\"TEXT\"},{\"suffix\":\"other\",\"type\":\"TEXT\"}]");
+            "[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"},{\"suffix\":\"other\",\"type\":\"TEXT\"}]");
     }
 
     [Fact]

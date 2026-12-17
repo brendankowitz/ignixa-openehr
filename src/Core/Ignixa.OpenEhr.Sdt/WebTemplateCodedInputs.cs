@@ -17,7 +17,7 @@ internal static class WebTemplateCodedInputs
     /// <summary>
     /// Returns the inputs of a <c>DV_CODED_TEXT</c> from its <c>defining_code</c>: a <c>code</c> list when the codes are
     /// listed, otherwise free-text <c>code</c> and <c>value</c>. <paramref name="openList"/> (or an open <c>value</c> string
-    /// list) opens the <c>code</c> list.
+    /// list) opens a listed <c>code</c>; free text has no list to open, so it never carries <c>listOpen</c>.
     /// </summary>
     public static WebTemplateInput[] CodedText(CObject? constraint, CArchetypeRoot owner, string path, WebTemplateGenerationContext context, bool openList)
     {
@@ -31,7 +31,7 @@ internal static class WebTemplateCodedInputs
         }
 
         var (code, freeText) = Code(definingCode, owner, path, path + "/" + DefiningCode, context);
-        if (openList || text?.ListOpen == true)
+        if ((openList || text?.ListOpen == true) && code.List.Count > 0)
         {
             code = code.With(listOpen: true);
         }
