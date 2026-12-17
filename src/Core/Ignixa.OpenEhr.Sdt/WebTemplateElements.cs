@@ -38,7 +38,8 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
     {
         ReportOtherAttributes(element, path.Text);
         var values = references.Alternatives(element, Value, path.Text + "/" + Value);
-        var prohibited = values.Count == 0 && element.Effective.FindAttributes(Value) is { Count: > 0 } declared && declared.All(attribute => attribute.Existence.Upper == 0);
+        var prohibited = values.Count == 0 && element.Effective.FindAttributes(Value) is { Count: > 0 } declared
+            && declared.All(attribute => WebTemplateBounds.Of(attribute.Existence).Max == 0);
         var draft = values switch
         {
             [var single] => Collapsed(element, identity, name, step, single, path, depth),

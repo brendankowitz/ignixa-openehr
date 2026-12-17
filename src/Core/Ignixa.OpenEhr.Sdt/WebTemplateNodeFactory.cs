@@ -57,8 +57,9 @@ internal sealed class WebTemplateNodeFactory(
         IReadOnlyList<WebTemplateRouteStep> route)
     {
         var text = name is null ? null : context.ChargeText(name.Text, path);
+        var bounds = WebTemplateBounds.Of(occurrences);
         return new WebTemplateDraft(
-            NextSerial(), WebTemplateIds.FromName(text ?? fallbackId), WebTemplateRmTypes.Written(rmType), path, occurrences.Lower ?? 0, occurrences.Upper ?? -1, kind)
+            NextSerial(), WebTemplateIds.FromName(text ?? fallbackId), WebTemplateRmTypes.Written(rmType), path, bounds.Min, bounds.WrittenMax, kind)
         {
             Name = text,
             LocalizedName = text is null ? null : context.ChargeText(text, path),
@@ -127,7 +128,7 @@ internal sealed class WebTemplateNodeFactory(
         var content = WebTemplateRmTypes.IsPathable(rmType)
             ? new WebTemplateValueContent([], [], SyntheticChildren(rmType, owner, path, depth + 1))
             : Value(rmType, value: null, owner, path, depth);
-        var min = Math.Max(mandatory ? 1 : 0, constraint?.Existence.Lower ?? 0);
+        var min = Math.Max(mandatory ? 1 : 0, constraint is null ? 0 : WebTemplateBounds.Of(constraint.Existence).Min);
         return new WebTemplateDraft(NextSerial(), WebTemplateIds.FromName(attribute), rmType, path.Text, min, container ? -1 : 1, WebTemplateNodeKind.SyntheticAttribute)
         {
             Name = context.ChargeText(Capitalized(attribute), path.Text),
@@ -191,7 +192,7 @@ internal sealed class WebTemplateNodeFactory(
         }
 
         var constraint = interval?.Effective.FindAttributes(bound) is [var declared, ..] ? declared : null;
-        return constraint?.Existence.Upper == 0
+        return constraint is not null && WebTemplateBounds.Of(constraint.Existence).Max == 0
             ? []
             : [Synthetic(rmType, bound, boundType, mandatory: false, container: false, constraint, owner, path, depth)];
     }

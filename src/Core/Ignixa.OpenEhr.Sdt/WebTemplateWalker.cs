@@ -118,9 +118,9 @@ internal sealed class WebTemplateWalker
             drafts.Add(Named(node, attribute, identity, named, parentPath, depth, collapses, inContext));
         }
 
-        if (attribute.Cardinality?.Interval is { } cardinality && IsNonTrivial(cardinality, objects.Count))
+        if (attribute.Cardinality?.Interval is { } interval && WebTemplateBounds.Of(interval) is var cardinality && IsNonTrivial(cardinality, objects.Count))
         {
-            drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Lower ?? 0, cardinality.Upper ?? -1, [.. drafts.Nodes.Select(draft => draft.Serial)]));
+            drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Min, cardinality.WrittenMax, [.. drafts.Nodes.Select(draft => draft.Serial)]));
         }
 
         return drafts;
@@ -148,7 +148,7 @@ internal sealed class WebTemplateWalker
         var rmType = node.Effective.RmTypeName;
         return WebTemplateRmTypes.Conforms(rmType, "HISTORY")
             || WebTemplateRmTypes.Conforms(rmType, "ITEM_STRUCTURE")
-            || (WebTemplateRmTypes.Conforms(rmType, "EVENT") && node.Occurrences.Upper == 1 && eventsInAttribute == 1);
+            || (WebTemplateRmTypes.Conforms(rmType, "EVENT") && WebTemplateBounds.Of(node.Occurrences).Max == 1 && eventsInAttribute == 1);
     }
 
     /// <summary>Returns the predicates that two or more generated nodes of one attribute share.</summary>
@@ -161,8 +161,8 @@ internal sealed class WebTemplateWalker
             .Select(group => group.Key)];
 
     /// <summary>A container cardinality matters when it requires more than one member or allows fewer than there are alternatives.</summary>
-    private static bool IsNonTrivial(Interval<int> cardinality, int alternatives) =>
-        cardinality.Lower > 1 || (cardinality.Upper is { } upper && upper < alternatives);
+    private static bool IsNonTrivial(WebTemplateBounds cardinality, int alternatives) =>
+        cardinality.Min > 1 || (cardinality.Max is { } upper && upper < alternatives);
 
     /// <summary>Returns the drafts one object contributes under one of its names: itself, or its children when it collapses.</summary>
     private WebTemplateDrafts Node(

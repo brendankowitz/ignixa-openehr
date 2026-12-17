@@ -50,25 +50,27 @@ internal static class OptXml
         </template>
         """;
 
-    public static string Occurrences(int lower, int? upper) => Interval("occurrences", lower, upper);
+    public static string Occurrences(int lower, int? upper, bool lowerIncluded = true, bool upperIncluded = true) =>
+        Interval("occurrences", lower, upper, lowerIncluded, upperIncluded);
 
-    public static string Interval(string element, int lower, int? upper) =>
-        $"<{element}><lower_included>true</lower_included><upper_included>{Bool(upper is not null)}</upper_included>"
+    /// <summary>An integer interval; a bound is excluded when its flag is <see langword="false"/>.</summary>
+    public static string Interval(string element, int lower, int? upper, bool lowerIncluded = true, bool upperIncluded = true) =>
+        $"<{element}><lower_included>{Bool(lowerIncluded)}</lower_included><upper_included>{Bool(upper is not null && upperIncluded)}</upper_included>"
         + $"<lower_unbounded>false</lower_unbounded><upper_unbounded>{Bool(upper is null)}</upper_unbounded>"
         + $"<lower>{lower}</lower>{(upper is null ? string.Empty : $"<upper>{upper}</upper>")}</{element}>";
 
     /// <summary>A single-valued attribute with existence <paramref name="lower"/>..<paramref name="upper"/>.</summary>
-    public static string Single(string name, string children, int lower = 0, int upper = 1) =>
-        $"""<attributes xsi:type="C_SINGLE_ATTRIBUTE"><rm_attribute_name>{name}</rm_attribute_name>{Interval("existence", lower, upper)}{children}</attributes>""";
+    public static string Single(string name, string children, int lower = 0, int upper = 1, bool lowerIncluded = true, bool upperIncluded = true) =>
+        $"""<attributes xsi:type="C_SINGLE_ATTRIBUTE"><rm_attribute_name>{name}</rm_attribute_name>{Interval("existence", lower, upper, lowerIncluded, upperIncluded)}{children}</attributes>""";
 
     /// <summary>A container attribute with existence 0..1 and the cardinality <paramref name="lower"/>..<paramref name="upper"/>.</summary>
-    public static string Multiple(string name, string children, int lower = 0, int? upper = null) =>
+    public static string Multiple(string name, string children, int lower = 0, int? upper = null, bool lowerIncluded = true, bool upperIncluded = true) =>
         $"""<attributes xsi:type="C_MULTIPLE_ATTRIBUTE"><rm_attribute_name>{name}</rm_attribute_name>{Interval("existence", 0, 1)}"""
-        + $"<cardinality><is_ordered>false</is_ordered><is_unique>false</is_unique>{Interval("interval", lower, upper)}</cardinality>{children}</attributes>";
+        + $"<cardinality><is_ordered>false</is_ordered><is_unique>false</is_unique>{Interval("interval", lower, upper, lowerIncluded, upperIncluded)}</cardinality>{children}</attributes>";
 
     /// <summary>A complex object occurring <paramref name="lower"/>..<paramref name="upper"/> times.</summary>
-    public static string Complex(string rmType, string nodeId, string attributes = "", int lower = 0, int? upper = 1) =>
-        $"""<children xsi:type="C_COMPLEX_OBJECT"><rm_type_name>{rmType}</rm_type_name>{Occurrences(lower, upper)}<node_id>{nodeId}</node_id>{attributes}</children>""";
+    public static string Complex(string rmType, string nodeId, string attributes = "", int lower = 0, int? upper = 1, bool lowerIncluded = true, bool upperIncluded = true) =>
+        $"""<children xsi:type="C_COMPLEX_OBJECT"><rm_type_name>{rmType}</rm_type_name>{Occurrences(lower, upper, lowerIncluded, upperIncluded)}<node_id>{nodeId}</node_id>{attributes}</children>""";
 
     /// <summary>An archetype root occurring 0..1 times.</summary>
     public static string Root(string rmType, string archetypeId, string attributes, string terms = "") =>

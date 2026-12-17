@@ -36,6 +36,10 @@ A node (`tree` and each element of `children`): `id`, `name`, `localizedName`, `
 
 - `min` and `max` are always written; an unbounded maximum is `-1`. `aqlPath` is always written and is
   `""` for the root.
+- Integer intervals of the OPT (occurrences, existence, cardinality) are read by their effective inclusive
+  bounds: an excluded lower bound counts as one more and an excluded upper bound as one less, as the template
+  validator reads them (occurrences `0..<2` is `max` 1). `min`, `max`, cardinalities, removing an event, a
+  prohibited or required attribute all use these bounds.
 - `nodeId` is the at-code or archetype id of a locatable node. It is written as `""` for a node the OPT
   constrains that has no node id (`category`, `context`, `math_function`, an interval bound), and omitted
   for a node the generator adds for an RM attribute the OPT leaves unconstrained (a synthetic node).

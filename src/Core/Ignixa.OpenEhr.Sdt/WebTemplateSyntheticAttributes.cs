@@ -84,9 +84,9 @@ internal static class WebTemplateSyntheticAttributes
     private static bool IsMandatoryOrForced(RmTypeInfo owner, RmAttributeInfo attribute) =>
         attribute.IsMandatory || Forced.Any(forced => forced.Attribute == attribute.Name && owner.Conforms(forced.Owner));
 
-    private static bool IsRequired(CAttribute constrained) => constrained.Existence.Lower >= 1;
+    private static bool IsRequired(CAttribute constrained) => WebTemplateBounds.Of(constrained.Existence).Min >= 1;
 
-    private static bool IsGivenOrProhibited(CAttribute constrained) => constrained.Children.Count > 0 || constrained.Existence.Upper == 0;
+    private static bool IsGivenOrProhibited(CAttribute constrained) => constrained.Children.Count > 0 || WebTemplateBounds.Of(constrained.Existence).Max == 0;
 
     private static int CompositionPosition(string attribute) => Array.IndexOf(CompositionOrder, attribute) is var position and >= 0 ? position : int.MaxValue;
 }
