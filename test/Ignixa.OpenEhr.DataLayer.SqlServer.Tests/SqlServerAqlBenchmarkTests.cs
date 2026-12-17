@@ -35,8 +35,8 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
     private const int CommitWarmups = 5;
     private const int CommitSamples = 100;
 
-    // One in 300 EHRs gives 333 distinct ids, more than the 310 executions of the scoped series, so none repeats.
-    private const int SampleEhrStride = 300;
+    // One in 200 EHRs gives 500 distinct ids, enough for the scoped series and its separate plan sample.
+    private const int SampleEhrStride = 200;
 
     private const string EventTime = "o/" + EventPath + "/time/value";
     private const string VisibleCompositionsAql = "SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c";
@@ -80,6 +80,7 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
             await VerifyVisibleCompositionsAsync(executor, report, cancellationToken);
 
             AqlQuery scopedQuery = Parse(ScopedAql);
+            (AqlBenchmarkModel.Ehrs / SampleEhrStride).ShouldBeGreaterThanOrEqualTo(ScopedWarmups + ScopedSamples + 1);
             IReadOnlyList<Guid> ehrIds = await dataset.SampleEhrIdsAsync(SampleEhrStride, cancellationToken);
             ehrIds.Count.ShouldBeGreaterThan(ScopedWarmups + ScopedSamples);
 
