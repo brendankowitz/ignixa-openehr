@@ -288,6 +288,25 @@ public class WebTemplateInputBuilderTests
         InputProbe.Unconstrained(rmType).Result.Inputs.ShouldBeEmpty();
 
     [Fact]
+    public void GivenConstrainedTypeWithoutInputs_WhenInputsBuilt_ThenItsConstraintsAreReportedAsUnrepresented()
+    {
+        var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0025]/value");
+
+        probe.Result.Inputs.ShouldBeEmpty();
+        probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/value", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
+
+    [Fact]
+    public void GivenConstrainedInterval_WhenInputsBuilt_ThenThereAreNoInputsAndItsBoundsAreNotReported()
+    {
+        // lower and upper become child nodes with their own inputs (design C.6), so they are not unrepresented.
+        var probe = InputProbe.Of(OptFixtures.AllTypes, "/content[openEHR-EHR-EVALUATION.test_all_types.v1]", "/data[at0001]/items[at0004]/value");
+
+        probe.Result.Inputs.ShouldBeEmpty();
+        probe.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenMultimediaWithMediaTypes_WhenInputsBuilt_ThenTheMediaTypesAreReportedAsUnrepresented()
     {
         var probe = InputProbe.Of(OptFixtures.MinimalAction, "/content[openEHR-EHR-ACTION.minimal.v1]", "/description[at0001]/items[at0002]/value");

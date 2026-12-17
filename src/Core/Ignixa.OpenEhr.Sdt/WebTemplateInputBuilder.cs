@@ -29,7 +29,10 @@ internal static class WebTemplateInputBuilder
 
     private static readonly WebTemplateValueInputs NoInputs = new([], []);
 
-    /// <summary>Returns the inputs (and, for <c>DV_PROPORTION</c>, the proportion types) of a value node.</summary>
+    /// <summary>
+    /// Returns the inputs (and, for <c>DV_PROPORTION</c>, the proportion types) of a value node. The constraints of a type
+    /// without inputs are reported as unrepresented, except an interval's, whose bounds are child nodes.
+    /// </summary>
     /// <param name="rmType">The value node's RM type, such as <c>DV_QUANTITY</c>, or <c>String</c> for an RM string attribute.</param>
     /// <param name="constraint">The effective value constraint, or <see langword="null"/> when the value is unconstrained.</param>
     /// <param name="owner">The archetype root whose terms label local codes.</param>
@@ -73,10 +76,15 @@ internal static class WebTemplateInputBuilder
                 return Inputs(TextParts(constraint, path, context, "code", "value"));
             case "String" or "STRING":
                 return Inputs(StringValue(constraint, path, context));
+            case "DV_INTERVAL":
+            case var generic when generic.StartsWith("DV_INTERVAL<", StringComparison.Ordinal):
+                // The lower and upper constraints belong to its child nodes, which have the inputs (design C.6).
+                return NoInputs;
+            case var party when IsPartyProxy(party):
+                return Inputs(TextParts(constraint, path, context, "id", "id_scheme", "id_namespace", "name"));
             default:
-                return IsPartyProxy(rmType)
-                    ? Inputs(TextParts(constraint, path, context, "id", "id_scheme", "id_namespace", "name"))
-                    : NoInputs;
+                new WebTemplateValueConstraint(constraint, path, context).ReportUnread();
+                return NoInputs;
         }
     }
 
