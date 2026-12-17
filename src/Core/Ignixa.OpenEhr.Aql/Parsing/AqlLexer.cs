@@ -13,6 +13,9 @@ namespace Ignixa.OpenEhr.Aql.Parsing;
 /// </summary>
 internal sealed class AqlLexer
 {
+    private const string MalformedUriMessage =
+        "A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.";
+
     private readonly string _text;
     private int _offset;
     private int _line = 1;
@@ -90,10 +93,13 @@ internal sealed class AqlLexer
     }
 
     /// <summary>
-    /// Reads a URI such as <c>terminology://snomed-ct/hierarchy?rootConceptId=50043002</c> if one starts here, ending
-    /// at whitespace, '}', or end of text. A URI is not a token anywhere else: its ':' and '/' would otherwise lex as an
-    /// invalid character and a path separator. If the text here is not a scheme followed by ':', nothing is consumed
-    /// beyond trivia and <see langword="null"/> is returned, so the caller lexes the value normally.
+    /// Reads the single URI of <c>MATCHES {uri}</c> if one starts here, ending at whitespace, '}', or end of text. A URI
+    /// is not a token anywhere else: its ':' and '/' would otherwise lex as an invalid character and a path separator.
+    /// No other item in a MATCHES list starts with a scheme-like word followed by ':' or '/', or with '/', so such text
+    /// is a URI attempt: a valid one returns a <see cref="TokenKind.Uri"/> token and a malformed one (relative, or with a
+    /// bad percent escape) returns a <see cref="TokenKind.Invalid"/> token with a fixed message that does not repeat the
+    /// text. Anything else consumes nothing beyond trivia and returns <see langword="null"/>, so the caller lexes the
+    /// value normally.
     /// </summary>
     public Token? TryReadUri()
     {
@@ -103,15 +109,15 @@ internal sealed class AqlLexer
         if (char.IsAsciiLetter(Current))
         {
             ReadWhile(AqlSyntax.IsUriSchemePart);
-            if (Current == ':')
-            {
-                ReadWhile(c => !char.IsWhiteSpace(c) && c != '}');
-                string text = _text[offset.._offset];
-                if (AqlSyntax.IsMatchesUri(text))
-                {
-                    return new Token(TokenKind.Uri, text, start);
-                }
-            }
+        }
+
+        if (Current == '/' || (Current == ':' && _offset > offset))
+        {
+            ReadWhile(c => !char.IsWhiteSpace(c) && c != '}');
+            string text = _text[offset.._offset];
+            return AqlSyntax.IsMatchesUri(text)
+                ? new Token(TokenKind.Uri, text, start)
+                : new Token(TokenKind.Invalid, MalformedUriMessage, start);
         }
 
         (_offset, _line, _column) = (offset, line, column);

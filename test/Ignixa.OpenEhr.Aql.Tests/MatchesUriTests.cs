@@ -45,16 +45,40 @@ public class MatchesUriTests
     }
 
     [Theory]
-    [InlineData("terminology://x%zz", "x%zz")]
-    [InlineData("terminology://secret%", "secret")]
-    [InlineData("http://a/b%GG/c", "b%GG")]
-    public void GivenBadlyEscapedUriInQuery_WhenParsed_ThenSingleSyntaxIssueDoesNotEchoTheUri(string uri, string fragment)
+    [InlineData("terminology://x%zz")]
+    [InlineData("terminology://secret%")]
+    [InlineData("http://a/b%GG/c")]
+    [InlineData("http:")]
+    [InlineData("a: 'x'")]
+    [InlineData("//host/path")]
+    [InlineData("/relative/path")]
+    [InlineData("snomed/info")]
+    [InlineData("host.example/path?q=1")]
+    public void GivenMalformedUriInQuery_WhenParsed_ThenSingleSyntaxIssueIsFixedPositionedAndDoesNotEchoTheText(string uri)
     {
-        AqlIssue issue = Aql.SingleIssue($"SELECT c FROM COMPOSITION c WHERE c/a MATCHES {{{uri}}}");
+        AqlIssue issue = Aql.SingleIssue($"SELECT c FROM COMPOSITION c WHERE c/a MATCHES {{ {uri} }}");
 
         issue.Kind.ShouldBe(AqlIssueKind.Syntax);
-        issue.Message.ShouldNotContain(fragment);
-        issue.Message.ShouldNotContain(uri);
+        issue.Message.ShouldBe("A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.");
+        issue.Position.ShouldBe(new AqlPosition(1, 49));
+    }
+
+    [Theory]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {other}", "Expected a literal, parameter, URI, or TERMINOLOGY() in MATCHES, found 'other'.")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {'a', http://x}", "Expected a literal, parameter, or TERMINOLOGY() in MATCHES, found 'http'.")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {:x}", "Unexpected character ':'.")]
+    public void GivenNonUriMatchesItem_WhenParsed_ThenItKeepsTheGenericMessage(string text, string message)
+    {
+        Aql.SingleIssue(text).Message.ShouldBe(message);
+    }
+
+    [Theory]
+    [InlineData("c/a MATCHES {TERMINOLOGY('a','http://x/y','c')}")]
+    [InlineData("c/a MATCHES {'a:b/c', 1}")]
+    [InlineData("c/a MATCHES {true, NULL, $p}")]
+    public void GivenValidListItemsThatContainColonsOrSlashes_WhenParsed_ThenTheyAreNotTakenForMalformedUris(string condition)
+    {
+        Aql.Where(condition).ShouldNotBeNull();
     }
 
     [Fact]

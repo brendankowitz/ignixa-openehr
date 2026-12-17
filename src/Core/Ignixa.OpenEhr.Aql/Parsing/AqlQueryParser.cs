@@ -628,7 +628,8 @@ internal sealed class AqlQueryParser
     /// <summary>
     /// Parses the operand after MATCHES: a value list <c>{1, 'a', $p}</c>; a list holding TERMINOLOGY() calls, or a bare
     /// TERMINOLOGY() call; or a single URI <c>{terminology://...}</c>. A URI lexes as a token only here, so it is tried
-    /// before '{' is consumed, while nothing after it has been read ahead.
+    /// before '{' is consumed, while nothing after it has been read ahead. A malformed URI attempt (relative, or a bad
+    /// percent escape) is a syntax issue with a fixed message at its start.
     /// </summary>
     private AqlCondition ParseMatches(AqlIdentifiedPath left, AqlPosition position)
     {
@@ -641,7 +642,7 @@ internal sealed class AqlQueryParser
 
         if (_current.Kind == TokenKind.LeftBrace && _peeked is null && _lexer.TryReadUri() is { } uri)
         {
-            _current = uri;
+            _current = Read(uri);
             Advance();
             Expect(TokenKind.RightBrace, "'}'");
             return new AqlMatchesUri(left, uri.Text, position);
