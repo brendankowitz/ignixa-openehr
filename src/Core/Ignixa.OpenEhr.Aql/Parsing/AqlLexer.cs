@@ -13,6 +13,9 @@ namespace Ignixa.OpenEhr.Aql.Parsing;
 /// </summary>
 internal sealed class AqlLexer
 {
+    private const string MalformedUriMessage =
+        "A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.";
+
     private readonly string _text;
     private int _offset;
     private int _line = 1;
@@ -90,32 +93,49 @@ internal sealed class AqlLexer
     }
 
     /// <summary>
-    /// Reads a URI such as <c>terminology://snomed-ct/hierarchy?rootConceptId=50043002</c> if one starts here, ending
-    /// at whitespace, '}', or end of text. A URI is not a token anywhere else: its ':' and '/' would otherwise lex as an
-    /// invalid character and a path separator. If the text here is not a scheme followed by ':', nothing is consumed
-    /// beyond trivia and <see langword="null"/> is returned, so the caller lexes the value normally.
+    /// Reads the single URI of <c>MATCHES {uri}</c> if one starts here. A URI is not a token anywhere else: its ':' and
+    /// '/' would otherwise lex as an invalid character and a path separator. The text up to whitespace or '}' is a valid
+    /// URI, which returns a <see cref="TokenKind.Uri"/> token for that whole span. Otherwise, if the raw run before the
+    /// first whitespace, '}', ',', quote, parenthesis, or "--" (a line comment) holds ':' or '/', the text was meant as a
+    /// URI and is malformed (relative, a bad scheme, or a bad percent escape): the result is a
+    /// <see cref="TokenKind.Invalid"/> token with a
+    /// fixed message that does not repeat the text. No other MATCHES item has a raw run with ':' or '/', so anything else
+    /// consumes nothing beyond trivia and returns <see langword="null"/>, and the caller lexes the value normally.
     /// </summary>
     public Token? TryReadUri()
     {
         SkipTrivia();
         (int offset, int line, int column) = (_offset, _line, _column);
         AqlPosition start = Here;
-        if (char.IsAsciiLetter(Current))
+        ReadWhile(c => !char.IsWhiteSpace(c) && c != '}');
+        string span = _text[offset.._offset];
+        if (AqlSyntax.IsMatchesUri(span))
         {
-            ReadWhile(AqlSyntax.IsUriSchemePart);
-            if (Current == ':')
-            {
-                ReadWhile(c => !char.IsWhiteSpace(c) && c != '}');
-                string text = _text[offset.._offset];
-                if (AqlSyntax.IsMatchesUri(text))
-                {
-                    return new Token(TokenKind.Uri, text, start);
-                }
-            }
+            return new Token(TokenKind.Uri, span, start);
+        }
+
+        int runEnd = RunEnd(span);
+        if (span.AsSpan(0, runEnd).IndexOfAny(':', '/') >= 0)
+        {
+            return new Token(TokenKind.Invalid, MalformedUriMessage, start);
         }
 
         (_offset, _line, _column) = (offset, line, column);
         return null;
+    }
+
+    // A raw run ends at ',', a quote, a parenthesis, or "--", which starts a line comment after a number or parameter.
+    private static int RunEnd(string span)
+    {
+        int end = span.AsSpan().IndexOfAny(",'\"()");
+        int comment = span.IndexOf("--", StringComparison.Ordinal);
+        return (end, comment) switch
+        {
+            (< 0, < 0) => span.Length,
+            (< 0, _) => comment,
+            (_, < 0) => end,
+            _ => Math.Min(end, comment),
+        };
     }
 
     private void SkipTrivia()
