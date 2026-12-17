@@ -34,4 +34,16 @@ public sealed class WebTemplateInput
 
     /// <summary>Gets the value the template presets, or <see langword="null"/>.</summary>
     public WebTemplateScalar? DefaultValue { get; internal init; }
+
+    /// <summary>Returns a copy with <see cref="ListOpen"/> and <see cref="DefaultValue"/> replaced where given.</summary>
+    internal WebTemplateInput With(bool? listOpen = null, WebTemplateScalar? defaultValue = null) =>
+        new(Type)
+        {
+            Suffix = Suffix,
+            List = List,
+            ListOpen = listOpen ?? ListOpen,
+            Validation = Validation,
+            Terminology = Terminology,
+            DefaultValue = defaultValue ?? DefaultValue,
+        };
 }

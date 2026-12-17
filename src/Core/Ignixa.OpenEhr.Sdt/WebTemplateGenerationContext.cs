@@ -148,9 +148,25 @@ internal sealed class WebTemplateGenerationContext
         return new WebTemplateLocalizedTerm(defaultText, texts.ToReadOnlyMap(), descriptions.ToReadOnlyMap());
     }
 
+    /// <summary>Looks <paramref name="code"/> up in every language and charges the texts found as a localized map.</summary>
+    public WebTemplateOrderedMap<string> LocalizedTexts(CArchetypeRoot owner, string code, string path)
+    {
+        var texts = new List<KeyValuePair<string, string>>();
+        foreach (var language in Languages)
+        {
+            if (FindTerm(owner, code, language, path)?.Text is { } text)
+            {
+                texts.Add(Entry(language, text, path));
+            }
+        }
+
+        return texts.ToReadOnlyMap();
+    }
+
     /// <summary>
     /// Returns the openEHR terminology rubric from <see cref="WebTemplateOptions.OpenEhrTermRubrics"/>, charged as a
-    /// term lookup, or <see langword="null"/> when there is no rubric source or it has no rubric.
+    /// term lookup (like <see cref="FindTerm"/>, the text is charged where it is used), or <see langword="null"/> when
+    /// there is no rubric source or it has no rubric.
     /// </summary>
     public string? Rubric(string code, string language, string path)
     {
@@ -160,7 +176,7 @@ internal sealed class WebTemplateGenerationContext
         }
 
         ChargeWork(1, path);
-        return rubrics.Rubric(code, language) is { } rubric ? ChargeText(rubric, path) : null;
+        return rubrics.Rubric(code, language);
     }
 
     /// <summary>Charges a localized map entry (its language key and its value) as generated text.</summary>
