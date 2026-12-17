@@ -6,8 +6,9 @@
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
-/// <c>COUNT(*)</c>, <c>COUNT([DISTINCT] path)</c>, <c>MIN(path)</c>, or <c>MAX(path)</c>. A null
-/// <see cref="Argument"/> means <c>*</c>; <c>*</c> and <see cref="Distinct"/> are valid for COUNT only.
+/// <c>COUNT(*)</c>, <c>COUNT([DISTINCT] path)</c>, <c>MIN(path)</c>, <c>MAX(path)</c>, <c>SUM(path)</c>, or
+/// <c>AVG(path)</c>. A null <see cref="Argument"/> means <c>*</c>; <c>*</c> and <see cref="Distinct"/> are valid for
+/// COUNT only.
 /// </summary>
 public sealed class AqlAggregate : AqlNode, IAqlColumnExpression
 {
