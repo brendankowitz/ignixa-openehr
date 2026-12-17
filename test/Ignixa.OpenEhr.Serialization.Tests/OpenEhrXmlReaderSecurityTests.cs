@@ -185,6 +185,56 @@ public class OpenEhrXmlReaderSecurityTests
     }
 
     [Fact]
+    public void GivenAnElementWithMoreAttributesThanTheFixedLimit_WhenRead_ThenTheBudgetErrorIsRaisedBeforeTheyAreMaterialized()
+    {
+        // The root already carries two namespace declarations; every attribute counts, declarations included.
+        var atTheLimit = ElementWithDeclarations(62);
+        var overTheLimit = ElementWithDeclarations(63);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(overTheLimit));
+
+        OpenEhrXml.Deserialize<DvText>(atTheLimit).Value.ShouldBe("x");
+        error.Message.ShouldBe("An element has more than the maximum of 64 XML attributes at /. Line 1, position 2.");
+    }
+
+    [Fact]
+    public void GivenMoreAttributesThanTheDocumentBudget_WhenRead_ThenTheBudgetErrorIsRaised()
+    {
+        // Three attributes on the root (two declarations and archetype_node_id), and xsi:type on name.
+        var xml = $"<element {Namespaces} archetype_node_id=\"at1\"><name xsi:type=\"DV_TEXT\"><value>x</value></name></element>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<Element>(xml, new OpenEhrXmlReaderOptions { MaxAttributes = 3 }));
+        var read = OpenEhrXml.Deserialize<Element>(xml, new OpenEhrXmlReaderOptions { MaxAttributes = 4 });
+
+        error.Message.ShouldBe($"The document has more than the maximum of 3 XML attributes at /. Line 1, position {xml.IndexOf("<name", StringComparison.Ordinal) + 2}.");
+        read.Name.ShouldNotBeNull().Value.ShouldBe("x");
+    }
+
+    [Fact]
+    public void GivenMoreTextAndCdataNodesThanTheBudget_WhenRead_ThenTheBudgetErrorIsRaised()
+    {
+        // value holds three nodes: text, CDATA, text.
+        var xml = $"<dv_text {Namespaces}><value>a<![CDATA[b]]>c</value></dv_text>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml, new OpenEhrXmlReaderOptions { MaxTextNodes = 2 }));
+        var read = OpenEhrXml.Deserialize<DvText>(xml, new OpenEhrXmlReaderOptions { MaxTextNodes = 3 });
+
+        error.Reason.ShouldBe("The document has more than the maximum of 2 text, CDATA or whitespace nodes");
+        error.XmlPath.ShouldBe("/");
+        error.LineNumber.ShouldBe(1);
+        read.Value.ShouldBe("abc");
+    }
+
+    [Fact]
+    public void GivenTheDefaultOptions_WhenInspected_ThenTheAttributeAndTextNodeBudgetsAreGenerous()
+    {
+        OpenEhrXmlReaderOptions.Default.MaxAttributes.ShouldBe(1_000_000);
+        OpenEhrXmlReaderOptions.Default.MaxTextNodes.ShouldBe(2_000_000);
+        Should.Throw<ArgumentOutOfRangeException>(() => new OpenEhrXmlReaderOptions { MaxAttributes = 0 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new OpenEhrXmlReaderOptions { MaxTextNodes = 0 });
+    }
+
+    [Fact]
     public void GivenAStringLongerThanTheBudget_WhenRead_ThenItIsRejectedBeforeParsing()
     {
         var xml = $"<dv_text {Namespaces}><value>x</value></dv_text>";
@@ -230,6 +280,12 @@ public class OpenEhrXmlReaderSecurityTests
         error.Message.ShouldNotContain(secret, Case.Insensitive, caseName);
         error.InnerException.ShouldBeNull(caseName);
     }
+
+    /// <summary>A DV_TEXT document whose root carries <paramref name="declarations"/> namespace declarations besides its own two.</summary>
+    private static string ElementWithDeclarations(int declarations) =>
+        $"<dv_text {Namespaces}"
+        + string.Concat(Enumerable.Range(0, declarations).Select(i => $" xmlns:p{i}=\"urn:p{i}\""))
+        + "><value>x</value></dv_text>";
 
     /// <summary>A CLUSTER document whose items nest to <paramref name="depth"/> elements, the root being level 1.</summary>
     private static string NestedClusters(int depth) =>

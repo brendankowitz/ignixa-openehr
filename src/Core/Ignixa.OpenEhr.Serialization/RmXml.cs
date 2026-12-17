@@ -28,6 +28,12 @@ internal static class RmXml
     /// </summary>
     public const int MaxDepth = 256;
 
+    /// <summary>
+    /// Maximum XML attributes (namespace declarations included) on one element. A canonical XML element carries at most a handful
+    /// (<c>xmlns</c>, <c>xmlns:xsi</c>, <c>xsi:type</c>, <c>archetype_node_id</c>, a schema location); not configurable.
+    /// </summary>
+    public const int MaxAttributesPerElement = 64;
+
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ns"/> is not a defined profile.</exception>
     public static string NamespaceUri(OpenEhrXmlNamespace ns) => ns switch
     {

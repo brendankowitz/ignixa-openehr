@@ -199,7 +199,7 @@ public static class OpenEhrXml
         try
         {
             using var reader = createReader(CreateReaderSettings(options));
-            using var limited = new DepthLimitedXmlReader(reader, options.MaxElements);
+            using var limited = new DepthLimitedXmlReader(reader, options);
             return XDocument.Load(limited, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Root!;
         }
         catch (XmlException ex) when (ex is not OpenEhrXmlException)

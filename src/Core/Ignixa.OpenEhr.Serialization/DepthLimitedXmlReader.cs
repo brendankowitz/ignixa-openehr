@@ -9,19 +9,23 @@ using System.Xml;
 namespace Ignixa.OpenEhr.Serialization;
 
 /// <summary>
-/// Enforces the element budgets of canonical XML reading: rejects a start element beyond <see cref="RmXml.MaxDepth"/>
-/// levels (the root is level 1) or beyond <paramref name="maxElements"/> elements in the document, before LINQ to XML
-/// adds it to the tree. Every element counts, whatever its namespace. Modelled on the template parser's reader of the
-/// same name.
+/// Enforces the structural budgets of canonical XML reading before LINQ to XML materializes anything: a start element beyond
+/// <see cref="RmXml.MaxDepth"/> levels (the root is level 1) or beyond <see cref="OpenEhrXmlReaderOptions.MaxElements"/>
+/// elements; an element with more than <see cref="RmXml.MaxAttributesPerElement"/> XML attributes or a document with more than
+/// <see cref="OpenEhrXmlReaderOptions.MaxAttributes"/> (namespace declarations included, checked at the element's start, before its
+/// attributes are read); and more than <see cref="OpenEhrXmlReaderOptions.MaxTextNodes"/> text, CDATA or whitespace nodes. Every
+/// node counts, whatever its namespace. Modelled on the template parser's reader of the same name.
 /// </summary>
 /// <remarks>
-/// The errors are <see cref="OpenEhrXmlException"/>s at the document path with the element's line and position; they
-/// name no element, since the element is unvalidated input. The wrapped reader is owned by the caller.
+/// The errors are <see cref="OpenEhrXmlException"/>s at the document path with the node's line and position; they name no
+/// element, since the element is unvalidated input. The wrapped reader is owned by the caller.
 /// </remarks>
-internal sealed class DepthLimitedXmlReader(XmlReader reader, int maxElements) : XmlReader, IXmlLineInfo
+internal sealed class DepthLimitedXmlReader(XmlReader reader, OpenEhrXmlReaderOptions options) : XmlReader, IXmlLineInfo
 {
     private readonly IXmlLineInfo _lineInfo = (IXmlLineInfo)reader;
     private int _elements;
+    private long _attributes;
+    private int _textNodes;
 
     public override int AttributeCount => reader.AttributeCount;
 
@@ -88,23 +92,48 @@ internal sealed class DepthLimitedXmlReader(XmlReader reader, int maxElements) :
             return false;
         }
 
-        if (reader.NodeType != XmlNodeType.Element)
+        switch (reader.NodeType)
         {
-            return true;
+            case XmlNodeType.Element:
+                CountElement();
+                break;
+            case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
+                if (++_textNodes > options.MaxTextNodes)
+                {
+                    throw Budget(string.Create(CultureInfo.InvariantCulture, $"The document has more than the maximum of {options.MaxTextNodes} text, CDATA or whitespace nodes"));
+                }
+
+                break;
         }
 
+        return true;
+    }
+
+    private void CountElement()
+    {
         // XmlReader reports depth zero for the root element, which is level 1.
         if (reader.Depth >= RmXml.MaxDepth)
         {
             throw Budget($"The maximum depth of {RmXml.MaxDepth} elements is exceeded");
         }
 
-        if (++_elements > maxElements)
+        if (++_elements > options.MaxElements)
         {
-            throw Budget(string.Create(CultureInfo.InvariantCulture, $"The document has more than the maximum of {maxElements} elements"));
+            throw Budget(string.Create(CultureInfo.InvariantCulture, $"The document has more than the maximum of {options.MaxElements} elements"));
         }
 
-        return true;
+        // The parser has read the start tag's attributes, but LINQ to XML has not yet created them.
+        var attributes = reader.AttributeCount;
+        if (attributes > RmXml.MaxAttributesPerElement)
+        {
+            throw Budget($"An element has more than the maximum of {RmXml.MaxAttributesPerElement} XML attributes");
+        }
+
+        _attributes += attributes;
+        if (_attributes > options.MaxAttributes)
+        {
+            throw Budget(string.Create(CultureInfo.InvariantCulture, $"The document has more than the maximum of {options.MaxAttributes} XML attributes"));
+        }
     }
 
     private OpenEhrXmlException Budget(string reason) =>
