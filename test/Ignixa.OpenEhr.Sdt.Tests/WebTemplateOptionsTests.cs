@@ -43,6 +43,14 @@ public class WebTemplateOptionsTests
     }
 
     [Fact]
+    public void GivenReferenceHopsAboveTheResolverCap_WhenSet_ThenItIsRejected()
+    {
+        new WebTemplateOptions { MaxReferenceHops = 32 }.MaxReferenceHops.ShouldBe(32);
+        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxReferenceHops = 33 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxReferenceHops = int.MaxValue });
+    }
+
+    [Fact]
     public void GivenPositiveLimits_WhenSet_ThenTheyAreKept()
     {
         var options = new WebTemplateOptions { MaxDepth = 1, MaxNodes = 2, MaxWorkUnits = 3, MaxTextCharacters = 4, MaxReferenceHops = 5, DefaultLanguage = "de" };

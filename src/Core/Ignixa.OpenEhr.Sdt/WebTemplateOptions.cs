@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>Resource limits and language settings for generating one web template.</summary>
@@ -63,16 +65,22 @@ public sealed record WebTemplateOptions
         }
     } = 32L * 1024 * 1024;
 
-    /// <summary>Maximum internal references followed in a row. Default 32.</summary>
+    /// <summary>
+    /// Maximum internal references one resolution follows, counting the reference and every reference its target path
+    /// passes through or ends at. Default 32; at most 32, the most the template resolver itself follows, so a larger
+    /// value would never be reached.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive or is above 32.</exception>
     public int MaxReferenceHops
     {
         get;
         init
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value, TemplateConstraintResolver.MaxHops);
             field = value;
         }
-    } = 32;
+    } = TemplateConstraintResolver.MaxHops;
 
     /// <summary>Gets the source of openEHR terminology rubrics, or <see langword="null"/> to leave them out.</summary>
     public IOpenEhrTermRubrics? OpenEhrTermRubrics { get; init; }
