@@ -14,6 +14,9 @@ namespace Ignixa.OpenEhr.Sdt;
 /// </summary>
 internal sealed class WebTemplateReferences(WebTemplateGenerationContext context)
 {
+    /// <summary>The hop count of each reference resolved so far, by reference and the archetype instance it resolves in (reference identity).</summary>
+    private readonly Dictionary<(ArchetypeInternalRef Reference, CArchetypeRoot Archetype), int> _hops = [];
+
     /// <summary>Returns the objects of <paramref name="attribute"/> on <paramref name="parent"/>'s effective constraint, references resolved.</summary>
     /// <param name="parent">The node whose attribute is descended.</param>
     /// <param name="attribute">The attribute constraint.</param>
@@ -43,17 +46,32 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
     /// <summary>
     /// Counts the references the resolver followed to resolve <paramref name="node"/>: its own reference plus, recursively,
     /// every reference its target path selects. The resolver does not report the count, so its walk of the target path is
-    /// replayed step by step; each step is charged as work.
+    /// replayed, once per reference and archetype instance (the count depends on nothing else) and then cached. Each lookup
+    /// and each replayed step is charged as work. The resolver's own work inside a replayed step is not reported by its
+    /// descent without a work callback; the cache keeps that work bounded by the template's size rather than by how often
+    /// the reference is expanded.
     /// </summary>
     private int Hops(TemplateNode node, string path)
     {
+        context.ChargeWork(1, path);
+        var reference = (ArchetypeInternalRef)node.UseSite;
+        if (!_hops.TryGetValue((reference, node.Archetype), out var hops))
+        {
+            _hops[(reference, node.Archetype)] = hops = Replay(reference, node.Archetype, path);
+        }
+
+        return hops;
+    }
+
+    private int Replay(ArchetypeInternalRef reference, CArchetypeRoot scope, string path)
+    {
         var hops = 1;
-        if (((ArchetypeInternalRef)node.UseSite).TargetSegments is not { } segments)
+        if (reference.TargetSegments is not { } segments)
         {
             return hops;
         }
 
-        var current = TemplateNode.Direct(node.Archetype, node.Archetype);
+        var current = TemplateNode.Direct(scope, scope);
         foreach (var (name, predicate, _) in segments)
         {
             context.ChargeWork(1, path);
