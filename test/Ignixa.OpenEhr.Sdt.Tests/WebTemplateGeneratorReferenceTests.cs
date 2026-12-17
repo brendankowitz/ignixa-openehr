@@ -77,4 +77,24 @@ public class WebTemplateGeneratorReferenceTests
         issue.Message.ShouldBe("The web template depth limit was exceeded.");
         issue.Path.ShouldStartWith("/content[openEHR-EHR-CLUSTER.sdt_cyclic.v1]/items[at0001]/items[at0002]/items[at0002]");
     }
+
+    [Fact]
+    public void GivenReferenceWhoseTargetPathPassesThroughAnotherReference_WhenGenerated_ThenBothReferencesAreCountedAsHops()
+    {
+        var items =
+            OptXml.Complex("CLUSTER", "at0001", OptXml.Multiple("items", OptXml.Complex("CLUSTER", "at0002", OptXml.Multiple("items", OptXml.Element("at0003")))))
+            + OptXml.Reference("CLUSTER", "at0004", "/items[at0001]")
+            + OptXml.Reference("ELEMENT", "at0005", "/items[at0004]/items[at0002]/items[at0003]");
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Outer") + OptXml.Term("at0002", "Inner")
+            + OptXml.Term("at0003", "Leaf") + OptXml.Term("at0004", "Outer copy") + OptXml.Term("at0005", "Leaf copy");
+        var parsed = OptFixtures.Parse(OptXml.Template(items, terms));
+
+        var template = WebTemplateGenerator.Generate(parsed, new WebTemplateOptions { MaxReferenceHops = 2 });
+        var issue = WebTemplateTrees.Refusal(parsed, new WebTemplateOptions { MaxReferenceHops = 1 });
+
+        template.Usage.ReferenceHops.ShouldBe(2);
+        template.ByPath(OptXml.Cluster + "/items[at0005]/value").Name.ShouldBe("Leaf copy");
+        issue.Code.ShouldBe("reference-limit");
+        issue.Path.ShouldBe(OptXml.Cluster + "/items");
+    }
 }
