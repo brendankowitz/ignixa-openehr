@@ -62,6 +62,40 @@ internal static class ItsXmlSchemas
             .Select(type => type.QualifiedName.Name)
             .Order(StringComparer.Ordinal)];
 
+    /// <summary>The names of the global elements documents/*.xsd declare in the openEHR namespace.</summary>
+    public static IReadOnlyList<string> GlobalElementNames() =>
+        [.. Set.GlobalElements.Values.OfType<XmlSchemaElement>()
+            .Where(element => element.QualifiedName.Namespace == Namespace)
+            .Select(element => element.QualifiedName.Name)
+            .Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// The global element a document whose root has the XSD type <paramref name="typeName"/> must use: the element declared for the
+    /// type or its nearest XSD base type (<c>versioned_object</c> for <c>X_VERSIONED_COMPOSITION</c>), or null when none is.
+    /// </summary>
+    /// <remarks>
+    /// Structure.xsd's <c>items</c> is declared with type LOCATABLE, which would make it the element of every LOCATABLE. Its
+    /// documents/README.adoc describes it as the element for ITEM documents, and the writer uses it for ITEM_STRUCTURE roots only
+    /// (other LOCATABLEs are named by their type: <c>ehr_status</c>, <c>folder</c>), so it is applied to types derived from
+    /// ITEM_STRUCTURE only.
+    /// </remarks>
+    public static string? DeclaredRootElement(string typeName)
+    {
+        var elementsByType = Set.GlobalElements.Values.OfType<XmlSchemaElement>()
+            .Where(element => element.QualifiedName.Namespace == Namespace)
+            .ToDictionary(element => element.ElementSchemaType!.QualifiedName.Name, element => element.QualifiedName.Name, StringComparer.Ordinal);
+        var chain = new List<string>();
+        for (var type = Set.GlobalTypes[new XmlQualifiedName(typeName, Namespace)] as XmlSchemaType; type is not null; type = type.BaseXmlSchemaType)
+        {
+            chain.Add(type.QualifiedName.Name);
+        }
+
+        return chain
+            .Where(name => name != "LOCATABLE" || chain.Contains("ITEM_STRUCTURE"))
+            .Select(name => elementsByType.GetValueOrDefault(name))
+            .FirstOrDefault(name => name is not null);
+    }
+
     /// <summary>Vendored schemas missing from the copy the tests read; empty when the csproj glob copies them all.</summary>
     public static IReadOnlyList<string> NotCopied() =>
         [.. Inventory(Path.Combine(RepoPaths.Root, "vendor", "openehr-its-xml")).Except(Inventory(CopyRoot))];
@@ -86,10 +120,38 @@ internal static class ItsXmlSchemas
             using var reader = XmlReader.Create(text, settings);
             while (reader.Read())
             {
+                if (reader is { NodeType: XmlNodeType.Element, Depth: 0 } && WrongRootName(reader) is { } wrongRoot)
+                {
+                    errors.Add(wrongRoot);
+                }
             }
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// The schema validator assesses an undeclared root against its <c>xsi:type</c> alone, and accepts a declared root whose
+    /// <c>xsi:type</c> derives from the element's type, so neither catches a root named other than the global element declared for
+    /// its type. This does, for roots in the openEHR namespace that carry an <c>xsi:type</c>.
+    /// </summary>
+    private static string? WrongRootName(XmlReader root)
+    {
+        if (root.NamespaceURI != Namespace || root.GetAttribute("type", XmlSchema.InstanceNamespace) is not { } xsiType)
+        {
+            return null;
+        }
+
+        var colon = xsiType.IndexOf(':', StringComparison.Ordinal);
+        var typeName = colon < 0 ? xsiType : xsiType[(colon + 1)..];
+        var lineInfo = (IXmlLineInfo)root;
+        return Set.GlobalTypes.Contains(new XmlQualifiedName(typeName, Namespace))
+            && DeclaredRootElement(typeName) is { } expected
+            && expected != root.LocalName
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Error at {lineInfo.LineNumber}:{lineInfo.LinePosition}: The root element '{root.LocalName}' is not '{expected}', the global element documents/*.xsd declare for {typeName}")
+            : null;
     }
 
     private static XmlSchemaSet Compile()

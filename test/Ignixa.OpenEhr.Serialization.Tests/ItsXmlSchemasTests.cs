@@ -20,6 +20,10 @@ public class ItsXmlSchemasTests
         + "<time_committed><value>2020-01-01T10:00:00Z</value></time_committed>"
         + "<change_type><value>creation</value><defining_code><terminology_id><value>openehr</value></terminology_id><code_string>249</code_string></defining_code></change_type>";
 
+    private const string VersionedObjectContent =
+        "<uid><value>u1</value></uid><owner_id><id xsi:type=\"HIER_OBJECT_ID\"><value>e1</value></id><namespace>local</namespace><type>EHR</type></owner_id>"
+        + "<time_created><value>2020-01-01T10:00:00Z</value></time_created><total_version_count>0</total_version_count><extract_version_count>0</extract_version_count>";
+
     [Fact]
     public void GivenTheVendoredSchemas_WhenTheTestsAreBuilt_ThenEveryXsdIsCopiedToTheOutput()
     {
@@ -66,6 +70,44 @@ public class ItsXmlSchemasTests
         errors.ShouldHaveSingleItem().ShouldContain("Could not find schema information");
     }
 
+    [Fact]
+    public void GivenARootWhoseTypeHasADeclaredGlobalElement_WhenItIsNamedOtherwise_ThenTheWrongRootNameIsAnError()
+    {
+        // The content is valid for the xsi:type, so the schema validator alone accepts it: an undeclared root is assessed
+        // against its xsi:type only. documents/Extract.xsd declares versioned_object for X_VERSIONED_OBJECT and its subtypes.
+        var xml = $"<x_versioned_composition {Header} xsi:type=\"X_VERSIONED_COMPOSITION\">{VersionedObjectContent}</x_versioned_composition>";
+
+        var errors = ItsXmlSchemas.Validate(xml);
+
+        errors.ShouldBe(["Error at 1:2: The root element 'x_versioned_composition' is not 'versioned_object', the global element documents/*.xsd declare for X_VERSIONED_COMPOSITION"]);
+    }
+
+    [Fact]
+    public void GivenADeclaredRootWhoseXsiTypeHasAMoreSpecificGlobalElement_WhenValidated_ThenTheWrongRootNameIsAnError()
+    {
+        // Structure.xsd's items is typed LOCATABLE, so the schema accepts a COMPOSITION under it; composition is its element.
+        var xml = $"<items {Header} xsi:type=\"COMPOSITION\" archetype_node_id=\"at1\"/>";
+
+        var errors = ItsXmlSchemas.Validate(xml);
+
+        errors.ShouldContain("Error at 1:2: The root element 'items' is not 'composition', the global element documents/*.xsd declare for COMPOSITION");
+    }
+
+    [Theory]
+    [InlineData("COMPOSITION", "composition")]
+    [InlineData("ORIGINAL_VERSION", "version")]
+    [InlineData("IMPORTED_VERSION", "version")]
+    [InlineData("ITEM_TREE", "items")]
+    [InlineData("EXTRACT", "extract")]
+    [InlineData("EXTRACT_REQUEST", "extract_request")]
+    [InlineData("X_VERSIONED_OBJECT", "versioned_object")]
+    [InlineData("X_VERSIONED_PARTY", "versioned_object")]
+    [InlineData("EHR_STATUS", null)]
+    [InlineData("AUDIT_DETAILS", null)]
+    public void GivenAnXsdType_WhenItsDeclaredRootIsLookedUp_ThenTheNearestGlobalElementIsFound(string typeName, string? expected)
+    {
+        ItsXmlSchemas.DeclaredRootElement(typeName).ShouldBe(expected);
+    }
     [Fact]
     public void GivenTheV2Schemas_WhenCompiled_ThenTheResourceSchemaIsNotPartOfTheSet()
     {

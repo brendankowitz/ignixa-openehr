@@ -28,8 +28,8 @@ namespace Ignixa.OpenEhr.Serialization;
 /// attribute on every LOCATABLE's element. Containers repeat their element once per item, without a wrapper; null and empty
 /// containers (mandatory ones included) write nothing. A <c>Hash</c> repeats its element once per entry, with the key in an
 /// <c>id</c> attribute. The root element is <c>composition</c>, <c>version</c> (any VERSION), <c>items</c> (any
-/// ITEM_STRUCTURE), <c>extract</c> or <c>extract_request</c> for those types, otherwise the bare RM type name in lower case
-/// (<c>ehr_status</c>).
+/// ITEM_STRUCTURE), <c>extract</c>, <c>extract_request</c> or <c>versioned_object</c> (any X_VERSIONED_OBJECT) for those types,
+/// otherwise the bare RM type name in lower case (<c>ehr_status</c>).
 /// </para>
 /// <para>
 /// <b>xsi:type</b> is on the root always, and on a nested RM object exactly when its bare RM type name differs from the

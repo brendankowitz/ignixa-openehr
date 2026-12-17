@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Xml.Linq;
 using Ignixa.OpenEhr.Rm;
@@ -199,6 +200,12 @@ public class OpenEhrXmlWriterTests
         { new PartyIdentified(), "party_identified" },
         { new AuditDetails(), "audit_details" },
         { new DvInterval<DvQuantity>(), "dv_interval" },
+        { new XVersionedObject<object>(), "versioned_object" },
+        { new XVersionedComposition(), "versioned_object" },
+        { new XVersionedEhrAccess(), "versioned_object" },
+        { new XVersionedEhrStatus(), "versioned_object" },
+        { new XVersionedFolder(), "versioned_object" },
+        { new XVersionedParty(), "versioned_object" },
     };
 
     [Theory]
@@ -210,6 +217,38 @@ public class OpenEhrXmlWriterTests
         root.Name.ShouldBe(V2 + expectedName);
         RmTypeRegistry.TryGetByClrType(value.GetType(), out var info).ShouldBeTrue();
         ((string?)root.Attribute(XsiType)).ShouldBe(info.RmGenericName);
+    }
+
+    [Fact]
+    [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Root element names are lower-case RM type names by definition; nothing is compared case-insensitively.")]
+    public void GivenEveryRegisteredTypeWithAnXsdComplexType_WhenWrittenAsARoot_ThenItsRootIsTheDeclaredGlobalElementOrItsLowerCaseName()
+    {
+        // Every global element documents/*.xsd declare must be the root of at least one registered type, so a new declared
+        // element (or a family whose writer mapping is missing, as versioned_object was) fails here.
+        var withComplexType = ItsXmlSchemas.ComplexTypeNames().ToHashSet(StringComparer.Ordinal);
+        var declaredRootsUsed = new HashSet<string>(StringComparer.Ordinal);
+        var wrong = new List<string>();
+        foreach (var type in RmTypeRegistry.All.Where(t => !t.IsEnumeration && !t.IsAbstract && withComplexType.Contains(t.RmGenericName)))
+        {
+            var declared = ItsXmlSchemas.DeclaredRootElement(type.RmGenericName);
+            var expected = declared ?? type.RmGenericName.ToLowerInvariant();
+
+            // The writer's root naming rule itself: an empty instance of some types cannot be written (TERM_MAPPING.match is '\0').
+            var actual = RmXml.RootElementName(type);
+
+            if (actual != expected)
+            {
+                wrong.Add($"{type.RmName}: {actual}, expected {expected}");
+            }
+
+            if (declared is not null)
+            {
+                declaredRootsUsed.Add(declared);
+            }
+        }
+
+        wrong.ShouldBeEmpty();
+        declaredRootsUsed.Order(StringComparer.Ordinal).ShouldBe(ItsXmlSchemas.GlobalElementNames());
     }
 
     [Fact]

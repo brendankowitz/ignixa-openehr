@@ -48,7 +48,7 @@ internal static class RmXml
 
     /// <summary>
     /// The root element's name for a type: the global element of the ITS-XML document schemas where one exists for it
-    /// (<c>composition</c>, <c>version</c>, <c>items</c>, <c>extract</c>, <c>extract_request</c>), else the bare RM type name
+    /// (<c>composition</c>, <c>version</c>, <c>items</c>, <c>extract</c>, <c>extract_request</c>, <c>versioned_object</c>), else the bare RM type name
     /// in lower case (<c>ehr_status</c>). The writer names the root by it; the reader names the root of its paths by it.
     /// </summary>
     [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Root element names are lower-case RM type names by definition; nothing is compared.")]
@@ -59,6 +59,7 @@ internal static class RmXml
         "EXTRACT_REQUEST" => "extract_request",
         _ when type.Conforms("VERSION") => "version",
         _ when type.Conforms("ITEM_STRUCTURE") => "items",
+        _ when type.Conforms("X_VERSIONED_OBJECT") => "versioned_object",
         var name => name.ToLowerInvariant(),
     };
 }
