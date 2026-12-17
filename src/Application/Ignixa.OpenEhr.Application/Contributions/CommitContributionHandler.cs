@@ -104,7 +104,9 @@ public sealed class CommitContributionHandler(
             systemId,
             plans,
             Label,
-            revisions => CommitCheckedAsync(request, systemId, audit.Value, plans, revisions, cancellationToken),
+            () => ReplayedAsync(request, cancellationToken),
+            revisions => _committer.AttemptAsync(
+                request.TenantId, systemId, request.EhrId, request.ContributionUid, audit.Value, plans, revisions, cancellationToken),
             () => ReplayedAsync(request, cancellationToken),
             cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
@@ -114,33 +116,14 @@ public sealed class CommitContributionHandler(
 
     private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
 
-    // Everything after the template check, run again when a template changed before the commit.
-    private async Task<OpenEhrResult<ContributionAttempt>> CommitCheckedAsync(
-        CommitContributionCommand request,
-        string systemId,
-        ResolvedAudit audit,
-        List<VersionPlan> plans,
-        IReadOnlyDictionary<string, TemplateRevision> revisions,
-        CancellationToken cancellationToken)
-    {
-        // Contribution uids are unique per tenant, so the lookup is tenant-wide: a uid already used in another EHR is
-        // AlreadyExists too, whatever state this command's versions are in.
-        if (request.ContributionUid is { } contributionUid
-            && await _contributions.ExistsAsync(request.TenantId, contributionUid, cancellationToken))
-        {
-            return AlreadyExists();
-        }
-
-        return await _committer.AttemptAsync(
-            request.TenantId, systemId, request.EhrId, request.ContributionUid, audit, plans, revisions, cancellationToken);
-    }
-
-    // After a commit the store refused (TemplateCheckedCommit has already evicted a changed template's entry). The committer
-    // checks the EHR, its modifiability and the versions before the store sees the uid, so a replay that lost the race to
-    // the command it replays (committed after the first lookup) finds the state already moved on: its versions
-    // superseded, or the EHR locked by the very contribution it replays. The uid check precedes every state-dependent
-    // precondition, so whichever failure the commit reports (a changed template included), if the uid exists now the
-    // command is answered as the replay it is, without a retry.
+    // Run twice per attempt by TemplateCheckedCommit. Before the commit: contribution uids are unique per tenant, so the
+    // lookup is tenant-wide, and a uid already used (in another EHR too) is the answer at once, a confirmed replay with no
+    // commit attempted and no second lookup. After a commit that failed (TemplateCheckedCommit has already evicted a
+    // changed template's entry): the committer checks the EHR, its modifiability and the versions before the store sees
+    // the uid, so a replay that lost the race to the command it replays (committed after the first lookup) finds the
+    // state already moved on: its versions superseded, or the EHR locked by the very contribution it replays. The uid
+    // check precedes every state-dependent precondition, so whichever failure the commit reports (a changed template
+    // included), if the uid exists now the command is answered as the replay it is, without a retry.
     private async Task<OpenEhrProblem?> ReplayedAsync(CommitContributionCommand request, CancellationToken cancellationToken) =>
         request.ContributionUid is { } uid && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken)
             ? AlreadyExists()

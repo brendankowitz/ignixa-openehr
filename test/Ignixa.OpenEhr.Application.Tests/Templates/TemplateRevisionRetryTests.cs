@@ -246,6 +246,27 @@ public sealed class TemplateRevisionRetryTests
     }
 
     [Fact]
+    public async Task GivenAContributionUidAlreadyUsed_WhenCommittingWithIt_ThenAlreadyExistsAfterOneLookupAndNoCommitAttempt()
+    {
+        EhrView ehr = await ProvisionAsync();
+        var contributionUid = Guid.NewGuid();
+        (await _app.CommitContribution.HandleAsync(Contribution(ehr, contributionUid), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+        using var cancellation = new CancellationTokenSource();
+
+        // A second lookup would cancel the command: the replay the first one confirmed must be the answer without it.
+        var contributions = new CancelingSecondLookupContributionStore(_app.Store, cancellation);
+        var recorded = new RecordingUnitOfWork(_app.Store);
+        var handler = new CommitContributionHandler(
+            _app.Store, _app.Store, contributions, recorded, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+
+        OpenEhrResult<ContributionView> result = await handler.HandleAsync(Contribution(ehr, contributionUid), cancellation.Token);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(ContributionCommitter.ContributionUidInUse));
+        contributions.Lookups.ShouldBe(1);
+        recorded.Commits.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenTheTemplateReplacedBeforeTheCommitAndTheReplayLookupCanceled_WhenCommitting_ThenTheStaleEntryIsStillEvicted()
     {
         EhrView ehr = await ProvisionAsync();

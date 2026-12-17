@@ -43,8 +43,14 @@ internal sealed class TemplateCheckedCommit(
     /// Everything the command does after the template check: a problem, or the store's unmapped answer. It runs again on a
     /// retry, so it must not depend on having run before.
     /// </param>
+    /// <param name="beforeCommit">
+    /// Run after the template check and before <paramref name="commit"/>, on every attempt: a problem it returns is the
+    /// command's answer as it stands, confirmed (a contribution's replay found by its uid), with no commit attempted and
+    /// <paramref name="afterRefusedCommit"/> not run. Null for none.
+    /// </param>
     /// <param name="afterRefusedCommit">
-    /// Run when the commit step answered a problem or the store answered anything but <see cref="CommitResult.Committed"/>
+    /// Run when the commit step answered a problem (planning against the store, or the committer's own checks) or the
+    /// store answered anything but <see cref="CommitResult.Committed"/>
     /// (after the catalog entry of a changed template was evicted): a problem it returns is the command's answer, with no
     /// retry (a contribution's replay); null
     /// lets the answer be mapped or retried as usual. Null for none. It may fail or be canceled; the eviction is already
@@ -57,6 +63,7 @@ internal sealed class TemplateCheckedCommit(
         string systemId,
         IReadOnlyList<VersionPlan> plans,
         Func<int, string>? label,
+        Func<Task<OpenEhrProblem?>>? beforeCommit,
         Func<IReadOnlyDictionary<string, TemplateRevision>, Task<OpenEhrResult<ContributionAttempt>>> commit,
         Func<Task<OpenEhrProblem?>>? afterRefusedCommit,
         CancellationToken cancellationToken)
@@ -70,10 +77,15 @@ internal sealed class TemplateCheckedCommit(
                 return new OpenEhrProblem.Unprocessable(check.Findings);
             }
 
+            if (await RunAsync(beforeCommit) is { } confirmed)
+            {
+                return confirmed;
+            }
+
             OpenEhrResult<ContributionAttempt> attempted = await commit(check.Revisions);
             if (!attempted.IsSuccess)
             {
-                return await AfterRefusedAsync(afterRefusedCommit) ?? attempted.Problem;
+                return await RunAsync(afterRefusedCommit) ?? attempted.Problem;
             }
 
             ContributionAttempt submitted = attempted.Value;
@@ -84,7 +96,7 @@ internal sealed class TemplateCheckedCommit(
                 _templates.Evict(tenantId, changed.TemplateId);
             }
 
-            if (submitted.Result is not CommitResult.Committed && await AfterRefusedAsync(afterRefusedCommit) is { } answered)
+            if (submitted.Result is not CommitResult.Committed && await RunAsync(afterRefusedCommit) is { } answered)
             {
                 return answered;
             }
@@ -98,6 +110,5 @@ internal sealed class TemplateCheckedCommit(
         }
     }
 
-    private static async Task<OpenEhrProblem?> AfterRefusedAsync(Func<Task<OpenEhrProblem?>>? afterRefusedCommit) =>
-        afterRefusedCommit is null ? null : await afterRefusedCommit();
+    private static async Task<OpenEhrProblem?> RunAsync(Func<Task<OpenEhrProblem?>>? step) => step is null ? null : await step();
 }
