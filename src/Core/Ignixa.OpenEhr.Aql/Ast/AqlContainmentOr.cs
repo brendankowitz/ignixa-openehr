@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -18,6 +19,9 @@ public sealed class AqlContainmentOr : AqlContainment
     }
 
     public ImmutableArray<AqlContainment> Operands { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitContainmentOr(this, context);
 
     internal override string Render(bool followed) => RenderOperands(Operands, isAnd: false, followed);
 }

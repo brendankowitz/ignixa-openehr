@@ -112,10 +112,33 @@ public class FeatureTests
     {
         AqlQuery query = Aql.Parse("SELECT c FROM EHR e CONTAINS COMPOSITION c");
 
+        // Read before WithFrom: once the original's cached set exists, a WithFrom that copied it would leak the old set.
+        ImmutableHashSet<AqlFeature> original = query.Features;
         AqlQuery bound = query.WithFrom(query.From.WithEhrId(AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", AqlPosition.None))));
 
-        query.Features.ShouldNotContain(EhrIdPredicate);
+        original.ShouldNotContain(EhrIdPredicate);
         bound.Features.ShouldContain(EhrIdPredicate);
+        query.Features.ShouldNotContain(EhrIdPredicate);
+    }
+
+    /// <summary>
+    /// <c>COUNT(e)</c> on an EHR variable counts rows and reads no EHR metadata, so the scan skips its argument. A node
+    /// shared with a real path elsewhere must still be classified there: skipping it must not mark it scanned.
+    /// </summary>
+    [Theory]
+    [InlineData("where")]
+    [InlineData("order-by")]
+    public void GivenEhrVariableSharedBetweenCountAndAnOrdinaryPath_WhenFeaturesRead_ThenTheOrdinaryUseIsStillClassified(string clause)
+    {
+        AqlIdentifiedPath ehr = new AqlIdentifiedPath("e", null, null, At);
+        AqlSelect select = new AqlSelect(false, [new AqlColumn(new AqlAggregate(AqlAggregateFunction.Count, ehr, false, At), null, At)], At);
+        AqlClassExpression from = new AqlClassExpression("EHR", "e", null, null, null, At);
+        AqlQuery query = clause == "where"
+            ? new AqlQuery(select, from, new AqlExists(ehr, At), [], null, null, At)
+            : new AqlQuery(select, from, null, [new AqlOrderBy(ehr, AqlSortDirection.Ascending, At)], null, null, At);
+
+        query.Features.OrderBy(f => f).ShouldBe(
+            (clause == "where" ? new[] { CountPath, Exists, EhrMetadataPath } : new[] { CountPath, OrderBy, EhrMetadataPath }).OrderBy(f => f));
     }
 
     [Fact]
@@ -182,6 +205,33 @@ public class FeatureTests
     public static TheoryData<string> SharedSubtreeShapes => new TheoryData<string> { "where", "function", "containment", "predicate" };
 
     /// <summary>
+    /// The scanner holds mutable per-scan state, so every scan must get its own. Two fresh <see cref="AqlQuery.WithFrom"/>
+    /// copies share one large SELECT and WHERE tree but declare <c>e</c> differently, and neither has a computed set yet,
+    /// so released together they scan the same nodes at the same time. Each must still report exactly its own features:
+    /// a shared visited set, worklist or EHR variable set would drop or leak <c>EhrIdPath</c>/<c>EhrMetadataPath</c>.
+    /// </summary>
+    [Fact]
+    public async Task GivenTwoQueriesSharingOneTree_WhenFeaturesReadConcurrently_ThenEachScanIsIndependentlyCorrect()
+    {
+        AqlQuery parsed = Aql.Parse(
+            "SELECT e/ehr_id/value FROM EHR e CONTAINS COMPOSITION c WHERE " + string.Join(" OR ", Enumerable.Repeat("e/time_created/value > '2020'", 1500)));
+        AqlClassExpression composition = new AqlClassExpression("COMPOSITION", "e", null, null, null, At);
+
+        // parsed.Features is never read, and every round builds new copies, so no scan can be answered from a cache.
+        for (int round = 0; round < 50; round++)
+        {
+            AqlQuery ehr = parsed.WithFrom(parsed.From);
+            AqlQuery plain = parsed.WithFrom(composition);
+            using Barrier start = new Barrier(2);
+            Task<ImmutableHashSet<AqlFeature>> ehrScan = Task.Run(() => ScanWhenReleased(ehr, start));
+            Task<ImmutableHashSet<AqlFeature>> plainScan = Task.Run(() => ScanWhenReleased(plain, start));
+
+            (await ehrScan).OrderBy(f => f).ShouldBe(new[] { PathColumn, EhrIdPath, Contains, WhereOr, Comparison, EhrMetadataPath }.OrderBy(f => f));
+            (await plainScan).OrderBy(f => f).ShouldBe(new[] { PathColumn, WhereOr, Comparison }.OrderBy(f => f));
+        }
+    }
+
+    /// <summary>
     /// A programmatic AST may reuse one node as several children. Built so each level holds the previous level twice,
     /// it has only <see cref="SharedDepth"/> distinct nodes but 2^<see cref="SharedDepth"/> root-to-leaf paths; the scan
     /// must visit each node once, so it finishes at once rather than never. It runs on a worker with a deadline so a
@@ -209,6 +259,13 @@ public class FeatureTests
             "containment" => ContainmentAnd,
             _ => NullLiteral,
         });
+    }
+
+    // Both workers wait here, so their scans start together; the timeout turns a starved pool into a failure, not a hang.
+    private static ImmutableHashSet<AqlFeature> ScanWhenReleased(AqlQuery query, Barrier start)
+    {
+        start.SignalAndWait(TimeSpan.FromSeconds(30)).ShouldBeTrue("the other scan never started");
+        return query.Features;
     }
 
     private static AqlCondition SharedConditions()

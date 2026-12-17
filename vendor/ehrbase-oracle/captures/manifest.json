@@ -2,8 +2,8 @@
   "generator": "ehrbase-oracle/tools/generate_oracle.py",
   "ehrbase": "2.39.0 (see SOURCE.md for image digests and upstream commit)",
   "compose_file_sha256": "e67adc6611e39d2f1d507e386c9b0a0a3cbeb5ccbcf993c0dd6571e8684b814b",
-  "aql_corpus_sha256": "d15f5ab0200c129e4fa243ff2058c9dd7eb96ab45ac6a37e9a1a34186da9efa4",
-  "generator_sha256": "5f76b5a928acb13bfeed960e20c258517f4c6a5d45242d932d0fe6c73e960f3b",
+  "aql_corpus_sha256": "b2f78b5ae468cea975fd0d1eed194ef56ac348205761b0ae77fc42a59f56af70",
+  "generator_sha256": "a6ac7b9b2a983801b93a77fac428b93b3f344b5e3dcf461942e6d38e5bb9f5d5",
   "files": [
     {
       "path": "aql/results/agg-avg-duration-probe.json",
@@ -52,6 +52,38 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "agg-grouped-by-unit"
+    },
+    {
+      "path": "aql/results/agg-magnitude-count-min-max.json",
+      "sha256": "cf33458e24321ff83ae093377538d35379d842c5265d50d292c92485fba9f518",
+      "bytes": 1068,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "agg-magnitude-count-min-max"
+    },
+    {
+      "path": "aql/results/agg-magnitude-one-ehr.json",
+      "sha256": "00dbfb6dc27be958c13c6018c2303ea98af282370f0db15231b5a054203ff143",
+      "bytes": 1089,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "agg-magnitude-one-ehr"
+    },
+    {
+      "path": "aql/results/agg-magnitude-real-range.json",
+      "sha256": "3699751908e58823eeee2a3aad7b263aa469cddd003508c1a75478e0b4989887",
+      "bytes": 1351,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "agg-magnitude-real-range"
+    },
+    {
+      "path": "aql/results/agg-magnitude-sum-filtered.json",
+      "sha256": "0380b37354ef74454d5df618c4602fd1011eb211ebd760e16b47d27d2e2b5e26",
+      "bytes": 864,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "agg-magnitude-sum-filtered"
     },
     {
       "path": "aql/results/agg-max-start-per-template.json",
@@ -158,6 +190,14 @@
       "corpus_id": "comp-count"
     },
     {
+      "path": "aql/results/comp-distinct-composer-prefix-page.json",
+      "sha256": "648ffebbcb041a1bf425739779cee93c8e1304cd41d3192eccad7f64301d3c6a",
+      "bytes": 1188,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "comp-distinct-composer-prefix-page"
+    },
+    {
       "path": "aql/results/comp-distinct-name-template.json",
       "sha256": "64a6cf7b7876e574035d1913aa0cb35a7e24165d39934d62e47fb296b8259c57",
       "bytes": 1963,
@@ -204,6 +244,30 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "comp-header"
+    },
+    {
+      "path": "aql/results/comp-metadata-codes-distinct.json",
+      "sha256": "8dd28d827fb7ea7f6ee3472b3109b7486320ad809f8de686097a70cc12310378",
+      "bytes": 1250,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "comp-metadata-codes-distinct"
+    },
+    {
+      "path": "aql/results/comp-metadata-mixed-predicate.json",
+      "sha256": "d63183b6190c6d0be9d44f6d4aa38066d64ba8713de6d04f548d4dd9dd3121a1",
+      "bytes": 1063,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "comp-metadata-mixed-predicate"
+    },
+    {
+      "path": "aql/results/comp-min-max-ordinal-exclusion.json",
+      "sha256": "a2e3b563205170f186ff0a67a35d91fc26163f27c100d93ac75806436f41b0f1",
+      "bytes": 1166,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "comp-min-max-ordinal-exclusion"
     },
     {
       "path": "aql/results/comp-name-counts.json",
@@ -260,6 +324,14 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "comp-template-where"
+    },
+    {
+      "path": "aql/results/comp-temporal-aggregate-for-composer.json",
+      "sha256": "03958c67b3bada36e26a4575a08e036c46fb95e43930093750503b70075d5f6c",
+      "bytes": 944,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "comp-temporal-aggregate-for-composer"
     },
     {
       "path": "aql/results/comp-uid-for-ehr.json",
@@ -526,6 +598,14 @@
       "corpus_id": "ehr-empty-subject"
     },
     {
+      "path": "aql/results/ehr-id-not-equal-count.json",
+      "sha256": "85a9b86337f31b463668d43808c3a399b74f4dd5f73a41f32fc527fe373597c6",
+      "bytes": 692,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "ehr-id-not-equal-count"
+    },
+    {
       "path": "aql/results/ehr-observation-ehr-count.json",
       "sha256": "ac632b1bddd167168ab608f5ce8a3721704d9bc918fbe375fc3696519bc0583b",
       "bytes": 719,
@@ -550,6 +630,14 @@
       "corpus_id": "ehr-predicate-by-id"
     },
     {
+      "path": "aql/results/ehr-status-distinct-scalars.json",
+      "sha256": "20bad92f4676c8930e0ff04c6f01e7154dd8c0e7d5f35b5411dd571c46228a54",
+      "bytes": 1022,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "ehr-status-distinct-scalars"
+    },
+    {
       "path": "aql/results/ehr-status-fields.json",
       "sha256": "8b91f38aa26edda0d849841725db3b92c5cb5e09ea5306e7843474b3d5f21c77",
       "bytes": 1864,
@@ -566,6 +654,14 @@
       "corpus_id": "ehr-status-modifiable-count"
     },
     {
+      "path": "aql/results/ehr-status-not-matches-count.json",
+      "sha256": "ea68809203bd6659943ab982a72e90b1f27d108280fa1eb8a046af315457053f",
+      "bytes": 993,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "ehr-status-not-matches-count"
+    },
+    {
       "path": "aql/results/ehr-status-object.json",
       "sha256": "3d9f6eb534239bec7d2b1c950836165d69c1032247b6e0ffa23fe9ed8ce1d648",
       "bytes": 1557,
@@ -580,6 +676,14 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "ehr-status-other-details"
+    },
+    {
+      "path": "aql/results/ehr-status-scalar-filter.json",
+      "sha256": "914463f44c980ad620f46e3f9c1cde667f18404628b2110b698f2b66382e5ed2",
+      "bytes": 1451,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "ehr-status-scalar-filter"
     },
     {
       "path": "aql/results/ehr-status-subject-matches.json",
@@ -620,6 +724,14 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "ehr-where-id"
+    },
+    {
+      "path": "aql/results/eval-count-distinct-ehrs-by-units.json",
+      "sha256": "b89eee9b9ef5d40840d3f8bad7bc547780f07d34bde425a3b032a6b3b1cd0c89",
+      "bytes": 971,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "eval-count-distinct-ehrs-by-units"
     },
     {
       "path": "aql/results/fn-abs.json",
@@ -758,6 +870,30 @@
       "corpus_id": "like-multi-wildcard"
     },
     {
+      "path": "aql/results/like-name-suffix-and-not.json",
+      "sha256": "98ac3f76b521633919a1708cafd611ba788cbd7ff4b0980f34fa11f45ccb59f0",
+      "bytes": 902,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "like-name-suffix-and-not"
+    },
+    {
+      "path": "aql/results/like-not-template-count-probe.json",
+      "sha256": "2f8b3692e0f182e40271aa6fd4f2721a6af2fbeb3eb241156a9aa49f6e4b882a",
+      "bytes": 546,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "like-not-template-count-probe"
+    },
+    {
+      "path": "aql/results/like-observation-text-not.json",
+      "sha256": "1f0994b8c2ce02747a4a681c14708ed6d255cfc30518a51c8f4d65afaf9e59c4",
+      "bytes": 1326,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "like-observation-text-not"
+    },
+    {
       "path": "aql/results/like-on-element-text.json",
       "sha256": "30eb523ee6fbe5c6f97f03d097bde4bdd440fbe508e31b5543a2acbdd60370e3",
       "bytes": 1242,
@@ -780,6 +916,14 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "like-single-char"
+    },
+    {
+      "path": "aql/results/like-template-pattern-probe.json",
+      "sha256": "bd12fc8a834049a1a14732efb6954e785cdbd22c296754f46eec4f887109774f",
+      "bytes": 638,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "like-template-pattern-probe"
     },
     {
       "path": "aql/results/limit-aggregate-grouped.json",
@@ -878,6 +1022,14 @@
       "corpus_id": "matches-integers"
     },
     {
+      "path": "aql/results/matches-not-template.json",
+      "sha256": "886bd3452b165549fa41743ef3d6ac80149abef98056ed6c34ba42c2bb9acb91",
+      "bytes": 2466,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "matches-not-template"
+    },
+    {
       "path": "aql/results/matches-not.json",
       "sha256": "33aa81b9da5892eb46ef1d6bea8f2f6294a44f67246549729b603821326d3b14",
       "bytes": 1102,
@@ -940,6 +1092,30 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "op-multiply"
+    },
+    {
+      "path": "aql/results/order-magnitude-desc-limit.json",
+      "sha256": "53848c3b31a411a2821c9f3570292445279f7a0b17e1b9b632fa5eeccdbd238f",
+      "bytes": 1301,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "order-magnitude-desc-limit"
+    },
+    {
+      "path": "aql/results/order-magnitude-desc-offset.json",
+      "sha256": "b8d4480bfea78d6fdf8f5a597b437749fca076398ddc0c0c53b23f4ca202f375",
+      "bytes": 1070,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "order-magnitude-desc-offset"
+    },
+    {
+      "path": "aql/results/order-template-desc-name-asc.json",
+      "sha256": "16241db75796c7d85fa8405b0f166ebb11e5522ed61b868a6641638aa91179bb",
+      "bytes": 1540,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "order-template-desc-name-asc"
     },
     {
       "path": "aql/results/select-date-literals.json",
@@ -1022,12 +1198,36 @@
       "corpus_id": "select-null-only"
     },
     {
+      "path": "aql/results/select-typed-literals-with-path.json",
+      "sha256": "700ef3330a9e3e84dfadc6a92f07b44d733dc30173bde36b9bc048eddc845f8a",
+      "bytes": 1628,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "select-typed-literals-with-path"
+    },
+    {
+      "path": "aql/results/top-backward-magnitude-probe.json",
+      "sha256": "789f8b1be76a5e18c126d43484bdd4e19dfa8c2b74548a50cdfa1b7befca9c2f",
+      "bytes": 767,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "top-backward-magnitude-probe"
+    },
+    {
       "path": "aql/results/top-backward-probe.json",
       "sha256": "015c943674db970446578c6f3164084ae80de0d4f5a4d5a15823ed5a2480beb6",
       "bytes": 510,
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "top-backward-probe"
+    },
+    {
+      "path": "aql/results/top-forward-desc-probe.json",
+      "sha256": "34f7263df7b1bd983be6ffb2aec81b5954075c5df8196fcf30fe446538647282",
+      "bytes": 561,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "top-forward-desc-probe"
     },
     {
       "path": "aql/results/top-probe.json",
@@ -1038,12 +1238,28 @@
       "corpus_id": "top-probe"
     },
     {
+      "path": "aql/results/version-all-versions-count-probe.json",
+      "sha256": "158e0f95d4fd8c9e8efc34a6097797f70d2b0f789b480d1a660573dede066acd",
+      "bytes": 561,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "version-all-versions-count-probe"
+    },
+    {
       "path": "aql/results/version-all-versions-ehr-probe.json",
       "sha256": "946a591ecb9e9fce695e63f0db2b4e8a8316e7c0e117c47c7b6a5657f9935cfb",
       "bytes": 577,
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "version-all-versions-ehr-probe"
+    },
+    {
+      "path": "aql/results/version-all-versions-ehr-status-probe.json",
+      "sha256": "15f55d02a00b0648b4381d9a91afd2a88806e7ce9aea28120ade397ea74773e6",
+      "bytes": 537,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "version-all-versions-ehr-status-probe"
     },
     {
       "path": "aql/results/version-all-versions-probe.json",
@@ -1078,12 +1294,28 @@
       "corpus_id": "version-count-per-template"
     },
     {
+      "path": "aql/results/version-ehr-status-audit.json",
+      "sha256": "0f8dbd450174794783f84453d120dd4777352f5ed035f4ff967e1c2920e632ab",
+      "bytes": 1485,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "version-ehr-status-audit"
+    },
+    {
       "path": "aql/results/version-ehr-status.json",
       "sha256": "4b7ac3db3436d76f067f7fc53388f0820dbb609b2be83ff14fa2a032d82d32e2",
       "bytes": 977,
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "version-ehr-status"
+    },
+    {
+      "path": "aql/results/version-latest-ehr-status-count.json",
+      "sha256": "156b5310d0247908e7a51da823b1b0f49ab33c0eeca5de5cf4d11005c30f08fa",
+      "bytes": 787,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "version-latest-ehr-status-count"
     },
     {
       "path": "aql/results/version-latest-eval.json",
@@ -1190,6 +1422,14 @@
       "corpus_id": "where-boolean"
     },
     {
+      "path": "aql/results/where-datetime-same-offset.json",
+      "sha256": "5811965092d4bb1ff9e3b087fcebba8ad3dc3b5fa056ad63b2e08f013c44aa65",
+      "bytes": 785,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "where-datetime-same-offset"
+    },
+    {
       "path": "aql/results/where-duration-string-compare.json",
       "sha256": "54ba3a39a7e3ccba685c6e5d540f4aa489206dba00a4f1d7d40c1e3a6d164582",
       "bytes": 1046,
@@ -1212,6 +1452,14 @@
       "stage": "aql",
       "request": "POST query/aql",
       "corpus_id": "where-exists-probe"
+    },
+    {
+      "path": "aql/results/where-integer-ordinal-distinct.json",
+      "sha256": "5720480cf4fc712688ad9cbd1280869ac1b8cf0fc1811b3f50a4fd7062796f38",
+      "bytes": 1358,
+      "stage": "aql",
+      "request": "POST query/aql",
+      "corpus_id": "where-integer-ordinal-distinct"
     },
     {
       "path": "aql/results/where-integer-vs-real-numerator.json",
@@ -1390,8 +1638,8 @@
     },
     {
       "path": "aql/summary.json",
-      "sha256": "729a5ceff5b3e1628d66a61d35adf29d3f329db8b1cfdfb707120a97b7097cd9",
-      "bytes": 33231,
+      "sha256": "b1d0293893159e6f31b29246077d6e2b73c0adf59ee778565763862150564f5f",
+      "bytes": 40346,
       "stage": "aql",
       "request": "summary of aql/results"
     },

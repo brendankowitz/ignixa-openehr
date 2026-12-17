@@ -1,0 +1,52 @@
+{
+  "id": "version-ehr-status-audit",
+  "title": "Commit audit and contribution of an EHR_STATUS version",
+  "features": [
+    "version",
+    "ehr-status"
+  ],
+  "q": "SELECT v/uid/value, v/commit_audit/change_type/value, v/commit_audit/time_committed/value, v/contribution/id/value, s/is_queryable FROM EHR e[ehr_id/value='{{EHR:EHR03}}'] CONTAINS VERSION v CONTAINS EHR_STATUS s",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT v/uid/value, v/commit_audit/change_type/value, v/commit_audit/time_committed/value, v/contribution/id/value, s/is_queryable FROM EHR e[ehr_id/value='{{EHR:EHR03}}'] CONTAINS VERSION v CONTAINS EHR_STATUS s",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "v/uid/value",
+        "name": "#0"
+      },
+      {
+        "path": "v/commit_audit/change_type/value",
+        "name": "#1"
+      },
+      {
+        "path": "v/commit_audit/time_committed/value",
+        "name": "#2"
+      },
+      {
+        "path": "v/contribution/id/value",
+        "name": "#3"
+      },
+      {
+        "path": "s/is_queryable",
+        "name": "#4"
+      }
+    ],
+    "rows": [
+      [
+        "{{EHR_STATUS:EHR03}}::{{SYSTEM_ID}}::1",
+        "creation",
+        "{{TIME:EHR03:ehr_created}}",
+        "{{CONTRIBUTION:EHR03:ehr_status:v1}}",
+        true
+      ]
+    ]
+  }
+}

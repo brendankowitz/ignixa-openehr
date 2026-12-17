@@ -1,0 +1,32 @@
+{
+  "id": "where-datetime-same-offset",
+  "title": "Date-time literal written with the stored offset",
+  "features": [
+    "temporal-compare",
+    "count",
+    "composition-metadata"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-12T20:29:59.258-03:00'",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-12T20:29:59.258-03:00'",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        3
+      ]
+    ]
+  }
+}

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -40,6 +41,9 @@ public sealed class AqlMatchesTerminology : AqlCondition
     public AqlIdentifiedPath Left { get; }
 
     public ImmutableArray<AqlOperand> Values { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitMatchesTerminology(this, context);
 
     internal override string Render() => $"{Left} MATCHES {{{string.Join(", ", Values)}}}";
 }

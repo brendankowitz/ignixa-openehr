@@ -6,6 +6,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -86,6 +87,9 @@ public sealed class AqlQuery : AqlNode
     /// <summary>Returns a copy with a replaced FROM root; used to bind an implicit EHR id.</summary>
     public AqlQuery WithFrom(AqlClassExpression from) =>
         new AqlQuery(Select, from, Where, OrderBy, Limit, Offset, Position);
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitQuery(this, context);
 
     /// <summary>
     /// Renders canonical AQL that parses back to an equivalent query. Rendering recurses through the tree, so a

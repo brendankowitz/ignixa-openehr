@@ -5,6 +5,7 @@
 
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -99,6 +100,9 @@ public sealed class AqlFunctionCall : AqlOperand, IAqlColumnExpression
         string expected = maximum is null ? $"at least {minimum}" : minimum == maximum ? $"{minimum}" : $"{minimum} to {maximum}";
         return $"{NameOf(function)} takes {expected} argument(s), found {count}.";
     }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitFunctionCall(this, context);
 
     public override string ToString() => NameOf(Function) + "(" + string.Join(", ", Arguments) + ")";
 }

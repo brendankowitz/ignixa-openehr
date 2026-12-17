@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using Ignixa.OpenEhr.Aql.Ast;
 using static Ignixa.OpenEhr.Aql.Ast.AqlFeature;
 
@@ -175,13 +176,17 @@ public class FeatureConstructedAstTests
     public void GivenQueryRebuiltWithOtherFrom_WhenFeaturesCompared_ThenOnlyTheFromFeaturesChange()
     {
         AqlQuery original = Query(Select(false, Column(Path("v", "a"))), new AqlClassExpression("VERSION", "v", null, null, null, At));
+
+        // Read before WithFrom: once the original's cached set exists, a WithFrom that copied it would show up below.
+        ImmutableHashSet<AqlFeature> originalFeatures = original.Features;
         AqlQuery rebuilt = original.WithFrom(
             new AqlClassExpression("EHR", "e", null, AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", At)), null, At));
 
-        original.Features.OrderBy(f => f).ShouldBe(new[] { PathColumn, AqlFeature.Version }.OrderBy(f => f));
+        originalFeatures.OrderBy(f => f).ShouldBe(new[] { PathColumn, AqlFeature.Version }.OrderBy(f => f));
         rebuilt.Features.OrderBy(f => f).ShouldBe(new[] { PathColumn, EhrIdPredicate }.OrderBy(f => f));
-        original.Features.Except(rebuilt.Features).ShouldBe([AqlFeature.Version]);
-        rebuilt.Features.Except(original.Features).ShouldBe([EhrIdPredicate]);
+        originalFeatures.Except(rebuilt.Features).ShouldBe([AqlFeature.Version]);
+        rebuilt.Features.Except(originalFeatures).ShouldBe([EhrIdPredicate]);
+        original.Features.ShouldBeSameAs(originalFeatures);
     }
 
     private static AqlQuery Where(AqlCondition condition) =>

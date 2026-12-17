@@ -13,7 +13,9 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 /// Seeded random inputs check the parser's contract on text no hand-written test anticipates: it returns, never
 /// throws, and every result holds a query or issues but not both, with issue positions inside the text. Each test
 /// runs its work on a pool thread under <see cref="Deadline"/>, so a hang or super-linear regression fails the test
-/// rather than stalling the run; the deadline is generous (current runs take well under a second).
+/// rather than stalling the run. Until the legacy parser was retired, each input also ran through it and the results
+/// were compared; the last such run, at oracle commit ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2,
+/// found no difference over these same seeds. The seeds and inputs are unchanged, so they stay reproducible.
 /// </summary>
 [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded Random makes fuzz inputs reproducible; nothing is security-sensitive.")]
 public class FuzzTests
@@ -154,7 +156,7 @@ public class FuzzTests
         {
             result = AqlParser.Parse(text);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not ShouldAssertException)
         {
             throw new ShouldAssertException($"Parse threw {exception.GetType().Name} for: {text}", exception);
         }
