@@ -188,10 +188,12 @@ For a removed event the same rule applies inside the observation. `dependsOn` li
 A multiple attribute whose cardinality is non-trivial adds `{ min, max, ids }` to the nearest retained ancestor
 node. It is non-trivial when its lower bound is above 1, or its upper bound is below what its members' occurrences
 already allow together: the sum of their upper occurrence bounds, unbounded when any member is unbounded (so a single
-member with occurrences `0..*` under a cardinality `0..2` carries it). Slots count as members. A lower bound of 1 is
-not carried, as EHRbase does not carry it; like every attribute constraint it stays on the members' internal routes.
-`ids` are the final ids of the nodes generated for that attribute's alternatives. A cardinality over slots only has
-no members and is left out.
+member with occurrences `0..*` under a cardinality `0..2` carries it). The members are the generated nodes: an object
+generated under several names (see Names and localization) is that many members, each with the object's occurrences,
+so an element of at most one with two listed names under a cardinality `0..1` carries it. Slots count as members. A
+lower bound of 1 is not carried, as EHRbase does not carry it; like every attribute constraint it stays on the members'
+internal routes. `ids` are the final ids of the nodes generated for that attribute's alternatives. A cardinality over
+slots only has no members and is left out.
 
 ### Internal references
 

@@ -74,6 +74,20 @@ public class WebTemplateGeneratorConstraintTests
         member.Route[0].Constraint.ShouldNotBeNull().Cardinality.ShouldNotBeNull().Interval.Upper.ShouldBe(2);
     }
 
+    [Fact]
+    public void GivenOneMemberOfAtMostOneWithTwoListedNamesUnderACardinalityOfAtMostOne_WhenGenerated_ThenTheCardinalityIsCarriedOverBothNodes()
+    {
+        // The one OPT object is generated as two nodes, one per listed name, each occurring at most once; together they
+        // allow two members, so the attribute's bound of one is not implied by them.
+        var node = InlineClusterNode(OptXml.Multiple("items", OptXml.Element("at0001", attributes: OptXml.NameList(false, "Alpha", "Beta")), upper: 1));
+
+        node.ChildIds().ShouldBe(["alpha", "beta"]);
+        node.Children.ShouldAllBe(child => child.Max == 1);
+        var cardinality = node.Cardinalities.ShouldHaveSingleItem();
+        (cardinality.Min, cardinality.Max).ShouldBe((0, 1));
+        cardinality.Ids.ShouldBe(["alpha", "beta"]);
+    }
+
     [Theory]
     [InlineData("two members of at most one each, at most two in all", 0, 1, 2, 2)]
     [InlineData("one member of at most two, at most two in all", 1, 2, 1, 2)]

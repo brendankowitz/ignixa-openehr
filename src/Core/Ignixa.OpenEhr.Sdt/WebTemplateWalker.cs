@@ -119,13 +119,21 @@ internal sealed class WebTemplateWalker
             drafts.Add(Named(node, attribute, identity, named, parentPath, depth, collapses, inContext));
         }
 
-        if (attribute.Cardinality?.Interval is { } interval && WebTemplateBounds.Of(interval) is var cardinality && IsNonTrivial(cardinality, objects))
+        if (attribute.Cardinality?.Interval is { } interval && WebTemplateBounds.Of(interval) is var cardinality && IsNonTrivial(cardinality, MemberMaxima(objects, walks)))
         {
             drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Min, cardinality.WrittenMax, [.. drafts.Nodes.Select(draft => draft.Serial)]));
         }
 
         return drafts;
     }
+
+    /// <summary>
+    /// Returns the upper occurrence bound (<see langword="null"/> when unbounded) of each member the attribute's objects
+    /// generate: one per name an object is generated under, as each name is a node of its own, and one per slot.
+    /// </summary>
+    private static IEnumerable<int?> MemberMaxima(IReadOnlyList<TemplateNode> objects, List<(TemplateNode Node, bool Collapses, WebTemplateIdentity Identity)> walks) =>
+        objects.Where(node => node.Effective is ArchetypeSlot).Select(slot => WebTemplateBounds.Of(slot.Occurrences).Max)
+            .Concat(walks.SelectMany(walk => Enumerable.Repeat(WebTemplateBounds.Of(walk.Node.Occurrences).Max, walk.Identity.Names.Count)));
 
     /// <summary>
     /// Returns the drafts of one object: one per name it is generated under, each with its name in the path predicate
@@ -163,12 +171,13 @@ internal sealed class WebTemplateWalker
 
     /// <summary>
     /// A container cardinality matters when the members' own occurrences do not already imply its upper bound, which is
-    /// below the sum of the members' upper occurrence bounds (unbounded when any member is), or when it requires more
-    /// than one member. Slots count as members: what fills them occupies the attribute too. A lower bound of 1 is not
-    /// carried even over optional members, as EHRbase does not carry it; it stays on the members' routes
-    /// (<see cref="WebTemplateRouteStep.Constraint"/>) with the rest of the attribute constraint.
+    /// below the sum of the generated members' upper occurrence bounds (unbounded when any member is; an object generated
+    /// under several names is that many members), or when it requires more than one member. Slots count as members: what
+    /// fills them occupies the attribute too. A lower bound of 1 is not carried even over optional members, as EHRbase
+    /// does not carry it; it stays on the members' routes (<see cref="WebTemplateRouteStep.Constraint"/>) with the rest of
+    /// the attribute constraint.
     /// </summary>
-    private static bool IsNonTrivial(WebTemplateBounds cardinality, IReadOnlyList<TemplateNode> members)
+    private static bool IsNonTrivial(WebTemplateBounds cardinality, IEnumerable<int?> memberMaxima)
     {
         if (cardinality.Min > 1)
         {
@@ -180,8 +189,18 @@ internal sealed class WebTemplateWalker
             return false;
         }
 
-        var occurrences = members.Select(member => WebTemplateBounds.Of(member.Occurrences)).ToArray();
-        return occurrences.Any(bounds => bounds.Max is null) || upper < occurrences.Sum(bounds => (long)bounds.Max!.Value);
+        long allowed = 0;
+        foreach (var max in memberMaxima)
+        {
+            if (max is null)
+            {
+                return true;
+            }
+
+            allowed += max.Value;
+        }
+
+        return upper < allowed;
     }
 
     /// <summary>Returns the drafts one object contributes under one of its names: itself, or its children when it collapses.</summary>
