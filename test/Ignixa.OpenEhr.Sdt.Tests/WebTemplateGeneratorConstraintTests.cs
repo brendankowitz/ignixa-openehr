@@ -32,8 +32,23 @@ public class WebTemplateGeneratorConstraintTests
 
         var cardinality = template.Tree.Cardinalities.ShouldHaveSingleItem();
         (cardinality.Min, cardinality.Max).ShouldBe((6, -1));
-        cardinality.Ids.ShouldAllBe(id => id.StartsWith("section_", StringComparison.Ordinal));
-        cardinality.Ids.ShouldBe(template.Tree.Children.Where(child => child.RmType == "SECTION").Select(child => child.Id).ToArray());
+        cardinality.Ids.ShouldBe(["section_0", "section_1", "section_2", "section_3", "section_4", "section_5"]);
+    }
+
+    [Fact]
+    public void GivenCardinalityOverSlotsOnly_WhenGenerated_ThenNoCardinalityIsCarried()
+    {
+        var cluster = OptXml.Root(
+            "CLUSTER",
+            OptXml.ClusterId,
+            OptXml.Multiple("items", OptXml.Slot("CLUSTER", "at0001") + OptXml.Slot("ELEMENT", "at0002"), lower: 2),
+            OptXml.Term("at0000", "Inline cluster"));
+
+        var template = WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Composition(cluster)));
+
+        var node = template.ByPath(OptXml.Cluster);
+        node.Children.ShouldBeEmpty();
+        node.Cardinalities.ShouldBeEmpty();
     }
 
     [Fact]

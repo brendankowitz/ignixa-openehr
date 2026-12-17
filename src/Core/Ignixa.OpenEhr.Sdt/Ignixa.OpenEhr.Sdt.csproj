@@ -12,7 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
     <ProjectReference Include="..\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
-    <!-- Generated archetype paths are checked with ArchetypePath. -->
+    <!-- ArchetypePath bounds generated paths (MaxLength) and checks that each node id reads back as a path predicate. -->
     <ProjectReference Include="..\Ignixa.OpenEhr.Paths\Ignixa.OpenEhr.Paths.csproj" />
   </ItemGroup>
 

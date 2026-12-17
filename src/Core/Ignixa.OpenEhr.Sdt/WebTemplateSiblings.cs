@@ -115,8 +115,9 @@ internal static class WebTemplateSiblings
         var cardinalities = new List<WebTemplateCardinality>(pending.Count);
         foreach (var cardinality in pending)
         {
-            // Slots produce no node; a cardinality whose members are all slots has nothing to count.
-            string[] members = [.. cardinality.Members.Where(idsBySerial.ContainsKey).Select(serial => idsBySerial[serial])];
+            // A pending cardinality travels up with the drafts it counts, so every member is among the children. Slots
+            // produce no draft: a cardinality over slots only has no members and is left out.
+            string[] members = [.. cardinality.Members.Select(serial => idsBySerial[serial])];
             if (members.Length > 0)
             {
                 Array.ForEach(members, member => context.ChargeText(member, path));
