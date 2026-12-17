@@ -20,8 +20,9 @@ namespace Ignixa.OpenEhr.Serialization.Tests;
 /// <c>time_committed</c> and, for new versions, <c>ORIGINAL_VERSION.uid</c>), all mandatory in the RM and the XSD. Those fixtures
 /// are listed in
 /// <see cref="ServerAssignedAttributesMissing"/> with the exact errors they produce; the validator then skips the rest of the
-/// offending element, so a second test fills the server-assigned attributes in and requires the result to be valid, except for
-/// the empty <c>preceding_version_uid</c> placeholders listed in <see cref="EmptyPrecedingVersionUidPlaceholder"/>.
+/// offending element, so further tests fill the server-assigned attributes in: the empty <c>preceding_version_uid</c>
+/// placeholders listed in <see cref="EmptyPrecedingVersionUidPlaceholder"/> are then the only diagnostic, located at that
+/// element, and with them replaced by a real uid every payload has no schema diagnostic at all.
 /// </remarks>
 public partial class CnfCanonicalXmlWriterTests
 {
@@ -36,6 +37,8 @@ public partial class CnfCanonicalXmlWriterTests
     private const string EmptyNonEmptyToken =
         "Error: The 'http://schemas.openehr.org/v2:value' element is invalid - The value '' is invalid according to its datatype "
         + "'http://schemas.openehr.org/v2:NonEmptyToken' - The actual length is less than the MinLength value.";
+
+    private const string EmptyPrecedingVersionUidXml = "<preceding_version_uid><value></value></preceding_version_uid>";
 
     /// <summary>Contribution payloads whose audit (root 0) or versions (roots 1..n) lack server-assigned mandatory attributes.</summary>
     private static readonly Dictionary<string, string[]> ServerAssignedAttributesMissing = new(StringComparer.Ordinal)
@@ -59,13 +62,14 @@ public partial class CnfCanonicalXmlWriterTests
     };
 
     /// <summary>
-    /// Modification payloads whose <c>preceding_version_uid</c> is an empty placeholder, which the CNF Robot suite replaces with
-    /// the uid of the version it created before; XSD <c>NonEmptyToken</c> rejects the empty string, and the writer writes data as held.
+    /// Modification payloads whose <c>preceding_version_uid</c> value is an empty placeholder, which the CNF Robot suite replaces
+    /// with the uid of the version it created before; XSD <c>NonEmptyToken</c> rejects the empty string, and the writer writes data
+    /// as held.
     /// </summary>
-    private static readonly Dictionary<string, string[]> EmptyPrecedingVersionUidPlaceholder = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> EmptyPrecedingVersionUidPlaceholder = new(StringComparer.Ordinal)
     {
-        ["contributions/valid/minimal/folder.contribution.modification.json"] = [EmptyNonEmptyToken],
-        ["contributions/valid/minimal/status.contribution.modification.json"] = [EmptyNonEmptyToken],
+        "contributions/valid/minimal/folder.contribution.modification.json",
+        "contributions/valid/minimal/status.contribution.modification.json",
     };
 
     public static TheoryData<string> Compositions => CnfFixtures.Compositions;
@@ -101,18 +105,43 @@ public partial class CnfCanonicalXmlWriterTests
 
     [Theory]
     [MemberData(nameof(Contributions))]
-    public void GivenContributionPayloadFixture_WhenTheServerAssignedAttributesAreFilledIn_ThenItsXmlIsValidAgainstTheSchemas(string path)
+    public void GivenContributionPayloadFixture_WhenItsPrecedingVersionUidsAreInspected_ThenOnlyTheListedOnesHoldTheEmptyPlaceholder(string path)
     {
-        string[] expected = EmptyPrecedingVersionUidPlaceholder.GetValueOrDefault(path) ?? [];
+        var versions = ContributionRoots(path).Skip(1).ToList();
+        versions.ForEach(FillServerAssignedAttributes);
+
+        var placeholders = versions.Where(version => PrecedingVersionUid(version) is { Value: "" }).ToList();
+
+        if (!EmptyPrecedingVersionUidPlaceholder.Contains(path))
+        {
+            placeholders.ShouldBeEmpty(path);
+            return;
+        }
+
+        // The only schema diagnostic of each such version is the empty NonEmptyToken, located at preceding_version_uid/value.
+        var version = placeholders.ShouldHaveSingleItem(path);
+        var xml = OpenEhrXml.Serialize(version);
+        var placeholder = xml.IndexOf(EmptyPrecedingVersionUidXml, StringComparison.Ordinal);
+        placeholder.ShouldBeGreaterThan(0, path);
+        // .NET reports an invalid simple value at the element's end tag: the 1-based position of the name in </value>.
+        var position = xml.IndexOf("</value></preceding_version_uid>", placeholder, StringComparison.Ordinal) + "</".Length + 1;
+        ItsXmlSchemas.Validate(xml).ShouldBe([EmptyNonEmptyToken.Replace("Error: ", $"Error at 1:{position}: ", StringComparison.Ordinal)], Case.Sensitive, path);
+    }
+
+    [Theory]
+    [MemberData(nameof(Contributions))]
+    public void GivenContributionPayloadFixture_WhenTheServerAssignedAttributesAndPlaceholdersAreFilledIn_ThenItsXmlHasNoSchemaDiagnostics(string path)
+    {
         var roots = ContributionRoots(path);
         foreach (var root in roots)
         {
             FillServerAssignedAttributes(root);
+            ReplaceEmptyPrecedingVersionUid(root);
         }
 
         var errors = ValidationErrors(roots);
 
-        errors.ShouldBe(expected, Case.Sensitive, path);
+        errors.ShouldBeEmpty(path);
     }
 
     [Fact]
@@ -121,7 +150,7 @@ public partial class CnfCanonicalXmlWriterTests
         var contributions = Contributions.Select<object[], string>(row => (string)row[0]).ToList();
 
         ServerAssignedAttributesMissing.Keys.Except(contributions).ShouldBeEmpty();
-        EmptyPrecedingVersionUidPlaceholder.Keys.Except(contributions).ShouldBeEmpty();
+        EmptyPrecedingVersionUidPlaceholder.Except(contributions).ShouldBeEmpty();
     }
 
     [Theory]
@@ -164,6 +193,20 @@ public partial class CnfCanonicalXmlWriterTests
                 break;
         }
     }
+
+    /// <summary>What the CNF Robot suite substitutes for an empty <c>preceding_version_uid</c> placeholder: a real version uid.</summary>
+    private static void ReplaceEmptyPrecedingVersionUid(object root)
+    {
+        if (PrecedingVersionUid(root) is { Value: "" } placeholder)
+        {
+            placeholder.Value = "0f0e0d0c-0b0a-4908-8706-050403020100::local::1";
+        }
+    }
+
+    private static ObjectVersionId? PrecedingVersionUid(object root) =>
+        RmTypeRegistry.TryGetByClrType(root.GetType(), out var info) && info.FindAttribute("preceding_version_uid") is { } attribute
+            ? (ObjectVersionId?)attribute.Get(root)
+            : null;
 
     private static IEnumerable<object> AllRoots(string path) =>
         path.StartsWith("contributions/", StringComparison.Ordinal) ? ContributionRoots(path)
