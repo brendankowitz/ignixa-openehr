@@ -1,0 +1,47 @@
+{
+  "id": "matches-integers",
+  "title": "MATCHES an integer list",
+  "features": [
+    "matches",
+    "order-by"
+  ],
+  "q": "SELECT ad/data[at0001]/items[at0002]/value/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value MATCHES {1, 3} ORDER BY ad/data[at0001]/items[at0002]/value/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ad/data[at0001]/items[at0002]/value/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value MATCHES {1, 3} ORDER BY ad/data[at0001]/items[at0002]/value/value ASC",
+      "resultsize": 6
+    },
+    "columns": [
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [
+        3
+      ],
+      [
+        3
+      ],
+      [
+        3
+      ]
+    ]
+  }
+}

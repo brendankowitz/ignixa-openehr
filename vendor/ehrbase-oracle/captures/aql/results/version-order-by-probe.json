@@ -1,0 +1,17 @@
+{
+  "id": "version-order-by-probe",
+  "title": "ORDER BY a VERSION path (probe)",
+  "features": [
+    "version",
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/commit_audit/time_committed/value FROM VERSION v CONTAINS COMPOSITION c ORDER BY v/commit_audit/time_committed/value",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: ORDER_BY: VERSION path v/commit_audit/time_committed/value is not supported"
+  }
+}

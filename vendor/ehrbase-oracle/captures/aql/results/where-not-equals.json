@@ -1,0 +1,110 @@
+{
+  "id": "where-not-equals",
+  "title": "NOT (=)",
+  "features": [
+    "where-not",
+    "order-by"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE NOT (c/name/value = 'Minimal') ORDER BY c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value FROM COMPOSITION c WHERE NOT c/name/value = 'Minimal' ORDER BY c/name/value ASC",
+      "resultsize": 27
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "A_Minimal"
+      ],
+      [
+        "A_Minimal"
+      ],
+      [
+        "A_Minimal"
+      ],
+      [
+        "B_Minimal"
+      ],
+      [
+        "B_Minimal"
+      ],
+      [
+        "B_Minimal"
+      ],
+      [
+        "C_Minimal"
+      ],
+      [
+        "C_Minimal"
+      ],
+      [
+        "C_Minimal"
+      ],
+      [
+        "D_Minimal"
+      ],
+      [
+        "D_Minimal"
+      ],
+      [
+        "E_Minimal"
+      ],
+      [
+        "E_Minimal"
+      ],
+      [
+        "E_Minimal"
+      ],
+      [
+        "F_Minimal"
+      ],
+      [
+        "F_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "J_Minimal"
+      ],
+      [
+        "J_Minimal"
+      ],
+      [
+        "J_Minimal"
+      ]
+    ]
+  }
+}

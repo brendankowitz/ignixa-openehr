@@ -1,0 +1,17 @@
+{
+  "case": "obs_admin.composition.xml-657e6d33",
+  "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.composition.xml",
+  "sha256": "c12b1c4e80dc01d66bebe8fd429f3f0b079469e08ba710eaa5d3040a239e983a",
+  "template_id": "obs_admin.en.v1",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/data[at0001]/items[at0002]/value: DV_CODED_TEXT/value does not match. expected: option 1; found: ord1"
+      }
+    }
+  }
+}

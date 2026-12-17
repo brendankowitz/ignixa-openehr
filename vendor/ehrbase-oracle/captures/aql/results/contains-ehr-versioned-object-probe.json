@@ -1,0 +1,16 @@
+{
+  "id": "contains-ehr-versioned-object-probe",
+  "title": "EHR CONTAINS VERSIONED_OBJECT (probe)",
+  "features": [
+    "versioned-object",
+    "boundary-probe"
+  ],
+  "q": "SELECT vo/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT vo CONTAINS VERSION v",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Type VERSIONED_OBJECT is not supported in FROM, only: EHR, CONTENT_ITEM, ENTRY, CARE_ENTRY, EVENT, ITEM_STRUCTURE, ITEM, COMPOSITION, FOLDER, EHR_STATUS, EVENT_CONTEXT, SECTION, GENERIC_ENTRY, ADMIN_ENTRY, OBSERVATION, INSTRUCTION, ACTION, EVALUATION, ACTIVITY, HISTORY, POINT_EVENT, INTERVAL_EVENT, FEEDER_AUDIT, ITEM_LIST, ITEM_SINGLE, ITEM_TABLE, ITEM_TREE, CLUSTER, ELEMENT"
+  }
+}

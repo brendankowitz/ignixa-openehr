@@ -1,0 +1,17 @@
+{
+  "case": "minimal_action_2.instance.composition.xm-12ed53d7",
+  "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.instance.composition.xml",
+  "sha256": "8744e0306e89b3cf0b3e554bff52f898948bbb7020dcf5c2d781759f4b920b9c",
+  "template_id": "Minimal action 2",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-ACTION.minimal_2.v1, 1]/ism_transition: Attribute ism_transition of class ACTION does not match existence 1..1, /content[openEHR-EHR-ACTION.minimal_2.v1, 1]/description[at0001]/items[at0002, 1]/value: Invariant Precision_validity failed on type DV_PROPORTION"
+      }
+    }
+  }
+}

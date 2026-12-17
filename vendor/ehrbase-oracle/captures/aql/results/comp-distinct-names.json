@@ -1,0 +1,62 @@
+{
+  "id": "comp-distinct-names",
+  "title": "DISTINCT names",
+  "features": [
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c ORDER BY c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/name/value FROM COMPOSITION c ORDER BY c/name/value ASC",
+      "resultsize": 11
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "A_Minimal"
+      ],
+      [
+        "B_Minimal"
+      ],
+      [
+        "C_Minimal"
+      ],
+      [
+        "D_Minimal"
+      ],
+      [
+        "E_Minimal"
+      ],
+      [
+        "F_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "J_Minimal"
+      ],
+      [
+        "Minimal"
+      ]
+    ]
+  }
+}

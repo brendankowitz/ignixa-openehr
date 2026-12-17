@@ -1,0 +1,28 @@
+{
+  "id": "contains-cluster-empty",
+  "title": "CLUSTER containment (none in the data)",
+  "features": [
+    "contains",
+    "empty"
+  ],
+  "q": "SELECT cl FROM COMPOSITION c CONTAINS CLUSTER cl",
+  "ordered": true,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT cl FROM COMPOSITION c CONTAINS CLUSTER cl",
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "cl",
+        "name": "#0"
+      }
+    ],
+    "rows": []
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "top-backward-probe",
+  "title": "TOP with BACKWARD (probe)",
+  "features": [
+    "top",
+    "boundary-probe"
+  ],
+  "q": "SELECT TOP 2 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Cannot parse SELECT TOP 2 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value: Deprecated keyword 'TOP' not implemented. Use 'LIMIT'."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "contains-not-probe",
+  "title": "NOT CONTAINS (probe)",
+  "features": [
+    "contains-not",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c NOT CONTAINS OBSERVATION o",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: NOT CONTAINS"
+  }
+}

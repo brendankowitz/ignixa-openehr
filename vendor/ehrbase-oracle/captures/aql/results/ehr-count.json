@@ -1,0 +1,31 @@
+{
+  "id": "ehr-count",
+  "title": "Count EHRs",
+  "features": [
+    "count",
+    "ehr-metadata"
+  ],
+  "q": "SELECT COUNT(e/ehr_id/value) FROM EHR e",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(e/ehr_id/value) FROM EHR e",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        10
+      ]
+    ]
+  }
+}

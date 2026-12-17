@@ -1,0 +1,55 @@
+{
+  "case": "obs_act.composition.xml-0d722339",
+  "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.composition.xml",
+  "kind": "LOSSY diagnostic, never an expectation: ctx-adapted input with the keys below removed",
+  "input_file": "diagnostics/compositions/obs_act.composition.xml-0d722339/flat-lossy-input.json",
+  "dropped": {
+    "minimal/composer|id": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost",
+    "minimal/composer|id_namespace": "composer external_ref: the SDK's PartyIdentifiedRMUnmarshaller (openEHR_SDK v2.36.0, 0c0f6de7) always builds PARTY_REF(type PARTY, GENERIC_ID) and the source HIER_OBJECT_ID has no scheme, so the reference is refused (stage reingest:FLAT:ctx-adapted, HTTP 422) or lost"
+  },
+  "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+  "status": 204,
+  "readback_status": 200,
+  "readback_file": "diagnostics/compositions/obs_act.composition.xml-0d722339/flat-lossy-readback.json",
+  "canonical_roundtrip_diff": [
+    {
+      "op": "changed",
+      "path": "/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "removed",
+      "path": "/composer/external_ref",
+      "before": "<dict 4>"
+    },
+    {
+      "op": "removed",
+      "path": "/content/0/archetype_details/template_id",
+      "before": "<dict 1>"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    },
+    {
+      "op": "changed",
+      "path": "/content/0/data/origin/value",
+      "before": "2019-04-16T21:10:30.384Z",
+      "after": "2019-04-16T21:10:30.385Z"
+    },
+    {
+      "op": "removed",
+      "path": "/content/1/archetype_details/template_id",
+      "before": "<dict 1>"
+    },
+    {
+      "op": "changed",
+      "path": "/content/1/archetype_details/rm_version",
+      "before": "1.0.2",
+      "after": "1.0.4"
+    }
+  ]
+}

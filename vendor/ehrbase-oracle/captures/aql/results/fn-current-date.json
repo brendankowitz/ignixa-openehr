@@ -1,0 +1,16 @@
+{
+  "id": "fn-current-date",
+  "title": "CURRENT_DATE in SELECT",
+  "features": [
+    "function-temporal",
+    "boundary-probe"
+  ],
+  "q": "SELECT CURRENT_DATE() FROM EHR e",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}
