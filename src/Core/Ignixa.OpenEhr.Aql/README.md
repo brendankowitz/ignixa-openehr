@@ -99,14 +99,14 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - `[DISTINCT] [TOP n [FORWARD|BACKWARD]]`
   - Identified paths with optional `AS alias`
   - `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)`, `SUM(path)`, `AVG(path)`; `DISTINCT` inside an aggregate is accepted only in `COUNT`
-  - Built-in function calls, nested to any depth within the nesting limit
+  - Built-in function calls, nested up to `MaxNestingDepth` levels per column (see Limits)
   - Literals, `NULL` included
 - **Functions** (names are case-insensitive; the parser checks the name and arity)
   - String: `LENGTH(s)`, `CONTAINS(s, sub)`, `POSITION(sub, s)`, `SUBSTRING(s, start[, length])`, `CONCAT(s, ...)` (1 or more), `CONCAT_WS(sep, s, ...)` (2 or more)
   - Numeric: `ABS(x)`, `MOD(x, y)`, `CEIL(x)`, `FLOOR(x)`, `ROUND(x[, digits])`
   - Temporal, no arguments: `CURRENT_DATE()`, `CURRENT_TIME()`, `CURRENT_DATE_TIME()`, `NOW()`, `CURRENT_TIMEZONE()`
   - `TERMINOLOGY(operation, service_api, params)`: exactly three strings or parameters
-  - Arguments are literals, parameters, identified paths or nested calls. Each call counts one level towards `MaxNestingDepth`, shared with parentheses and `NOT`.
+  - Arguments are literals, parameters, identified paths or nested calls. Each call counts one level towards `MaxNestingDepth`. In WHERE that count is shared with parentheses and `NOT`; in SELECT it is the call chain of one column.
 - **FROM**
   - A single root class with an optional variable.
   - The root's predicate depends on its type:
@@ -203,9 +203,12 @@ The tokenizer, grammar and semantic checks are internal. The public surface is `
 | Limit | Value | Applies to |
 | --- | --- | --- |
 | `AqlParser.MaxQueryLength` | 65,536 UTF-16 code units | The whole query text |
-| `AqlParser.MaxNestingDepth` | 32 levels | Parentheses, `NOT`, `CONTAINS` and function calls combined |
-| `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths (counted separately) |
+| `AqlParser.MaxNestingDepth` | 32 levels | FROM: parentheses and `CONTAINS` combined (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | WHERE: parentheses, `NOT` and function calls combined, including those in `MATCHES` (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | SELECT: function calls nested in one column (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths, counted from each identified path and independent of the other three; a FROM class predicate is the first level |
 
+- The four nesting counters are independent: each starts at zero and none is added to another, so a query may reach the cap in each of them at once.
 - Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
 - The test suite guards allocation: parsing a flat list of about 32,700 items (just under the length limit) must stay under a fixed 32 MiB ceiling. That is a regression guard against per-item parser construction, not a performance claim.
 - `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
