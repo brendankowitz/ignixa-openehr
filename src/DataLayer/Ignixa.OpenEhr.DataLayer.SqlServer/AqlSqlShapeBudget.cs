@@ -22,7 +22,7 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         cancellationToken.ThrowIfCancellationRequested();
         int projected = options.MaxProjectedPaths;
         Spend(ref projected, (long)query.Select.Columns.Length + query.OrderBy.Length, "projected paths");
-        Walk<AqlContainment>(query.From, CheckContainment, cancellationToken);
+        Walk<AqlContainment>(query.From, node => CheckContainment(node, cancellationToken), cancellationToken);
 
         foreach (AqlColumn column in query.Select.Columns)
         {
@@ -46,7 +46,7 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         }
     }
 
-    private IReadOnlyList<AqlContainment> CheckContainment(AqlContainment node)
+    private IReadOnlyList<AqlContainment> CheckContainment(AqlContainment node, CancellationToken cancellationToken)
     {
         Spend(ref _containmentLeft, 1, "containment nodes");
         switch (node)
@@ -62,6 +62,12 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
                 if (expression.ArchetypeId is not null || expression.EhrId is not null)
                 {
                     Spend(ref _termsLeft, 1, "predicate terms");
+                }
+
+                // A class standard predicate is charged like a path predicate: a term per comparison and each step.
+                if (expression.StandardPredicate is { } predicate)
+                {
+                    Walk<AqlNode>(predicate, part => CheckPathNode(part, uses: 1), cancellationToken);
                 }
 
                 return expression.Contains is { } child ? [child] : [];
@@ -109,37 +115,37 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         cancellationToken.ThrowIfCancellationRequested();
         if (path is not null)
         {
-            Walk<AqlNode>(path, CheckPathNode, cancellationToken);
+            Walk<AqlNode>(path, node => CheckPathNode(node, uses), cancellationToken);
         }
+    }
 
-        IReadOnlyList<AqlNode> CheckPathNode(AqlNode node)
+    private IReadOnlyList<AqlNode> CheckPathNode(AqlNode node, int uses)
+    {
+        switch (node)
         {
-            switch (node)
-            {
-                case AqlIdentifiedPath identified when identified.Predicate is { } predicate && identified.Path is { } relative:
-                    return [predicate, relative];
-                case AqlIdentifiedPath { Predicate: { } predicate }:
-                    return [predicate];
-                case AqlIdentifiedPath { Path: { } relative }:
-                    return [relative];
-                case AqlPath relative:
-                    // Charge every step, even if it is folded into a scalar APPLY, shares a join, or only does
-                    // RM/path-key work. MATCHES resolves its path once per value.
-                    Spend(ref _joinsLeft, (long)relative.Segments.Length * uses, "join work");
-                    return (IReadOnlyList<AqlPathSegment>)relative.Segments;
-                case AqlPathSegment { Predicate: { } predicate }:
-                    return [predicate];
-                case AqlPredicate predicate:
-                    // Even unsupported predicates can be rendered by path diagnostics, so bound their structure too.
-                    Spend(ref _termsLeft, (long)predicate.Comparisons.Length
-                        + (predicate.ArchetypeNodeId is null ? 0 : 1)
-                        + (predicate.NameValue is null ? 0 : 1), "predicate terms");
-                    return (IReadOnlyList<AqlPredicateComparison>)predicate.Comparisons;
-                case AqlPredicateComparison comparison:
-                    return [comparison.Path];
-                default:
-                    return [];
-            }
+            case AqlIdentifiedPath identified when identified.Predicate is { } predicate && identified.Path is { } relative:
+                return [predicate, relative];
+            case AqlIdentifiedPath { Predicate: { } predicate }:
+                return [predicate];
+            case AqlIdentifiedPath { Path: { } relative }:
+                return [relative];
+            case AqlPath relative:
+                // Charge every step, even if it is folded into a scalar APPLY, shares a join, or only does
+                // RM/path-key work. MATCHES resolves its path once per value.
+                Spend(ref _joinsLeft, (long)relative.Segments.Length * uses, "join work");
+                return (IReadOnlyList<AqlPathSegment>)relative.Segments;
+            case AqlPathSegment { Predicate: { } predicate }:
+                return [predicate];
+            case AqlPredicate predicate:
+                // Even unsupported predicates can be rendered by path diagnostics, so bound their structure too.
+                Spend(ref _termsLeft, (long)predicate.Comparisons.Length
+                    + (predicate.ArchetypeNodeId is null ? 0 : 1)
+                    + (predicate.NameValue is null ? 0 : 1), "predicate terms");
+                return (IReadOnlyList<AqlPredicateComparison>)predicate.Comparisons;
+            case AqlPredicateComparison comparison:
+                return [comparison.Path];
+            default:
+                return [];
         }
     }
 

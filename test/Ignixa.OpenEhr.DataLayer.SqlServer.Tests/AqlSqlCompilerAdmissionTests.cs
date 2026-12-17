@@ -27,13 +27,6 @@ public sealed class AqlSqlCompilerAdmissionTests
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {terminology://local/codes}", nameof(AqlFeature.MatchesUri))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES TERMINOLOGY('expand', 'local', 'set=x')", nameof(AqlFeature.MatchesTerminology))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'x', TERMINOLOGY('expand', 'local', 'set=x')}", nameof(AqlFeature.MatchesTerminology))]
-    [InlineData("SELECT c/name/value FROM COMPOSITION c[uid/value=$uid]", nameof(AqlFeature.ClassPredicate))]
-    [InlineData("SELECT v/uid/value FROM VERSION v[commit_audit/time_committed/value > $t]", nameof(AqlFeature.VersionPredicate))]
-    [InlineData("SELECT v/uid/value FROM VERSION v", nameof(AqlFeature.Version))]
-    [InlineData("SELECT v/uid/value FROM VERSIONED_OBJECT v", nameof(AqlFeature.VersionedObject))]
-    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[LATEST_VERSION]", nameof(AqlFeature.LatestVersion))]
-    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]", nameof(AqlFeature.AllVersions))]
-    [InlineData("SELECT e/time_created/value FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = c/language/code_string", nameof(AqlFeature.PathComparison))]
     public void GivenAnUnsupportedFeature_WhenCompiling_ThenItIsRefusedByName(string statement, string feature)
     {
@@ -133,23 +126,88 @@ public sealed class AqlSqlCompilerAdmissionTests
     }
 
     /// <summary>
-    /// Defence in depth (M1-F11): the feature gate refuses these today, and the class must still be refused if the gate
-    /// admits the feature before its lowering exists, because <c>Match</c> lowers only the RM type and archetype id and
-    /// would otherwise drop the predicate or selector and return every row.
+    /// Defence in depth (M1-F11): the gate admits class and version predicates, VERSION and VERSIONED_OBJECT, so each
+    /// predicate, path or shape below reaches the lowering itself. Lowering only part of it would drop a constraint and
+    /// widen the matched rows, so each must be refused by name instead.
     /// </summary>
     [Theory]
-    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c[uid/value=$uid]", "(?i)(class ?predicate|standard predicate)")]
-    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > $t]", "(?i)(version ?predicate|standard predicate)")]
-    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[LATEST_VERSION]", "(?i)latest_?version")]
-    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]", "(?i)all_?versions")]
-    public void GivenAClassConstraintWithoutLowering_WhenCompiling_ThenItIsRefusedNamingTheConstraint(string statement, string named)
+    [InlineData("SELECT o/name/value FROM EHR e CONTAINS OBSERVATION o[name/value=$x]", "standard predicate on OBSERVATION")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c[name/value=$x]", "standard predicate on COMPOSITION")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c[uid/value=$x and name/value=$x]", "standard predicate on COMPOSITION")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c[uid=$x]", "standard predicate on COMPOSITION")]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e CONTAINS (COMPOSITION c[name/value=$x] OR OBSERVATION o)", "standard predicate on COMPOSITION")]
+    [InlineData("SELECT o/name/value FROM EHR e CONTAINS COMPOSITION[name/value=$x] CONTAINS OBSERVATION o", "standard predicate on COMPOSITION")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[data/name/value=$x]", "data/name/value")]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e CONTAINS VERSION[data/name/value=$x]", "data/name/value")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/no_such_attribute=$x]", "no_such_attribute")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[lifecycle_state/value=$x]", "lifecycle_state/value")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT o[time_created=$x] CONTAINS VERSION v", "time_created")]
+    [InlineData("SELECT v/lifecycle_state/value FROM EHR e CONTAINS VERSION v", "lifecycle_state/value")]
+    [InlineData("SELECT v/lifecycle_state/defining_code/terminology_id/value FROM EHR e CONTAINS VERSION v", "lifecycle_state/defining_code/terminology_id/value")]
+    [InlineData("SELECT v/owner_id/id/value FROM EHR e CONTAINS VERSION v", "owner_id/id/value")]
+    [InlineData("SELECT v/commit_audit FROM EHR e CONTAINS VERSION v", "commit_audit")]
+    [InlineData("SELECT v/commit_audit/committer[at0001]/name FROM EHR e CONTAINS VERSION v", "predicate")]
+    [InlineData("SELECT v FROM EHR e CONTAINS VERSION v", "as a whole")]
+    [InlineData("SELECT COUNT(v) FROM EHR e CONTAINS VERSION v", "as a whole")]
+    [InlineData("SELECT o FROM EHR e CONTAINS VERSIONED_OBJECT o", "as a whole")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT o[openEHR-EHR-COMPOSITION.x.v1] CONTAINS VERSION v", "archetype")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS VERSIONED_OBJECT o CONTAINS COMPOSITION c", "VERSIONED_OBJECT may only contain VERSION")]
+    [InlineData("SELECT o/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT o CONTAINS OBSERVATION b", "VERSIONED_OBJECT may only contain VERSION")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS COMPOSITION c CONTAINS VERSION v", "A VERSION may only be contained")]
+    [InlineData("SELECT w/uid/value FROM EHR e CONTAINS VERSION v CONTAINS VERSION w", "A VERSION may only be contained")]
+    [InlineData("SELECT o/uid/value FROM EHR e CONTAINS VERSION v CONTAINS VERSIONED_OBJECT o", "A VERSIONED_OBJECT may only be contained")]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value LIKE 'a*'", "LIKE on the EHR id")]
+    [InlineData("SELECT e/system_id FROM EHR e", "system_id")]
+    [InlineData("SELECT e/time_created[at0001]/value FROM EHR e", "predicate")]
+    [InlineData("SELECT MIN(e/ehr_id/value) FROM EHR e", "MIN of the EHR")]
+    public void GivenAnUnloweredClassPredicatePathOrShape_WhenCompiling_ThenTheLoweringRefusesItByName(string statement, string named)
     {
-        var parameters = new Dictionary<string, object?> { ["uid"] = "x", ["t"] = "2026-01-01T00:00:00Z" };
+        var parameters = new Dictionary<string, object?> { ["x"] = "zq-value" };
 
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
             () => AqlSqlCompiler.Compile(Parse(statement), parameters, tenantId: 1, skip: 0, take: 100));
 
-        error.Message.ShouldMatch(named);
+        error.Message.ShouldContain(named);
+    }
+
+    [Fact]
+    public void GivenVersionAndClassPredicateValues_WhenCompiling_ThenEachValueAndAttributeIsABoundParameter()
+    {
+        AqlQuery query = Parse(
+            "SELECT v/commit_audit/committer/name, o/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT o[uid/value=$object] "
+            + "CONTAINS VERSION v[commit_audit/committer/name=$who and preceding_version_uid/value!='zq-preceding'] "
+            + "CONTAINS COMPOSITION c[uid/value=$uid] WHERE e/system_id/value = $system");
+        var parameters = new Dictionary<string, object?>
+        {
+            ["object"] = "zq-object", ["who"] = "zq-committer", ["uid"] = "zq-uid::zq::1", ["system"] = "zq-system",
+        };
+
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(query, parameters, tenantId: 1, skip: 0, take: 100);
+
+        foreach (string fragment in new[] { "zq", "committer" })
+        {
+            compiled.Sql.ShouldNotContain(fragment, Case.Insensitive);
+        }
+
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-object");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-committer");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-uid::zq::1");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-preceding");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-system");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("$.committer");
+    }
+
+    [Fact]
+    public void GivenAClassPredicateOverThePredicateTermBudget_WhenCompiling_ThenItIsRefusedBeforeLowering()
+    {
+        AqlQuery query = Parse("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c[uid/value=$x and uid/value!=$x]");
+        var options = new SqlServerAqlOptions { MaxPredicateTerms = 1 };
+        var parameters = new Dictionary<string, object?> { ["x"] = "zq-value" };
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(query, parameters, tenantId: 1, skip: 0, take: 100, options));
+
+        error.Message.ShouldContain("predicate terms");
     }
 
     [Fact]
@@ -165,9 +223,9 @@ public sealed class AqlSqlCompilerAdmissionTests
     }
 
     [Theory]
-    [InlineData("SELECT e/ehr_id/value FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
-    [InlineData("SELECT COUNT(e) FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
-    [InlineData("SELECT DISTINCT e/ehr_id/value FROM EHR e ORDER BY e/ehr_id/value", nameof(AqlFeature.EhrMetadataPath))]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e", "predicate on the variable")]
+    [InlineData("SELECT COUNT(e) FROM EHR e", "predicate on the variable")]
+    [InlineData("SELECT DISTINCT e/ehr_id/value FROM EHR e ORDER BY e/ehr_id/value", "predicate on the variable")]
     [InlineData("SELECT DISTINCT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value", "predicate on the variable")]
     public void GivenAnUnsupportedVariableRootPredicate_WhenCompiling_ThenItIsRejectedByAdmission(string statement, string reason)
     {
