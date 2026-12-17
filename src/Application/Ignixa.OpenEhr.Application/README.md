@@ -145,6 +145,92 @@ implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the D
 implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
 found in another. The port has no delete; removing a stored query is a later capability.
 
+<a id="item-tags"></a>
+
+## Item tags
+
+ITS-REST 1.1.0 EHR API tags (the RM `ITEM_TAG`, `common.tags`): free-text key, value and path annotations on a composition
+or the EHR_STATUS, outside change control (a tag creates no version). Four requests serve them; the Api maps the routes
+to them: `GET /ehr/{ehr_id}/tags` (`tag_key`, `tag_value`, `tag_target_path`) to `ListEhrItemTagsQuery`, and for each of
+`/ehr/{ehr_id}/composition/{uid_based_id}/tags` and `/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags` (the route names
+`VersionedObjectKind` `Composition` or `EhrStatus`): `GET` to `GetItemTagsQuery`, `PUT` to `SetItemTagsCommand` and
+`DELETE .../tags/{key}` to `DeleteItemTagCommand`. An `ItemTagView` is one tag: `Key`, `Value`, `TargetPath`, `Target`
+(the versioned object uid in `D` form, or the version uid text, as the tag's target names it), `TargetKind` and `OwnerId`
+(the EHR). The Api renders the `ITEM_TAG`: `target` as a `HIER_OBJECT_ID` or an `OBJECT_VERSION_ID` in the `local`
+namespace, typed `COMPOSITION` or `EHR_STATUS` by `TargetKind`, and `owner_id` as the EHR.
+
+**Targets.** `uid_based_id` is read exactly as the composition GET reads it (the shared `UidBasedTarget`): a bare UUID
+(`D` form, either case) is the VERSIONED_OBJECT, the container of all versions; a value with two or more `::` must be an
+`OBJECT_VERSION_ID` and names that VERSION. The two are independent lists: tags on the container are not tags of any
+version, a new version neither moves nor copies tags, and the tags of version N stay on version N. A version uid is
+looked up with its object id in lower-case `D` form, as the composition GET looks it up. A UUID-rooted `HIER_OBJECT_ID`
+with an extension, a version uid whose object id is not a `D`-form UUID, a branch version (`trunk.branch.version`) and a
+version that does not exist name no stored target, so after the EHR check they are `NotFound`. A composition uid used as
+the EHR_STATUS (or the reverse) and a uid of another EHR are `NotFound` too. A logically deleted composition (its latest
+version is a deletion) can still be tagged and its tags read, and so can its deletion version.
+
+**Listing.** `GET .../tags` is the target's own tags, empty when none. `GET /ehr/{ehr_id}/tags` is every tag of every
+target of the EHR (containers and versions of compositions and the EHR_STATUS) selected by the filters; each filter is an
+exact, ordinal text match, an empty string is the same as an absent one, a tag with no value or no target path is never
+selected by a filter on that attribute, and a text no tag has selects nothing. Lists are ordered by target versioned object
+uid (its lower-case `D` text, ordinal), the container's tags before those of its versions (by trunk version number), then key
+(ordinal), then target path (ordinal, none first).
+
+**Replacing.** `PUT` replaces the target's whole list with the body (`[{key, value?, target_path?}]`); it does not merge,
+an empty list removes every tag, and the answer is the stored list. Tags on one target are unique by the (`key`,
+`target_path`) pair, both ordinal (`k` and `K`, or the same key at two paths, are different tags). A `target_path` of
+`""` means the whole target and is stored as none (the ITS-REST EHR_STATUS example returns `target_path: ''`), so
+`("k", "")` and `("k", null)` are duplicates.
+
+**Deleting.** `DELETE .../tags/{key}` removes every tag of that target with that key (ordinal, nothing trimmed or
+case-folded), whatever its target path, and only on that target; the answer is the number removed
+(`ItemTagsDeleted.Count`).
+
+**Bounds.** Key at most 256 characters, value 4096, target path 2048 (UTF-16 characters, `ItemTag.MaxKeyLength`,
+`MaxValueLength`, `MaxTargetPathLength`), and at most 100 tags per target (`IItemTagStore.MaxTagsPerTarget`).
+
+**Validation (`SetItemTagsCommand`).** The body is read in full and every failure is listed as `Invalid`, prefixed
+`tags[i]: ` with the tag's zero-based index and the check order key, value, target path, then duplicates: a missing or empty
+key; a key with leading or trailing whitespace; an empty value (a value of spaces is not empty); a control character
+(`char.IsControl`) in the key, value or target path; a key, value or target path over its bound; a non-empty target path
+that `Ignixa.OpenEhr.Paths` cannot parse as an archetype path; and a (`key`, `target_path`) pair already used by an earlier
+valid tag. A list of more than 100 tags is refused whole, unread (`tags: ...`).
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Read, replaced, deleted or listed | (none) | 200 | the list, or the count removed |
+| The storage has no item tag port (checked first, before any input is read, so nothing is read or written) | `NotSupported` | 501 | `This server's storage does not support item tags.` |
+| `uid_based_id` is not a UUID, a version uid or a `uuid::extension` id | `Invalid` | 400 | `uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).` |
+| `uid_based_id` has two or more `::` and is not an `OBJECT_VERSION_ID` | `Invalid` | 400 | `uid_based_id is not a valid version uid (uuid::system_id::version).` |
+| A body tag is missing (null) | `Invalid` | 400 | `tags[i]: The tag is missing.` |
+| Key missing or empty | `Invalid` | 400 | `tags[i]: The key is required and must not be empty.` |
+| Key with leading or trailing whitespace | `Invalid` | 400 | `tags[i]: The key must not have leading or trailing whitespace.` |
+| Empty value | `Invalid` | 400 | `tags[i]: The value, when given, must not be empty.` |
+| Control character | `Invalid` | 400 | `tags[i]: The key must not contain control characters.` (likewise `value`, `target_path`) |
+| Over a bound | `Invalid` | 400 | `tags[i]: The key must be at most 256 characters.` (likewise `value` 4096, `target_path` 2048) |
+| Target path is not an archetype path | `Invalid` | 400 | `tags[i]: The target_path is not a valid archetype path.` |
+| Two tags with one key and target path | `Invalid` | 400 | `tags[i]: Another tag has the same key and target_path.` (the later one) |
+| More than 100 tags | `Invalid` | 400 | `tags: A target has at most 100 tags.` |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no such composition (or version, or one that cannot be stored) | `NotFound` | 404 | `The EHR has no composition with this uid.` |
+| The EHR has no such EHR_STATUS (or version, or one that cannot be stored) | `NotFound` | 404 | `The EHR has no EHR_STATUS with this uid.` |
+| The target has no tag with the key to delete | `NotFound` | 404 | `The target has no tag with this key.` |
+
+The refusals are applied in this order, the first that applies being the answer: the port, `uid_based_id`, the body
+(`PUT` only), the EHR, the target, the key (`DELETE` only). The texts are fixed and never quote a submitted value. The
+handlers find the port by a type check on the injected `IVersionedObjectStore` (`versionedObjects as IItemTagStore`): a
+store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the DataLayer test support's opt-in
+`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
+it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
+the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
+the write and a later physical delete cannot leave tags on a missing target; the handler checks the EHR itself only for a
+`uid_based_id` that can name no stored target. Tags are tenant-scoped.
+
+**For the Api owner.** The `openehr-item-tag` and `openehr-version-item-tag` headers on composition and EHR_STATUS reads
+and writes are Api work over these requests; they are not implemented here. Tag text may contain `"`, `;` and `,` (and
+non-ASCII characters), which the header encoding must escape, and a header value is not subject to the body's bounds
+until the Api has built the `SetItemTagsCommand` from it.
+
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
 ## FHIR Connect operations (Api contract)
