@@ -51,6 +51,30 @@ public class WebTemplateIdTests
     public void GivenNonAsciiDigit_WhenIdGenerated_ThenItIsReplaced() =>
         WebTemplateIds.FromName("a\u0663b").ShouldBe("a_b");
 
+    [Theory]
+    [InlineData("e\u0301t\u00e9", "e\u0301t\u00e9")] // Mn: a combining acute accent is kept
+    [InlineData("a\u0903b", "a\u0903b")] // Mc: a spacing combining mark is kept
+    [InlineData("a\u2167b", "a\u2177b")] // Nl: a letter number (Roman numeral eight) is kept and lowercased
+    [InlineData("a\u20DDb", "a_b")] // Me: an enclosing mark is replaced
+    [InlineData("a\u00A9b", "a_b")] // So: a symbol (copyright sign) is replaced
+    [InlineData("a\u20AC1", "a_1")] // Sc: a currency sign is replaced
+    public void GivenMarksNumbersAndSymbols_WhenIdGenerated_ThenAlphabeticApproximationKeepsLettersNumbersAndCombiningMarksOnly(string name, string expected) =>
+        WebTemplateIds.FromName(name).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("\u01C5x", "\u01C6x")] // Lt: a titlecase letter is kept and lowercased
+    [InlineData("\u00C4rzte \u00D6l \u03A3", "\u00E4rzte_\u00F6l_\u03C3")] // uppercase non-ASCII letters are lowercased
+    public void GivenTitlecaseAndUppercaseNonAsciiLetters_WhenIdGenerated_ThenTheyAreLowercasedInvariantly(string name, string expected) =>
+        WebTemplateIds.FromName(name).ShouldBe(expected);
+
+    [Theory]
+    [InlineData(".hidden", ".hidden")]
+    [InlineData("-negative", "-negative")]
+    [InlineData("_.x", ".x")]
+    [InlineData("-", "-")]
+    public void GivenIdStartingWithDotOrDash_WhenIdGenerated_ThenItIsKeptAndGetsNoPrefix(string name, string expected) =>
+        WebTemplateIds.FromName(name).ShouldBe(expected);
+
     [Fact]
     public void GivenLeadingDigitAfterTrimming_WhenIdGenerated_ThenPrefixIsAdded() =>
         WebTemplateIds.FromName("  7 days").ShouldBe("a7_days");
