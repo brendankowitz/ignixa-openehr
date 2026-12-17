@@ -5,7 +5,6 @@
 
 using System.Collections;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Xml;
 using Ignixa.OpenEhr.Rm;
@@ -62,22 +61,6 @@ internal sealed class RmXmlWriter
 
         new RmXmlWriter(writer, ns).WriteRoot(info, value);
     }
-
-    /// <summary>
-    /// The root element's name: the global element of the ITS-XML document schemas where one exists for the type
-    /// (<c>composition</c>, <c>version</c>, <c>items</c>, <c>extract</c>, <c>extract_request</c>), else the bare RM type name
-    /// in lower case (<c>ehr_status</c>).
-    /// </summary>
-    [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Root element names are lower-case RM type names by definition; nothing is compared.")]
-    private static string RootElementName(RmTypeInfo info) => info.RmGenericName switch
-    {
-        "COMPOSITION" => "composition",
-        "EXTRACT" => "extract",
-        "EXTRACT_REQUEST" => "extract_request",
-        _ when info.Conforms("VERSION") => "version",
-        _ when info.Conforms("ITEM_STRUCTURE") => "items",
-        var name => name.ToLowerInvariant(),
-    };
 
     /// <summary>
     /// Whether a primitive in an <c>object</c>-typed slot is one the reader accepts for the slot's logical RM type (the
@@ -162,7 +145,7 @@ internal sealed class RmXmlWriter
 
     private void WriteRoot(RmTypeInfo info, object value)
     {
-        var rootName = RootElementName(info);
+        var rootName = RmXml.RootElementName(info);
         var path = RmXmlPath.Root(rootName);
         var depth = Enter(0, path);
         _writer.WriteStartDocument();

@@ -23,10 +23,13 @@ internal sealed class RmXmlObjectLayout
         .Where(type => !type.IsEnumeration)
         .ToFrozenDictionary(type => type, Resolve);
 
+    private readonly FrozenDictionary<string, RmXmlMember> _membersByXmlName;
+
     private RmXmlObjectLayout(RmAttributeInfo? archetypeNodeId, RmXmlMember[] members)
     {
         ArchetypeNodeId = archetypeNodeId;
         Members = Array.AsReadOnly(members);
+        _membersByXmlName = members.ToFrozenDictionary(m => m.XmlName, StringComparer.Ordinal);
     }
 
     /// <summary><c>LOCATABLE.archetype_node_id</c>, written as an XML attribute; null for every type that is not a LOCATABLE.</summary>
@@ -37,6 +40,9 @@ internal sealed class RmXmlObjectLayout
 
     /// <summary>The layout of a registered, non-enumeration RM type.</summary>
     public static RmXmlObjectLayout For(RmTypeInfo type) => Layouts[type];
+
+    /// <summary>The member a child element carries, by the element's local name; null for an element the RM type does not have.</summary>
+    public RmXmlMember? FindMember(string xmlName) => _membersByXmlName.GetValueOrDefault(xmlName);
 
     private static RmXmlObjectLayout Resolve(RmTypeInfo type)
     {

@@ -3,8 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using System.Text;
 using System.Xml;
+using System.Xml.Linq;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization;
 
@@ -45,6 +48,18 @@ namespace Ignixa.OpenEhr.Serialization;
 /// indentation.
 /// </para>
 /// <para>
+/// <b>Reading</b> is strict and treats the document as untrusted. DTDs are refused (so no entity is declared or expanded),
+/// nothing is resolved, and documents are budgeted (<see cref="OpenEhrXmlReaderOptions"/>: size and element count; nesting
+/// is fixed at 256 elements). The root may be in either namespace, and every RM element must be in the root's. Element order
+/// is not enforced; unknown elements and XML attributes, a repeated single-valued element, text inside an RM object, child
+/// elements inside a primitive, <c>xsi:nil</c>, wrong lexical forms, out-of-range numbers, non-finite Reals and unknown
+/// enumeration values are errors. <c>xsi:type</c> is a QName resolved against the element's in-scope namespaces; without it, an
+/// element has the type it declares (the XSD's where that is a concrete RM type the slot accepts, else the RM's, which must then
+/// be concrete), and <c>Any</c> slots require it. An absent mandatory container is read as an empty one. Mandatory attributes
+/// are otherwise not enforced (use <c>RmValidator.CheckMandatory</c>), except those whose CLR property cannot represent absence.
+/// Every input error is an <see cref="OpenEhrXmlException"/> with a fixed message that never quotes the input.
+/// </para>
+/// <para>
 /// All members are thread-safe and use no reflection and no XML schemas.
 /// </para>
 /// </remarks>
@@ -79,6 +94,138 @@ public static class OpenEhrXml
 
         return buffer.ToArray();
     }
+
+    /// <summary>
+    /// Reads canonical XML whose static type is <typeparamref name="T"/>: the root <c>xsi:type</c>, if present, must conform to
+    /// it, and is required when <typeparamref name="T"/> is abstract. The document may use either openEHR namespace.
+    /// </summary>
+    /// <param name="xml">The document. Its length is checked against <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> (characters) before parsing.</param>
+    /// <param name="options">Reading budgets; <see cref="OpenEhrXmlReaderOptions.Default"/> unless given.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="xml"/> is null.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="T"/> is not a registered RM type.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// The input is not canonical XML for a <typeparamref name="T"/>, or exceeds a budget. The message is fixed text that never
+    /// quotes the input; <see cref="OpenEhrXmlException.XmlPath"/> locates the value and <see cref="XmlException.LineNumber"/> and
+    /// <see cref="XmlException.LinePosition"/> the text where known.
+    /// </exception>
+    public static T Deserialize<T>(string xml, OpenEhrXmlReaderOptions? options = null)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        var staticType = RegisteredType(typeof(T));
+        return (T)RmXmlReader.Read(Load(xml, options ?? OpenEhrXmlReaderOptions.Default), staticType);
+    }
+
+    /// <summary>
+    /// Reads canonical XML from <paramref name="xml"/>, whose encoding is detected from its byte order mark or XML declaration
+    /// (UTF-8 by default). The stream is read forward only and not disposed; reading stops with an error once more than
+    /// <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> bytes have been read.
+    /// </summary>
+    /// <inheritdoc cref="Deserialize{T}(string, OpenEhrXmlReaderOptions?)"/>
+    public static T Deserialize<T>(Stream xml, OpenEhrXmlReaderOptions? options = null)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        var staticType = RegisteredType(typeof(T));
+        return (T)RmXmlReader.Read(Load(xml, options ?? OpenEhrXmlReaderOptions.Default), staticType);
+    }
+
+    /// <summary>
+    /// Reads canonical XML whose static type is the RM type <paramref name="rmTypeName"/> (<c>COMPOSITION</c>,
+    /// <c>ORIGINAL_VERSION</c>, <c>ORIGINAL_VERSION&lt;COMPOSITION&gt;</c>, or an enumeration such as <c>PROPORTION_KIND</c>); a bare
+    /// generic name means its default closure.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="xml"/> or <paramref name="rmTypeName"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="rmTypeName"/> is not registered.</exception>
+    /// <inheritdoc cref="Deserialize{T}(string, OpenEhrXmlReaderOptions?)"/>
+    public static object Deserialize(string xml, string rmTypeName, OpenEhrXmlReaderOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        var staticType = RegisteredType(rmTypeName);
+        return RmXmlReader.Read(Load(xml, options ?? OpenEhrXmlReaderOptions.Default), staticType);
+    }
+
+    /// <inheritdoc cref="Deserialize(string, string, OpenEhrXmlReaderOptions?)"/>
+    public static object Deserialize(Stream xml, string rmTypeName, OpenEhrXmlReaderOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        var staticType = RegisteredType(rmTypeName);
+        return RmXmlReader.Read(Load(xml, options ?? OpenEhrXmlReaderOptions.Default), staticType);
+    }
+
+    private static RmTypeInfo RegisteredType(Type clrType) =>
+        RmTypeRegistry.TryGetByClrType(clrType, out var info)
+            ? info
+            : throw new ArgumentException($"{clrType} is not a registered RM type.", nameof(clrType));
+
+    private static RmTypeInfo RegisteredType(string rmTypeName)
+    {
+        ArgumentNullException.ThrowIfNull(rmTypeName);
+        return RmTypeRegistry.TryGet(rmTypeName, out var info)
+            ? info
+            : throw new ArgumentException($"RM type '{rmTypeName}' is not registered.", nameof(rmTypeName));
+    }
+
+    private static XElement Load(string xml, OpenEhrXmlReaderOptions options)
+    {
+        if (xml.Length > options.MaxDocumentSize)
+        {
+            throw new OpenEhrXmlException(
+                string.Create(CultureInfo.InvariantCulture, $"The document is longer than the maximum of {options.MaxDocumentSize} characters"),
+                RmXmlPath.Document.ToString());
+        }
+
+        using var text = new StringReader(xml);
+        using var reader = XmlReader.Create(text, CreateReaderSettings(options.MaxDocumentSize));
+        return Load(reader, options);
+    }
+
+    private static XElement Load(Stream xml, OpenEhrXmlReaderOptions options)
+    {
+        using var budgeted = new SizeLimitedReadStream(xml, options.MaxDocumentSize);
+        using var reader = XmlReader.Create(budgeted, CreateReaderSettings(maxCharacters: 0));
+        return Load(reader, options);
+    }
+
+    /// <summary>
+    /// Builds the tree through <see cref="DepthLimitedXmlReader"/>, keeping line information and whitespace (string values are
+    /// read exactly). A parser error (malformed text, a DTD, an entity reference, invalid characters or encoding) becomes the one
+    /// fixed malformed error with only its line and position, since its own message quotes the input; the budget errors of the
+    /// wrapper and the size-limited stream are already <see cref="OpenEhrXmlException"/>s and propagate unchanged.
+    /// </summary>
+    private static XElement Load(XmlReader reader, OpenEhrXmlReaderOptions options)
+    {
+        using var limited = new DepthLimitedXmlReader(reader, options.MaxElements);
+        try
+        {
+            return XDocument.Load(limited, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Root!;
+        }
+        catch (XmlException ex) when (ex is not OpenEhrXmlException)
+        {
+            throw new OpenEhrXmlException(
+                "The XML is not well-formed, or uses a DTD or entity reference, which is not allowed",
+                RmXmlPath.Document.ToString(),
+                ex.LineNumber,
+                ex.LinePosition);
+        }
+    }
+
+    /// <summary>
+    /// The parser for untrusted input: DTDs are refused outright (so no entity can be declared or expanded), nothing is ever
+    /// resolved, comments and processing instructions are skipped, whitespace is kept and characters are checked.
+    /// <paramref name="maxCharacters"/> bounds string input (0, unbounded, for streams, which the byte budget bounds).
+    /// </summary>
+    private static XmlReaderSettings CreateReaderSettings(long maxCharacters) => new()
+    {
+        DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        IgnoreComments = true,
+        IgnoreProcessingInstructions = true,
+        IgnoreWhitespace = false,
+        CheckCharacters = true,
+        CloseInput = false,
+        MaxCharactersInDocument = maxCharacters,
+    };
 
     /// <summary>
     /// <see cref="NewLineHandling.Entitize"/> writes a carriage return as <c>&amp;#xD;</c> (and line ends in attributes as

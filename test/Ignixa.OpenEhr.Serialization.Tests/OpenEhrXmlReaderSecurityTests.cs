@@ -1,0 +1,199 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Serialization.Tests;
+
+/// <summary>
+/// Canonical XML is untrusted input: DTDs, entities and XInclude are refused, documents are budgeted, and every error is a
+/// fixed message that quotes none of the input.
+/// </summary>
+public class OpenEhrXmlReaderSecurityTests
+{
+    private const string Namespaces = "xmlns=\"http://schemas.openehr.org/v2\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    private const string Malformed = "The XML is not well-formed, or uses a DTD or entity reference, which is not allowed";
+
+    public static TheoryData<string, string, string> ForbiddenMarkup() => new()
+    {
+        { "DOCTYPE with an internal subset", $"<!DOCTYPE dv_text [<!ELEMENT dv_text ANY>]><dv_text {Namespaces}><value>x</value></dv_text>", "ELEMENT" },
+        { "external entity", $"<!DOCTYPE dv_text [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><dv_text {Namespaces}><value>&xxe;</value></dv_text>", "passwd" },
+        {
+            "billion laughs",
+            "<!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;\">"
+            + "<!ENTITY lol3 \"&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;\">]>"
+            + $"<dv_text {Namespaces}><value>&lol3;</value></dv_text>",
+            "lol"
+        },
+        { "undeclared entity reference", $"<dv_text {Namespaces}><value>&secretEntity;</value></dv_text>", "secretEntity" },
+        { "malformed markup", $"<dv_text {Namespaces}><value>secretValue</valu></dv_text>", "secretValue" },
+        { "no root element", string.Empty, "Root" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ForbiddenMarkup))]
+    public void GivenForbiddenOrMalformedMarkup_WhenRead_ThenOneFixedErrorReportsItWithoutQuotingTheInput(string caseName, string xml, string secret)
+    {
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml), caseName);
+
+        error.Reason.ShouldBe(Malformed, caseName);
+        error.XmlPath.ShouldBe("/", caseName);
+        error.InnerException.ShouldBeNull(caseName);
+        error.Message.ShouldNotContain(secret, Case.Sensitive, caseName);
+        error.Message.ShouldStartWith($"{Malformed} at /.", Case.Sensitive, caseName);
+    }
+
+    [Fact]
+    public void GivenAnUndeclaredEntityOnTheSecondLineOfAStream_WhenRead_ThenTheMalformedErrorCarriesItsLinePosition()
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes($"<?xml version=\"1.0\"?>\n<dv_text {Namespaces}><value>&secret;</value></dv_text>"));
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(stream));
+
+        error.Reason.ShouldBe(Malformed);
+        error.LineNumber.ShouldBe(2);
+        error.Message.ShouldBe($"{Malformed} at /. Line 2, position {error.LinePosition}.");
+    }
+
+    [Fact]
+    public void GivenADoctype_WhenRead_ThenTheMalformedErrorHasNoLocationBecauseTheParserReportsNone()
+    {
+        // XmlReader raises "DTD is prohibited" without a line or position; the error says nothing rather than guess.
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>($"<?xml version=\"1.0\"?>\n<!DOCTYPE dv_text>\n<dv_text {Namespaces}/>"));
+
+        error.Reason.ShouldBe(Malformed);
+        error.LineNumber.ShouldBe(0);
+        error.Message.ShouldBe($"{Malformed} at /.");
+    }
+
+    [Fact]
+    public void GivenAnUnpairedSurrogateInAString_WhenRead_ThenItIsMalformedAndNotQuoted()
+    {
+        // Built here rather than as theory data, which xUnit would serialize with U+FFFD in place of the surrogate.
+        var xml = $"<dv_text {Namespaces}><value>a" + '\uD800' + "</value></dv_text>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml));
+
+        error.Reason.ShouldBe(Malformed);
+        error.Message.ShouldNotContain("\uD800");
+    }
+
+    [Fact]
+    public void GivenInvalidUtf8InAStream_WhenRead_ThenItIsMalformed()
+    {
+        using var stream = new MemoryStream([.. Encoding.UTF8.GetBytes($"<dv_text {Namespaces}><value>"), 0xC3, 0x28, .. Encoding.UTF8.GetBytes("</value></dv_text>")]);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(stream));
+
+        error.Reason.ShouldBe(Malformed);
+    }
+
+    [Fact]
+    public void GivenAnXIncludeElement_WhenRead_ThenItIsRejectedAsAForeignElementWithoutQuotingIt()
+    {
+        var xml = $"<dv_text {Namespaces}><xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"file:///etc/passwd\"/><value>x</value></dv_text>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml));
+
+        error.Message.ShouldBe($"An element is not in the document's openEHR namespace at /dv_text. Line 1, position {error.LinePosition}.");
+        error.Message.ShouldNotContain("include");
+        error.Message.ShouldNotContain("passwd");
+    }
+
+    [Fact]
+    public void GivenNestingOf256Elements_WhenRead_ThenItIsAccepted()
+    {
+        var cluster = OpenEhrXml.Deserialize<Cluster>(NestedClusters(256));
+
+        var depth = 1;
+        for (var current = cluster; current.Items is [Cluster next]; current = next)
+        {
+            depth++;
+        }
+
+        depth.ShouldBe(256);
+    }
+
+    [Fact]
+    public void GivenNestingOf257Elements_WhenRead_ThenTheBudgetErrorIsRaisedAtTheOffendingElement()
+    {
+        var xml = NestedClusters(257);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<Cluster>(xml));
+
+        error.Reason.ShouldBe("The maximum depth of 256 elements is exceeded");
+        error.XmlPath.ShouldBe("/");
+        error.LineNumber.ShouldBe(1);
+        error.LinePosition.ShouldBe(xml.LastIndexOf("<items", StringComparison.Ordinal) + 2);
+    }
+
+    [Fact]
+    public void GivenMoreElementsThanTheBudget_WhenRead_ThenTheBudgetErrorIsRaised()
+    {
+        var xml = $"<dv_text {Namespaces}><value>x</value><formatting>f</formatting><hyperlink><value>u</value></hyperlink></dv_text>";
+        var options = new OpenEhrXmlReaderOptions { MaxElements = 4 };
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml, options));
+        var withinBudget = OpenEhrXml.Deserialize<DvText>(xml, new OpenEhrXmlReaderOptions { MaxElements = 5 });
+
+        error.Message.ShouldBe($"The document has more than the maximum of 4 elements at /. Line 1, position {error.LinePosition}.");
+        withinBudget.Hyperlink.ShouldNotBeNull().Value.ShouldBe("u");
+    }
+
+    [Fact]
+    public void GivenAStringLongerThanTheBudget_WhenRead_ThenItIsRejectedBeforeParsing()
+    {
+        var xml = $"<dv_text {Namespaces}><value>x</value></dv_text>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml, new OpenEhrXmlReaderOptions { MaxDocumentSize = xml.Length - 1 }));
+        var atTheLimit = OpenEhrXml.Deserialize<DvText>(xml, new OpenEhrXmlReaderOptions { MaxDocumentSize = xml.Length });
+
+        error.Message.ShouldBe($"The document is longer than the maximum of {xml.Length - 1} characters at /.");
+        atTheLimit.Value.ShouldBe("x");
+    }
+
+    [Fact]
+    public void GivenAStreamLargerThanTheBudget_WhenRead_ThenTheBudgetErrorPropagatesUnchanged()
+    {
+        var bytes = Encoding.UTF8.GetBytes($"<dv_text {Namespaces}><value>{new string('x', 10_000)}</value></dv_text>");
+        using var tooLarge = new MemoryStream(bytes);
+        using var atTheLimit = new MemoryStream(bytes);
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(tooLarge, new OpenEhrXmlReaderOptions { MaxDocumentSize = bytes.Length - 1 }));
+        var read = OpenEhrXml.Deserialize<DvText>(atTheLimit, new OpenEhrXmlReaderOptions { MaxDocumentSize = bytes.Length });
+
+        error.Message.ShouldBe($"The document is larger than the maximum of {bytes.Length - 1} bytes at /.");
+        read.Value.ShouldNotBeNull().Length.ShouldBe(10_000);
+    }
+
+    public static TheoryData<string, string, string, string> InputThatMustNotBeQuoted() => new()
+    {
+        { "unknown element", $"<dv_text {Namespaces}><secretElement/></dv_text>", "DV_TEXT", "secretElement" },
+        { "unknown xsi:type", $"<element {Namespaces} archetype_node_id=\"at1\"><value xsi:type=\"SECRET_TYPE\"/></element>", "ELEMENT", "SECRET_TYPE" },
+        { "xsi:nil", $"<element {Namespaces} archetype_node_id=\"at1\"><name xsi:nil=\"secretNil\"/></element>", "ELEMENT", "secretNil" },
+        { "unknown attribute", $"<dv_text {Namespaces} secretAttribute=\"secretValue\"/>", "DV_TEXT", "secret" },
+        { "bad value", $"<dv_boolean {Namespaces}><value>secretValue</value></dv_boolean>", "DV_BOOLEAN", "secretValue" },
+        { "duplicate hash key", $"<translation_details {Namespaces}><author id=\"secretKey\">a</author><author id=\"secretKey\">b</author></translation_details>", "TRANSLATION_DETAILS", "secretKey" },
+        { "foreign root", "<secretRoot xmlns=\"urn:secret\"/>", "COMPOSITION", "secret" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InputThatMustNotBeQuoted))]
+    public void GivenAnInvalidDocument_WhenRead_ThenTheMessageQuotesNoInput(string caseName, string xml, string rmTypeName, string secret)
+    {
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize(xml, rmTypeName), caseName);
+
+        error.Message.ShouldNotContain(secret, Case.Insensitive, caseName);
+        error.InnerException.ShouldBeNull(caseName);
+    }
+
+    /// <summary>A CLUSTER document whose items nest to <paramref name="depth"/> elements, the root being level 1.</summary>
+    private static string NestedClusters(int depth) =>
+        $"<cluster {Namespaces} archetype_node_id=\"at0\">"
+        + string.Concat(Enumerable.Repeat("<items xsi:type=\"CLUSTER\" archetype_node_id=\"at1\">", depth - 1))
+        + string.Concat(Enumerable.Repeat("</items>", depth - 1))
+        + "</cluster>";
+}

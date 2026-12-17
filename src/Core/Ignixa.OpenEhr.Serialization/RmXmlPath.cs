@@ -28,6 +28,9 @@ internal sealed class RmXmlPath
         _isAttribute = isAttribute;
     }
 
+    /// <summary>The document itself, for errors that precede or lie outside the RM tree (malformed text, budgets): <c>/</c>.</summary>
+    public static RmXmlPath Document { get; } = new(null, string.Empty, -1, false);
+
     /// <summary>The root element: <c>/composition</c>.</summary>
     public static RmXmlPath Root(string elementName) => new(null, elementName, -1, false);
 

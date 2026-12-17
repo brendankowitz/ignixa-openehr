@@ -3,6 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
+using Ignixa.OpenEhr.Rm;
+
 namespace Ignixa.OpenEhr.Serialization;
 
 /// <summary>Constants shared by the canonical XML writer and reader.</summary>
@@ -31,5 +34,25 @@ internal static class RmXml
         OpenEhrXmlNamespace.V2 => OpenEhrXml.V2NamespaceUri,
         OpenEhrXmlNamespace.V1 => OpenEhrXml.V1NamespaceUri,
         _ => throw new ArgumentOutOfRangeException(nameof(ns), ns, "Not a defined openEHR XML namespace profile."),
+    };
+
+    /// <summary>Whether <paramref name="namespaceUri"/> is one of the two openEHR namespaces a document may use.</summary>
+    public static bool IsOpenEhrNamespace(string namespaceUri) =>
+        namespaceUri is OpenEhrXml.V2NamespaceUri or OpenEhrXml.V1NamespaceUri;
+
+    /// <summary>
+    /// The root element's name for a type: the global element of the ITS-XML document schemas where one exists for it
+    /// (<c>composition</c>, <c>version</c>, <c>items</c>, <c>extract</c>, <c>extract_request</c>), else the bare RM type name
+    /// in lower case (<c>ehr_status</c>). The writer names the root by it; the reader names the root of its paths by it.
+    /// </summary>
+    [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Root element names are lower-case RM type names by definition; nothing is compared.")]
+    public static string RootElementName(RmTypeInfo type) => type.RmGenericName switch
+    {
+        "COMPOSITION" => "composition",
+        "EXTRACT" => "extract",
+        "EXTRACT_REQUEST" => "extract_request",
+        _ when type.Conforms("VERSION") => "version",
+        _ when type.Conforms("ITEM_STRUCTURE") => "items",
+        var name => name.ToLowerInvariant(),
     };
 }
