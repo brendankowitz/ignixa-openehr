@@ -14,4 +14,9 @@
     <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
   </ItemGroup>
 
+  <!-- The XML layout table is internal; its guard test compares it with the compiled ITS-XML schemas. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Serialization.Tests" />
+  </ItemGroup>
+
 </Project>
