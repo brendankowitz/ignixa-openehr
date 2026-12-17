@@ -345,55 +345,146 @@ unit; the answer is charged as text.
 The Simplified Formats specification (4.1) gives one example and says the web template is separate from the data
 formats, so beyond the example the generator follows the specification's rules (4.2.1 ids, 4.6 level removal,
 4.7 `other`) and, where those are silent, the observable behaviour of EHRbase. These are all the places where the
-output differs from the specification's example or from EHRbase, or goes beyond them.
+output differs from the specification's example or from EHRbase, or goes beyond them. Each entry starts with a stable
+id; the rules of the [EHRbase oracle comparison](#ehrbase-oracle-comparison) name these ids.
 
 Differences from the specification example:
 
-- The example has a `semVer` member and `annotations` on nodes. This generator writes neither: the OPT model does
-  not read a template semantic version or OPT annotations.
-- Nodes that come from the OPT and are not locatable (`category`, `context`, an interval bound) have no `name` and
-  `nodeId ""`, as `context` in the example. The example's `context` has `min` 1 because its template requires it; the
-  generator takes the OPT's occurrences for a constrained `context` and writes 0 for a generated one.
-- Duplicate sibling ids get `_1`, `_2` (the specification's table; the example has `blood_pressure_1`).
+- `sem-ver`: the example has a `semVer` member. This generator writes none: the OPT model does not read a template
+  semantic version.
+- `annotations`: the example and EHRbase put `annotations` on nodes; the example's blood pressure node has
+  `annotations.comment`, the `comment` item of the node's term definition, and EHRbase writes the same. This
+  generator writes no `annotations`: they are not part of C-SDT@1 part 1, and the OPT model does not read OPT
+  annotations (EHRbase's other source, `annotations.other`). The term items are in the model
+  (`ArchetypeTerm.Items`), so the comment could be added later.
+- `example-context`: nodes that come from the OPT and are not locatable (`category`, `context`, an interval bound) have
+  no `name` and `nodeId ""`, as `context` in the example. The example's `context` has `min` 1 because its template
+  requires it; the generator takes the OPT's occurrences for a constrained `context` and writes 0 for a generated one.
+- `example-id-suffix`: duplicate sibling ids get `_1`, `_2` (the specification's table; the example has
+  `blood_pressure_1`).
 
-Differences from EHRbase (observed behaviour of its web template parser and REST filter):
+Differences from EHRbase (observed behaviour of its web template parser and REST filter, and of the EHRbase 2.39.0
+captures in `vendor/ehrbase-oracle`):
 
-- Duplicate sibling ids: EHRbase appends `2`, `3` without a separator; this generator uses `_1`, `_2` (the
+- `id-suffix`: duplicate sibling ids: EHRbase appends `2`, `3` without a separator; this generator uses `_1`, `_2` (the
   specification).
-- EHRbase puts a `name` on non-locatable nodes; this generator does not, and writes `nodeId ""` for them.
+- `root`: the root is named after the template id, and its id is built from that name, as in the specification
+  example (`Blood_Pressure_Demo.v0`); its `aqlPath` is `""`, as in the example. EHRbase names the root like any other
+  locatable node, with the term of its archetype (`Minimal` for the template `minimal_observation.en.v1`, id
+  `minimal`), and writes no `aqlPath` on it.
+- `synthetic-names`: a node the generator adds for an RM attribute is named after the attribute with the first letter
+  in upper case (`Start_time`, `Ism_transition`), as in the specification example (`Language`, `Composer`); EHRbase uses
+  the attribute name as it is (`start_time`). The ids are the same.
+- `non-locatable-name`: EHRbase puts a `name` (and usually a `localizedName`), the attribute name, on non-locatable
+  nodes the OPT constrains; this generator does not, and writes `nodeId ""` for them, where EHRbase writes no `nodeId`.
+- `name-predicates`: a name predicate is written `[at0004,'Pulse Rate']`; EHRbase writes
+  `[at0004 and name/value='Pulse Rate']`. This generator writes one only where siblings share a node id (see aqlPath
+  and name predicates); EHRbase also writes one on every segment whose name the template fixes to a single value
+  (`/content[...,'Section #0']/items[openEHR-EHR-EVALUATION...]` here is
+  `/content[... and name/value='Section #0']/items[openEHR-EHR-EVALUATION... and name/value='Evaluation #0']` there).
+  Both address the same data in a composition that conforms to the template.
+- `sibling-order`: children are written in the OPT's order, followed by the nodes the generator adds for RM attributes
+  in a fixed order (for a composition `category`, `language`, `territory`, `composer`, `context`, as in the specification
+  example; an action's `ism_transition` first), and an interval's `lower` before its `upper`. EHRbase places the nodes
+  without an at-code or archetype id differently (its RM metadata order, `ism_transition` last, interval bounds in OPT
+  order). Children with an at-code or archetype id are in the same order in both. A client addresses nodes by id or
+  path, not by position.
 - `languages`: EHRbase reads the languages of the OPT description details; this generator reads the languages of the
   OPT ontologies, with the default language first. A language that is only in the description is not listed.
-- `termBindings` and `dependsOn`: EHRbase emits neither; this generator emits both (see above).
-- openEHR rubrics: EHRbase bundles the openEHR terminology; this generator only has the optional port.
-- Internal references: EHRbase does not expand `ARCHETYPE_INTERNAL_REF`; this generator expands them at the use site.
-- Temporal ranges (`validation.range` of date, time and date time) are written as text bounds, an extension; EHRbase does
-  not emit them. A temporal pattern is passed through as written, without EHRbase's pattern checks.
-- A `DV_DURATION` range or assumed value is not split over the field inputs (EHRbase does); it is warned.
-- Constraints the inputs cannot express are warned with `unrepresented-constraint`: `media_type`, `is_integral`, `width`,
-  a quantity `property` without unit rows, open name lists and the other cases listed under Diagnostics.
-- The `choice` children of an element are not `inContext` (EHRbase marks them).
-- Careflow: the `currentStates` of a step list each state code once. The `careflow_step` and `current_state` nodes have
-  `max` 1 (the unfiltered EHRbase parser copies the prototype's `min` into `max`), and a careflow step's `code` has no
-  `terminology` (EHRbase writes `local`).
-- `inContext` is set by RM attribute name on direct children by parent type (see above); EHRbase compares against the
-  parser's ids, so a mixed-case entry such as `healthCareFacility` never matches. This generator matches
-  `health_care_facility`.
-- `cardinalities` are written only for multiple attributes with a non-trivial cardinality, with `min`, `max` and `ids`;
-  there is no `excludeFromWebTemplate` and no entry for an optional single attribute.
-- Quantity `UnitsSystem`, `UnitsDisplayName` and the precision of an assumed value have no place in the input shape
-  and are not written.
-- A coded text and an ordinal default is applied to the code only (the value and terminology leaves are not
-  representable), so it is warned; see Template default values.
-- An empty or all-punctuation name gives the id `id` (EHRbase fails).
-- Ids use the Unicode-alphabetic approximation described under Ids; it can differ from Java's `\p{IsAlphabetic}` for
-  characters at the edges of the property (for example other symbols or marks).
-- The hop count of an internal reference is found by replaying its target path, cached per reference and archetype
-  instance (see Internal references).
-- Two OPT `ELEMENT`s with the same node id and the same name in one attribute (for example a coded and a text
-  alternative of the same data point) get the same `aqlPath` with a name predicate and ids that differ only by suffix;
-  the path alone does not tell them apart.
+- `term-bindings-and-depends-on`: EHRbase emits neither `termBindings` nor `dependsOn`; this generator emits both (see
+  above).
+- `openehr-rubrics`: EHRbase bundles the openEHR terminology and labels `openehr` codes; this generator only has the
+  optional port, so without it those items have only `value`.
+- `local-terminology`: a `local` terminology is never written: listed local codes are the archetype's own at-codes, as
+  in the specification example (`position` has no `terminology`), and free-text `code` and `value` inputs leave it out
+  too. EHRbase writes `terminology: "local"` on the `code` input of a local coded text, a careflow step's `code`
+  included, and on both free-text inputs when the OPT names `local` without codes.
+- `internal-references`: EHRbase does not expand `ARCHETYPE_INTERNAL_REF`; this generator expands them at the use site.
+- `temporal-ranges`: temporal ranges (`validation.range` of date, time and date time) are written as text bounds, an
+  extension; EHRbase does not emit them. A temporal pattern is passed through as written, without EHRbase's pattern
+  checks.
+- `duration-range`: a `DV_DURATION` range or assumed value is not split over the field inputs (EHRbase does); it is
+  warned, and each field keeps its `>= 0` range.
+- `duration-pattern`: a `DV_DURATION` pattern limits the inputs to the fields it names (`PTM` gives `minute`). For the
+  pattern `PTM` EHRbase writes no inputs at all, which leaves nothing to enter.
+- `string-pattern`: the pattern of a `String` constraint (`action_archetype_id`) is written as `validation.pattern`;
+  EHRbase writes no validation for it.
+- `quantity-unit-text`: a `DV_QUANTITY` without unit rows has `unit:TEXT`, since there is no list to choose from;
+  EHRbase writes `unit:CODED_TEXT` without a list.
+- `unrepresented-constraints`: constraints the inputs cannot express are warned with `unrepresented-constraint`:
+  `media_type`, `is_integral`, `width`, a quantity `property` without unit rows, open name lists and the other cases
+  listed under Diagnostics.
+- `element-choices`: the value children of an element have `min` 0, since only one of them can be the value; EHRbase
+  takes `min` from the occurrences of each value object (1 when the OPT writes 1..1). The children generated for an
+  element without a value constraint are not `inContext` (EHRbase marks them; neither marks the children of the OPT's
+  value alternatives).
+- `interval-bounds`: the `lower` and `upper` nodes of an interval have `min` 0, because the RM attribute is optional
+  and the OPT gives it existence 0..1; EHRbase takes `min` from the occurrences of the bound object (1 when the OPT
+  writes 1..1). See `sibling-order` for their order.
+- `careflow`: the `currentStates` of a step list each state code once. The `careflow_step` and `current_state` nodes
+  have `max` 1 (the unfiltered EHRbase parser copies the prototype's `min` into `max`), and `careflow_step` has `min` 0,
+  since it is optional in the RM (EHRbase writes 1). An action always has `careflow_step`, also when the OPT does not
+  constrain `ism_transition`; EHRbase then builds `ism_transition` like any RM attribute node, without
+  `careflow_step`, the RM-optional attribute. A step's `code` has no `terminology` (see `local-terminology`).
+- `current-states-text`: `currentStates` is one comma-joined string (`"524,526"`), a choice of C-SDT@1 part 1; EHRbase
+  writes a JSON array of the codes (`["524","526"]`).
+- `in-context-names`: `inContext` is set by RM attribute name on direct children by parent type (see above); EHRbase
+  compares against the parser's ids, so a mixed-case entry such as `healthCareFacility` never matches. This generator
+  matches `health_care_facility`.
+- `in-context-generated-parents`: `inContext` is set wherever the parent comes from. EHRbase sets it only on the
+  children of nodes the OPT constrains, and on an action's `ism_transition` only when the OPT constrains it, so a
+  generated `context`'s `start_time` and `setting` and a generated `ism_transition` with its `current_state` and
+  `transition` are not marked there. The specification example marks `start_time` and `setting`.
+- `instruction-details`: `ACTION.instruction_details` is optional in the RM, so without an OPT constraint an action has
+  no node for it (see Synthetic RM attribute nodes). EHRbase writes its two RM-mandatory attributes as
+  `instruction_details/activity_id` (`STRING`) and `instruction_details/instruction_id` (`LOCATABLE_REF`), both `min` 1,
+  directly under the action.
+- `cardinalities`: `cardinalities` are written only for multiple attributes with a non-trivial cardinality, with `min`,
+  `max` and `ids`; there is no `excludeFromWebTemplate` and no entry for an optional single attribute.
+- `quantity-unit-details`: quantity `UnitsSystem`, `UnitsDisplayName` and the precision of an assumed value have no
+  place in the input shape and are not written.
+- `coded-defaults`: a coded text and an ordinal default is applied to the code only (the value and terminology leaves
+  are not representable), so it is warned; see Template default values.
+- `empty-name-id`: an empty or all-punctuation name gives the id `id` (EHRbase fails).
+- `id-alphabet`: ids use the Unicode-alphabetic approximation described under Ids; it can differ from Java's
+  `\p{IsAlphabetic}` for characters at the edges of the property (for example other symbols or marks).
+- `reference-hops`: the hop count of an internal reference is found by replaying its target path, cached per reference
+  and archetype instance (see Internal references).
+- `same-path-elements`: two OPT `ELEMENT`s with the same node id and the same name in one attribute (for example a coded
+  and a text alternative of the same data point) get the same `aqlPath` with a name predicate and ids that differ only
+  by suffix; the path alone does not tell them apart.
+- `malformed-xsi-namespace`: `cache/case.opt` and `cache/case2.opt` declare the `xsi` namespace without its colon
+  (`http //www.w3.org/...`). The template parser accepts that (see the Templates README), so this generator reads the
+  whole template; EHRbase reads none of its typed constraints and returns a web template with only the composition's
+  RM attribute nodes and unconstrained `category` and `context`.
 
-The comparison with EHRbase output as a differential oracle is planned for the FLAT and STRUCTURED work that follows.
-No oracle fixtures exist yet: the golden snapshots in the test project (`test/Ignixa.OpenEhr.Sdt.Tests/Golden`)
-guard against unintended change and are not evidence of agreement with another implementation. They are regenerated
-with `IGNIXA_SDT_UPDATE_GOLDEN=1`, which also makes the run fail so a regeneration is never green.
+## EHRbase oracle comparison
+
+`test/Ignixa.OpenEhr.Sdt.Tests/Oracle` compares this generator's web template (default options) with the one EHRbase
+2.39.0 returned for the same CNF OPT, for each of the 30 captures in
+`vendor/ehrbase-oracle/captures/templates/web-templates` (26 primary templates and 4 duplicate-id variants, paired with
+their OPT through the capture's `uploads.json`; EHRbase refused the other two valid templates). The captures are
+evidence of what one implementation does, not a specification; agreement is not conformance.
+
+- **What is compared.** JSON structure, not bytes: member order inside an object is ignored, everything else counts,
+  including the order of children, inputs and list items. Nodes are aligned by RM type and `aqlPath`, never by id; both
+  name predicate forms are read, an EHRbase path that only adds name predicates aligns with ours, and nodes with equal
+  keys pair in document order. A collapsed element's value node and each choice child carry their own RM type at the
+  element path plus `/value`, so they need no special case. Inputs are matched by suffix, list items by value and the
+  entries of `localizedNames`, `termBindings` and the other maps by key.
+- **The table.** `Oracle/oracle-differences.json` holds narrow rules. Each names a divergence id from the list above,
+  the members and changes it covers and a condition in `Oracle/OraclePredicates.cs` that checks the exact shape the
+  divergence describes (the id rule, for example, accepts only `base_N` against `base` followed by N+1). Every
+  difference must be classified by exactly one rule. A rule that names an id missing from the Divergences section, or
+  that classifies nothing, fails the tests. The test output lists the count of each rule per capture.
+- **Reading a failure.** Each unclassified difference is reported as
+  `<capture> '<aqlPath>' (<rmType>) <member>: <change>; ours <value>, EHRbase <value>`, followed by why no rule took it:
+  no rule covers that member and change, a covering rule's condition was false, or several rules matched. Members are
+  written like `inputs[code].list[433].label` (keys in brackets); `#node` is a node only one side has, `#parent` a node
+  aligned under different parents, `#children-order` and `#order` a different order. A new difference is either a
+  generator change to correct, or a divergence to add to the list above with its rationale and then classify with a
+  narrow rule.
+
+The golden snapshots in the test project (`test/Ignixa.OpenEhr.Sdt.Tests/Golden`) guard against unintended change
+and are not evidence of agreement with another implementation; the oracle comparison is. They are regenerated with
+`IGNIXA_SDT_UPDATE_GOLDEN=1`, which also makes the run fail so a regeneration is never green.

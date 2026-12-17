@@ -31,9 +31,14 @@
     <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt" Link="openfhir/Blood Pressure.opt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/openfhir-fixtures/kds/laborbericht/KDS_Laborbericht.opt" Link="openfhir/KDS_Laborbericht.opt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The EHRbase 2.39.0 web template captures and their upload log (vendor/ehrbase-oracle, evidence for the oracle comparison). -->
+    <None Include="../../vendor/ehrbase-oracle/captures/templates/**/*.json" LinkBase="ehrbase-oracle/templates" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Divergences section of the Sdt README, which every oracle difference rule must name. -->
+    <None Include="../../src/Core/Ignixa.OpenEhr.Sdt/README.md" Link="Oracle/Sdt.README.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- Original test content and golden snapshots authored in this repository (MIT). -->
     <None Update="TestData/**/*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Golden/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Oracle/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
