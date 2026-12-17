@@ -51,6 +51,17 @@ public class WebTemplateOptionsTests
             .ShouldBe((1, 2, 3, 4L, 5, "de"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("\t\n")]
+    public void GivenBlankDefaultLanguage_WhenSet_ThenItIsRejected(string language) =>
+        Should.Throw<ArgumentException>(() => new WebTemplateOptions { DefaultLanguage = language }).ParamName.ShouldBe("value");
+
+    [Fact]
+    public void GivenNullDefaultLanguage_WhenSet_ThenItIsKept() =>
+        new WebTemplateOptions { DefaultLanguage = null }.DefaultLanguage.ShouldBeNull();
+
     [Fact]
     public void GivenNoSettings_WhenJsonOptionsCreated_ThenDefaultsAreCompactAnd64MiB()
     {

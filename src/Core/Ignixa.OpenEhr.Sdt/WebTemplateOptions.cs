@@ -78,5 +78,18 @@ public sealed record WebTemplateOptions
     public IOpenEhrTermRubrics? OpenEhrTermRubrics { get; init; }
 
     /// <summary>Gets the language to use when the template declares none, or <see langword="null"/> to derive one.</summary>
-    public string? DefaultLanguage { get; init; }
+    /// <exception cref="ArgumentException">The value is empty or white space.</exception>
+    public string? DefaultLanguage
+    {
+        get;
+        init
+        {
+            if (value is not null)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(value);
+            }
+
+            field = value;
+        }
+    }
 }
