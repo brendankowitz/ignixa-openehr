@@ -61,7 +61,7 @@ public sealed class ApplicationHarness
         GetVersion = new GetVersionHandler(Store, Store);
         CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
         GetContribution = new GetContributionHandler(Store, Store);
-        UploadTemplate = new UploadTemplateHandler(Store, Time, Templates, Options);
+        UploadTemplate = new UploadTemplateHandler(Store, UnitOfWork, Time, Templates, Options);
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
         Aql = new InMemoryAqlExecutor();

@@ -21,6 +21,26 @@ public sealed class OpenEhrApplicationOptionsTests
         options.TemplateIdMaxUtf8Bytes.ShouldBe(256);
     }
 
+    [Fact]
+    public void GivenNewOptions_WhenReadingTheTemplateReuploadPolicy_ThenItReplacesUnreferencedTemplates()
+    {
+        new OpenEhrApplicationOptions().TemplateReupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public void GivenAValueThatIsNotANamedPolicy_WhenSettingTheTemplateReuploadPolicy_ThenItIsRejected(int value)
+    {
+        var options = new OpenEhrApplicationOptions();
+
+        Should.Throw<ArgumentOutOfRangeException>(() => options.TemplateReupload = (TemplateReuploadPolicy)value);
+        options.TemplateReupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+        options.TemplateReupload = TemplateReuploadPolicy.Reject;
+        options.TemplateReupload.ShouldBe(TemplateReuploadPolicy.Reject);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

@@ -50,9 +50,13 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// id must have identical text; a template the tenant already has must have identical text (ordinal); and
 /// <c>mappings/**</c> is loaded with the default load options, a fatal load issue rejecting it. So a predictable refusal
 /// stores nothing. Then each template the tenant does not have is provisioned through <see cref="UploadTemplateCommand"/>.
-/// The tenant's templates are never changed or removed. Provisioning itself is not atomic: when it is canceled, or a
-/// concurrent upload takes a template id with other text, the templates provisioned before stay provisioned, and the next
-/// bootstrap finds them unchanged. Finally the engine is built over the mappings and every bootstrapped template, with
+/// A template the tenant has is never changed or removed. Provisioning itself is not atomic: when it is canceled, the
+/// templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. A template another request
+/// uploads under an absent template id between the comparison and the provisioning is decided by the upload's re-upload
+/// policy (<see cref="OpenEhrApplicationOptions.TemplateReupload"/>): the same text is provisioned (the stored template is
+/// kept); other text is a failure with <see cref="TemplateReuploadPolicy.Reject"/>, or when the storage cannot replace
+/// templates or a stored composition already uses it, and is otherwise replaced by the tenant's OPT file, the text the
+/// engine is built over. Finally the engine is built over the mappings and every bootstrapped template, with
 /// the tenant's carried security labels and the default data-type converter, and installed (see
 /// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>

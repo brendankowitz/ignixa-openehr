@@ -197,7 +197,7 @@ public sealed class TemplateCatalogTests
     {
         var store = new CountingTemplateStore(_app.Store);
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
+        var upload = new UploadTemplateHandler(store, _app.Store, _app.Time, catalog, _app.Options);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
         OperationalTemplate? found = await catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
@@ -212,7 +212,7 @@ public sealed class TemplateCatalogTests
     {
         var store = new CountingTemplateStore(_app.Store);
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
+        var upload = new UploadTemplateHandler(store, _app.Store, _app.Time, catalog, _app.Options);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 
         OperationalTemplate? inB = await catalog.GetAsync(ApplicationHarness.TenantB, MinimalEvaluationId, CancellationToken.None);
@@ -223,14 +223,15 @@ public sealed class TemplateCatalogTests
 
     // The id is taken, so the stored text, not the rejected upload's, is what a lookup must answer.
     [Fact]
-    public async Task GivenTemplateIdAlreadyStoredWithOtherText_WhenUploadIsRejectedAsAlreadyExisting_ThenTheCatalogAnswersFromTheStoredText()
+    public async Task GivenTemplateIdAlreadyStoredWithOtherTextAndTheRejectPolicy_WhenUploadIsRejectedAsAlreadyExisting_ThenTheCatalogAnswersFromTheStoredText()
     {
+        _app.Options.TemplateReupload = TemplateReuploadPolicy.Reject;
         var store = new CountingTemplateStore(_app.Store);
         var catalog = new TemplateCatalog(store, _app.Options);
         await UploadAsync(_app.UploadTemplate, ApplicationHarness.TenantA, MinimalEvaluation);
         string other = OptText.ReplaceFirst(
             CnfFixtures.TemplateXml(MinimalEvaluation), "<concept>Minimal evaluation</concept>", "<concept>Other concept</concept>");
-        var upload = new UploadTemplateHandler(store, _app.Time, catalog, _app.Options);
+        var upload = new UploadTemplateHandler(store, _app.Store, _app.Time, catalog, _app.Options);
 
         OpenEhrResult<TemplateView> result = await upload.HandleAsync(
             new UploadTemplateCommand(ApplicationHarness.TenantA, other), CancellationToken.None);
@@ -251,7 +252,7 @@ public sealed class TemplateCatalogTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         store.Gate = release.Task;
         var catalog = new TemplateCatalog(store, _app.Options);
-        var upload = new UploadTemplateHandler(_app.Store, _app.Time, catalog, _app.Options);
+        var upload = new UploadTemplateHandler(_app.Store, _app.Store, _app.Time, catalog, _app.Options);
         Task<OperationalTemplate?> cold = catalog.GetAsync(ApplicationHarness.TenantA, MinimalEvaluationId, CancellationToken.None);
         await UploadAsync(upload, ApplicationHarness.TenantA, MinimalEvaluation);
 

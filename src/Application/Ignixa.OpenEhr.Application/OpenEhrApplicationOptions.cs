@@ -146,6 +146,29 @@ public sealed class OpenEhrApplicationOptions
     } = 256;
 
     /// <summary>
+    /// Gets or sets what an upload (<c>POST /definition/template/adl1.4</c>) of a template id the tenant already has does.
+    /// Default <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/>: the stored text uploaded again succeeds and changes
+    /// nothing, and different text replaces the template while no stored composition uses it, when the storage can replace
+    /// templates (the template store implements <see cref="Domain.ITemplateLifecycle"/> and the unit of work declares
+    /// <see cref="Domain.IEnforcesTemplateRevisions"/>); otherwise the upload is <see cref="OpenEhrProblem.AlreadyExists"/>.
+    /// <see cref="TemplateReuploadPolicy.Reject"/> refuses every upload of a taken id.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is not a named policy.</exception>
+    public TemplateReuploadPolicy TemplateReupload
+    {
+        get;
+        set
+        {
+            if (!Enum.IsDefined(value))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The template re-upload policy is not a named policy.");
+            }
+
+            field = value;
+        }
+    } = TemplateReuploadPolicy.ReplaceUnreferenced;
+
+    /// <summary>
     /// Gets or sets the system id of tenants without an entry in <see cref="TenantSystemIds"/>. It becomes the
     /// <c>creating_system_id</c> of every version uid the server mints, so it must be what Rm accepts there: a
     /// <see cref="Rm.HierObjectId"/> root with no <c>::</c> extension, that is a UID (a UUID, an ISO OID or an
