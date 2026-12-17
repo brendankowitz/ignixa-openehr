@@ -415,6 +415,44 @@ public abstract class ItemTagStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenTagsInBothTenants_WhenEachUsesTheOthersIds_ThenNothingIsReadReplacedOrDeletedAcrossTheBoundaryInEitherDirection()
+    {
+        Scene mine = await CreateSceneAsync();
+        EhrIds theirEhr = await CreateEhrAsync(mine.StoreSet, Tenant2);
+        var theirCompositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(mine.StoreSet, Tenant2, theirEhr.EhrId, theirCompositionUid);
+        var theirs = new Scene(mine.StoreSet, mine.Tags, Tenant2, theirEhr.EhrId, theirEhr.StatusUid, theirCompositionUid);
+        await ReplaceAsync(mine, mine.Composition, Tag("mine"), Tag("shared-key", "mine-value"));
+        await ReplaceAsync(theirs, theirs.Composition, Tag("theirs"), Tag("shared-key", "their-value"));
+
+        foreach ((Scene owner, Scene intruder) in new[] { (mine, theirs), (theirs, mine) })
+        {
+            // The intruder's tenant with the owner's EHR and target: the EHR is not there.
+            (await owner.Tags.ListAsync(intruder.Tenant, owner.EhrId, owner.Composition, CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.EhrNotFound>();
+            (await owner.Tags.ReplaceAsync(intruder.Tenant, owner.EhrId, owner.Composition, [Tag("planted")], CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.EhrNotFound>();
+            (await owner.Tags.DeleteAsync(intruder.Tenant, owner.EhrId, owner.Composition, "shared-key", CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.EhrNotFound>();
+            (await owner.Tags.ListByEhrAsync(intruder.Tenant, owner.EhrId, NoFilter, CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.EhrNotFound>();
+
+            // The intruder's own EHR with the owner's target: the target is not there.
+            (await owner.Tags.ListAsync(intruder.Tenant, intruder.EhrId, owner.Composition, CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.TargetNotFound>();
+            (await owner.Tags.ReplaceAsync(intruder.Tenant, intruder.EhrId, owner.Composition, [Tag("planted")], CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.TargetNotFound>();
+            (await owner.Tags.DeleteAsync(intruder.Tenant, intruder.EhrId, owner.Composition, "shared-key", CancellationToken.None))
+                .ShouldBeOfType<ItemTagResult.TargetNotFound>();
+        }
+
+        (await TagsOfAsync(mine, mine.Composition)).ShouldBe([Tag("mine"), Tag("shared-key", "mine-value")]);
+        (await TagsOfAsync(theirs, theirs.Composition)).ShouldBe([Tag("shared-key", "their-value"), Tag("theirs")]);
+        (await ByEhrAsync(mine)).Select(r => r.Tag.Key).ShouldBe(["mine", "shared-key"]);
+        (await ByEhrAsync(theirs)).Select(r => r.Tag.Key).ShouldBe(["shared-key", "theirs"]);
+    }
+
+    [Fact]
     public async Task GivenTheDefaultTenantId_WhenAnyMethodIsCalled_ThenItThrowsArgumentException()
     {
         Scene scene = await CreateSceneAsync();
