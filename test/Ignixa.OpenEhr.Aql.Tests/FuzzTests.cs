@@ -13,7 +13,9 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 /// Seeded random inputs check the parser's contract on text no hand-written test anticipates: it returns, never
 /// throws, and every result holds a query or issues but not both, with issue positions inside the text. Each test
 /// runs its work on a pool thread under <see cref="Deadline"/>, so a hang or super-linear regression fails the test
-/// rather than stalling the run. During migration each input also runs through the independent oracle.
+/// rather than stalling the run. Until the legacy parser was retired, each input also ran through it and the results
+/// were compared; the last such run, at oracle commit ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2,
+/// found no difference over these same seeds. The seeds and inputs are unchanged, so they stay reproducible.
 /// </summary>
 [SuppressMessage("Security", "CA5394:Do not use insecure randomness", Justification = "Seeded Random makes fuzz inputs reproducible; nothing is security-sensitive.")]
 public class FuzzTests
@@ -120,7 +122,7 @@ public class FuzzTests
         query.Length.ShouldBeGreaterThan(AqlParser.MaxQueryLength - operand.Length - " OR ".Length);
         for (int i = 0; i < 20; i++)
         {
-            AqlParseResult result = ParserParityTests.Compare(query);
+            AqlParseResult result = AqlParser.Parse(query);
             result.Issues.ShouldBeEmpty();
             result.Query.ShouldNotBeNull().Where.ShouldBeOfType<AqlOr>().Operands.Length.ShouldBe(operands);
         }
@@ -152,7 +154,7 @@ public class FuzzTests
         AqlParseResult result;
         try
         {
-            result = ParserParityTests.Compare(text);
+            result = AqlParser.Parse(text);
         }
         catch (Exception exception) when (exception is not ShouldAssertException)
         {
@@ -164,7 +166,7 @@ public class FuzzTests
         {
             // A parsed query always renders to text that parses back to the same rendering.
             string rendered = query.ToString();
-            AqlParseResult reparsed = ParserParityTests.Compare(rendered);
+            AqlParseResult reparsed = AqlParser.Parse(rendered);
             reparsed.Issues.ShouldBeEmpty(text);
             reparsed.Query.ShouldNotBeNull().ToString().ShouldBe(rendered, text);
             reparsed.Query.Features.SetEquals(query.Features).ShouldBeTrue(text);

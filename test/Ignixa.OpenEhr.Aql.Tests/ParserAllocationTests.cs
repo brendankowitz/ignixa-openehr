@@ -4,7 +4,6 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Aql.Ast;
-using Ignixa.OpenEhr.Aql.Parsing;
 using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
@@ -22,23 +21,19 @@ public class ParserAllocationTests(ITestOutputHelper output)
             ? "SELECT " + string.Join(',', Enumerable.Repeat(column, Count)) + " FROM COMPOSITION c"
             : "SELECT c FROM COMPOSITION c WHERE c/a MATCHES {" + string.Join(',', Enumerable.Repeat("1", Count)) + "}";
 
-        long oracle = Measure(AqlParser.Parse, text);
-        long candidate = Measure(AqlGrammar.Parse, text);
-        output.WriteLine($"Items: {Count}, characters: {text.Length}, oracle: {oracle} bytes, Superpower: {candidate} bytes");
+        AqlQuery warm = AqlParser.Parse(text).Query.ShouldNotBeNull();
+        int items = column is not null ? warm.Select.Columns.Length : warm.Where.ShouldBeOfType<AqlMatches>().Values.Length;
+        items.ShouldBe(Count);
 
-        // Budget includes eager tokens, AST and semantic checks, but not a new parser graph per element.
-        candidate.ShouldBeLessThan(32L * 1024 * 1024);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        AqlParseResult result = AqlParser.Parse(text);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        long Measure(Func<string, AqlParseResult> parse, string query)
-        {
-            AqlQuery warm = parse(query).Query.ShouldNotBeNull();
-            int items = column is not null ? warm.Select.Columns.Length : warm.Where.ShouldBeOfType<AqlMatches>().Values.Length;
-            items.ShouldBe(Count);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            AqlParseResult result = parse(query);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            result.IsSuccess.ShouldBeTrue();
-            return bytes;
-        }
+        result.IsSuccess.ShouldBeTrue();
+        output.WriteLine($"Items: {Count}, characters: {text.Length}, allocated: {bytes} bytes");
+
+        // The ceiling covers eager tokens, AST and semantic checks, but not a new parser graph per element.
+        // It is a regression guard, not a measured target.
+        bytes.ShouldBeLessThan(32L * 1024 * 1024);
     }
 }

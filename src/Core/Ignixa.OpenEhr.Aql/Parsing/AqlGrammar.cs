@@ -46,17 +46,16 @@ internal sealed partial class AqlGrammar
         _pathOperand = _identifiedPath.Select(path => (AqlOperand)path);
     }
 
+    /// <summary>
+    /// Parses <paramref name="text"/>, already known to be non-null and within the length limit
+    /// (<see cref="AqlParser.Parse"/> owns that boundary). Every malformed-input outcome is an AQL issue.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The grammar failed softly, which only a defect in this grammar can cause. It is not reported as a
+    /// syntax issue about the user's text, and it is not converted into a result.
+    /// </exception>
     public static AqlParseResult Parse(string text)
     {
-        ArgumentNullException.ThrowIfNull(text);
-        if (text.Length > AqlParser.MaxQueryLength)
-        {
-            return new AqlParseResult(null, [new AqlIssue(
-                AqlIssueKind.LimitExceeded,
-                $"The query is {text.Length} characters long; the maximum is {AqlParser.MaxQueryLength}.",
-                new AqlPosition(1, 1))]);
-        }
-
         var tokenizer = new AqlTokenizer();
         TokenList<K> tokens = tokenizer.Tokenize(text);
         var grammar = new AqlGrammar(tokenizer.EndPosition);
@@ -64,6 +63,12 @@ internal sealed partial class AqlGrammar
         {
             CheckCurrent(tokens);
             TokenListParserResult<K, AqlQuery> result = grammar.Query()(tokens);
+            if (!result.HasValue)
+            {
+                throw new InvalidOperationException(
+                    $"The AQL grammar failed without an AQL issue at {grammar.At(Current(result.Remainder))}: {result.FormatErrorMessageFragment()}");
+            }
+
             if (!result.Remainder.IsAtEnd)
             {
                 Lexeme extra = Current(result.Remainder);
