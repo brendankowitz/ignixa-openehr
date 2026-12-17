@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
@@ -64,6 +65,16 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
                 none, new StoredQueryRecord(queryName, default, "AQL", "SELECT 1", TestRm.At(1)), token);
             calls["StoredQueries.GetAsync"] = () => storedQueries.GetAsync(none, queryName, QueryVersionPattern.Any, token);
             calls["StoredQueries.ListAsync"] = () => storedQueries.ListAsync(none, null, token);
+        }
+
+        // Likewise for the item tag port (ItemTagStoreContractTests requires it).
+        if (stores.ItemTags is { } itemTags)
+        {
+            var tagTarget = new ItemTagTarget(VersionedObjectKind.Composition, uid);
+            calls["ItemTags.ReplaceAsync"] = () => itemTags.ReplaceAsync(none, ehrId, tagTarget, [new ItemTag("k", null, null)], token);
+            calls["ItemTags.ListAsync"] = () => itemTags.ListAsync(none, ehrId, tagTarget, token);
+            calls["ItemTags.DeleteAsync"] = () => itemTags.DeleteAsync(none, ehrId, tagTarget, "k", token);
+            calls["ItemTags.ListByEhrAsync"] = () => itemTags.ListByEhrAsync(none, ehrId, new ItemTagFilter(null, null, null), token);
         }
 
         foreach ((string name, Func<Task> call) in calls)

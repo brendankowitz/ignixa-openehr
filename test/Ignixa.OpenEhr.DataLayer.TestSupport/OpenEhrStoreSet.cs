@@ -45,6 +45,13 @@ public sealed record OpenEhrStoreSet(
     public IStoredQueryStore? StoredQueries => Templates as IStoredQueryStore;
 
     /// <summary>
+    /// Gets <see cref="VersionedObjects"/> as an <see cref="IItemTagStore"/>, or null when the store does not implement
+    /// that optional port. Derived from <see cref="VersionedObjects"/>, as the application finds it, so it is always the
+    /// same store.
+    /// </summary>
+    public IItemTagStore? ItemTags => VersionedObjects as IItemTagStore;
+
+    /// <summary>
     /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
     /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
     /// </summary>

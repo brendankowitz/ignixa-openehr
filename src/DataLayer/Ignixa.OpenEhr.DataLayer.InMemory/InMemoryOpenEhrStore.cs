@@ -8,8 +8,10 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
+using ItemTag = Ignixa.OpenEhr.Domain.Tags.ItemTag;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
@@ -29,6 +31,7 @@ public sealed class InMemoryOpenEhrStore :
     ITemplateStore,
     ITemplateSummaryStore,
     IStoredQueryStore,
+    IItemTagStore,
     IIngestionStore,
     IIngestionCheckpointStore,
     IIngestionReceiptQuery
@@ -171,6 +174,60 @@ public sealed class InMemoryOpenEhrStore :
         ReadList(tenantId, state => state.ListStoredQueries(namePattern), cancellationToken);
 
     /// <inheritdoc />
+    public Task<ItemTagResult> ReplaceAsync(
+        TenantId tenantId,
+        Guid ehrId,
+        ItemTagTarget target,
+        IReadOnlyList<ItemTag> tags,
+        CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                ArgumentNullException.ThrowIfNull(tags);
+                return state.ReplaceItemTags(ehrId, target, tags);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> ListAsync(
+        TenantId tenantId, Guid ehrId, ItemTagTarget target, CancellationToken cancellationToken) =>
+        ReadAlways(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                return state.ListItemTags(ehrId, target);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> DeleteAsync(
+        TenantId tenantId, Guid ehrId, ItemTagTarget target, string key, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                ArgumentNullException.ThrowIfNull(key);
+                return state.DeleteItemTag(ehrId, target, key);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> ListByEhrAsync(
+        TenantId tenantId, Guid ehrId, ItemTagFilter filter, CancellationToken cancellationToken) =>
+        ReadAlways(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(filter);
+                return state.ListEhrItemTags(ehrId, filter);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
     public Task<SourceReceipt?> GetReceiptAsync(
         TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken) =>
         Read(
@@ -261,6 +318,16 @@ public sealed class InMemoryOpenEhrStore :
     // A read never creates a tenant: an unknown tenant is read as an empty one, so it answers "not found" (and still
     // validates its arguments).
     private Task<T?> Read<T>(TenantId tenantId, Func<TenantState, T?> read, CancellationToken cancellationToken) =>
+        InMemoryTask.Run(
+            () =>
+            {
+                TenantId.ThrowIfDefault(tenantId);
+                return read(_tenants.GetValueOrDefault(tenantId) ?? NoData);
+            },
+            cancellationToken);
+
+    private Task<T> ReadAlways<T>(TenantId tenantId, Func<TenantState, T> read, CancellationToken cancellationToken)
+        where T : class =>
         InMemoryTask.Run(
             () =>
             {

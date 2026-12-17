@@ -7,8 +7,10 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
+using ItemTag = Ignixa.OpenEhr.Domain.Tags.ItemTag;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
@@ -36,6 +38,10 @@ internal sealed class TenantState
 
     // Keyed by the qualified name's text (string tuple members compare ordinally) and the numeric version.
     private readonly Dictionary<(string Name, QueryVersion Version), StoredQueryRecord> _storedQueries = [];
+
+    // The ITEM_TAGs of each target (a versioned object or one of its versions), replaced as a whole list: never empty, and
+    // never two tags with one key and target path.
+    private readonly Dictionary<ItemTagTarget, ItemTag[]> _itemTags = [];
     private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
     private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
     private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
@@ -272,6 +278,94 @@ internal sealed class TenantState
             : name.Value.StartsWith(namePattern, StringComparison.Ordinal);
     }
 
+    // Replace, list and delete check the EHR and the target under the same lock as their read or write, so a tag is never
+    // stored for a target that is not there. The lists are validated before the lock is taken: a duplicate or an
+    // over-long list is a programmer error, found before anything is looked at.
+    public ItemTagResult ReplaceItemTags(Guid ehrId, ItemTagTarget target, IReadOnlyList<ItemTag> tags)
+    {
+        ItemTag[] replacement = [.. tags];
+        ThrowIfNotStorable(replacement);
+        lock (_gate)
+        {
+            if (CheckItemTagTarget(ehrId, target) is { } missing)
+            {
+                return missing;
+            }
+
+            if (replacement.Length == 0)
+            {
+                _itemTags.Remove(target);
+            }
+            else
+            {
+                _itemTags[target] = replacement;
+            }
+
+            return new ItemTagResult.TagList(ItemTagRecordsOf(ehrId, target));
+        }
+    }
+
+    public ItemTagResult ListItemTags(Guid ehrId, ItemTagTarget target)
+    {
+        lock (_gate)
+        {
+            return CheckItemTagTarget(ehrId, target) ?? new ItemTagResult.TagList(ItemTagRecordsOf(ehrId, target));
+        }
+    }
+
+    public ItemTagResult DeleteItemTag(Guid ehrId, ItemTagTarget target, string key)
+    {
+        lock (_gate)
+        {
+            if (CheckItemTagTarget(ehrId, target) is { } missing)
+            {
+                return missing;
+            }
+
+            ItemTag[] current = _itemTags.GetValueOrDefault(target) ?? [];
+            ItemTag[] kept = [.. current.Where(tag => !string.Equals(tag.Key, key, StringComparison.Ordinal))];
+            if (kept.Length == current.Length)
+            {
+                return new ItemTagResult.KeyNotFound();
+            }
+
+            ItemTagRecord[] removed = SortedItemTags(
+                ehrId, target, current.Where(tag => string.Equals(tag.Key, key, StringComparison.Ordinal)));
+            if (kept.Length == 0)
+            {
+                _itemTags.Remove(target);
+            }
+            else
+            {
+                _itemTags[target] = kept;
+            }
+
+            return new ItemTagResult.TagList(removed);
+        }
+    }
+
+    // A scan of every tagged target of the tenant: the in-memory store is for development and tests, so no index is kept.
+    public ItemTagResult ListEhrItemTags(Guid ehrId, ItemTagFilter filter)
+    {
+        lock (_gate)
+        {
+            if (!_ehrs.ContainsKey(ehrId))
+            {
+                return new ItemTagResult.EhrNotFound();
+            }
+
+            ItemTagRecord[] matches =
+            [
+                .. _itemTags
+                    .Where(entry => FindObject(ehrId, entry.Key.VersionedObjectUid)?.Kind == entry.Key.Kind)
+                    .SelectMany(entry => entry.Value.Select(tag => new ItemTagRecord(ehrId, entry.Key, tag)))
+                    .Where(record => Matches(record.Tag, filter))
+                    .Order(ItemTagRecord.CanonicalOrder),
+            ];
+            return new ItemTagResult.TagList(matches);
+        }
+    }
+
     public SourceReceipt? GetReceipt(SourceVersionKey key)
     {
         lock (_gate)
@@ -355,6 +449,50 @@ internal sealed class TenantState
 
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    // The EHR first, then the target: a versioned object of the target's kind in the EHR and, for a version target, that version.
+    private ItemTagResult? CheckItemTagTarget(Guid ehrId, ItemTagTarget target)
+    {
+        if (!_ehrs.ContainsKey(ehrId))
+        {
+            return new ItemTagResult.EhrNotFound();
+        }
+
+        bool exists = FindObject(ehrId, target.VersionedObjectUid) is { } stored
+            && stored.Kind == target.Kind
+            && (target.VersionUid is null
+                || stored.Versions.Any(version => string.Equals(version.Uid, target.VersionUid, StringComparison.Ordinal)));
+        return exists ? null : new ItemTagResult.TargetNotFound();
+    }
+
+    private ItemTagRecord[] ItemTagRecordsOf(Guid ehrId, ItemTagTarget target) =>
+        SortedItemTags(ehrId, target, _itemTags.GetValueOrDefault(target) ?? []);
+
+    private static ItemTagRecord[] SortedItemTags(Guid ehrId, ItemTagTarget target, IEnumerable<ItemTag> tags) =>
+        [.. tags.Select(tag => new ItemTagRecord(ehrId, target, tag)).Order(ItemTagRecord.CanonicalOrder)];
+
+    private static bool Matches(ItemTag tag, ItemTagFilter filter) =>
+        (filter.Key is null || string.Equals(tag.Key, filter.Key, StringComparison.Ordinal))
+        && (filter.Value is null || string.Equals(tag.Value, filter.Value, StringComparison.Ordinal))
+        && (filter.TargetPath is null || string.Equals(tag.TargetPath, filter.TargetPath, StringComparison.Ordinal));
+
+    private static void ThrowIfNotStorable(ItemTag[] tags)
+    {
+        if (tags.Length > IItemTagStore.MaxTagsPerTarget)
+        {
+            throw new ArgumentException($"A target holds at most {IItemTagStore.MaxTagsPerTarget} tags.", nameof(tags));
+        }
+
+        HashSet<(string Key, string? TargetPath)> seen = [];
+        foreach (ItemTag tag in tags)
+        {
+            ArgumentNullException.ThrowIfNull(tag, nameof(tags));
+            if (!seen.Add((tag.Key, tag.TargetPath)))
+            {
+                throw new ArgumentException("Two tags have the same key and target path.", nameof(tags));
+            }
+        }
+    }
 
     // IIngestionReceiptQuery's order: endpoint, resource type, logical id, version id, each ordinal.
     private static int CompareKeys(SourceVersionKey x, SourceVersionKey y)
