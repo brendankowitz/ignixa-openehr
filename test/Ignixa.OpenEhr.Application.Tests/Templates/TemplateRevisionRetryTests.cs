@@ -246,6 +246,23 @@ public sealed class TemplateRevisionRetryTests
     }
 
     [Fact]
+    public async Task GivenTheTemplateReplacedBeforeTheCommitAndTheReplayLookupCanceled_WhenCommitting_ThenTheStaleEntryIsStillEvicted()
+    {
+        EhrView ehr = await ProvisionAsync();
+        using var cancellation = new CancellationTokenSource();
+        var contributions = new CancelingSecondLookupContributionStore(_app.Store, cancellation);
+        var handler = new CommitContributionHandler(
+            _app.Store, _app.Store, contributions, ReplacingOnce(_app.UnitOfWork, Conforming), _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(Contribution(ehr, Guid.NewGuid()), cancellation.Token));
+
+        // The lookup after the refused commit was canceled, but the entry the store refused was evicted before it.
+        contributions.Lookups.ShouldBe(2);
+        (await _app.Templates.GetWithRevisionAsync(Tenant, TemplateId, CancellationToken.None)).ShouldNotBeNull()
+            .Revision.ShouldBe(TemplateRevision.Of(Conforming));
+    }
+
+    [Fact]
     public async Task GivenTheTemplateReplacedInTheOtherTenant_WhenCreatingInThisTenant_ThenTheCommitIsNotRetried()
     {
         EhrView ehr = await ProvisionAsync();
@@ -315,6 +332,31 @@ public sealed class TemplateRevisionRetryTests
             {
                 (await _app.Store.GetVersionedObjectAsync(Tenant, attempted.EhrId, version.VersionedObjectUid, CancellationToken.None)).ShouldBeNull();
             }
+        }
+    }
+
+    /// <summary>
+    /// Delegates to another contribution store; its second uid lookup (the one after the commit's answer) cancels the
+    /// command's token and is canceled with it, as a client abandoning the request at that moment.
+    /// </summary>
+    private sealed class CancelingSecondLookupContributionStore(IContributionStore inner, CancellationTokenSource cancellation) : IContributionStore
+    {
+        private int _lookups;
+
+        public int Lookups => _lookups;
+
+        public Task<ContributionRecord?> GetAsync(TenantId tenantId, Guid ehrId, Guid contributionUid, CancellationToken cancellationToken) =>
+            inner.GetAsync(tenantId, ehrId, contributionUid, cancellationToken);
+
+        public async Task<bool> ExistsAsync(TenantId tenantId, Guid contributionUid, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _lookups) == 2)
+            {
+                await cancellation.CancelAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return await inner.ExistsAsync(tenantId, contributionUid, cancellationToken);
         }
     }
 

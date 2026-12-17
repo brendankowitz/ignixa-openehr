@@ -47,6 +47,7 @@ public sealed class CreateCompositionHandler(
             label: null,
             revisions => _committer.AttemptAsync(
                 request.TenantId, systemId, request.EhrId, null, plan.Audit.Audit, [plan], revisions, cancellationToken),
+            afterRefusedCommit: null,
             cancellationToken);
         return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
     }

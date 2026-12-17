@@ -43,6 +43,13 @@ internal sealed class TemplateCheckedCommit(
     /// Everything the command does after the template check: a problem, or the store's unmapped answer. It runs again on a
     /// retry, so it must not depend on having run before.
     /// </param>
+    /// <param name="afterRefusedCommit">
+    /// Run when the commit step answered a problem or the store answered anything but <see cref="CommitResult.Committed"/>
+    /// (after the catalog entry of a changed template was evicted): a problem it returns is the command's answer, with no
+    /// retry (a contribution's replay); null
+    /// lets the answer be mapped or retried as usual. Null for none. It may fail or be canceled; the eviction is already
+    /// made.
+    /// </param>
     /// <param name="cancellationToken">The token to cancel the command.</param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
@@ -51,6 +58,7 @@ internal sealed class TemplateCheckedCommit(
         IReadOnlyList<VersionPlan> plans,
         Func<int, string>? label,
         Func<IReadOnlyDictionary<string, TemplateRevision>, Task<OpenEhrResult<ContributionAttempt>>> commit,
+        Func<Task<OpenEhrProblem?>>? afterRefusedCommit,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(commit);
@@ -65,21 +73,31 @@ internal sealed class TemplateCheckedCommit(
             OpenEhrResult<ContributionAttempt> attempted = await commit(check.Revisions);
             if (!attempted.IsSuccess)
             {
-                return attempted.Problem;
+                return await AfterRefusedAsync(afterRefusedCommit) ?? attempted.Problem;
             }
 
             ContributionAttempt submitted = attempted.Value;
             if (submitted.Result is CommitResult.TemplateChanged changed)
             {
-                // Evicted on the last attempt too, so the next request reads the stored template rather than this entry.
+                // Evicted at once, before anything that can fail or be canceled, and on the last attempt too, so the next
+                // request reads the stored template rather than this entry.
                 _templates.Evict(tenantId, changed.TemplateId);
-                if (attempt < MaxAttempts)
-                {
-                    continue;
-                }
+            }
+
+            if (submitted.Result is not CommitResult.Committed && await AfterRefusedAsync(afterRefusedCommit) is { } answered)
+            {
+                return answered;
+            }
+
+            if (submitted.Result is CommitResult.TemplateChanged && attempt < MaxAttempts)
+            {
+                continue;
             }
 
             return ContributionCommitter.Map(submitted.Result).Map(record => new CommittedContribution(record, submitted.Writes));
         }
     }
+
+    private static async Task<OpenEhrProblem?> AfterRefusedAsync(Func<Task<OpenEhrProblem?>>? afterRefusedCommit) =>
+        afterRefusedCommit is null ? null : await afterRefusedCommit();
 }

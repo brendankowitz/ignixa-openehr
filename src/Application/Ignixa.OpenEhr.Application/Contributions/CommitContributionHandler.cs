@@ -55,7 +55,6 @@ public sealed class CommitContributionHandler(
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
-    private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
     private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
@@ -106,6 +105,7 @@ public sealed class CommitContributionHandler(
             plans,
             Label,
             revisions => CommitCheckedAsync(request, systemId, audit.Value, plans, revisions, cancellationToken),
+            () => ReplayedAsync(request, cancellationToken),
             cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
     }
@@ -131,30 +131,20 @@ public sealed class CommitContributionHandler(
             return AlreadyExists();
         }
 
-        OpenEhrResult<ContributionAttempt> attempted = await _committer.AttemptAsync(
+        return await _committer.AttemptAsync(
             request.TenantId, systemId, request.EhrId, request.ContributionUid, audit, plans, revisions, cancellationToken);
-
-        // The committer checks the EHR, its modifiability and the versions before the store sees the uid, so a replay
-        // that lost the race to the command it replays (committed after the lookup above) finds the state already moved
-        // on: its versions superseded, or the EHR locked by the very contribution it replays. The uid check precedes
-        // every state-dependent precondition, so whichever failure the commit reports (a changed template included), if
-        // the uid exists now the command is answered as the replay it is.
-        if (request.ContributionUid is { } uid
-            && attempted is not { IsSuccess: true, Value.Result: CommitResult.Committed }
-            && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
-        {
-            // The replay answer wins without a retry, but a template the store reported changed is evicted all the same, so
-            // the next request reads the stored template rather than the entry this command was checked against.
-            if (attempted is { IsSuccess: true, Value.Result: CommitResult.TemplateChanged changed })
-            {
-                _templates.Evict(request.TenantId, changed.TemplateId);
-            }
-
-            return AlreadyExists();
-        }
-
-        return attempted;
     }
+
+    // After a commit the store refused (TemplateCheckedCommit has already evicted a changed template's entry). The committer
+    // checks the EHR, its modifiability and the versions before the store sees the uid, so a replay that lost the race to
+    // the command it replays (committed after the first lookup) finds the state already moved on: its versions
+    // superseded, or the EHR locked by the very contribution it replays. The uid check precedes every state-dependent
+    // precondition, so whichever failure the commit reports (a changed template included), if the uid exists now the
+    // command is answered as the replay it is, without a retry.
+    private async Task<OpenEhrProblem?> ReplayedAsync(CommitContributionCommand request, CancellationToken cancellationToken) =>
+        request.ContributionUid is { } uid && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken)
+            ? AlreadyExists()
+            : null;
 
     // Every version is planned, and its target checked against the earlier versions', whatever errors it has: a
     // duplicate target is a request error, so it is reported even next to content errors, and each version's request
