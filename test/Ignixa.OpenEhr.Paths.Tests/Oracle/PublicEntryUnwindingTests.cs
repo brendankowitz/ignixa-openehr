@@ -9,8 +9,7 @@ namespace Ignixa.OpenEhr.Paths.Tests.Oracle;
 
 /// <summary>
 /// <see cref="ArchetypePath.Parse"/> runs the grammar, which unwinds to its first issue with a private exception. Its
-/// message is fixed, so first-chance observers never see the input excerpt that the returned issue keeps, as the
-/// legacy parser's does. The observer also tells the two parity targets apart: the legacy parser unwinds nothing.
+/// message is fixed, so first-chance observers never see the input excerpt that the returned issue keeps.
 /// </summary>
 public sealed class PublicEntryUnwindingTests
 {
@@ -22,19 +21,11 @@ public sealed class PublicEntryUnwindingTests
     {
         var (result, observed) = Observe(() => ArchetypePath.Parse(Text));
 
-        var issue = result.Issues.ShouldHaveSingleItem();
-        issue.ShouldBe(ArchetypePathParser.Parse(Text).Issues.ShouldHaveSingleItem());
-        issue.Message.ShouldContain(Excerpt);
+        result.Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+            ArchetypePathIssueKind.Syntax,
+            $"'{Excerpt}' is not a node id, an archetype id, name/value='...' or a position.",
+            new ArchetypePathSpan(6, Excerpt.Length)));
         observed.ShouldHaveSingleItem().ShouldBe("The archetype path grammar stopped at its first issue.");
-    }
-
-    [Fact]
-    public void GivenIssue_WhenLegacyParsesDirectly_ThenTheGrammarIsNotInvolved()
-    {
-        var (result, observed) = Observe(() => ArchetypePathParser.Parse(Text));
-
-        result.Issues.ShouldHaveSingleItem().Message.ShouldContain(Excerpt);
-        observed.ShouldBeEmpty();
     }
 
     private static (ArchetypePathParseResult Result, List<string> Observed) Observe(Func<ArchetypePathParseResult> parse)

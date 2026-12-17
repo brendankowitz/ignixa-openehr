@@ -9,7 +9,7 @@ using System.Text;
 namespace Ignixa.OpenEhr.Paths.Tests.Oracle;
 
 /// <summary>
-/// Reproducible differential inputs for comparing two path parsers. Each category draws from its own
+/// Reproducible inputs for the public parser's invariant fuzz. Each category draws from its own
 /// <see cref="Random"/> seeded from <see cref="Seed"/>, and the seeded <see cref="Random"/> sequence is stable across
 /// .NET versions, so every run (and every machine) sees the same inputs.
 /// </summary>
@@ -129,7 +129,7 @@ internal static class PathFuzz
     }
 
     // At most one node id and one name per segment, with any position in a final group of its own: the shapes
-    // legacy accepts, so success spans and values are compared often rather than only by accident.
+    // the grammar accepts, so success spans and values are checked often rather than only by accident.
     private static void AppendWellFormedGroups(Random random, StringBuilder builder)
     {
         var shape = random.Next(6);

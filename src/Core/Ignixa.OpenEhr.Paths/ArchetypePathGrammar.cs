@@ -17,8 +17,9 @@ using Match = Superpower.Parsers.Token;
 namespace Ignixa.OpenEhr.Paths;
 
 /// <summary>
-/// Predictive Superpower grammar for archetype paths, run by <see cref="ArchetypePath.Parse"/>. It replaces the legacy
-/// <see cref="ArchetypePathParser"/>, with the same results, issue tuples and diagnostic precedence. Grammar:
+/// Predictive Superpower grammar for archetype paths, run by <see cref="ArchetypePath.Parse"/>. It replaced the legacy
+/// hand-written parser with the same results, issue tuples and diagnostic precedence; <c>Paths.Tests/Oracle</c> pins
+/// them to snapshots of that parser. Grammar:
 /// <code>
 /// path      = "/" | ["/"] steps
 /// steps     = segment *("/" segment)
@@ -77,7 +78,7 @@ internal sealed class ArchetypePathGrammar
     }
 
     /// <summary>
-    /// Parses <paramref name="text"/>, checking its length first as <see cref="ArchetypePathParser.Parse"/> does. Every
+    /// Parses <paramref name="text"/>, checking its length first, before any syntax. Every
     /// malformed-input outcome is a single issue; a successful path's <see cref="ArchetypePath.Text"/> is
     /// <paramref name="text"/> itself. Thread-safe: each call builds its own grammar.
     /// </summary>

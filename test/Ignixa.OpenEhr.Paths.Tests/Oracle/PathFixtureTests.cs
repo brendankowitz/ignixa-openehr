@@ -6,12 +6,13 @@
 namespace Ignixa.OpenEhr.Paths.Tests.Oracle;
 
 /// <summary>
-/// Pins the legacy hand-written parser to <see cref="LegacyPathStructures"/>, and the fixtures to the vectors they
-/// were generated from: the oracle any replacement parser is compared with.
+/// Pins <see cref="ArchetypePath.Parse"/> to <see cref="LegacyPathStructures"/>, the snapshots generated from the
+/// retired hand-written parser at commit 208a6621, and the fixtures to the vectors they were generated from. Every
+/// public property, including spans and whole issue tuples, must match; no difference is approved.
 /// </summary>
-public sealed class LegacyOracleTests
+public sealed class PathFixtureTests
 {
-    private static readonly Func<string, ArchetypePathParseResult> Legacy = ArchetypePathParser.Parse;
+    private static readonly Func<string, ArchetypePathParseResult> Public = ArchetypePath.Parse;
 
     [Fact]
     public void GivenFixtures_WhenKeysCompared_ThenTheyAreExactlyTheVectorsTheyWereGeneratedFrom()
@@ -26,28 +27,43 @@ public sealed class LegacyOracleTests
     }
 
     [Fact]
-    public void GivenNamedVectors_WhenParsedByLegacy_ThenStructuresMatchFixtures() =>
-        OracleCheck.NamedMismatches(Legacy).ShouldBeEmpty();
+    public void GivenNamedVectors_WhenParsed_ThenStructuresMatchFixtures() =>
+        OracleCheck.NamedMismatches(Public).ShouldBeEmpty();
 
     [Fact]
-    public void GivenCallerShapes_WhenParsedByLegacy_ThenStructuresMatchFixtures() =>
-        OracleCheck.CallerMismatches(Legacy).ShouldBeEmpty();
+    public void GivenCallerShapes_WhenParsed_ThenStructuresMatchFixtures() =>
+        OracleCheck.CallerMismatches(Public).ShouldBeEmpty();
 
     [Fact]
-    public void GivenTemplateCorpus_WhenParsedByLegacy_ThenStructuresMatchFixtures() =>
-        OracleCheck.TemplateMismatches(Legacy).ShouldBeEmpty();
+    public void GivenTemplateCorpus_WhenParsed_ThenStructuresMatchFixtures() =>
+        OracleCheck.TemplateMismatches(Public).ShouldBeEmpty();
 
     [Fact]
     public void GivenSuccessfulParse_WhenTextRead_ThenItIsTheInputInstance() =>
-        OracleCheck.TextIdentityMismatches(PathVectors.Named.Select(vector => vector.Text).Concat(PathVectors.Callers), Legacy)
+        OracleCheck.TextIdentityMismatches(PathVectors.Named.Select(vector => vector.Text).Concat(PathVectors.Callers), Public)
             .ShouldBeEmpty();
 
     [Fact]
-    public void GivenTemplateCorpus_WhenLoaded_ThenEveryTemplateContributesPathsTheLegacyParserAccepts()
+    public void GivenFixtures_WhenParsedConcurrently_ThenEveryParseMatches()
+    {
+        var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>
+        {
+            foreach (var mismatch in OracleCheck.NamedMismatches(Public).Concat(OracleCheck.CallerMismatches(Public)))
+            {
+                failures.Add(mismatch);
+            }
+        });
+
+        failures.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenTemplateCorpus_WhenLoaded_ThenEveryTemplateContributesPathsThatParse()
     {
         var corpus = TemplatePathCorpus.Load(OracleCheck.TemplateDirectory).ToList();
         corpus.ShouldAllBe(entry => entry.Paths.Count > 0);
-        corpus.SelectMany(entry => entry.Paths).Where(path => !Legacy(path).IsSuccess).ShouldBeEmpty();
+        corpus.SelectMany(entry => entry.Paths).Where(path => !Public(path).IsSuccess).ShouldBeEmpty();
     }
 
     [Fact]
@@ -66,9 +82,9 @@ public sealed class LegacyOracleTests
     [InlineData(128, 128, "")]
     [InlineData(129, 125, "...")]
     [InlineData(4089, 125, "...")]
-    public void GivenLongWord_WhenParsedByLegacy_ThenExcerptIsClipped(int length, int kept, string ellipsis)
+    public void GivenLongWord_WhenParsed_ThenExcerptIsClipped(int length, int kept, string ellipsis)
     {
-        Legacy("/data[" + new string('x', length) + "]").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+        Public("/data[" + new string('x', length) + "]").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
             ArchetypePathIssueKind.Syntax,
             $"'{new string('x', kept)}{ellipsis}' is not a node id, an archetype id, name/value='...' or a position.",
             new ArchetypePathSpan(6, length)));
@@ -77,9 +93,9 @@ public sealed class LegacyOracleTests
     [Theory]
     [InlineData(128, 128, "")]
     [InlineData(129, 125, "...")]
-    public void GivenLongNameValueOperator_WhenParsedByLegacy_ThenExcerptIsClipped(int length, int kept, string ellipsis)
+    public void GivenLongNameValueOperator_WhenParsed_ThenExcerptIsClipped(int length, int kept, string ellipsis)
     {
-        Legacy("/data[name/value" + new string('!', length) + "'x']").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+        Public("/data[name/value" + new string('!', length) + "'x']").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
             ArchetypePathIssueKind.Unsupported,
             $"'{new string('!', kept)}{ellipsis}' is not supported; name/value supports only '='.",
             new ArchetypePathSpan(16, length)));
@@ -90,9 +106,9 @@ public sealed class LegacyOracleTests
     [InlineData(124)]
     [InlineData(125)]
     [InlineData(127)]
-    public void GivenWordBeforeSurrogatePair_WhenParsedByLegacy_ThenExcerptHoldsOnlyTheWord(int length)
+    public void GivenWordBeforeSurrogatePair_WhenParsed_ThenExcerptHoldsOnlyTheWord(int length)
     {
-        Legacy("/data[" + new string('x', length) + "\uD83D\uDE00]").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
+        Public("/data[" + new string('x', length) + "\uD83D\uDE00]").Issues.ShouldHaveSingleItem().ShouldBe(new ArchetypePathIssue(
             ArchetypePathIssueKind.Syntax,
             $"'{new string('x', length)}' is not a node id, an archetype id, name/value='...' or a position.",
             new ArchetypePathSpan(6, length)));
@@ -101,7 +117,7 @@ public sealed class LegacyOracleTests
     // An unexpected character is quoted alone, so a lone or paired surrogate contributes exactly one code unit. Not a
     // theory: xUnit serializes theory data as UTF-8, which replaces lone surrogates.
     [Fact]
-    public void GivenSurrogateWhereTokenExpected_WhenParsedByLegacy_ThenMessageQuotesOneCodeUnit()
+    public void GivenSurrogateWhereTokenExpected_WhenParsed_ThenMessageQuotesOneCodeUnit()
     {
         (string Text, ArchetypePathIssue Issue)[] cases =
         [
@@ -111,7 +127,7 @@ public sealed class LegacyOracleTests
         ];
 
         // Record equality compares the message ordinally, lone surrogates included.
-        cases.Where(row => Legacy(row.Text).Issues.SingleOrDefault() != row.Issue)
+        cases.Where(row => Public(row.Text).Issues.SingleOrDefault() != row.Issue)
             .Select(row => ArchetypePathStructure.Quote(row.Text)).ShouldBeEmpty();
     }
 }

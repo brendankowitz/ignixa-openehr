@@ -17,7 +17,8 @@ ArchetypePath.Parse - the legacy hand-written parser, the only one the commit ha
 reuse or delete it, and refuses a path whose real location (links and junctions resolved) is inside the repository. It
 leaves the scratch directory in place; remove it yourself when done.
 
-Never point -Commit at a commit whose ArchetypePath.Parse runs the parser the fixture checks.
+Never point -Commit at a commit whose ArchetypePath.Parse runs the parser the fixture checks. The legacy parser has
+been deleted from the tree since the grammar cutover, so the pinned commit is its only source.
 
 .EXAMPLE
 pwsh test/Ignixa.OpenEhr.Paths.Tests/Oracle/New-LegacyPathStructures.ps1

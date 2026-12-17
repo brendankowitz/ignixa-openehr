@@ -41,12 +41,19 @@ bool ok = ArchetypePath.TryParse(text, out ArchetypePath? parsed);
 
 ### Grammar migration
 
-`ArchetypePath.Parse` and `TryParse` now run the internal Superpower `ArchetypePathGrammar`; their signatures and results are unchanged. It is predictive and forward-only, with no `Try`, and reads steps, groups and terms in loops. It must match the legacy hand-written `ArchetypePathParser` exactly: the same result structure, spans and issue tuples, with the same diagnostic precedence. The legacy parser stays, internal and unreachable from the public API, only as the live differential target until it is deleted.
+`ArchetypePath.Parse` and `TryParse` run the internal Superpower `ArchetypePathGrammar`. Commit `6c107669` switched them from the hand-written `ArchetypePathParser`, and the following commit deleted that parser. Signatures, results, spans, issue tuples and diagnostic precedence are unchanged, so callers need no migration.
 
-`Paths.Tests/Oracle` pins this parity:
-
-- `LegacyPathStructures.cs` holds structural snapshots generated only from the legacy parser at commit `208a6621`, by `New-LegacyPathStructures.ps1`.
-- The public entry must reproduce those snapshots, and match the legacy parser called directly on inputs derived from them and on 42,000 seeded inputs (seed `17172025`).
+- **Observed differences: none.** At the cutover the public route reproduced every legacy fixture (375 named vectors, 544 caller shapes, 32 template corpora). It also matched the legacy parser, called directly, on inputs derived from those fixtures and on 42,000 seeded inputs (seed `17172025`). No difference was approved.
+- **Oracle.** `Paths.Tests/Oracle/LegacyPathStructures.cs` holds structural snapshots generated only from the legacy parser at commit `208a6621`.
+  - `New-LegacyPathStructures.ps1` regenerates them by `git archive` of that commit, so it reproduces the fixture byte for byte without the parser in the tree.
+  - `PathFixtureTests` pins `ArchetypePath.Parse` to those snapshots, plus the excerpt-clipping and surrogate guards.
+  - `PathInvariantTests` checks public invariants over the seeded corpus and derived inputs: one issue or a path, spans inside the text, segments rebuilding the text, typed accessors agreeing with predicates, and repeatable results. It also guards the length limit, conflict precedence and the longest flat inputs.
+  - `PublicEntryUnwindingTests` checks that first-chance exception observers see only fixed text.
+- **Complexity.** Tokenization is a single linear pass. Each production decides on the current token and never backtracks (no `Try`). Steps, groups and terms are loops, not recursion, so stack depth does not grow with the input. The `MaxLength` (4096) check runs before anything else and bounds all work, so a parse is linear in the input length.
+- **Approved ADR 2613 Amendment 1 exceptions:**
+  - Rule (c): there is no visitor; the first consumer that walks the AST adds `IArchetypePathVisitor<TContext,TOutput>` as C-PATH@2 (additive).
+  - Rule (e): `ArchetypePathIssue.Message` can quote a bounded excerpt of the input. A field of up to 128 UTF-16 code units is quoted whole; a longer one is cut to its first 125 plus `...`.
+- **Client guidance.** Do not return `Message` to an untrusted client. Map the issue to fixed text chosen by `Kind`, and locate it with `Span` only. The grammar unwinds with a private exception whose message is fixed, so first-chance exception observers and logs never receive input text.
 
 ## Reading
 
