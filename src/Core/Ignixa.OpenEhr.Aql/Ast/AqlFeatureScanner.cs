@@ -38,8 +38,10 @@ internal sealed class AqlFeatureScanner
         AqlFunction.Length or AqlFunction.Contains or AqlFunction.Position or AqlFunction.Substring
             or AqlFunction.Concat or AqlFunction.ConcatWs => AqlFeature.StringFunction,
         AqlFunction.Abs or AqlFunction.Mod or AqlFunction.Ceil or AqlFunction.Floor or AqlFunction.Round => AqlFeature.NumericFunction,
+        AqlFunction.CurrentDate or AqlFunction.CurrentTime or AqlFunction.CurrentDateTime
+            or AqlFunction.Now or AqlFunction.CurrentTimezone => AqlFeature.TemporalFunction,
         AqlFunction.Terminology => AqlFeature.TerminologyFunction,
-        _ => AqlFeature.TemporalFunction,
+        _ => throw new ArgumentOutOfRangeException(nameof(function), function, "Unclassified function."),
     };
 
     private static AqlFeature Aggregate(AqlAggregate aggregate) => aggregate.Function switch
@@ -49,7 +51,8 @@ internal sealed class AqlFeatureScanner
         AqlAggregateFunction.Min => AqlFeature.Min,
         AqlAggregateFunction.Max => AqlFeature.Max,
         AqlAggregateFunction.Sum => AqlFeature.Sum,
-        _ => AqlFeature.Avg,
+        AqlAggregateFunction.Avg => AqlFeature.Avg,
+        _ => throw new ArgumentOutOfRangeException(nameof(aggregate), aggregate.Function, "Unclassified aggregate function."),
     };
 
     private void ScanFrom(AqlClassExpression from)
@@ -285,6 +288,10 @@ internal sealed class AqlFeatureScanner
             case AqlNullLiteral:
                 _features.Add(AqlFeature.NullLiteral);
                 break;
+            case AqlBooleanLiteral or AqlIntegerLiteral or AqlRealLiteral or AqlStringLiteral or AqlParameter:
+                break;
+            default:
+                throw new InvalidOperationException($"The feature scan does not classify {node.GetType().Name}.");
         }
     }
 
