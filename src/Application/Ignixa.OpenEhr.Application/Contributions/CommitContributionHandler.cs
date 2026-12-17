@@ -7,6 +7,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application.Contributions;
@@ -55,7 +56,7 @@ public sealed class CommitContributionHandler(
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
+    private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {
@@ -95,14 +96,32 @@ public sealed class CommitContributionHandler(
         // finding limits (the gate labels each with its version and stops at a terminal finding), and before the
         // store-dependent checks (the contribution uid lookup included), so nothing is committed. The system id is read
         // once: the version uids the check validates are the ones the commit stores, under one audit. Planning found no
-        // error, so there is one plan per version, in request order, and the plan's index is its version's.
+        // error, so there is one plan per version, in request order, and the plan's index is its version's. A template
+        // replaced or deleted after the check is checked again once, and the steps after the check run again with it.
         string systemId = _systemIds.GetSystemId(request.TenantId);
-        IReadOnlyList<string> templateErrors = await _templateGate.CheckAsync(request.TenantId, systemId, plans, Label, cancellationToken);
-        if (templateErrors.Count > 0)
-        {
-            return new OpenEhrProblem.Unprocessable(templateErrors);
-        }
+        OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
+            request.TenantId,
+            systemId,
+            plans,
+            Label,
+            revisions => CommitCheckedAsync(request, systemId, audit.Value, plans, revisions, cancellationToken),
+            cancellationToken);
+        return committed.Map(c => ContributionView.From(c.Record));
+    }
 
+    private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
+
+    private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
+
+    // Everything after the template check, run again when a template changed before the commit.
+    private async Task<OpenEhrResult<ContributionAttempt>> CommitCheckedAsync(
+        CommitContributionCommand request,
+        string systemId,
+        ResolvedAudit audit,
+        List<VersionPlan> plans,
+        IReadOnlyDictionary<string, TemplateRevision> revisions,
+        CancellationToken cancellationToken)
+    {
         // Contribution uids are unique per tenant, so the lookup is tenant-wide: a uid already used in another EHR is
         // AlreadyExists too, whatever state this command's versions are in.
         if (request.ContributionUid is { } contributionUid
@@ -111,27 +130,23 @@ public sealed class CommitContributionHandler(
             return AlreadyExists();
         }
 
-        OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
-            request.TenantId, systemId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
+        OpenEhrResult<ContributionAttempt> attempted = await _committer.AttemptAsync(
+            request.TenantId, systemId, request.EhrId, request.ContributionUid, audit, plans, revisions, cancellationToken);
 
         // The committer checks the EHR, its modifiability and the versions before the store sees the uid, so a replay
         // that lost the race to the command it replays (committed after the lookup above) finds the state already moved
         // on: its versions superseded, or the EHR locked by the very contribution it replays. The uid check precedes
-        // every state-dependent precondition, so whichever failure the commit reports, if the uid exists now the
-        // command is answered as the replay it is.
+        // every state-dependent precondition, so whichever failure the commit reports (a changed template included), if
+        // the uid exists now the command is answered as the replay it is.
         if (request.ContributionUid is { } uid
-            && !committed.IsSuccess
+            && attempted is not { IsSuccess: true, Value.Result: CommitResult.Committed }
             && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
         {
             return AlreadyExists();
         }
 
-        return committed.Map(c => ContributionView.From(c.Record));
+        return attempted;
     }
-
-    private static OpenEhrProblem.AlreadyExists AlreadyExists() => new(ContributionCommitter.ContributionUidInUse);
-
-    private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
 
     // Every version is planned, and its target checked against the earlier versions', whatever errors it has: a
     // duplicate target is a request error, so it is reported even next to content errors, and each version's request

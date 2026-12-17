@@ -19,6 +19,10 @@ public sealed class TemplateCatalogTests
     private const string MinimalEvaluation = "valid_templates/minimal/minimal_evaluation.opt";
     private const string MinimalEvaluationId = "minimal_evaluation.en.v1";
     private const string Marker = "Zq7Secret";
+
+    // The revision the tests warm with: the warmed parse's own text, the test template's.
+    private static readonly TemplateRevision TestRevision = TemplateRevision.Of(OpenEhrTestRm.TemplateOptXml());
+
     private readonly ApplicationHarness _app = new();
 
     [Fact]
@@ -275,7 +279,7 @@ public sealed class TemplateCatalogTests
         OperationalTemplate other = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
         other.ShouldNotBeSameAs(loaded);
 
-        catalog.Warm(ApplicationHarness.TenantA, other);
+        catalog.Warm(ApplicationHarness.TenantA, other, TestRevision);
 
         (await catalog.GetAsync(ApplicationHarness.TenantA, OpenEhrTestRm.TemplateId, CancellationToken.None)).ShouldBeSameAs(loaded);
         store.Reads.Count.ShouldBe(1);
@@ -405,14 +409,14 @@ public sealed class TemplateCatalogTests
         TemplateCatalog catalog = BoundedCatalog(store, 1);
         OperationalTemplate warmedFirst = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
         Task<OperationalTemplate?> held = LookUpAsync(catalog, 1);
-        catalog.Warm(new TenantId(1), warmedFirst);
+        catalog.Warm(new TenantId(1), warmedFirst, TestRevision);
         release.SetResult();
         OperationalTemplate loaded = (await held).ShouldNotBeNull();
         loaded.ShouldNotBeSameAs(warmedFirst);
         (await LookUpAsync(catalog, 1)).ShouldBeSameAs(warmedFirst);
         store.ReadsIn(new TenantId(1)).ShouldBe(1);
 
-        catalog.Warm(new TenantId(2), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()));
+        catalog.Warm(new TenantId(2), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()), TestRevision);
 
         OperationalTemplate reloaded = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
         store.ReadsIn(new TenantId(1)).ShouldBe(2);
@@ -439,7 +443,7 @@ public sealed class TemplateCatalogTests
         Task<OperationalTemplate?> lookup = WithoutSynchronizationContext(() => LookUpAsync(catalog, 1));
         lookup.IsCompleted.ShouldBeFalse();
         Task<bool> warmedAsItReturned = lookup.ContinueWith(
-            _ => Task.Run(() => catalog.Warm(new TenantId(2), warmed)).Wait(guard),
+            _ => Task.Run(() => catalog.Warm(new TenantId(2), warmed, TestRevision)).Wait(guard),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -506,7 +510,7 @@ public sealed class TemplateCatalogTests
         var context = new PostRecordingSynchronizationContext(() =>
         {
             // A thread of its own: a task waited on could be run inline on the posting thread, which may hold the lock.
-            var warm = new Thread(() => catalog.Warm(ApplicationHarness.TenantB, warmed));
+            var warm = new Thread(() => catalog.Warm(ApplicationHarness.TenantB, warmed, TestRevision));
             warm.Start();
             warmsGotThrough.Enqueue(warm.Join(guard));
         });
@@ -540,7 +544,7 @@ public sealed class TemplateCatalogTests
         OperationalTemplate second = (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
         OperationalTemplate warmed = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
 
-        catalog.Warm(new TenantId(3), warmed);
+        catalog.Warm(new TenantId(3), warmed, TestRevision);
 
         (await LookUpAsync(catalog, 3)).ShouldBeSameAs(warmed);
         (await LookUpAsync(catalog, 2)).ShouldBeSameAs(second);
@@ -557,7 +561,7 @@ public sealed class TemplateCatalogTests
         TemplateCatalog catalog = BoundedCatalog(store, 2);
         OperationalTemplate first = (await LookUpAsync(catalog, 1)).ShouldNotBeNull();
         (await LookUpAsync(catalog, 2)).ShouldNotBeNull();
-        catalog.Warm(new TenantId(1), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()));
+        catalog.Warm(new TenantId(1), TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml()), TestRevision);
 
         (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
 
@@ -576,8 +580,8 @@ public sealed class TemplateCatalogTests
         TemplateCatalog catalog = BoundedCatalog(store, 2);
         OperationalTemplate first = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
         OperationalTemplate second = TemplateCatalog.Parse(OpenEhrTestRm.TemplateOptXml());
-        catalog.Warm(new TenantId(1), first);
-        catalog.Warm(new TenantId(2), second);
+        catalog.Warm(new TenantId(1), first, TestRevision);
+        catalog.Warm(new TenantId(2), second, TestRevision);
         (await LookUpAsync(catalog, 1)).ShouldBeSameAs(first);
 
         (await LookUpAsync(catalog, 3)).ShouldNotBeNull();
@@ -608,7 +612,7 @@ public sealed class TemplateCatalogTests
             int tenant = (i % tenants) + 1;
             if (i % 5 == 0)
             {
-                catalog.Warm(new TenantId(tenant), warmed);
+                catalog.Warm(new TenantId(tenant), warmed, TestRevision);
             }
 
             return await LookUpAsync(catalog, tenant);

@@ -76,7 +76,7 @@ public sealed class UploadTemplateHandler(
             return new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant.");
         }
 
-        _catalog.Warm(request.TenantId, template);
+        _catalog.Warm(request.TenantId, template, TemplateRevision.Of(request.OptXml));
         return TemplateView.From(record);
     }
 }
