@@ -1,0 +1,49 @@
+{
+  "id": "comp-distinct-composer-prefix-page",
+  "title": "Page distinct composition names when composer and name have different scalar predicates",
+  "features": [
+    "composition-metadata",
+    "distinct",
+    "like",
+    "where-and",
+    "where-compare",
+    "order-by",
+    "limit",
+    "offset"
+  ],
+  "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE c/composer/name LIKE '?*' AND c/language/code_string = 'en' ORDER BY c/name/value DESC LIMIT 4 OFFSET 1",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE (c/composer/name LIKE '?*' AND c/language/code_string = 'en') ORDER BY c/name/value DESC LIMIT 4 OFFSET 1",
+      "fetch": 4,
+      "offset": 1,
+      "resultsize": 4
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "J_Minimal"
+      ],
+      [
+        "I_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ]
+    ]
+  }
+}

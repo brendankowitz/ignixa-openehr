@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary><c>path op operand</c>, where the right side is a literal, parameter, or identified path.</summary>
@@ -28,6 +30,9 @@ public sealed class AqlComparison : AqlCondition
     public AqlComparisonOperator Operator { get; }
 
     public AqlOperand Right { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitComparison(this, context);
 
     internal override string Render() => $"{Left} {AqlSyntax.Symbol(Operator)} {Right}";
 }

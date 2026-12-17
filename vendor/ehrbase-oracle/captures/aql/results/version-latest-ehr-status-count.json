@@ -1,0 +1,33 @@
+{
+  "id": "version-latest-ehr-status-count",
+  "title": "LATEST_VERSION of EHR_STATUS with a boolean filter",
+  "features": [
+    "version",
+    "ehr-status",
+    "count",
+    "where-compare"
+  ],
+  "q": "SELECT COUNT(v/uid/value) FROM VERSION v[LATEST_VERSION] CONTAINS EHR_STATUS s WHERE s/is_modifiable = true",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(v/uid/value) FROM VERSION v[LATEST_VERSION] CONTAINS EHR_STATUS s WHERE s/is_modifiable = true",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        10
+      ]
+    ]
+  }
+}

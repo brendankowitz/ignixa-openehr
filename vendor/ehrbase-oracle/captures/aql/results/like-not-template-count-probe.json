@@ -1,0 +1,19 @@
+{
+  "id": "like-not-template-count-probe",
+  "title": "NOT LIKE count over template ids",
+  "features": [
+    "like",
+    "where-not",
+    "count",
+    "composition-metadata",
+    "boundary-probe"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE NOT c/archetype_details/template_id/value LIKE '*.en.v1'",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Conditions on 'archetype_details/template_id/value' only support =,!= and MATCHES"
+  }
+}
