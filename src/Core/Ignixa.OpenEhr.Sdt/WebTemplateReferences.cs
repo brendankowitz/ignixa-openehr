@@ -16,6 +16,9 @@ namespace Ignixa.OpenEhr.Sdt;
 /// </summary>
 internal sealed class WebTemplateReferences(WebTemplateGenerationContext context)
 {
+    /// <summary>Maximum number of hops the template resolver permits.</summary>
+    internal const int MaxReferenceHops = TemplateConstraintResolver.MaxHops;
+
     /// <summary>Returns the objects of <paramref name="attribute"/> on <paramref name="parent"/>'s effective constraint, references resolved.</summary>
     /// <param name="parent">The node whose attribute is descended.</param>
     /// <param name="attribute">The attribute constraint.</param>

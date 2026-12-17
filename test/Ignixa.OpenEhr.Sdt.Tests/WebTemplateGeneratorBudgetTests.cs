@@ -55,9 +55,7 @@ public class WebTemplateGeneratorBudgetTests
     [Fact]
     public void GivenReferenceChains_WhenTheLongestFollowsAsManyReferencesAsTheResolverAllows_ThenItGeneratesAndOneMoreIsRefused()
     {
-        // The template resolver's own hop limit (TemplateConstraintResolver.MaxHops) is the only bound on reference hops;
-        // the last reference of a chain follows the whole chain.
-        const int need = 32;
+        const int need = WebTemplateReferences.MaxReferenceHops;
 
         var template = WebTemplateGenerator.Generate(ReferenceChain(need));
         var issue = WebTemplateTrees.Refusal(ReferenceChain(need + 1));
