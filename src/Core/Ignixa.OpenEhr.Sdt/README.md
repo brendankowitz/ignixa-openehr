@@ -1,0 +1,379 @@
+# Ignixa.OpenEhr.Sdt
+
+Generates the openEHR web template (`application/openehr.wt+json`) from a parsed operational template
+(ADR 2612, contract C-SDT@1 part 1). The web template describes, for every field of a composition, a
+simple id, the archetype path, the occurrence limits, localized names and the inputs a form needs. This
+package contains the generator and the JSON writer. The FLAT and STRUCTURED data formats, which use the
+web template ids and paths, come later and are not part of C-SDT@1 part 1.
+
+```csharp
+using var stream = File.OpenRead("blood_pressure.opt");
+OperationalTemplate template = OperationalTemplateParser.Parse(stream);   // Ignixa.OpenEhr.Templates
+
+WebTemplate webTemplate = WebTemplateGenerator.Generate(template);        // options are optional
+string json = WebTemplateJson.Serialize(webTemplate);                     // compact JSON
+// WebTemplateJson.Serialize(webTemplate, utf8Stream, new WebTemplateJsonOptions { Indented = true });
+
+string contentType = WebTemplateJson.MediaType;                           // "application/openehr.wt+json"
+foreach (WebTemplateIssue warning in webTemplate.Issues) { /* warning.Path, warning.Code */ }
+```
+
+`Generate` either returns a complete web template or throws `WebTemplateGenerationException` (its `Issue`
+has the refusal code); it never returns a partial result. `WebTemplate` and everything under it is
+immutable. `WebTemplate.Issues` holds the non-fatal warnings and is not part of the JSON.
+
+## The JSON format
+
+The members of each object are written in a fixed order. An omitted member means "not present": nulls,
+empty strings, empty lists and empty maps are never written, with the exceptions named below.
+
+Top level: `templateId`, `version` (`"2.3"`), `defaultLanguage`, `languages`, `tree`. `languages` is the
+default language first, then every other language of the template's term definitions in ordinal order.
+
+A node (`tree` and each element of `children`): `id`, `name`, `localizedName`, `rmType`, `nodeId`, `min`,
+`max`, `dependsOn`, `localizedNames`, `localizedDescriptions`, `aqlPath`, `children`, `inputs`,
+`inContext`, `termBindings`, `proportionTypes`, `cardinalities`.
+
+- `min` and `max` are always written; an unbounded maximum is `-1`. `aqlPath` is always written and is
+  `""` for the root.
+- `nodeId` is the at-code or archetype id of a locatable node. It is written as `""` for a node the OPT
+  constrains that has no node id (`category`, `context`, `math_function`, an interval bound), and omitted
+  for a node the generator adds for an RM attribute the OPT leaves unconstrained (a synthetic node).
+- `name` and `localizedName` are the node's display name. Only locatable nodes and synthetic nodes have one.
+- `localizedNames` and `localizedDescriptions` map a language to text; the default language comes first,
+  then the others in ordinal order.
+- `inContext` is written only when it is `true`. `proportionTypes` is written for `DV_PROPORTION` nodes.
+- `termBindings` maps a terminology to `{ "value": "[SNOMED-CT(2003)::271649006]", "terminologyId": "SNOMED-CT" }`
+  in the order of the template's bindings.
+- `cardinalities` is a list of `{ "min", "max", "ids" }` objects; see [Cardinalities](#cardinalities).
+
+An input (each element of `inputs`): `suffix`, `type`, `list`, `listOpen`, `validation`, `terminology`,
+`defaultValue`. `type` is `TEXT`, `CODED_TEXT`, `DECIMAL`, `INTEGER`, `BOOLEAN`, `DATE`, `TIME` or
+`DATETIME`. `suffix` is omitted when a value has one input; `listOpen` is written only when `true`.
+
+A list item: `value`, `label`, `ordinal`, `localizedLabels`, `localizedDescriptions`, `currentStates`,
+`validation`. `value` is always written. `currentStates` is a comma-joined string of the state codes a
+careflow step applies in.
+
+Validation: `range`, `precision`, `pattern`. A range or precision holds `minOp` and `min`, then `maxOp` and
+`max`; each pair is written only when that side is bounded. The operators are `">="`, `">"`, `"<="` and
+`"<"`.
+
+Numbers keep their kind. Integers (`min`, `max`, ordinals, integer bounds, precision) are JSON integers.
+Decimals are written in the shortest form that reads back to the same double, and always with a fraction
+or an exponent: `0.0`, `1000.0`, `37.5`. This is the .NET formatting, so a decimal below `0.0001` or from
+`1E+17` up is written with an exponent (`1E-06`, `1.5E-07`, `1E+17`, `1.2345678901234568E+17`). These are
+valid JSON numbers; a consumer must read them as decimals, not match them by text. NaN and infinity do not
+occur (the template parser rejects them). Temporal ranges are strings (see
+[Divergences](#divergences)).
+
+Strings are written with `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` (the same as `RmJson`), so `[`, `'`
+and non-ASCII letters stay readable. The output is JSON, not HTML: encode it before embedding it in a
+page. The output is UTF-8 without a byte order mark and the indented form uses `\n`.
+
+## Generation rules
+
+### Ids
+
+A node id comes from the node's name (the RM attribute name for nodes without a name; `<type>_value` for
+the value choices of an element, such as `coded_text_value` for `DV_CODED_TEXT`):
+
+1. every character that is not alphabetic, an ASCII digit, `_`, `.` or `-` becomes `_`;
+2. runs of `_` collapse to one `_`, the id is lowercased (invariant culture) and trimmed of `_`;
+3. an empty id becomes `id`; an id that starts with a digit gets the prefix `a`;
+4. among the final siblings (after levels are removed) the first node keeps the id, later ones get `_1`,
+   `_2`, ... and a suffix that is already taken is skipped.
+
+"Alphabetic" is an approximation of Java's `\p{IsAlphabetic}`, pinned here: Unicode letters (Lu, Ll, Lt, Lm,
+Lo), letter numbers (Nl) and the combining marks Mn and Mc are kept; everything else is replaced, including
+non-ASCII digits (Nd), enclosing marks (Me), symbols (S) and punctuation. Text is read as whole code points,
+so a surrogate pair becomes one `_`, never two, and a lone surrogate is replaced. An id may start with `.` or `-`.
+
+### Levels that are removed
+
+`HISTORY` and every `ITEM_STRUCTURE` (`ITEM_TREE`, `ITEM_LIST`, `ITEM_SINGLE`, `ITEM_TABLE`, including
+generic forms) are removed and their children move up. An `EVENT` is removed when its `max` is 1 and it
+is the only event in its history. The `aqlPath` of the children still includes the removed segments.
+Archetype slots produce no node (an unfilled slot has no fields) and no warning.
+
+### Elements
+
+An `ELEMENT` is described by its value:
+
+- one value type: one node with the element's id, names, `nodeId`, `min`, `max`, bindings and
+  `dependsOn`, the value's `rmType`, the element path plus `/value` as `aqlPath`, and the inputs of the value;
+- coded text and text together: one `DV_CODED_TEXT` node whose `code` input is `listOpen` when it has a
+  list, followed by an input with suffix `other` and type `TEXT` (Simplified Formats 4.7). A constraint on the text
+  alternative cannot be expressed in `other` and is warned;
+- several value types: the `ELEMENT` node is kept and has one child per type, with `min` 0, `max` 1, the
+  element's names and `nodeId`, and the element path plus `/value`. The child ids are `<type>_value`;
+- no value constraint: one child for every data value type, in the order `DV_TEXT`, `DV_CODED_TEXT`,
+  `DV_MULTIMEDIA`, `DV_PARSABLE`, `DV_STATE`, `DV_BOOLEAN`, `DV_IDENTIFIER`, `DV_URI`, `DV_EHR_URI`,
+  `DV_DURATION`, `DV_QUANTITY`, `DV_COUNT`, `DV_PROPORTION`, `DV_DATE_TIME`, `DV_TIME`, `DV_ORDINAL`,
+  `DV_DATE`. A prohibited value gives the element no children.
+
+### aqlPath and name predicates
+
+A path is the parent's path plus `/attribute` and, for a locatable, `[node id]` (`[archetype id]` for an
+archetype root). Non-locatable nodes have no predicate. When two or more nodes in one attribute share a
+node id or archetype id, every one of them also gets its name: `[at0041,'Adequacy for testing']`, with `'`
+and `\` escaped by `\`. Each generated path parses with `ArchetypePath.Parse`. A node id that cannot be
+written as a predicate (it contains `[`, `]`, `/`, `,` or `'`) is refused with `invalid-node-id`.
+
+### Names and localization
+
+- The root is named after the template id (the Simplified Formats 4.1 example does the same); its
+  descriptions and bindings are those of its archetype.
+- A locatable node is named with the term text of its node id in the default language. If the node's `name`
+  is constrained to listed values (a string list, or local codes of a coded text name), there is one node
+  per listed name; each has that name, its own `localizedNames` (the listed name in the default language,
+  or the code's text in every language) and its name in the path predicate. A name constraint that is a
+  pattern, an open list or any other form is not represented and is warned; the node keeps its term name.
+- `localizedNames` and `localizedDescriptions` hold the term `text` and `description` per language.
+- A code without a term in the default language uses the code itself as the name and is warned
+  (`missing-term`).
+- `termBindings` are the bindings of the archetype root that match the node's at-code. A second binding
+  for the same terminology is dropped with `duplicate-term-binding`.
+- When the OPT has no `language` the effective default language is `WebTemplateOptions.DefaultLanguage`,
+  else the ordinally first language of the ontologies, else `en`, with the warning `no-template-language`.
+
+### Synthetic RM attribute nodes and inContext
+
+For a locatable node (and for `EVENT_CONTEXT`, `ISM_TRANSITION` and `INSTRUCTION_DETAILS`) the generator adds
+one node for each RM attribute the OPT does not give an object (or prohibit) that is mandatory in the RM, or
+is one of `ACTIVITY.timing`, `INSTRUCTION.expiry_time`, `ISM_TRANSITION.transition` and `COMPOSITION.context`.
+It never adds `name`, `archetype_node_id`, `HISTORY.origin`, `ELEMENT.value`, `ACTION.ism_transition` or an
+attribute whose type is locatable. A synthetic node is named after its attribute with the first letter in
+upper case (`Start_time`), has `min` 1 when the attribute is mandatory (or the template existence requires
+it) and 0 otherwise, has `max` -1 for a container and 1 otherwise, has the inputs of its type, and
+recursively gets its own synthetic nodes (`context` gets `start_time` and `setting`). A composition's
+synthetic nodes are written in the order `category`, `language`, `territory`, `composer`, `context`, after
+the nodes from the OPT.
+
+`inContext` is `true` for these direct children, by parent type: `COMPOSITION` `language`, `territory`,
+`composer`, `category`; `ENTRY` `language`, `encoding`, `subject`, `provider`, `other_participations`;
+`EVENT` and `ACTION` `time`; `INSTRUCTION` `narrative`; `ACTIVITY` `timing`, `action_archetype_id`;
+`EVENT_CONTEXT` `start_time`, `end_time`, `location`, `setting`, `health_care_facility`, `participations`;
+`ISM_TRANSITION` `current_state`, `careflow_step`, `transition`; `HISTORY` `origin`. A removed event's `time`
+keeps `inContext` in its observation. `inContext` and `dependsOn` are presentation metadata; they do not
+decide how a later data format routes or validates a value.
+
+### ism_transition
+
+An `ACTION` always has one `ism_transition` node (`ISM_TRANSITION`, `inContext`, `min` and `max` 1) with
+the children `careflow_step` (`min` 0), `current_state` (`min` 1) and `transition` (`min` 0), all coded text
+and all `inContext`. The code lists are the union over all transitions of the OPT, in template order.
+`careflow_step` lists each step once, and each item's `currentStates` holds the current states of
+the transitions it occurs in, each code once, comma-joined. `current_state` has `terminology: "openehr"`.
+Without transition constraints all three are unconstrained coded text.
+
+### dependsOn
+
+After levels are removed, in an `OBSERVATION` every child that comes from `protocol` depends on the ids of the
+children that come from `data`; in an event, every child from `state` depends on the children from its `data`.
+For a removed event the same rule applies inside the observation. `dependsOn` lists sibling ids.
+
+### Cardinalities
+
+A multiple attribute whose cardinality is non-trivial (lower bound above 1, or an upper bound below the number
+of alternatives) adds `{ min, max, ids }` to the nearest retained ancestor node. `ids` are the final ids of the
+nodes generated for that attribute's alternatives. A cardinality over slots only has no members and is left out.
+
+### Internal references
+
+`ARCHETYPE_INTERNAL_REF` is replaced by its target: the subtree of the target is generated at the use site with
+the use site's occurrences and path. The resolution is the one of `Ignixa.OpenEhr.Templates`
+(`TemplateConstraintResolver`). A reference that cannot be resolved is refused (`unresolved-reference`), and
+so is one that follows more than `MaxReferenceHops` references (`reference-limit`). The hop count of a reference
+is found by replaying its target path once per reference and archetype instance and is cached; the resolver does
+not report it, so the replay is charged as work but the resolver's own work inside a replayed step is not.
+
+### Template default values
+
+A scalar default (`OperationalTemplate.DefaultValues`) of `DV_TEXT`, `DV_CODED_TEXT`, `DV_ORDINAL`,
+`DV_QUANTITY`, `DV_COUNT`, `DV_BOOLEAN`, `DV_PROPORTION`, `DV_DATE`, `DV_TIME` or `DV_DATE_TIME` becomes the
+`defaultValue` of the matching input of the node with the same path and RM type. Assumed values in the OPT
+(`C_STRING`, `C_INTEGER`, `C_REAL`, `C_BOOLEAN`, temporal and code constraints, quantity and ordinal assumed
+values) also set a `defaultValue`. A default that matches no node, cannot be read, or has fields the inputs do
+not carry is warned (`unrepresented-constraint`). Because the inputs have no leaf for the text or terminology of
+a coded value or the value of an ordinal, a coded-text or ordinal default always carries that warning, even
+though its code is applied.
+
+### Inputs
+
+| RM type | inputs |
+|---|---|
+| `DV_TEXT` | `TEXT`; a string list gives `list` (`value` and `label` both the entry), `listOpen` and `validation.pattern` |
+| `DV_CODED_TEXT` | see below |
+| `DV_QUANTITY` | `magnitude:DECIMAL`, `unit:CODED_TEXT` with one item per unit row (`value` and `label` the units, `localizedLabels` from terms keyed by the units, item `validation.range` and `validation.precision` from the row); with exactly one row its validation is also on `magnitude`; no rows give `unit:TEXT` |
+| `DV_COUNT` | `INTEGER`; a range gives `validation.range` with exclusive bounds moved inward so both are inclusive; a list gives `list` items with the number as text |
+| `DV_ORDINAL` | `CODED_TEXT` without `terminology`, one item per row: `value` the code, `label`, `ordinal`, `localizedLabels`, `localizedDescriptions` |
+| `DV_PROPORTION` | `numerator:DECIMAL`, `denominator:DECIMAL`, and `proportionTypes` from the type list 0 to 4 as `ratio`, `unitary`, `percent`, `fraction`, `integer_fraction` (all five without a list); exactly `unitary` or `percent` fixes the denominator range to 1 or 100.0 |
+| `DV_BOOLEAN` | `BOOLEAN`; when only one of true and false is valid it is the single `list` item |
+| `DV_DATE`, `DV_TIME`, `DV_DATE_TIME` | `DATE`, `TIME`, `DATETIME`; `validation.pattern` is the OPT pattern; a range gives text bounds |
+| `DV_DURATION` | `INTEGER` inputs `year`, `month`, `day`, `week`, `hour`, `minute`, `second`, each with `validation.range >= 0`; a pattern limits the fields to the ones it names |
+| `DV_IDENTIFIER` | `id`, `type`, `issuer`, `assigner` : `TEXT` |
+| `DV_URI`, `DV_EHR_URI`, `DV_MULTIMEDIA` | one `TEXT` |
+| `DV_PARSABLE` | `value`, `formalism` : `TEXT` |
+| `DV_STATE` | `code`, `value` : `TEXT` |
+| `PARTY_PROXY` types | `id`, `id_scheme`, `id_namespace`, `name` : `TEXT` |
+| `String` (written `STRING`) | `TEXT` with list and pattern of a string constraint |
+| `CODE_PHRASE` | the `code` input of a code constraint; none when unconstrained |
+| `DV_INTERVAL<T>` | no inputs; the child nodes `lower` and `upper` (`min` 0, `max` 1) have the inputs of `T`. A bound the OPT constrains keeps `nodeId ""`; an unconstrained one is synthetic; a prohibited one is left out |
+
+`DV_CODED_TEXT` takes its inputs from `defining_code`:
+
+- local codes (terminology `local` or none): `code:CODED_TEXT` with items `value` the at-code, `label`,
+  `localizedLabels` and `localizedDescriptions`, and no `terminology`;
+- `openehr` codes: `code:CODED_TEXT`, `terminology: "openehr"`, items `value` only, plus labels from the optional
+  rubric port (below);
+- another terminology with a code list: `code:CODED_TEXT`, `terminology` the id, items `value` only;
+- a terminology without codes, a code reference (value set), a constraint reference or no constraint:
+  `code:TEXT` and `value:TEXT`, both with `terminology` when one is known (a reference gives its name). A
+  reference with a code list, or a constraint reference, is warned; a reference with an unrecognised form is
+  warned with `unrecognised-code-reference` and its text is used as the terminology.
+
+Constraints an input cannot express are never dropped silently; each one is a warning (see Diagnostics).
+
+## Options and budgets
+
+`WebTemplateOptions` (every property is `init` and validated when set):
+
+| property | default | refusal when exceeded |
+|---|---|---|
+| `MaxDepth` | 128 (at most 256) | `depth-limit` |
+| `MaxNodes` | 100,000 | `node-limit` |
+| `MaxWorkUnits` | 2,000,000 | `work-limit` |
+| `MaxTextCharacters` | 32 Mi UTF-16 code units | `text-limit` |
+| `MaxReferenceHops` | 32 (at most 32) | `reference-limit` |
+| `OpenEhrTermRubrics` | none | |
+| `DefaultLanguage` | none (derived) | |
+
+- Depth counts removed levels and expanded references too, so a level that does not appear in the JSON still
+  uses depth.
+- Nodes counts every node created (removed and synthetic ones too) and every input list item.
+- Work counts one unit per constraint object or attribute visited, reference step, term lookup, name
+  alternative, sibling id assignment and binding, and one per KiB of default value XML. Work is charged before
+  it is done.
+- Text counts the generated ids, names, maps, paths, labels and binding values when they are created.
+- A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`.
+- `MaxReferenceHops` cannot exceed the hop limit of the template resolver (32), which would never be reached.
+- `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is
+  refused with `output-limit` as soon as the next write would exceed it, and the stream overload copies the
+  document to the stream only when it is complete.
+
+The template parser has its own limits (see the Templates README); they are separate from these.
+
+## Diagnostics
+
+`WebTemplateIssue` has a `Path` (an aqlPath, `/` for the template; clipped to 512 code units ending `...`), a
+stable `Code` and a fixed `Message` that never contains text from the template. Match on `Code`.
+
+Refusals (thrown as `WebTemplateGenerationException`; no partial template is returned):
+
+| code | when |
+|---|---|
+| `depth-limit`, `node-limit`, `work-limit`, `text-limit`, `reference-limit` | the matching option is exceeded |
+| `path-limit` | an aqlPath is longer than 4096 characters |
+| `unresolved-reference` | an internal reference has no target or its target path does not resolve |
+| `invalid-node-id` | a node id or archetype id cannot be written as a path predicate |
+| `output-limit` | `WebTemplateJson` output exceeds `MaxOutputBytes` |
+
+Warnings (in `WebTemplate.Issues`, at most 1,024; the next one becomes a final `diagnostic-limit` warning at `/`
+and no more are recorded):
+
+| code | when |
+|---|---|
+| `unaddressable-children`, `unapplied-template-constraint` | copied from the template parser at `/`, with a fixed message |
+| `no-template-language` | the OPT declares no language (at `/`) |
+| `missing-term` | a node id or code has no term in the default language |
+| `duplicate-term-binding` | a node has a second binding in one terminology |
+| `unrecognised-code-reference` | a code reference has no recognised form |
+| `unrepresented-constraint` | a constraint of the OPT cannot be expressed; see below |
+
+`unrepresented-constraint` is raised at the path of the constraint, for example: an OPT attribute of an
+`ELEMENT` other than `name` and `value` (`null_flavour`, `feeder_audit`); a constrained attribute of a value type
+the inputs do not read (`DV_MULTIMEDIA.media_type`, `DV_PROPORTION.is_integral`, `width`...); a `C_DV_QUANTITY`
+`property` without unit rows; a `DV_DURATION` range or assumed value (the range is not split over the fields); a
+date, time or date time timezone validity; a list on a proportion numerator or denominator, or a denominator
+range that the fixed `unitary`/`percent` denominator replaces; a proportion type outside 0 to 4 or given as a
+range; a second alternative where one is read; an open or pattern name list, or a `name` that is neither a string
+list nor local codes; an explicit `name` constraint on the root; an interval attribute other than `lower` and
+`upper`; an `ISM_TRANSITION` attribute other than the three parts, or transitions that constrain a part in
+different forms; a constraint reference, or a value set with a code list; a template default that cannot be mapped.
+
+## openEHR terminology rubrics
+
+The labels of `openehr` codes (`433` is "event") come from the openEHR terminology. That terminology is published
+under CC BY-SA 3.0, and its share-alike terms would apply to this package if it embedded the text, so the package
+does not include it. The generator asks a port for the labels instead:
+
+```csharp
+public interface IOpenEhrTermRubrics
+{
+    string? Rubric(string code, string language);   // null when unknown
+}
+```
+
+Set `WebTemplateOptions.OpenEhrTermRubrics` to supply it. The generator asks for each code in the default language
+and every other language of the template; items get `label` and `localizedLabels` from the answers. Without a
+port (or for an unknown code) the item has only `value`, and no warning is raised. A lookup costs one work
+unit; the answer is charged as text.
+
+## Divergences
+
+The Simplified Formats specification (4.1) gives one example and says the web template is separate from the data
+formats, so beyond the example the generator follows the specification's rules (4.2.1 ids, 4.6 level removal,
+4.7 `other`) and, where those are silent, the observable behaviour of EHRbase. These are all the places where the
+output differs from the specification's example or from EHRbase, or goes beyond them.
+
+Differences from the specification example:
+
+- The example has a `semVer` member and `annotations` on nodes. This generator writes neither: the OPT model does
+  not read a template semantic version or OPT annotations.
+- Nodes that come from the OPT and are not locatable (`category`, `context`, an interval bound) have no `name` and
+  `nodeId ""`, as `context` in the example. The example's `context` has `min` 1 because its template requires it; the
+  generator takes the OPT's occurrences for a constrained `context` and writes 0 for a generated one.
+- Duplicate sibling ids get `_1`, `_2` (the specification's table; the example has `blood_pressure_1`).
+
+Differences from EHRbase (observed behaviour of its web template parser and REST filter):
+
+- Duplicate sibling ids: EHRbase appends `2`, `3` without a separator; this generator uses `_1`, `_2` (the
+  specification).
+- EHRbase puts a `name` on non-locatable nodes; this generator does not, and writes `nodeId ""` for them.
+- `languages`: EHRbase reads the languages of the OPT description details; this generator reads the languages of the
+  OPT ontologies, with the default language first. A language that is only in the description is not listed.
+- `termBindings` and `dependsOn`: EHRbase emits neither; this generator emits both (see above).
+- openEHR rubrics: EHRbase bundles the openEHR terminology; this generator only has the optional port.
+- Internal references: EHRbase does not expand `ARCHETYPE_INTERNAL_REF`; this generator expands them at the use site.
+- Temporal ranges (`validation.range` of date, time and date time) are written as text bounds, an extension; EHRbase does
+  not emit them. A temporal pattern is passed through as written, without EHRbase's pattern checks.
+- A `DV_DURATION` range or assumed value is not split over the field inputs (EHRbase does); it is warned.
+- Constraints the inputs cannot express are warned with `unrepresented-constraint`: `media_type`, `is_integral`, `width`,
+  a quantity `property` without unit rows, open name lists and the other cases listed under Diagnostics.
+- The `choice` children of an element are not `inContext` (EHRbase marks them).
+- Careflow: the `currentStates` of a step list each state code once. The `careflow_step` and `current_state` nodes have
+  `max` 1 (the unfiltered EHRbase parser copies the prototype's `min` into `max`), and a careflow step's `code` has no
+  `terminology` (EHRbase writes `local`).
+- `inContext` is set by RM attribute name on direct children by parent type (see above); EHRbase compares against the
+  parser's ids, so a mixed-case entry such as `healthCareFacility` never matches. This generator matches
+  `health_care_facility`.
+- `cardinalities` are written only for multiple attributes with a non-trivial cardinality, with `min`, `max` and `ids`;
+  there is no `excludeFromWebTemplate` and no entry for an optional single attribute.
+- Quantity `UnitsSystem`, `UnitsDisplayName` and the precision of an assumed value have no place in the input shape
+  and are not written.
+- A coded text and an ordinal default is applied to the code only (the value and terminology leaves are not
+  representable), so it is warned; see Template default values.
+- An empty or all-punctuation name gives the id `id` (EHRbase fails).
+- Ids use the Unicode-alphabetic approximation described under Ids; it can differ from Java's `\p{IsAlphabetic}` for
+  characters at the edges of the property (for example other symbols or marks).
+- The hop count of an internal reference is found by replaying its target path, cached per reference and archetype
+  instance (see Internal references).
+- Two OPT `ELEMENT`s with the same node id and the same name in one attribute (for example a coded and a text
+  alternative of the same data point) get the same `aqlPath` with a name predicate and ids that differ only by suffix;
+  the path alone does not tell them apart.
+
+The comparison with EHRbase output as a differential oracle is planned for the FLAT and STRUCTURED work that follows.
+No oracle fixtures exist yet: the golden snapshots in the test project (`test/Ignixa.OpenEhr.Sdt.Tests/Golden`)
+guard against unintended change and are not evidence of agreement with another implementation. They are regenerated
+with `IGNIXA_SDT_UPDATE_GOLDEN=1`, which also makes the run fail so a regeneration is never green.

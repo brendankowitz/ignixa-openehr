@@ -161,6 +161,14 @@ public class WebTemplateJsonTests
     [InlineData(100, "100.0")]
     [InlineData(-3, "-3.0")]
     [InlineData(0.000001, "1E-06")]
+    [InlineData(0.0001, "0.0001")]
+    [InlineData(0.00001, "1E-05")]
+    [InlineData(1.5e-7, "1.5E-07")]
+    [InlineData(1e14, "100000000000000.0")]
+    [InlineData(1e15, "1000000000000000.0")]
+    [InlineData(1e16, "10000000000000000.0")]
+    [InlineData(1e17, "1E+17")]
+    [InlineData(1.2345678901234568e17, "1.2345678901234568E+17")]
     public void GivenDecimalDefault_WhenSerialized_ThenShortestRoundTripWithFractionIsWritten(double value, string expected) =>
         Json(new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1)
         {
