@@ -81,7 +81,10 @@ public interface ITemplateLifecycle
     /// of its stored text); otherwise nothing changes. Atomic, in the lock or transaction <see cref="ReplaceAsync"/> and
     /// <see cref="DeleteAsync"/> take, so a template is never changed between its check here and its protection, and
     /// idempotent: protecting the same set again changes nothing. An empty map releases the owner. Owners compare
-    /// ordinally and are independent: a template stays protected while any owner's set names it.
+    /// ordinally and are independent: a template stays protected while any owner's set names it. Calls for one tenant and
+    /// owner replace the whole set one at a time, an empty release included (per-template locks alone do not serialise two
+    /// calls naming disjoint templates), and each is serialised with the replacements and deletions of every template its
+    /// old or new set names; a tenant-wide exclusive lock does both.
     /// </summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="owner">The owner of the protected set, for example <c>fhir-connect</c>; not empty.</param>

@@ -261,7 +261,9 @@ compositions (a later task) frees it. The store decides it atomically with the c
 tenant's bootstrap files the installed engine was built over, mapped or not) cannot be replaced or deleted by any path
 while it is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
 with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
-operator's reload keeps working. An upload of the stored text still succeeds unchanged (201). The bootstrap holds this
+operator's reload keeps working. An upload of the stored text still succeeds unchanged (201) under the default
+`ReplaceUnreferenced` policy, whether or not the storage can replace templates (`Reject` refuses it, 409, as for any taken
+id). The bootstrap holds this
 as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, which the store checks in the same lock or transaction as
 the references; see [Bootstrap and reload](#bootstrap-and-reload-bootstrapfhirconnectcommand) for how a reload moves it.
 To change a bootstrapped template, the operator removes its OPT file and the mappings that use it from the tenant's
@@ -285,8 +287,8 @@ lists only as an optional response; it now fails, and the conformance owner reco
 
 | Upload of a taken template id | Problem | HTTP | Text |
 | --- | --- | --- | --- |
-| `ReplaceUnreferenced`, the stored text | (none) | 201 | the stored template's metadata |
-| `ReplaceUnreferenced`, other text, unreferenced, storage can replace | (none) | 201 | the new metadata |
+| `ReplaceUnreferenced`, the stored text (referenced, protected or not; whether or not the storage can replace) | (none) | 201 | the stored template's metadata |
+| `ReplaceUnreferenced`, other text, unreferenced and unprotected, storage can replace | (none) | 201 | the new metadata |
 | `ReplaceUnreferenced`, other text, referenced or protected (the FHIR Connect bootstrap depends on it) | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
 | `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
 
@@ -381,7 +383,11 @@ commits: both must take an exclusive lock per tenant and template id for their w
 `sp_getapplock` on a resource naming both), a commit taking the locks of all its stated templates in ordinal order of
 template id. `ProtectAsync` belongs to the same port: it compares the stored revisions with the stated ones and replaces
 the owner's set (for example rows keyed by tenant, owner and template id) in one transaction under the same locks, and
-`ReplaceAsync` and `DeleteAsync` answer `Referenced` for a template any owner's set names. The protection is persistent,
+`ReplaceAsync` and `DeleteAsync` answer `Referenced` for a template any owner's set names. Per-template locks alone do
+not serialise it: two calls for one tenant and owner naming disjoint templates (or an empty release, which names none)
+would interleave their rewrites of the owner's set, so the replacement of a whole (tenant, owner) set, releases included,
+must be serialised too, as well as with the replacements and deletions of every template the old or new set names; a
+tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on the tenant) does both. The protection is persistent,
 so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
 `fhir-connect` owner of every served tenant without a FHIR integration, since no bootstrap runs for it to release it.
 
@@ -504,7 +510,8 @@ it first protects the installed engine's templates and its own together, checkin
 revision of the text it parsed (one changed since the comparison, for example by an upload landing between the
 comparison and this step, is the "differs" failure, and the installed engine and its protection are kept), then installs
 its engine, then narrows the protection to its own templates, releasing those its files dropped. Once the first
-protection succeeded the installation and narrowing finish even if the request is canceled; a narrowing that fails
+protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
+is not canceled either (so a confirmed absence always removes the engine); a narrowing that fails
 leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
 `BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
 neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.

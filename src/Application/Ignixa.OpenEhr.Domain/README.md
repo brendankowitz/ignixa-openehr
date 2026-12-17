@@ -25,6 +25,10 @@ built over. A protected template is refused exactly as a referenced one.
 
 The lifecycle and commits must be serialised per tenant and template (the in-memory store's tenant lock does it; a SQL
 store needs an exclusive lock per tenant and template id in both paths, see `IEnforcesTemplateRevisions`). A persistent
+`ProtectAsync` must in addition serialise the replacement of a whole (tenant, owner) protected set, an empty release
+included, since two calls naming disjoint templates take no common template lock, and coordinate it with the
+replacements and deletions of every template the old or new set names; a tenant-wide exclusive transaction lock suffices
+for both. A persistent
 store keeps protected sets across restarts, so its host must reconcile them at start: it releases the `fhir-connect`
 owner of every served tenant without a FHIR integration, since nothing else does.
 
