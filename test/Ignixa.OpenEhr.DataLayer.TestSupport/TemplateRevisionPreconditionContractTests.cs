@@ -20,7 +20,10 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// suite) once its store enforces it; a subscribing store's unit of work declares <see cref="IEnforcesTemplateRevisions"/>,
 /// which this suite checks, and its template store implements <see cref="ITemplateLifecycle"/>, which the suite uses to
 /// change templates (the application relies on the two together). A DataLayer whose store does neither does not subclass
-/// it, and runs none of these tests rather than passing them vacuously (xUnit 2 has no runtime skip).
+/// it, and runs none of these tests rather than passing them vacuously (xUnit 2 has no runtime skip). The race cases start a
+/// commit and a replacement or deletion of its template together, released by one barrier with a swept start offset, and
+/// accept either winner but require the state to match it: they hold only when the store serialises the two per tenant and
+/// template (a store failing them only now and then still has that bug).
 /// </summary>
 public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreContractTestBase
 {
@@ -28,6 +31,13 @@ public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreCo
     private const string Labs = "labs";
     private const string VitalsText = "<vitals/>";
     private const string LabsText = "<labs/>";
+
+    // Each race test runs this many independent races (a fresh template id and EHR each), so an unserialised store is
+    // caught by at least one interleaving rather than by luck.
+    private const int RaceIterations = 50;
+
+    // The growth, in SpinWait iterations, of the start offset between the two sides of successive races (see RaceAsync).
+    private const int RaceOffsetStep = 400;
 
     [Fact]
     public async Task GivenAStoreThatEnforcesTemplateRevisions_WhenItsUnitOfWorkIsInspected_ThenItDeclaresIt()
@@ -307,6 +317,122 @@ public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreCo
             Tenant1, Expecting(Create(ehr, Guid.NewGuid(), Vitals), (Vitals, VitalsText)), null, CancellationToken.None);
 
         result.ShouldBe(new CommitResult.TemplateChanged(Vitals));
+    }
+
+    [Fact]
+    public async Task GivenACommitAndAReplacementOfItsTemplateStartedTogether_WhenBothComplete_ThenExactlyOneWinsAndTheStateMatchesIt()
+    {
+        OpenEhrStoreSet stores = await CreateRacingStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string templateId = $"race-replace-{iteration}";
+            TemplateRecord original = Template(templateId, VitalsText);
+            TemplateRecord replacement = Template(templateId, "<vitals version=\"2\"/>", minutes: 1);
+
+            (CommitResult committed, TemplateChangeResult changed, EhrIds ehr, Guid compositionUid, ContributionWrite planned) =
+                await RaceAsync(stores, iteration, original, () => Lifecycle(stores).ReplaceAsync(Tenant1, replacement, CancellationToken.None));
+
+            if (committed is CommitResult.Committed)
+            {
+                changed.ShouldBe(new TemplateChangeResult.Referenced(), $"iteration {iteration}: the commit won, so the replacement must see the reference");
+                await AssertCommitWonAsync(stores, ehr, compositionUid, original);
+            }
+            else
+            {
+                committed.ShouldBe(new CommitResult.TemplateChanged(templateId), $"iteration {iteration}");
+                changed.ShouldBe(new TemplateChangeResult.Replaced(original), $"iteration {iteration}: the commit lost, so the replacement must have applied");
+                await AssertNothingOfTheRaceAppliedAsync(stores, ehr, compositionUid, planned);
+                (await stores.Templates.GetAsync(Tenant1, templateId, CancellationToken.None)).ShouldBe(replacement);
+
+                // Nothing references the replaced template, so it can be deleted.
+                (await Lifecycle(stores).DeleteAsync(Tenant1, templateId, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(replacement));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task GivenACommitAndADeletionOfItsTemplateStartedTogether_WhenBothComplete_ThenExactlyOneWinsAndTheStateMatchesIt()
+    {
+        OpenEhrStoreSet stores = await CreateRacingStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string templateId = $"race-delete-{iteration}";
+            TemplateRecord original = Template(templateId, VitalsText);
+
+            (CommitResult committed, TemplateChangeResult changed, EhrIds ehr, Guid compositionUid, ContributionWrite planned) =
+                await RaceAsync(stores, iteration, original, () => Lifecycle(stores).DeleteAsync(Tenant1, templateId, CancellationToken.None));
+
+            if (committed is CommitResult.Committed)
+            {
+                changed.ShouldBe(new TemplateChangeResult.Referenced(), $"iteration {iteration}: the commit won, so the deletion must see the reference");
+                await AssertCommitWonAsync(stores, ehr, compositionUid, original);
+            }
+            else
+            {
+                committed.ShouldBe(new CommitResult.TemplateChanged(templateId), $"iteration {iteration}");
+                changed.ShouldBe(new TemplateChangeResult.Deleted(original), $"iteration {iteration}: the commit lost, so the deletion must have applied");
+                await AssertNothingOfTheRaceAppliedAsync(stores, ehr, compositionUid, planned);
+                (await stores.Templates.GetAsync(Tenant1, templateId, CancellationToken.None)).ShouldBeNull();
+
+                // Nothing references the deleted template id, so it can be added again and deleted again.
+                await AddAsync(stores, Tenant1, templateId, VitalsText);
+                (await Lifecycle(stores).DeleteAsync(Tenant1, templateId, CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Deleted>();
+            }
+        }
+    }
+
+    // The race suite needs both capabilities: the lifecycle to change templates, and the precondition to refuse a stale commit.
+    private async Task<OpenEhrStoreSet> CreateRacingStoresAsync()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        stores.TemplateLifecycle.ShouldNotBeNull();
+        stores.TemplateRevisions.ShouldNotBeNull();
+        return stores;
+    }
+
+    // Adds the template and a fresh EHR, plans a COMPOSITION against the template's revision, then starts the commit and
+    // the lifecycle change on two thread-pool threads released together by one barrier (each blocks in SignalAndWait
+    // until both have arrived), so neither is already done when the other begins. After the barrier one side spins for
+    // an offset that grows with the iteration, the side alternating, so the races sweep the start of each operation
+    // across the other's: a store's check-to-write window is hit wherever it lies, not only at a simultaneous start.
+    private async Task<(CommitResult Committed, TemplateChangeResult Changed, EhrIds Ehr, Guid CompositionUid, ContributionWrite Planned)> RaceAsync(
+        OpenEhrStoreSet stores, int iteration, TemplateRecord template, Func<Task<TemplateChangeResult>> change)
+    {
+        (await stores.Templates.AddAsync(Tenant1, template, CancellationToken.None)).ShouldBeTrue();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite planned = Expecting(Create(ehr, compositionUid, template.TemplateId), (template.TemplateId, template.OptXml));
+        int offset = (iteration / 2) * RaceOffsetStep;
+        bool lifecycleWaits = iteration % 2 == 0;
+        using var barrier = new Barrier(participantCount: 2);
+        Task<T> Gated<T>(Func<Task<T>> operation, int spins)
+        {
+            // Bounded, so a store that blocks one side forever fails the test instead of hanging it.
+            barrier.SignalAndWait(TimeSpan.FromSeconds(10)).ShouldBeTrue("the other side of the race never started");
+            Thread.SpinWait(spins);
+            return operation();
+        }
+
+        Task<CommitResult> commit = Task.Run(() => Gated(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, planned, null, CancellationToken.None), lifecycleWaits ? 0 : offset));
+        Task<TemplateChangeResult> lifecycle = Task.Run(() => Gated(change, lifecycleWaits ? offset : 0));
+        await Task.WhenAll(commit, lifecycle);
+        return (await commit, await lifecycle, ehr, compositionUid, planned);
+    }
+
+    private async Task AssertCommitWonAsync(OpenEhrStoreSet stores, EhrIds ehr, Guid compositionUid, TemplateRecord original)
+    {
+        (await stores.Templates.GetAsync(Tenant1, original.TemplateId, CancellationToken.None)).ShouldBe(original);
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+
+        // The stored composition references the template from now on.
+        (await Lifecycle(stores).DeleteAsync(Tenant1, original.TemplateId, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Referenced());
+    }
+
+    private async Task AssertNothingOfTheRaceAppliedAsync(OpenEhrStoreSet stores, EhrIds ehr, Guid compositionUid, ContributionWrite planned)
+    {
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.ExistsAsync(Tenant1, planned.Uid, CancellationToken.None)).ShouldBeFalse();
     }
 
     private static ITemplateLifecycle Lifecycle(OpenEhrStoreSet stores) => stores.TemplateLifecycle.ShouldNotBeNull();
