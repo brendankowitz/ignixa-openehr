@@ -400,6 +400,8 @@ Every check is observed at the integrated main head of its milestone.
    - Physical delete is shown to remove the data and to write an audit record.
 7. **Docs.** The site and getting-started guide cover web templates, FLAT and AQL. There are no
    agent names in published pages (the F211 guard, extended to the new names).
+8. **Ignixa alignment**, added by [Amendment 1](#amendment-1-ignixa-alignment). Alignment items A1
+   to A4 are merged, each with the existing test suites passing unchanged.
 
 ### M2
 1. Forward and reverse sync E2E against both Ignixa and HAPI, in compose:
@@ -485,6 +487,71 @@ Each item gets its acceptance criteria in its design addendum.
 7. **The v0.1 follow-up list** is committed with this ADR as
    [`docs/roadmap/v0.1-follow-ups.md`](../roadmap/v0.1-follow-ups.md). M3's security scope is that
    list's hardening items marked M3 plus the audit results.
+
+## Amendment 1: Ignixa alignment
+
+Decided by @brendankowitz on 2026-12-17. The accepted revision above stays in force, and its
+revision-1 baseline decisions are retained except as amended here. This amendment adds standing
+rules for parsers and visitors, four swaps (A1 to A4) that M1 must finish, and M1 acceptance
+criterion 8.
+
+### Context
+
+[ADR 2612](adr-2612-ignixa-openehr-architecture.md) weighed the official AQL ANTLR grammar
+(CC BY-SA) against hand-written parsing. It did not weigh
+[Superpower](https://github.com/datalust/superpower), the Apache-2.0 tokenizer and parser-combinator
+library that Ignixa.FhirPath uses. Superpower lets us write new grammars from the specification
+prose, so the ANTLR grammar stays out of the codebase.
+
+The survey below reads the main snapshot `4b91d1ac`. Sizes are approximate and are not acceptance
+thresholds.
+
+### Standing rules
+
+- **Reuse published Ignixa capabilities.** Whenever Ignixa already provides a capability, reuse it
+  from the published NuGet packages (0.6.108 was the latest when this was decided), and do not
+  rebuild it. Make no change to ignixa-fhir; if something needs a change there, wait for an
+  upstream release.
+- **Superpower for parsers we own.** Write tokenizer and combinator grammars from the
+  specification prose, not from any upstream grammar or source.
+- **Immutable ASTs and a public visitor.** Each parser's AST is immutable. Each AST has a public
+  `I<X>ExpressionVisitor<TContext,TOutput>` and a default base visitor, for scanning, evaluation and
+  compilation or lowering. They follow `IFhirPathExpressionVisitor` and
+  `DefaultFhirPathExpressionVisitor` in Ignixa.FhirPath.
+- **Immutable per-operation context.** A context record is threaded through the visitor. Its
+  `With...` methods return a new context, as `EvaluationContext` does. A visitor keeps no mutable
+  fields for per-operation state.
+- **Guarantees for untrusted-input parsers.**
+  - Parse time is linear: no unbounded backtracking, and `Try` only with bounded lookahead.
+  - An explicit guard on recursion and nesting depth.
+  - The current length and size budgets stay in force.
+  - Error messages are fixed and never echo the input.
+  - A swap preserves behaviour: the existing test suites pass unchanged.
+- **Not duplicates.** The Templates library (the openEHR constraint model) and Serialization
+  (openEHR RM canonical JSON and XML) do not repeat the FHIR-specific Ignixa.Serialization,
+  Validation and Specification packages. They stay.
+- **`CultureNeutral.cs` stays** until the published Ignixa parses invariantly.
+
+### Swaps
+
+All four swaps are M1 work, each behind its frozen contract, so work in flight is not disrupted.
+The ADL2 and ODIN grammars in M4 follow these rules from the start.
+
+| Item | Today (about) | Change | When |
+|---|---|---|---|
+| A1: AQL parser | [`AqlLexer`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Parsing/AqlLexer.cs) 260 lines, LL(1) [`AqlQueryParser`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Parsing/AqlQueryParser.cs) 1,100, [`AqlFeatureScanner`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Ast/AqlFeatureScanner.cs) 320 | Superpower behind the frozen AST. C-AQL@3 is additive to C-AQL@2: the public `IAqlExpressionVisitor<TContext,TOutput>` and a default base visitor ship with A1, over the frozen AST. `AqlFeatureScanner` is reimplemented as a visitor. | After the in-flight AQL grammar and AST work (q6b) |
+| A2: SQL Server AQL compiler | [`AqlSqlCompiler`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/AqlSqlCompiler.cs), over 1,200 lines with its partial files, with a mutable `_variables` | A visitor over the AST and an immutable compilation context. | After the SQL compiler and guardrails baseline (m1-07) |
+| A3: FhirConnect write-side path parser | [`Writing/FhirPathParser.cs`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.FhirConnect/Writing/FhirPathParser.cs) 330 lines | Reuse the public Ignixa.FhirPath parser and AST. A visitor validates the subset the write side supports. The read side already uses Ignixa.FhirPath. | When staffed |
+| A4: archetype path parser | [`ArchetypePathParser`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Paths/ArchetypePathParser.cs) 480 lines | Superpower. | When staffed |
+
+### Consequences
+
+- The parsers share one approach, so there is less to maintain.
+- The solution gains one new dependency, Superpower, managed centrally. Its version matches the
+  Superpower dependency declared by the published Ignixa.FhirPath 0.6.108. The implementing author
+  verifies that version from the published package's nuspec, not from the shared cache, which holds
+  a local build.
+- Combinators can hide backtracking or recursion costs. The guarantees above are the mitigation.
 
 ## What is left to the builder
 
