@@ -157,6 +157,13 @@ internal static class WebTemplateInputBuilder
             ];
         }
 
+        // UnitsSystem, UnitsDisplayName and the assumed value's precision have no place in the web template input shape
+        // and are left out by design; the measured property is a constraint the inputs cannot express.
+        if (quantity.Property is not null)
+        {
+            context.Warn(path + "/property", WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+        }
+
         var units = new List<WebTemplateInputValue>(quantity.List.Count);
         foreach (var row in quantity.List)
         {
