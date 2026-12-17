@@ -289,8 +289,8 @@ lists only as an optional response; it now fails, and the conformance owner reco
 | --- | --- | --- | --- |
 | `ReplaceUnreferenced`, the stored text (referenced, protected or not; whether or not the storage can replace) | (none) | 201 | the stored template's metadata |
 | `ReplaceUnreferenced`, other text, unreferenced and unprotected, storage can replace | (none) | 201 | the new metadata |
-| `ReplaceUnreferenced`, other text, referenced or protected (the FHIR Connect bootstrap depends on it) | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
-| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
+| `ReplaceUnreferenced`, other text, storage can replace, referenced or protected (the FHIR Connect bootstrap depends on it) | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
+| `ReplaceUnreferenced`, other text, storage cannot replace (referenced, protected or not); or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
 
 **Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
 checked as upload checks it (`TemplateUploadRules`, the same texts) and must name the request's template id; its
@@ -511,7 +511,8 @@ revision of the text it parsed (one changed since the comparison, for example by
 comparison and this step, is the "differs" failure, and the installed engine and its protection are kept), then installs
 its engine, then narrows the protection to its own templates, releasing those its files dropped. Once the first
 protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
-is not canceled either (so a confirmed absence always removes the engine); a narrowing that fails
+is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
+reload that has already published supersedes it, and then its result stays); a narrowing that fails
 leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
 `BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
 neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.

@@ -75,9 +75,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// engine and its protection are kept), then installs its engine, then narrows the protection to its own templates,
 /// releasing those it dropped. Waiting for its turn is not canceled, and once the first protection succeeded the
 /// installation and the narrowing finish even if the request is canceled, so a canceled request can stop only that first
-/// protection (changing nothing), and a confirmed absence always removes the engine. A narrowing that fails leaves more
-/// protected than needed, never less, and throws, the engine
-/// staying installed. A confirmed absence (no engine) is published before the protection is released, and a failed
+/// protection (changing nothing), and cancellation does not prevent a confirmed absence from removing the engine (only
+/// a newer bootstrap that has already published supersedes it, and its result then stays). A narrowing that fails leaves
+/// more protected than needed, never less, and throws, the engine staying installed. A confirmed absence (no engine) is published before the protection is released, and a failed
 /// bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT file (and the mappings that
 /// use it) and reloads, which releases it, then replaces it, then restores the files with the new text and reloads; a
 /// template a stored composition uses stays refused, so a new template id is the way to change it. A template store that
