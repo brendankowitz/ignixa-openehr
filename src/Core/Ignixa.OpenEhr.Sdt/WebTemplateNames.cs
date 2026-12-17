@@ -118,8 +118,10 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
 
     /// <summary>
     /// Returns the names an explicit name constraint allows (a <c>DV_TEXT</c> name with a string list, or a
-    /// <c>DV_CODED_TEXT</c> name with local codes), distinct and in template order, one work unit each; or
-    /// <see langword="null"/> when none is listed. A name constraint of another form is not represented.
+    /// <c>DV_CODED_TEXT</c> name with local codes), distinct and in template order; or <see langword="null"/> when none
+    /// is listed. A name constraint of another form is not represented. Every listed name or code costs one work unit
+    /// before it is looked up or compared with the names already kept, so a repeated one is charged too; all of it, like
+    /// reading the constraint's shape, is charged at the <c>name</c> attribute's path.
     /// </summary>
     private List<WebTemplateName?>? Explicit(TemplateNode node, string path)
     {
@@ -133,22 +135,38 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, nameNode) in references.Alternatives(node, NameAttribute, namePath))
         {
-            var allowed = nameNode.Effective.RmTypeName switch
+            var rmType = nameNode.Effective.RmTypeName;
+            var listed = rmType switch
             {
-                "DV_TEXT" => TextNames(nameNode, namePath),
-                "DV_CODED_TEXT" => CodedNames(nameNode, node.Archetype, namePath),
+                "DV_TEXT" => ListedTexts(nameNode, namePath),
+                "DV_CODED_TEXT" => LocalCodes(nameNode, namePath),
                 _ => null,
             };
-            if (allowed is null)
+            if (listed is null)
             {
                 context.Warn(namePath, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
                 continue;
             }
 
-            foreach (var name in allowed.Where(name => seen.Add(name.Text)))
+            foreach (var entry in listed)
             {
-                context.ChargeWork(1, path);
-                names.Add(name);
+                context.ChargeWork(1, namePath);
+                if (rmType == "DV_TEXT")
+                {
+                    // A listed text is its own name, so a repeated one is dropped before its localized map is built.
+                    if (seen.Add(entry))
+                    {
+                        names.Add(new WebTemplateName(entry, new[] { context.Entry(context.DefaultLanguage, entry, namePath) }.ToReadOnlyMap()));
+                    }
+
+                    continue;
+                }
+
+                var name = Default(context.Localize(node.Archetype, entry, namePath), entry, namePath);
+                if (seen.Add(name.Text))
+                {
+                    names.Add(name);
+                }
             }
         }
 
@@ -159,23 +177,53 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
     /// The listed names of a <c>DV_TEXT</c> name; none for an unconstrained value; <see langword="null"/> for a pattern, an
     /// open list (any other name is allowed too, so the node keeps its term name) or another form.
     /// </summary>
-    private IEnumerable<WebTemplateName>? TextNames(TemplateNode name, string path) =>
-        name.Effective.FindAttributes("value").SelectMany(attribute => attribute.Children).ToArray() switch
-        {
-            [] => [],
-            [CPrimitiveObject { Item: CString { List.Count: > 0, Pattern: null, ListOpen: not true } text }] =>
-                text.List.Select(entry => new WebTemplateName(entry, new[] { context.Entry(context.DefaultLanguage, entry, path) }.ToReadOnlyMap())),
-            _ => null,
-        };
+    private IReadOnlyList<string>? ListedTexts(TemplateNode name, string path) =>
+        OnlyObject(name, "value", path, out var value)
+            ? value switch
+            {
+                null => [],
+                CPrimitiveObject { Item: CString { List.Count: > 0, Pattern: null, ListOpen: not true } text } => text.List,
+                _ => null,
+            }
+            : null;
 
-    /// <summary>The names of a <c>DV_CODED_TEXT</c> name with local codes, from the codes' terms; <see langword="null"/> for another form.</summary>
-    private IEnumerable<WebTemplateName>? CodedNames(TemplateNode name, CArchetypeRoot owner, string path) =>
-        name.Effective.FindAttributes("defining_code").SelectMany(attribute => attribute.Children).ToArray() switch
+    /// <summary>The codes of a <c>DV_CODED_TEXT</c> name with local codes; <see langword="null"/> for another form.</summary>
+    private IReadOnlyList<string>? LocalCodes(TemplateNode name, string path) =>
+        OnlyObject(name, "defining_code", path, out var code) && code is CCodePhrase { CodeList.Count: > 0, ReferenceSetUri: null, TerminologyId: null or Local } phrase
+            ? phrase.CodeList
+            : null;
+
+    /// <summary>
+    /// Reads the objects of <paramref name="name"/>'s attributes named <paramref name="attribute"/> until their shape is
+    /// decided, one work unit per attribute and per object before it is read: <see langword="false"/> at a second object,
+    /// so no more than two are read however many there are; else <see langword="true"/> with the one object in
+    /// <paramref name="only"/>, or <see langword="null"/> when there is none.
+    /// </summary>
+    private bool OnlyObject(TemplateNode name, string attribute, string path, out CObject? only)
+    {
+        only = null;
+        var attributes = name.Effective.FindAttributes(attribute);
+
+        // Indexed rather than enumerated, so reading the shape allocates nothing per attribute.
+        for (var index = 0; index < attributes.Count; index++)
         {
-            [CCodePhrase { CodeList.Count: > 0, ReferenceSetUri: null, TerminologyId: null or Local } phrase] =>
-                phrase.CodeList.Select(code => Default(context.Localize(owner, code, path), code, path)),
-            _ => null,
-        };
+            context.ChargeWork(1, path);
+            var objects = attributes[index].Children;
+            for (var child = 0; child < objects.Count; child++)
+            {
+                context.ChargeWork(1, path);
+                if (only is not null)
+                {
+                    only = null;
+                    return false;
+                }
+
+                only = objects[child];
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Returns the bindings of <paramref name="code"/> in <paramref name="owner"/> by terminology, in document order; a

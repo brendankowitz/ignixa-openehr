@@ -277,8 +277,8 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 - Depth counts removed levels and expanded references too, so a level that does not appear in the JSON still
   uses depth.
 - Nodes counts every node created (removed and synthetic ones too) and every input list item.
-- Work counts one unit per constraint object or attribute visited, reference step, term lookup, name
-  alternative, sibling id assignment and binding; for indexing the ontologies when generation starts, one per
+- Work counts one unit per constraint object or attribute visited, reference step, term lookup, listed name or
+  code of an explicit name constraint, sibling id assignment and binding; for indexing the ontologies when generation starts, one per
   ontology, one per language of each ontology and, when an ontology repeats an archetype id and language already
   indexed, one per term it merges plus, on the first such merge, one per term already indexed (copied once); for
   indexing the template defaults by path when generation starts, one per default plus one per character of its
@@ -290,6 +290,13 @@ Constraints an input cannot express are never dropped silently; each one is a wa
 - Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
   when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
   code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing.
+- An explicit `name` constraint is charged at its `name` path: one unit for the `name` attribute and one per object
+  of it, as for any attribute; for each such object, one unit per attribute and object of its `value` (text) or
+  `defining_code` (coded text), each charged before it is inspected. Reading stops at a second object, which leaves
+  the name unrepresented, so no more than two are read however many there are. Then one unit per listed name or
+  code, repeats included, before the code's term is looked up or the name is compared with those already kept. Each
+  unit is charged before the read, lookup or comparison it pays for, so a refusal there comes before that name is
+  built, and before the `unrepresented-constraint` warning of a form that is not represented.
 - Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` codes.
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
   refuses the generation instead. This includes the template resolver's own work (see Internal references).

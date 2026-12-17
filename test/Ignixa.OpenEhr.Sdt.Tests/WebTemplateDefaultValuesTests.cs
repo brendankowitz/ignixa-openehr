@@ -272,7 +272,7 @@ public class WebTemplateDefaultValuesTests
         var value = one.Source!.DefaultValues.ShouldHaveSingleItem();
         var indexing = 1 + value.DifferentialPath.Length + value.RmAttributeName.Length;
         (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits)
-            .ShouldBe((32, 44, 32 + indexing + 9 + 1 + 1, 44 + indexing + 9 + 3 + 3));
+            .ShouldBe((34, 46, 34 + indexing + 9 + 1 + 1, 46 + indexing + 9 + 3 + 3));
     }
 
     // A default that cannot be mapped is not re-parsed, but every node on its path still examines it: names x defaults
