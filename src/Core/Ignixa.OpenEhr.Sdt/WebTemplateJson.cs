@@ -15,6 +15,10 @@ public static class WebTemplateJson
     /// <summary>The media type of the web template JSON format.</summary>
     public const string MediaType = "application/openehr.wt+json";
 
+    // Each tree level is two JSON levels (node object, children array). The template object and the deepest
+    // node's inputs, list item, validation and range add at most 8 more, so 256 tree levels always fit.
+    private const int MaxJsonDepth = (2 * WebTemplateOptions.MaxDepthLimit) + 8;
+
     /// <summary>
     /// Serializes <paramref name="template"/> to a JSON string. Strings are escaped with
     /// <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>, so the output is JSON, not HTML: encode it before
@@ -54,6 +58,7 @@ public static class WebTemplateJson
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             Indented = options.Indented,
             NewLine = "\n",
+            MaxDepth = MaxJsonDepth,
         };
         using (var writer = new Utf8JsonWriter(output, writerOptions))
         {

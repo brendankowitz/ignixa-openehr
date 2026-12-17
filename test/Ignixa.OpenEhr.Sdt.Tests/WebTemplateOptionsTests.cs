@@ -35,6 +35,14 @@ public class WebTemplateOptionsTests
     }
 
     [Fact]
+    public void GivenDepthAboveTheCap_WhenSet_ThenItIsRejected()
+    {
+        new WebTemplateOptions { MaxDepth = 256 }.MaxDepth.ShouldBe(256);
+        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxDepth = 257 });
+        Should.Throw<ArgumentOutOfRangeException>(() => new WebTemplateOptions { MaxDepth = int.MaxValue });
+    }
+
+    [Fact]
     public void GivenPositiveLimits_WhenSet_ThenTheyAreKept()
     {
         var options = new WebTemplateOptions { MaxDepth = 1, MaxNodes = 2, MaxWorkUnits = 3, MaxTextCharacters = 4, MaxReferenceHops = 5, DefaultLanguage = "de" };

@@ -8,13 +8,21 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>Resource limits and language settings for generating one web template.</summary>
 public sealed record WebTemplateOptions
 {
-    /// <summary>Maximum nesting depth of the web template, counting collapsed levels and expanded internal references. Default 128.</summary>
+    /// <summary>The largest allowed <see cref="MaxDepth"/>. The JSON writer's nesting limit is derived from it.</summary>
+    internal const int MaxDepthLimit = 256;
+
+    /// <summary>
+    /// Maximum nesting depth of the web template, counting collapsed levels and expanded internal references.
+    /// Default 128; at most 256, so the serialized JSON (two JSON levels per tree level) stays within the writer's nesting limit.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive or is above 256.</exception>
     public int MaxDepth
     {
         get;
         init
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value, MaxDepthLimit);
             field = value;
         }
     } = 128;

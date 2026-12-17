@@ -244,6 +244,28 @@ public class WebTemplateJsonTests
     }
 
     [Fact]
+    public void GivenTreeAtTheDepthCapWithNestedInputs_WhenSerialized_ThenItSucceeds()
+    {
+        var range = new WebTemplateInterval(WebTemplateScalar.FromInteger(0), true, WebTemplateScalar.FromInteger(10), true);
+        var input = new WebTemplateInput(WebTemplateInputType.CodedText)
+        {
+            List = [new WebTemplateInputValue("at1") { Validation = new WebTemplateValidation(range: range) }],
+            Validation = new WebTemplateValidation(range: range),
+        };
+        var node = new WebTemplateNode("leaf", "ELEMENT", "/leaf", 0, 1) { Inputs = [input] };
+        const int TreeLevels = 256;
+        for (var level = 1; level < TreeLevels; level++)
+        {
+            node = new WebTemplateNode("n" + level, "ITEM_TREE", "/n", 0, 1) { Children = [node] };
+        }
+
+        var json = Json(node);
+
+        json.Count(c => c == '{').ShouldBeGreaterThan(TreeLevels);
+        System.Text.Json.JsonDocument.Parse(json, new System.Text.Json.JsonDocumentOptions { MaxDepth = 600 }).Dispose();
+    }
+
+    [Fact]
     public void GivenLimitEqualToOutputSize_WhenSerialized_ThenItSucceeds()
     {
         var template = LargeTemplate();
