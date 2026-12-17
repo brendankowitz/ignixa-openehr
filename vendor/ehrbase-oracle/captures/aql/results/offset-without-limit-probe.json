@@ -1,0 +1,16 @@
+{
+  "id": "offset-without-limit-probe",
+  "title": "OFFSET without LIMIT (probe)",
+  "features": [
+    "offset",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value OFFSET 40",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 61 mismatched input 'OFFSET' expecting {<EOF>, LIMIT, '--'}"
+  }
+}

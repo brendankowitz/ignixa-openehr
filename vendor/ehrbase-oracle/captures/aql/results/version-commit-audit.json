@@ -1,0 +1,41 @@
+{
+  "id": "version-commit-audit",
+  "title": "VERSION commit_audit fields",
+  "features": [
+    "version"
+  ],
+  "q": "SELECT v/commit_audit/change_type/value, v/commit_audit/change_type/defining_code/code_string, v/commit_audit/system_id FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT v/commit_audit/change_type/value, v/commit_audit/change_type/defining_code/code_string, v/commit_audit/system_id FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "v/commit_audit/change_type/value",
+        "name": "#0"
+      },
+      {
+        "path": "v/commit_audit/change_type/defining_code/code_string",
+        "name": "#1"
+      },
+      {
+        "path": "v/commit_audit/system_id",
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        "modification",
+        "251",
+        "{{SYSTEM_ID}}"
+      ]
+    ]
+  }
+}

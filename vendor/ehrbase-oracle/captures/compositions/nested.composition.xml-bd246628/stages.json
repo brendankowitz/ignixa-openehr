@@ -1,0 +1,17 @@
+{
+  "case": "nested.composition.xml-bd246628",
+  "source": "openehr-cnf-templates/valid_templates/nested/nested.composition.xml",
+  "sha256": "00cb88a8e44e0c62050f0445f56eaa40b279581eb8adf3946aec2d31e4aa8be9",
+  "template_id": "nested.en.v1",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-SECTION.nested.v1, 1]/items[openEHR-EHR-INSTRUCTION.nested.v1, 1]: Invariant Is_archetypeRoot failed on type INSTRUCTION"
+      }
+    }
+  }
+}

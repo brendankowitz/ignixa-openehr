@@ -19,9 +19,9 @@ public sealed class AqlColumn : AqlNode
     public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position, AqlPosition aliasPosition)
         : base(position)
     {
-        if (expression is not (AqlIdentifiedPath or AqlAggregate))
+        if (expression is not (AqlIdentifiedPath or AqlAggregate or AqlFunctionCall or AqlLiteral))
         {
-            throw new ArgumentException("A column is an identified path or aggregate.", nameof(expression));
+            throw new ArgumentException("A column is an identified path, aggregate, function call, or literal.", nameof(expression));
         }
 
         if (alias is not null)

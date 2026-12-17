@@ -10,10 +10,6 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 public class IssueTests
 {
     [Theory]
-    [InlineData("SELECT TOP 10 c FROM COMPOSITION c", "TOP", 8)]
-    [InlineData("SELECT SUM(o/x) FROM OBSERVATION o", "SUM() function", 8)]
-    [InlineData("SELECT 'x' FROM COMPOSITION c", "non-path column", 8)]
-    [InlineData("SELECT c FROM VERSION v CONTAINS COMPOSITION c", "VERSION containment", 15)]
     [InlineData("SELECT e FROM EHR e[system_id/value='node1']", "EHR predicate other than ehr_id/value", 20)]
     [InlineData("SELECT e FROM EHR e[ehr_id[at0001]/value='x']", "EHR predicate other than ehr_id/value", 20)]
     [InlineData("SELECT e FROM EHR e[ehr_id/value[at0001]='x']", "EHR predicate other than ehr_id/value", 20)]
@@ -63,17 +59,11 @@ public class IssueTests
     [InlineData("SELECT c FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o WHERE o/items[archetype_node_id='x' and archetype_node_id=at0001]/value = 1", "multiple archetype node ids in predicate", 125)]
     [InlineData("SELECT o/items[name/value='x' and archetype_node_id=Systolic] FROM OBSERVATION o", "path or unquoted value in predicate", 53)]
     [InlineData("SELECT o/items[name/value='x' and archetype_node_id!=at0042] FROM OBSERVATION o", "path or unquoted value in predicate", 54)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = NULL", "NULL literal", 41)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {http://snomed.info/id/12345}", "URI in MATCHES", 48)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', 'url=x')}", "TERMINOLOGY() function", 48)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES TERMINOLOGY('expand', 'local', 'panel')", "TERMINOLOGY() function", 47)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id!='openEHR-EHR-COMPOSITION.triage.v1']", "class predicate other than archetype id", 28)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='at0001']", "class predicate other than archetype id", 28)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id=at0001]", "class predicate other than archetype id", 28)]
     [InlineData("SELECT c FROM COMPOSITION c[archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1' and name/value='Triage']", "class predicate other than archetype id", 28)]
     [InlineData("SELECT c FROM COMPOSITION c[name/archetype_node_id='openEHR-EHR-COMPOSITION.triage.v1']", "class predicate other than archetype id", 28)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE LENGTH(c/name/value) > 3", "LENGTH() function", 35)]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a > current_date()", "CURRENT_DATE() function", 41)]
     public void GivenUnsupportedConstruct_WhenParsed_ThenSingleUnsupportedIssueNamesConstructAndPosition(string text, string construct, int column)
     {
         AqlIssue issue = Aql.SingleIssue(text);

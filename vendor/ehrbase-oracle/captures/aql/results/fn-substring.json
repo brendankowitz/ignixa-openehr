@@ -1,0 +1,16 @@
+{
+  "id": "fn-substring",
+  "title": "SUBSTRING in SELECT",
+  "features": [
+    "function-string",
+    "boundary-probe"
+  ],
+  "q": "SELECT SUBSTRING(c/name/value, 1, 2) FROM COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

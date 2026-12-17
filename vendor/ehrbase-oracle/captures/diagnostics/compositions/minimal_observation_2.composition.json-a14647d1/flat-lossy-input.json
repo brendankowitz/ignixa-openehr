@@ -1,0 +1,22 @@
+{
+  "minimal/category|terminology": "openehr",
+  "minimal/category|value": "event",
+  "minimal/category|code": "433",
+  "minimal/minimal:0/text": "second value",
+  "minimal/minimal:0/time": "2021-09-22T22:06:22.359-03:00",
+  "minimal/minimal:0/language|code": "en",
+  "minimal/minimal:0/language|terminology": "ISO_639-1",
+  "minimal/minimal:0/encoding|code": "UTF-8",
+  "minimal/minimal:0/encoding|terminology": "IANA_character-sets",
+  "minimal/language|terminology": "ISO_639-1",
+  "minimal/language|code": "en",
+  "ctx/time": "2021-10-16T16:16:16.166-03:00",
+  "ctx/setting": "225",
+  "ctx/participation_mode:0": "not specified",
+  "ctx/participation_name:0": "Daniel Duncan",
+  "ctx/participation_function:0": "companion",
+  "minimal/territory|terminology": "ISO_3166-1",
+  "minimal/territory|code": "UY",
+  "minimal/composer|name": "Dr. House",
+  "minimal/_name": "H_Minimal"
+}

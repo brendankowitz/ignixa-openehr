@@ -1,0 +1,16 @@
+{
+  "id": "fn-contains",
+  "title": "CONTAINS string function in SELECT",
+  "features": [
+    "function-string",
+    "boundary-probe"
+  ],
+  "q": "SELECT CONTAINS(c/name/value, 'Min') FROM COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

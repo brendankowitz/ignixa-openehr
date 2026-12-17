@@ -1,0 +1,16 @@
+{
+  "id": "fn-length-where",
+  "title": "LENGTH in WHERE",
+  "features": [
+    "function-string",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE LENGTH(c/name/value) > 7",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Functions are not supported in WHERE"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "case": "nested.en.v1__full_without_links.json-bb2a8789",
+  "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json",
+  "sha256": "5a977f102932ccfb710eb4b1da7924a9d20d7ffe97a49c76e22f3203bf3f4d75",
+  "template_id": "nested.en.v1",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 204,
+      "version_uid": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    },
+    "read:JSON": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid} Accept: application/json",
+      "status": 200,
+      "content_type": "application/json",
+      "file": "compositions/nested.en.v1__full_without_links.json-bb2a8789/canonical.json"
+    },
+    "read:FLAT": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=FLAT Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.flat.schema+json",
+      "file": "compositions/nested.en.v1__full_without_links.json-bb2a8789/flat.json"
+    },
+    "read:STRUCTURED": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=STRUCTURED Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.structured.schema+json",
+      "file": "compositions/nested.en.v1__full_without_links.json-bb2a8789/structured.json"
+    },
+    "reingest:FLAT": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "flat.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/nesting/_uid",
+          "before": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [nesting/_participation:0|name, nesting/start_time, nesting/setting|value, nesting/_participation:0/relationship|terminology, nesting/setting|code, nesting/_participation:0|mode, nesting/setting|terminology, nesting/_participation:0|function, nesting/_participation:0/relationship|value, nesting/_participation:0/relationship|code]"
+      }
+    },
+    "reingest:STRUCTURED": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "structured.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/nesting/_uid",
+          "before": "<list 1>"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=STRUCTURED&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [nesting/start_time, nesting/_participation/relationship|code, nesting/_participation|name, nesting/_participation/relationship|value, nesting/setting|value, nesting/_participation/relationship|terminology, nesting/_participation|function, nesting/setting|code, nesting/setting|terminology, nesting/_participation|mode]"
+      }
+    },
+    "reingest:FLAT:ctx-adapted": {
+      "kind": "adapted, value-preserving: emitted context keys renamed to SDK ctx/ keys",
+      "key_map": {
+        "nesting/start_time": "ctx/time",
+        "nesting/setting|code": "ctx/setting",
+        "nesting/_participation:0|name": "ctx/participation_name:0",
+        "nesting/_participation:0|mode": "ctx/participation_mode:0",
+        "nesting/_participation:0|function": "ctx/participation_function:0"
+      },
+      "implied_dropped": [
+        "nesting/setting|value",
+        "nesting/setting|terminology"
+      ],
+      "unmapped_kept": [
+        "nesting/_participation:0/relationship|terminology",
+        "nesting/_participation:0/relationship|code",
+        "nesting/_participation:0/relationship|value"
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [nesting/_participation:0/relationship|terminology, nesting/_participation:0/relationship|value, nesting/_participation:0/relationship|code]"
+      }
+    },
+    "reingest:FLAT:lossy-diagnostic": {
+      "kind": "LOSSY diagnostic, never an expectation; details only under diagnostics/",
+      "status": 204,
+      "diagnostic_log": "diagnostics/compositions/nested.en.v1__full_without_links.json-bb2a8789/flat-lossy-stage.json"
+    }
+  }
+}

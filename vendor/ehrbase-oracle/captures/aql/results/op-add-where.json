@@ -1,0 +1,16 @@
+{
+  "id": "op-add-where",
+  "title": "Arithmetic + operator in WHERE",
+  "features": [
+    "operator-arithmetic",
+    "boundary-probe"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude + 1 > 80",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 159 no viable alternative at input 'ev/data[at0001]/items[at0002]/value/magnitude+'"
+  }
+}

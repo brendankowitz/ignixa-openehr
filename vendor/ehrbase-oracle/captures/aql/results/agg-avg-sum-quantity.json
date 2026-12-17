@@ -1,0 +1,35 @@
+{
+  "id": "agg-avg-sum-quantity",
+  "title": "AVG and SUM over DV_QUANTITY magnitude",
+  "features": [
+    "avg",
+    "sum"
+  ],
+  "q": "SELECT AVG(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT AVG(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        80.0333333333333333,
+        720.3
+      ]
+    ]
+  }
+}

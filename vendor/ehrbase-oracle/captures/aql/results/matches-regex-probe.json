@@ -1,0 +1,16 @@
+{
+  "id": "matches-regex-probe",
+  "title": "MATCHES with a regex (probe)",
+  "features": [
+    "matches",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {/^[A-C]_.*$/}",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 66 mismatched input '{/^[A-C]_.*$/}' expecting {TERMINOLOGY, '{'}"
+  }
+}

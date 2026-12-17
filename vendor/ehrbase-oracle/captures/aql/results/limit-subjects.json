@@ -1,0 +1,42 @@
+{
+  "id": "limit-subjects",
+  "title": "LIMIT and OFFSET on EHR subjects",
+  "features": [
+    "limit",
+    "offset",
+    "ehr-metadata",
+    "order-by"
+  ],
+  "q": "SELECT e/ehr_status/subject/external_ref/id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value LIMIT 3 OFFSET 7",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/subject/external_ref/id/value FROM EHR_STATUS s ORDER BY s/subject/external_ref/id/value ASC LIMIT 3 OFFSET 7",
+      "fetch": 3,
+      "offset": 7,
+      "resultsize": 3
+    },
+    "columns": [
+      {
+        "path": "s/subject/external_ref/id/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "77777777-7777-7777-7777-777777777777"
+      ],
+      [
+        "88888888-8888-8888-8888-888888888888"
+      ],
+      [
+        "99999999-9999-9999-9999-999999999999"
+      ]
+    ]
+  }
+}

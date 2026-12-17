@@ -1,0 +1,37 @@
+{
+  "id": "where-integer-vs-real-numerator",
+  "title": "Integer literal against a stored integral numerator",
+  "features": [
+    "where-compare"
+  ],
+  "q": "SELECT a/description[at0001]/items[at0002]/value/numerator FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1] WHERE a/description[at0001]/items[at0002]/value/numerator = 7",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT a/description[at0001]/items[at0002]/value/numerator FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1] WHERE a/description[at0001]/items[at0002]/value/numerator = 7",
+      "resultsize": 3
+    },
+    "columns": [
+      {
+        "path": "a/description[at0001]/items[at0002]/value/numerator",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        7.0
+      ],
+      [
+        7.0
+      ],
+      [
+        7.0
+      ]
+    ]
+  }
+}

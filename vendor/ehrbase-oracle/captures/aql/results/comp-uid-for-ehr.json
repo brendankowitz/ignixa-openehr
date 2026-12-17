@@ -1,0 +1,53 @@
+{
+  "id": "comp-uid-for-ehr",
+  "title": "Composition uids for one EHR",
+  "features": [
+    "composition-metadata",
+    "ehr-metadata"
+  ],
+  "q": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c) WHERE s/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "resultsize": 5
+    },
+    "columns": [
+      {
+        "path": "c/uid/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "{{COMPOSITION:EHR01/minimal_action2_1}}::{{SYSTEM_ID}}::1",
+        "minimal_action_2"
+      ],
+      [
+        "{{COMPOSITION:EHR01/minimal_admin_1}}::{{SYSTEM_ID}}::1",
+        "minimal_admin.en.v1"
+      ],
+      [
+        "{{COMPOSITION:EHR01/minimal_evaluation_1}}::{{SYSTEM_ID}}::3",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "{{COMPOSITION:EHR01/minimal_instruction_1}}::{{SYSTEM_ID}}::1",
+        "minimal_instruction.en.v1"
+      ],
+      [
+        "{{COMPOSITION:EHR01/minimal_observation_1}}::{{SYSTEM_ID}}::1",
+        "minimal_observation.en.v1"
+      ]
+    ]
+  }
+}

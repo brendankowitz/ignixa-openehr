@@ -1,0 +1,48 @@
+# Dev-only EHRbase differential oracle stack. Never a runtime or CI dependency of ignixa-openehr.
+# Operated only through generate_oracle.py, which passes `--env-file tools/.env -p oehr-oracle`.
+# Every secret is required interpolation (${VAR:?}); none has a default and none appears in argv.
+# Both services publish on loopback only. Do not run `docker compose config` (it prints secrets).
+name: oehr-oracle
+
+services:
+  ehrdb:
+    # ehrbase/ehrbase-v2-postgres:16.2, the database image pinned by upstream v2.39.0 docker-compose.yml.
+    image: ehrbase/ehrbase-v2-postgres:16.2@sha256:abe14e8f9ba33cabc9946c6c17c5aa95b64b35387f266cd20a894149203196d7
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ORACLE_POSTGRES_PASSWORD:?set in tools/.env}
+      EHRBASE_USER_ADMIN: ehrbase
+      EHRBASE_PASSWORD_ADMIN: ${ORACLE_DB_ADMIN_PASSWORD:?set in tools/.env}
+      EHRBASE_USER: ehrbase_restricted
+      EHRBASE_PASSWORD: ${ORACLE_DB_PASSWORD:?set in tools/.env}
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  ehrbase:
+    image: ehrbase/ehrbase:2.39.0@sha256:ffc2c879b9c770f0b49357881a07778a37ae3fb2c6c4e1c9c58a2212f7427976
+    depends_on:
+      ehrdb:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://ehrdb:5432/ehrbase
+      DB_USER_ADMIN: ehrbase
+      DB_PASS_ADMIN: ${ORACLE_DB_ADMIN_PASSWORD:?set in tools/.env}
+      DB_USER: ehrbase_restricted
+      DB_PASS: ${ORACLE_DB_PASSWORD:?set in tools/.env}
+      # "ehrdb" is the creating_system_id carried by the CNF canonical fixtures (::ehrdb::1 version
+      # uids); EHRbase rejects a client uid whose system id differs from SERVER_NODENAME.
+      SERVER_NODENAME: ehrdb
+      SECURITY_AUTHTYPE: BASIC
+      SECURITY_AUTHUSER: oracle
+      SECURITY_AUTHPASSWORD: ${ORACLE_API_PASSWORD:?set in tools/.env}
+      SECURITY_AUTHADMINUSER: oracle-admin
+      SECURITY_AUTHADMINPASSWORD: ${ORACLE_API_ADMIN_PASSWORD:?set in tools/.env}
+      # Admin API: lets the generator replace a template that shares a template_id (duplicate CNF OPTs).
+      ADMINAPI_ACTIVE: "true"
+    ports:
+      - "127.0.0.1:18380:8080"

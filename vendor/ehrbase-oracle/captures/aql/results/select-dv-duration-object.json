@@ -1,0 +1,82 @@
+{
+  "id": "select-dv-duration-object",
+  "title": "DV_DURATION objects",
+  "features": [
+    "object-select"
+  ],
+  "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1]",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1]",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "i/activities[at0001]/description[at0002]/items[at0003]/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT1H"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT1H"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT30M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT30M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT30M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT40M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT40M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT50M"
+        }
+      ],
+      [
+        {
+          "_type": "DV_DURATION",
+          "value": "PT50M"
+        }
+      ]
+    ]
+  }
+}

@@ -26,7 +26,9 @@ public class FuzzTests
         "EHR", "COMPOSITION", "OBSERVATION", "VERSION", "e", "c", "o", "x", "ehr_id", "value", "name", "items",
         "at0001", "id3.1", "openEHR-EHR-OBSERVATION.blood_pressure.v1", "$p", "$", "'s'", "\"d\"", "'2024-01-01'",
         "'open", "1", "-2", "3.5", "99999999999999999999", "/", "[", "]", "(", ")", "{", "}", ",", "*", "=", "!=",
-        "<", "<=", ">", ">=", "-", "--c\n", "\n", "\r", "#", "\\", ":", ".",
+        "<", "<=", ">", ">=", "-", "--c\n", "\n", "\r", "#", "\\", ":", ".", "AVG", "LENGTH(", "ABS(", "SUBSTRING(",
+        "CONCAT_WS(", "NOW()", "TERMINOLOGY(", "LATEST_VERSION", "ALL_VERSIONS", "VERSIONED_OBJECT", "FORWARD", "BACKWARD",
+        "terminology://x", "http://snomed.info/id/1", "uid", "time_created",
     ];
 
     private static readonly string[] ValidQueries =
@@ -34,6 +36,7 @@ public class FuzzTests
         "SELECT e/ehr_id/value AS patient, COUNT(DISTINCT c) AS n FROM EHR e[ehr_id/value=$ehrId] CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.encounter.v1]",
         "SELECT o/data[at0001]/events[at0006, 'any event']/data[at0003]/items[at0004 and name/value='Systolic']/value FROM OBSERVATION o WHERE o/a >= 1.5 OR NOT EXISTS o/b ORDER BY o/c DESC LIMIT 5 OFFSET 1",
         "SELECT c FROM EHR CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) AND COMPOSITION d WHERE c/name/value LIKE 'a*' AND o/x MATCHES {'a', $b, -3}",
+        "SELECT DISTINCT TOP 5 BACKWARD c/uid/value, LENGTH(c/name/value) AS n, NULL, 1.5 FROM EHR e CONTAINS VERSION v[LATEST_VERSION] CONTAINS COMPOSITION c[uid/value=$u] CONTAINS OBSERVATION o WHERE ABS(o/x) > 2 AND o/y MATCHES {terminology://fhir.hl7.org/ValueSet/x} AND o/z MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', $url), 'a'}",
     ];
 
     [Fact]
@@ -129,6 +132,8 @@ public class FuzzTests
     [InlineData("c/a[")]
     [InlineData("c/a[x/a")]
     [InlineData("((c/a = 1) AND ")]
+    [InlineData("ABS(")]
+    [InlineData("c/a MATCHES {")]
     public Task GivenNearLimitAdversarialRepetition_WhenParsed_ThenParserReturnsIssuesWithinDeadline(string unit) => WithinDeadline(() =>
     {
         const string Prefix = "SELECT c FROM COMPOSITION c WHERE ";
@@ -155,6 +160,16 @@ public class FuzzTests
         }
 
         result.IsSuccess.ShouldBe(result.Issues.IsEmpty, text);
+        if (result.Query is { } query)
+        {
+            // A parsed query always renders to text that parses back to the same rendering.
+            string rendered = query.ToString();
+            AqlParseResult reparsed = AqlParser.Parse(rendered);
+            reparsed.Issues.ShouldBeEmpty(text);
+            reparsed.Query.ShouldNotBeNull().ToString().ShouldBe(rendered, text);
+            reparsed.Query.Features.SetEquals(query.Features).ShouldBeTrue(text);
+        }
+
         int lines = text.Split(["\r\n", "\n", "\r"], StringSplitOptions.None).Length;
         foreach (AqlIssue issue in result.Issues)
         {

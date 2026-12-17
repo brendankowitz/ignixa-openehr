@@ -1,0 +1,30 @@
+{
+  "id": "limit-zero",
+  "title": "LIMIT 0",
+  "features": [
+    "limit",
+    "empty"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value LIMIT 0",
+  "ordered": true,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value ASC LIMIT 0",
+      "fetch": 0,
+      "offset": 0,
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": []
+  }
+}

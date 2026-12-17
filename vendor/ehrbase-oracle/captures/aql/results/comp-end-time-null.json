@@ -1,0 +1,45 @@
+{
+  "id": "comp-end-time-null",
+  "title": "Absent context end_time",
+  "features": [
+    "composition-metadata",
+    "null-result"
+  ],
+  "q": "SELECT c/name/value, c/context/end_time/value FROM COMPOSITION c WHERE c/name/value = 'J_Minimal'",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value, c/context/end_time/value FROM COMPOSITION c WHERE c/name/value = 'J_Minimal'",
+      "resultsize": 3
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/context/end_time/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "J_Minimal",
+        null
+      ],
+      [
+        "J_Minimal",
+        null
+      ],
+      [
+        "J_Minimal",
+        null
+      ]
+    ]
+  }
+}

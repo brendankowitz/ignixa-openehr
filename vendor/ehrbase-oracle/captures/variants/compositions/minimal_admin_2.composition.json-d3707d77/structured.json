@@ -1,0 +1,83 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "ordinal": [
+          {
+            "|code": "at0004",
+            "|ordinal": 2,
+            "|value": "option 2"
+          }
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2021-10-16T11:16:16.166-03:00"
+    ],
+    "setting": [
+      {
+        "|code": "228",
+        "|value": "primary medical care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "10",
+            "|value": "mother"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Alexandra Alamo",
+        "|function": "legal guardian consent author"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. Yamamoto",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "a7c0bdb5-0b46-4db7-90a8-1a74e231361e"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ],
+    "_name": [
+      "B_Minimal"
+    ]
+  }
+}

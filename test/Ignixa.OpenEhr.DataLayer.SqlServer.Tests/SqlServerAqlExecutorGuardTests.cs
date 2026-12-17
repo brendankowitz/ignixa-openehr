@@ -269,7 +269,7 @@ public sealed class SqlServerAqlExecutorGuardTests
     [Theory]
     [InlineData("SELECT o1/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS (OBSERVATION o1[" + Bp + "] OR OBSERVATION o2)", "OR")]
     [InlineData("SELECT e FROM EHR e", "EHR")]
-    [InlineData("SELECT e/time_created/value FROM EHR e", "time_created")]
+    [InlineData("SELECT e/time_created/value FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ENTRY n", "ENTRY")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS FOLDER f", "FOLDER")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS COMPOSITION d", "COMPOSITION")]
@@ -295,6 +295,17 @@ public sealed class SqlServerAqlExecutorGuardTests
         AqlExecutionResult result = await ExecuteAsync(aql);
 
         result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain(named, Case.Insensitive);
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenAParsedTopModifier_WhenExecuting_ThenItIsRefusedWithoutResolving()
+    {
+        AqlExecutionResult result = await ExecuteAsync("SELECT TOP 1 c/name/value FROM COMPOSITION c", fetch: 0);
+
+        AqlExecutionResult.NotSupported unsupported = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
+        unsupported.Scope.ShouldBe(AqlNotSupportedScope.Query);
+        unsupported.Reason.ShouldContain("Top", Case.Insensitive);
         _resolverCalls.ShouldBe(0);
     }
 

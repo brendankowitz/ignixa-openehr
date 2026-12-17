@@ -1,0 +1,56 @@
+{
+  "id": "contains-or-nested-and",
+  "title": "OR of a type and a nested AND",
+  "features": [
+    "contains-or",
+    "contains-and"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR (ACTION a AND EVALUATION ev))",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR (ACTION a AND EVALUATION ev))",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "G_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "G_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "H_Minimal"
+      ],
+      [
+        "Minimal"
+      ],
+      [
+        "Minimal"
+      ],
+      [
+        "Minimal"
+      ],
+      [
+        "Minimal"
+      ]
+    ]
+  }
+}

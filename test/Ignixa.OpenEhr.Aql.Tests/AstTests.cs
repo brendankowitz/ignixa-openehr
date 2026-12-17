@@ -169,6 +169,27 @@ public class AstTests
         { "OFFSET without LIMIT", () => Query(limit: null, offset: 0) },
         { "LIMIT zero", () => Query(limit: 0, offset: null) },
         { "undefined operator", () => new AqlComparison(Path(), (AqlComparisonOperator)99, Parameter(), At) },
+        { "undefined function", () => new AqlFunctionCall((AqlFunction)99, [], At) },
+        { "LENGTH without argument", () => new AqlFunctionCall(AqlFunction.Length, [], At) },
+        { "MOD with one argument", () => new AqlFunctionCall(AqlFunction.Mod, [Path()], At) },
+        { "SUBSTRING with four arguments", () => new AqlFunctionCall(AqlFunction.Substring, [Path(), Parameter(), Parameter(), Parameter()], At) },
+        { "NOW with an argument", () => new AqlFunctionCall(AqlFunction.Now, [Parameter()], At) },
+        { "CONCAT_WS with one argument", () => new AqlFunctionCall(AqlFunction.ConcatWs, [Parameter()], At) },
+        { "TERMINOLOGY with a path argument", () => new AqlFunctionCall(AqlFunction.Terminology, [Path(), Parameter(), Parameter()], At) },
+        { "TERMINOLOGY with an integer argument", () => new AqlFunctionCall(AqlFunction.Terminology, [new AqlIntegerLiteral(1, At), Parameter(), Parameter()], At) },
+        { "null function argument", () => new AqlFunctionCall(AqlFunction.Abs, [null!], At) },
+        { "node id function argument", () => new AqlFunctionCall(AqlFunction.Abs, [new AqlNodeId("at0001", At)], At) },
+        { "default function arguments", () => new AqlFunctionCall(AqlFunction.Now, default, At) },
+        { "function comparison without a function", () => new AqlFunctionComparison(Path(), AqlComparisonOperator.Equal, Parameter(), At) },
+        { "function comparison with a literal left", () => new AqlFunctionComparison(Parameter(), AqlComparisonOperator.Equal, Now(), At) },
+        { "function comparison with undefined operator", () => new AqlFunctionComparison(Now(), (AqlComparisonOperator)99, Parameter(), At) },
+        { "empty MATCHES URI", () => new AqlMatchesUri(Path(), string.Empty, At) },
+        { "MATCHES URI without scheme", () => new AqlMatchesUri(Path(), "snomed", At) },
+        { "MATCHES URI with whitespace", () => new AqlMatchesUri(Path(), "http://a b", At) },
+        { "MATCHES URI with closing brace", () => new AqlMatchesUri(Path(), "http://a}", At) },
+        { "MATCHES TERMINOLOGY without a call", () => new AqlMatchesTerminology(Path(), [Parameter()], At) },
+        { "MATCHES TERMINOLOGY with a non-terminology call", () => new AqlMatchesTerminology(Path(), [Now()], At) },
+        { "MATCHES TERMINOLOGY with a path value", () => new AqlMatchesTerminology(Path(), [Terminology(), Path()], At) },
     };
 
     [Theory]
@@ -301,6 +322,11 @@ public class AstTests
         new AqlIdentifiedPath("o", null, new AqlPath([new AqlPathSegment("value", null, At)], At), At);
 
     private static AqlComparison Comparison() => new AqlComparison(Path(), AqlComparisonOperator.Equal, Parameter(), At);
+
+    private static AqlFunctionCall Now() => new AqlFunctionCall(AqlFunction.Now, [], At);
+
+    private static AqlFunctionCall Terminology() =>
+        new AqlFunctionCall(AqlFunction.Terminology, [new AqlStringLiteral("expand", At), new AqlStringLiteral("local", At), Parameter()], At);
 
     private static AqlQuery Query(int? limit, int? offset) => new AqlQuery(
         new AqlSelect(false, [new AqlColumn(Path(), null, At)], At),

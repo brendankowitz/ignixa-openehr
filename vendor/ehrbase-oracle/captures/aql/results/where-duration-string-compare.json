@@ -1,0 +1,34 @@
+{
+  "id": "where-duration-string-compare",
+  "title": "Duration compared with >",
+  "features": [
+    "where-compare"
+  ],
+  "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] WHERE i/activities[at0001]/description[at0002]/items[at0003]/value/value > 'PT45M'",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] WHERE i/activities[at0001]/description[at0002]/items[at0003]/value/value > 'PT45M'",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "i/activities[at0001]/description[at0002]/items[at0003]/value/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "PT50M"
+      ],
+      [
+        "PT50M"
+      ]
+    ]
+  }
+}

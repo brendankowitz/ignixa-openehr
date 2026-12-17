@@ -1,0 +1,16 @@
+{
+  "id": "where-terminology-probe",
+  "title": "TERMINOLOGY function in MATCHES (probe)",
+  "features": [
+    "terminology",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/category/defining_code/code_string MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', 'url=http://hl7.org/fhir/ValueSet/example')}",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only primitive operands are supported"
+  }
+}
