@@ -266,6 +266,22 @@ public class OpenEhrXmlReaderTests
         XsdDefault(value, "DATA_VALUE").ShouldBeNull();
     }
     [Fact]
+    public void GivenAnElementWithBothValueAndNullFlavour_WhenReadAndValidated_ThenNeitherTheReaderNorRmValidatorRejectsIt()
+    {
+        // Pins the README's statement that the XSD choice (and the matching RM invariant) is checked by neither.
+        var xml = $"<element {Namespaces} archetype_node_id=\"at0001\"><name><value>n</value></name>"
+            + "<value xsi:type=\"DV_BOOLEAN\"><value>true</value></value>"
+            + "<null_flavour><value>unknown</value><defining_code><terminology_id><value>openehr</value></terminology_id><code_string>253</code_string></defining_code></null_flavour>"
+            + "</element>";
+
+        var element = OpenEhrXml.Deserialize<Element>(xml);
+
+        element.Value.ShouldNotBeNull();
+        element.NullFlavour.ShouldNotBeNull();
+        RmValidator.Validate(element).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenADocumentInTheV1Namespace_WhenRead_ThenItIsAccepted()
     {
         var text = OpenEhrXml.Deserialize<DvText>("<dv_text xmlns=\"http://schemas.openehr.org/v1\"><value>x</value></dv_text>");
