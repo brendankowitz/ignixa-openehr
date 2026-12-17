@@ -23,8 +23,10 @@ internal static class Aql
         return result.Issues.ShouldHaveSingleItem();
     }
 
-    public static AqlCondition Where(string condition) =>
-        Parse($"SELECT c FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o WHERE {condition}").Where.ShouldNotBeNull();
+    public static AqlCondition Where(string condition) => Parse(WhereText(condition)).Where.ShouldNotBeNull();
+
+    public static string WhereText(string condition) =>
+        $"SELECT c FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o WHERE {condition}";
 
     public static AqlIdentifiedPath Column(string column) =>
         Parse($"SELECT {column} FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o").Select.Columns.ShouldHaveSingleItem()

@@ -1,0 +1,6 @@
+# Vendored bytes are kept exactly as upstream publishes them: no line-ending conversion, and upstream whitespace
+# (trailing spaces in Demographic.xsd, Ehr.xsd and README.adoc) is not reported by git diff --check.
+* -text -whitespace
+# This repository's own files keep the default whitespace checks.
+SOURCE.md -text !whitespace
+.gitattributes -text !whitespace

@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -25,6 +27,9 @@ public sealed class AqlIdentifiedPath : AqlOperand, IAqlColumnExpression
     public AqlPredicate? Predicate { get; }
 
     public AqlPath? Path { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitIdentifiedPath(this, context);
 
     public override string ToString() => Variable + Predicate + (Path is null ? string.Empty : "/" + Path);
 }

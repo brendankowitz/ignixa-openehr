@@ -5,8 +5,8 @@
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
-/// <summary>A string, integer, real, or boolean literal.</summary>
-public abstract class AqlLiteral : AqlOperand
+/// <summary>A string, integer, real, boolean, or NULL literal; it may also be a SELECT column.</summary>
+public abstract class AqlLiteral : AqlOperand, IAqlColumnExpression
 {
     private protected AqlLiteral(AqlPosition position)
         : base(position)

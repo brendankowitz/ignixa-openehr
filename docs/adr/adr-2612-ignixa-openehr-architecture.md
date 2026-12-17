@@ -1,6 +1,7 @@
 # ADR 2612: Ignixa openEHR, an openEHR server built on Ignixa with FHIR integration
 
 **Status**: Accepted (revision 2; supersedes revision 1, which described a bridge to EHRbase)
+Extended by [ADR 2613](adr-2613-competitive-cdr-fhir-bridge.md) (2026-12-17)
 **Date**: 2026-12-03
 **Deciders**: @brendankowitz
 

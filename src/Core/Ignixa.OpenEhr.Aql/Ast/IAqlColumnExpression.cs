@@ -5,7 +5,10 @@
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
-/// <summary>A SELECT column expression: <see cref="AqlIdentifiedPath"/> or <see cref="AqlAggregate"/>.</summary>
+/// <summary>
+/// A SELECT column expression: <see cref="AqlIdentifiedPath"/>, <see cref="AqlAggregate"/>,
+/// <see cref="AqlFunctionCall"/>, or <see cref="AqlLiteral"/> (including <see cref="AqlNullLiteral"/>).
+/// </summary>
 public interface IAqlColumnExpression
 {
     AqlPosition Position { get; }
