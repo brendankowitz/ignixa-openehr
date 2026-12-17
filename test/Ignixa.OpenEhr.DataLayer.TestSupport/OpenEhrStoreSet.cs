@@ -52,6 +52,12 @@ public sealed record OpenEhrStoreSet(
     public IItemTagStore? ItemTags => VersionedObjects as IItemTagStore;
 
     /// <summary>
+    /// Gets <see cref="Templates"/> as an <see cref="ITemplateLifecycle"/>, or null when the store does not implement that
+    /// optional port. Derived from <see cref="Templates"/>, as the application finds it, so it is always the same store.
+    /// </summary>
+    public ITemplateLifecycle? TemplateLifecycle => Templates as ITemplateLifecycle;
+
+    /// <summary>
     /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
     /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
     /// </summary>

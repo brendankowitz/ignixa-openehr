@@ -19,6 +19,9 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// itself, not from the writer's data object, which the caller may still change: the modifiability check, the subject
 /// uniqueness check and the subject link therefore always agree with the status that is stored. The same snapshot's
 /// root uid must be the version uid (<see cref="From"/>), so the stored content and the version index name one identity.
+/// <see cref="TemplateId"/> (a COMPOSITION's <c>archetype_details.template_id</c>, null for an EHR_STATUS, a deletion or a
+/// composition naming none) is read from the same snapshot, so the template references the store counts are the ones
+/// its stored content names.
 /// </summary>
 internal sealed record StoredVersion(
     string Uid,
@@ -34,7 +37,8 @@ internal sealed record StoredVersion(
     string? DataJson,
     bool EhrIsModifiable,
     SubjectKey? Subject,
-    SubjectLinkIdentity? SubjectLink)
+    SubjectLinkIdentity? SubjectLink,
+    string? TemplateId)
 {
     /// <summary>Captures <paramref name="write"/> as part of the contribution <paramref name="contributionUid"/>.</summary>
     /// <exception cref="OpenEhrJsonException">The audit or data has no canonical JSON form.</exception>
@@ -97,7 +101,8 @@ internal sealed record StoredVersion(
             dataJson,
             status is { IsModifiable: true },
             subject,
-            link);
+            link,
+            (snapshot as Composition)?.ArchetypeDetails?.TemplateId?.Value);
     }
 
     /// <summary>Builds a <see cref="VersionRecord"/> of fresh objects.</summary>

@@ -36,6 +36,10 @@ internal sealed class TenantState
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
     private readonly Dictionary<string, TemplateRecord> _templates = new(StringComparer.Ordinal);
 
+    // The number of stored COMPOSITION versions naming each template id (ordinal), from their stored snapshots: a template
+    // with a count is referenced (ITemplateLifecycle). Versions are never removed, so a count only grows.
+    private readonly Dictionary<string, int> _templateReferences = new(StringComparer.Ordinal);
+
     // Keyed by the qualified name's text (string tuple members compare ordinally) and the numeric version.
     private readonly Dictionary<(string Name, QueryVersion Version), StoredQueryRecord> _storedQueries = [];
 
@@ -223,6 +227,37 @@ internal sealed class TenantState
         lock (_gate)
         {
             return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
+        }
+    }
+
+    // The template, then its references, under the lock that commits serialise on, so no commit naming the template can
+    // apply between the check and the change.
+    public TemplateChangeResult ReplaceTemplate(TemplateRecord replacement)
+    {
+        lock (_gate)
+        {
+            if (CheckTemplateChange(replacement.TemplateId) is { } refused)
+            {
+                return refused;
+            }
+
+            TemplateRecord previous = _templates[replacement.TemplateId];
+            _templates[replacement.TemplateId] = replacement;
+            return new TemplateChangeResult.Replaced(previous);
+        }
+    }
+
+    public TemplateChangeResult DeleteTemplate(string templateId)
+    {
+        lock (_gate)
+        {
+            if (CheckTemplateChange(templateId) is { } refused)
+            {
+                return refused;
+            }
+
+            _templates.Remove(templateId, out TemplateRecord? previous);
+            return new TemplateChangeResult.Deleted(previous!);
         }
     }
 
@@ -449,6 +484,16 @@ internal sealed class TenantState
 
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    private TemplateChangeResult? CheckTemplateChange(string templateId)
+    {
+        if (!_templates.ContainsKey(templateId))
+        {
+            return new TemplateChangeResult.NotFound();
+        }
+
+        return _templateReferences.ContainsKey(templateId) ? new TemplateChangeResult.Referenced() : null;
+    }
 
     // The EHR first, then the target: a versioned object of the target's kind in the EHR and, for a version target, that version.
     private ItemTagResult? CheckItemTagTarget(Guid ehrId, ItemTagTarget target)
@@ -742,6 +787,11 @@ internal sealed class TenantState
         if (write.Kind == VersionedObjectKind.EhrStatus)
         {
             SetSubject(version.EhrId, version.Subject);
+        }
+
+        if (version.TemplateId is { } templateId)
+        {
+            _templateReferences[templateId] = _templateReferences.GetValueOrDefault(templateId) + 1;
         }
     }
 

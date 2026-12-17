@@ -91,9 +91,10 @@ public static class OpenEhrTestRm
 
     /// <summary>
     /// Creates a minimal COMPOSITION with the given name. It conforms to <see cref="TemplateOptXml"/>: its archetype
-    /// details name <see cref="CompositionArchetypeId"/> and <see cref="TemplateId"/>, and its category is event (433).
+    /// details name <see cref="CompositionArchetypeId"/> and <paramref name="templateId"/> (by default
+    /// <see cref="TemplateId"/>, the id of <see cref="TemplateOptXml"/>), and its category is event (433).
     /// </summary>
-    public static Composition Composition(string name = "Test composition") =>
+    public static Composition Composition(string name = "Test composition", string templateId = TemplateId) =>
         new()
         {
             Name = new DvText { Value = name },
@@ -101,7 +102,7 @@ public static class OpenEhrTestRm
             ArchetypeDetails = new Archetyped
             {
                 ArchetypeId = new ArchetypeId { Value = CompositionArchetypeId },
-                TemplateId = new TemplateId { Value = TemplateId },
+                TemplateId = new TemplateId { Value = templateId },
                 RmVersion = "1.1.0",
             },
             Language = CodePhrase("ISO_639-1", "en"),

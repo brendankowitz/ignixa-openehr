@@ -30,6 +30,7 @@ public sealed class InMemoryOpenEhrStore :
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
+    ITemplateLifecycle,
     IStoredQueryStore,
     IItemTagStore,
     IIngestionStore,
@@ -144,6 +145,28 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
         ReadList(tenantId, state => state.ListTemplateSummaries(), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<TemplateChangeResult> ReplaceAsync(TenantId tenantId, TemplateRecord replacement, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(replacement);
+                return state.ReplaceTemplate(replacement);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<TemplateChangeResult> DeleteAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(templateId);
+                return state.DeleteTemplate(templateId);
+            },
+            cancellationToken);
 
     /// <inheritdoc />
     public Task<bool> AddAsync(TenantId tenantId, StoredQueryRecord query, CancellationToken cancellationToken) =>
