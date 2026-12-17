@@ -779,6 +779,15 @@ internal static class PathVectors
         "/data[at0001,'x' and]",
         "/data[at0001,'x' or at0002]",
         "/data[at0001,'x' = 'y']",
+
+        // A conflict is reported as soon as its predicate is read, before the separator after it is examined.
+        "/data[at0001][at0002 or x]",
+        "/data[at0001][at0002 = 'x']",
+        "/data[at0001 and at0002",
+        "/data[name/value='x' and name/value='y'",
+        "/data[1][2 x]",
+        "/data[2][at0001,]",
+        "/data[at0001,'x'][name/value='y',]",
         "/data[at0001][]",
         "/data[at0001][ ]",
         "/data[at0001]['x']",
