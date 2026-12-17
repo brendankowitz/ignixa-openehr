@@ -49,8 +49,10 @@ v0.1 already provides the following.
 
 **Gaps**
 
-The CNF CORE run has 125 of its 265 tests under 21 named exceptions (137 pass, 3 are skipped, 0 fail;
-see the [conformance report](../conformance-report.md)). The server-side ones are:
+The CNF CORE run has 125 of its 265 tests under 19 distinct named exceptions (137 pass, 3 are
+skipped, 0 fail; see the [conformance report](../conformance-report.md)). The registry's 21 entries
+also include NE-011, which is harness configuration with no tests, and NE-012, which records the 3
+skips. The server-side ones are:
 - canonical XML and the non-canonical formats (NE-003, NE-014, NE-015);
 - template re-upload (NE-010, NE-013);
 - DIRECTORY (NE-023);
@@ -110,7 +112,7 @@ and each closes with integrated acceptance at the main head.
      and contribution endpoints. They follow the openEHR SDT specification and ITS-REST media
      types and `format` handling.
 2. **Canonical XML** for every RM type the API accepts or returns. The XSDs come from the openEHR
-   ITS-XML release.
+   ITS-XML release. RAW_XML and TDD are not part of M1.
 3. **Template lifecycle.**
    - Re-upload behaviour as CNF expects.
    - An admin path to replace or delete a template that no data references.
@@ -152,7 +154,9 @@ and each closes with integrated acceptance at the main head.
    - Committed compositions in a configured template set are mapped with `$tofhir` semantics and
      written to the configured FHIR server.
    - The write goes through a transactional outbox: the outbox row is written in the commit
-     transaction, so nothing is lost and nothing is published twice.
+     transaction, so nothing is lost. Delivery is at-least-once, not exactly-once. Target writes
+     are idempotent (conditional create or update keyed by stable ids, version-aware), so a
+     redelivery produces no duplicate resources.
    - Updates and deletes propagate.
    - It is loop-safe with forward sync: FEEDER_AUDIT and FHIR `meta.source` provenance stop an
      echo.
@@ -183,7 +187,9 @@ and each closes with integrated acceptance at the main head.
    - Results are read-only and paged.
    - It also serves IPS `Patient/$summary`.
    - FHIR R4 is required. R4B and R5 are M4.
-7. **Terminology.** A terminology port that the mappings use for code translation and validation.
+7. **Terminology.** A terminology port (C-TERM) that the mappings use for code translation and
+   validation. It is a small interface in Core that FhirConnect depends on. Application or
+   infrastructure code implements it.
    - It is backed by a configured FHIR terminology server (`$translate`, `$validate-code`,
      ConceptMap).
    - A local ConceptMap file is the offline fallback.
@@ -216,8 +222,8 @@ and each closes with integrated acceptance at the main head.
    - Backup and restore.
    - Zero-downtime schema migrations.
 5. **Security.**
-   - Close the v0.1 hardening follow-ups that remain in scope (F231 build context and F189 among
-     them).
+   - Close the v0.1 hardening follow-ups that the follow-up list marks M3 (F231 build context and
+     F189 among them).
    - A `deep` threat audit, which needs the human's yes.
    - An external penetration test. Only the human can commission it, so it is recorded as a human
      action.
@@ -293,7 +299,7 @@ and each closes with integrated acceptance at the main head.
   `DataLayer.SqlServer` gain the matching translation, the indexes, and query-plan budgets.
 - **Domain/Application** gain ports and handlers for:
   - folders (DIRECTORY), stored queries, template lifecycle and physical delete (M1);
-  - the outbox, the reverse-sync job, the terminology port and the FHIR facade (M2);
+  - the outbox, the reverse-sync job and the FHIR facade (M2);
   - the authorization policy and audit sink (M3).
 
   InMemory implements every port. SQL Server implements them through migrations 0005 onward.
@@ -303,7 +309,8 @@ and each closes with integrated acceptance at the main head.
   - the FHIR facade routes under `/tenant/{id}/fhir/`;
   - SMART/OIDC authentication and the audit middleware.
 - **FhirConnect** gains the remaining constructs, the IPS mapping set, and terminology calls
-  through the port.
+  through the C-TERM port. The interface lives in Core; Application or infrastructure code
+  implements it.
 - **Client SDK** gains the new endpoints and formats.
 - **deploy/** gains HAPI FHIR as a second source in compose and, in M3, a Helm chart.
 
@@ -346,7 +353,8 @@ the coordinator.
 
 **M2 and M3 contracts** (C-BRIDGE@1 for the outbox and reverse sync, C-FACADE@1, C-TERM@1,
 C-AUTHZ@1, C-AUDIT@1) are designed in a short addendum before their wave, once M1's shapes have
-settled.
+settled. C-TERM is a Core interface that FhirConnect depends on; Application or infrastructure
+supplies its implementations.
 
 ## Acceptance
 
@@ -366,10 +374,11 @@ Every check is observed at the integrated main head of its milestone.
    - JSON ↔ XML round-trips are semantically equal.
    - XML is accepted and returned on every endpoint that serves RM.
 4. **CNF.**
-   - NE-003, NE-008, NE-010, NE-013, NE-014, NE-015 (except the EHRbase ECIS route) and NE-023
-     are resolved. An exception may be kept only with a primary-spec citation, and is then
-     recorded as an upstream CNF issue. NE-011 is harness configuration and is tracked
-     separately. The API author (m1-10a) owns NE-008.
+   - Resolve NE-003, NE-008, NE-010, NE-013, NE-014 and NE-023, plus the FLAT, STRUCTURED and
+     canonical XML parts of NE-015. NE-015's RAW_XML, TDD and EHRbase ECIS cases remain cited
+     exceptions; RAW_XML and TDD are out of M1 scope. Any other exception may be kept only with a
+     primary-spec citation and is then recorded as an upstream CNF issue. NE-011 is tracked
+     separately as harness configuration. The API author (m1-10a) owns NE-008.
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.
@@ -397,7 +406,9 @@ Every check is observed at the integrated main head of its milestone.
    - create, update and delete propagate both ways;
    - there are no echo loops;
    - a re-run is idempotent;
-   - an outbox crash test shows no loss and no duplicates.
+   - an outbox crash test shows no loss, and redelivery after the crash leaves no duplicate target
+     resources, because target writes are idempotent. Delivery is at-least-once, and the test does
+     not claim exactly-once.
 2. The IPS mapping set round-trips each resource type on committed fixtures, in both directions.
    Fidelity and issues are reported, with no silent drops.
 3. FHIR Connect: every mapping in the vendored corpus loads, or is rejected with a reason the
@@ -472,8 +483,8 @@ Each item gets its acceptance criteria in its design addendum.
    - Consent comes from FHIR Consent resources on the linked FHIR server, read through the policy
      hook. A local override store is optional.
 7. **The v0.1 follow-up list** is committed with this ADR as
-   [`docs/roadmap/v0.1-follow-ups.md`](../roadmap/v0.1-follow-ups.md). M3's security scope is that list's hardening items plus the
-   audit results.
+   [`docs/roadmap/v0.1-follow-ups.md`](../roadmap/v0.1-follow-ups.md). M3's security scope is that
+   list's hardening items marked M3 plus the audit results.
 
 ## What is left to the builder
 
