@@ -41,6 +41,10 @@ internal sealed class TenantState
     // with a count is referenced (ITemplateLifecycle). Versions are never removed, so a count only grows.
     private readonly Dictionary<string, int> _templateReferences = new(StringComparer.Ordinal);
 
+    // Each owner's protected template ids (ITemplateLifecycle.ProtectAsync), never empty: a released owner is removed. Kept
+    // apart from the reference counts, so releasing a protection never frees a referenced template.
+    private readonly Dictionary<string, IReadOnlySet<string>> _protections = new(StringComparer.Ordinal);
+
     // Keyed by the qualified name's text (string tuple members compare ordinally) and the numeric version.
     private readonly Dictionary<(string Name, QueryVersion Version), StoredQueryRecord> _storedQueries = [];
 
@@ -236,8 +240,8 @@ internal sealed class TenantState
         }
     }
 
-    // The template, then its text (the same text is no change, referenced or not), then its references, under the lock
-    // that commits serialise on, so no commit naming the template can apply between the check and the change.
+    // The template, then its text (the same text is no change, referenced or not), then its references and protections,
+    // under the lock that commits serialise on, so no commit naming the template can apply between the check and the change.
     public TemplateChangeResult ReplaceTemplate(TemplateRecord replacement)
     {
         StoredTemplate stored = StoredTemplate.Of(replacement);
@@ -253,7 +257,7 @@ internal sealed class TenantState
                 return new TemplateChangeResult.Unchanged(current.Record);
             }
 
-            if (_templateReferences.ContainsKey(replacement.TemplateId))
+            if (IsReferencedOrProtected(replacement.TemplateId))
             {
                 return new TemplateChangeResult.Referenced();
             }
@@ -274,6 +278,36 @@ internal sealed class TenantState
 
             _templates.Remove(templateId, out StoredTemplate? previous);
             return new TemplateChangeResult.Deleted(previous!.Record);
+        }
+    }
+
+    // Every stated template is checked against the stored revision before the owner's set changes, so a mismatch changes
+    // nothing. The map is the caller's copy, taken before the lock.
+    public TemplateProtectionResult ProtectTemplates(string owner, IReadOnlyDictionary<string, TemplateRevision> templates)
+    {
+        lock (_gate)
+        {
+            string[] mismatched =
+            [
+                .. templates
+                    .Where(entry => !_templates.TryGetValue(entry.Key, out StoredTemplate? stored) || stored.Revision != entry.Value)
+                    .Select(entry => entry.Key),
+            ];
+            if (mismatched.Length > 0)
+            {
+                return new TemplateProtectionResult(mismatched);
+            }
+
+            if (templates.Count == 0)
+            {
+                _protections.Remove(owner);
+            }
+            else
+            {
+                _protections[owner] = templates.Keys.ToHashSet(StringComparer.Ordinal);
+            }
+
+            return TemplateProtectionResult.Protected;
         }
     }
 
@@ -508,8 +542,12 @@ internal sealed class TenantState
             return new TemplateChangeResult.NotFound();
         }
 
-        return _templateReferences.ContainsKey(templateId) ? new TemplateChangeResult.Referenced() : null;
+        return IsReferencedOrProtected(templateId) ? new TemplateChangeResult.Referenced() : null;
     }
+
+    // Referenced by a stored COMPOSITION version, or in some owner's protected set; either refuses a change alike.
+    private bool IsReferencedOrProtected(string templateId) =>
+        _templateReferences.ContainsKey(templateId) || _protections.Values.Any(protectedIds => protectedIds.Contains(templateId));
 
     // The EHR first, then the target: a versioned object of the target's kind in the EHR and, for a version target, that version.
     private ItemTagResult? CheckItemTagTarget(Guid ehrId, ItemTagTarget target)

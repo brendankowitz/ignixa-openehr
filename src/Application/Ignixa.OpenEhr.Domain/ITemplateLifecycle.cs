@@ -9,7 +9,7 @@ using Ignixa.OpenEhr.Domain.Templates;
 namespace Ignixa.OpenEhr.Domain;
 
 /// <summary>
-/// Replaces and deletes a tenant's templates while no stored composition uses them. An optional port of the store that
+/// Replaces and deletes a tenant's templates while no stored composition uses them and no owner protects them. An optional port of the store that
 /// implements <see cref="ITemplateStore"/>: the application finds it on that store instance
 /// (<c>templates as ITemplateLifecycle</c>), and refuses to replace or delete templates (and keeps refusing a re-upload of
 /// a taken template id with different text) unless the store has it and its unit of work declares
@@ -30,6 +30,15 @@ namespace Ignixa.OpenEhr.Domain;
 /// so a commit that stores a composition naming the template is either seen by the check or sees the change.
 /// </para>
 /// <para>
+/// A template is also <em>protected</em> while some owner's protected set names it (<see cref="ProtectAsync"/>): the FHIR
+/// integration's bootstrap protects every template the tenant's FHIR Connect engine was built over, so that nothing the
+/// engine depends on is replaced or deleted under it. A protected template is refused exactly as a referenced one
+/// (<see cref="TemplateChangeResult.Referenced"/>), checked in the same lock or transaction. Protected sets are kept apart
+/// from the references: releasing a protection never frees a template a stored composition names. A persistent store keeps
+/// them across restarts, so its host must reconcile them at start: an owner whose dependency is gone (for the FHIR
+/// integration, a served tenant without it) is released by the host, since nothing else releases it.
+/// </para>
+/// <para>
 /// It is not in the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers: a
 /// store implements it once it subscribes to the DataLayer test support's opt-in <c>TemplateLifecycleContractTests</c>
 /// suite (the in-memory store does; the SQL Server store does not yet).
@@ -48,18 +57,46 @@ public interface ITemplateLifecycle
     /// <see cref="TemplateChangeResult.NotFound"/> (the tenant has no such template),
     /// <see cref="TemplateChangeResult.Unchanged"/> with the template as stored (its text is ordinal-equal to the
     /// replacement's; the stored record, created timestamp included, is kept whether or not it is referenced) or
-    /// <see cref="TemplateChangeResult.Referenced"/>, checked in that order.
+    /// <see cref="TemplateChangeResult.Referenced"/> (referenced or protected), checked in that order.
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="replacement"/> is null.</exception>
     Task<TemplateChangeResult> ReplaceAsync(TenantId tenantId, TemplateRecord replacement, CancellationToken cancellationToken);
 
-    /// <summary>Deletes the tenant's template <paramref name="templateId"/> when it exists and is not referenced.</summary>
+    /// <summary>
+    /// Deletes the tenant's template <paramref name="templateId"/> when it exists and is neither referenced nor protected.
+    /// </summary>
     /// <returns>
     /// <see cref="TemplateChangeResult.Deleted"/> with the template as stored before; otherwise, with nothing changed,
-    /// <see cref="TemplateChangeResult.NotFound"/> or <see cref="TemplateChangeResult.Referenced"/>, checked in that order.
+    /// <see cref="TemplateChangeResult.NotFound"/> or <see cref="TemplateChangeResult.Referenced"/> (referenced or
+    /// protected), checked in that order.
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="templateId"/> is null.</exception>
     Task<TemplateChangeResult> DeleteAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces <paramref name="owner"/>'s protected set of the tenant's templates by exactly the template ids of
+    /// <paramref name="templates"/>, provided each exists with exactly the stated revision (<see cref="TemplateRevision.Of"/>
+    /// of its stored text); otherwise nothing changes. Atomic, in the lock or transaction <see cref="ReplaceAsync"/> and
+    /// <see cref="DeleteAsync"/> take, so a template is never changed between its check here and its protection, and
+    /// idempotent: protecting the same set again changes nothing. An empty map releases the owner. Owners compare
+    /// ordinally and are independent: a template stays protected while any owner's set names it.
+    /// </summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="owner">The owner of the protected set, for example <c>fhir-connect</c>; not empty.</param>
+    /// <param name="templates">The template ids (ordinal) to protect, with the revision each must have; read once.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// <see cref="TemplateProtectionResult.IsSuccess"/> when the set was replaced; otherwise, with nothing changed, the
+    /// template ids the tenant has not or has with another revision, in ordinal order.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tenantId"/> is the default value, or <paramref name="owner"/> is empty.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="owner"/> or <paramref name="templates"/> is null, or a revision of <paramref name="templates"/> is.
+    /// </exception>
+    Task<TemplateProtectionResult> ProtectAsync(
+        TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken);
 }

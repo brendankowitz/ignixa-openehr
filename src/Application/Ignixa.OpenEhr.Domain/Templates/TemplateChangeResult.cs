@@ -8,7 +8,7 @@ namespace Ignixa.OpenEhr.Domain.Templates;
 /// <summary>
 /// The outcome of an <see cref="ITemplateLifecycle"/> operation: what was replaced or deleted, or why nothing was. They
 /// are decided in the order template (<see cref="NotFound"/>), then, for a replacement, its text
-/// (<see cref="Unchanged"/>), then references (<see cref="Referenced"/>).
+/// (<see cref="Unchanged"/>), then references and protections (<see cref="Referenced"/>).
 /// </summary>
 public abstract record TemplateChangeResult
 {
@@ -46,8 +46,8 @@ public abstract record TemplateChangeResult
     public sealed record NotFound : TemplateChangeResult;
 
     /// <summary>
-    /// A COMPOSITION version stored in the tenant names the template (see <see cref="ITemplateLifecycle"/>); nothing
-    /// changed.
+    /// A COMPOSITION version stored in the tenant names the template, or an owner's protected set does (see
+    /// <see cref="ITemplateLifecycle"/>); nothing changed.
     /// </summary>
     public sealed record Referenced : TemplateChangeResult;
 }

@@ -31,6 +31,7 @@ public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreCo
     private const string Labs = "labs";
     private const string VitalsText = "<vitals/>";
     private const string LabsText = "<labs/>";
+    private const string Owner = "fhir-connect";
 
     // Each race test runs this many independent races (a fresh template id and EHR each), so an unserialised store is
     // caught by at least one interleaving rather than by luck.
@@ -320,6 +321,54 @@ public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreCo
     }
 
     [Fact]
+    public async Task GivenAProtectedTemplate_WhenACommitStatingItsRevisionIsCommitted_ThenItIsCommitted()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        await AddAsync(stores, Tenant1, Vitals, VitalsText);
+        await ProtectAsync(stores, Vitals, VitalsText);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+
+        await CommitAsync(stores, Tenant1, Expecting(Create(ehr, compositionUid, Vitals), (Vitals, VitalsText)));
+
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAProtectedTemplate_WhenACommitStatingAnotherRevisionIsCommitted_ThenTemplateChangedAndNothingIsApplied()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        await AddAsync(stores, Tenant1, Vitals, VitalsText);
+        await ProtectAsync(stores, Vitals, VitalsText);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        SourceVersionKey receipt = TestWrites.SourceVersion();
+        ContributionWrite stale = Expecting(Create(ehr, compositionUid, Vitals), (Vitals, "<vitals version=\"0\"/>"));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(
+            Tenant1, stale, TestWrites.Ingestion(receipt, ehr.EhrId, compositionUid, TestRm.At(10)), CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.TemplateChanged(Vitals));
+        await AssertNothingAppliedAsync(stores, ehr.EhrId, stale, compositionUid, receipt);
+    }
+
+    [Fact]
+    public async Task GivenAProtectedTemplateACompositionWasCommittedAgainst_WhenTheProtectionIsReleased_ThenItIsStillReferenced()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        await AddAsync(stores, Tenant1, Vitals, VitalsText);
+        await ProtectAsync(stores, Vitals, VitalsText);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        await CommitAsync(stores, Tenant1, Expecting(Create(ehr, Guid.NewGuid(), Vitals), (Vitals, VitalsText)));
+
+        (await Lifecycle(stores).ProtectAsync(Tenant1, Owner, new Dictionary<string, TemplateRevision>(), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        (await Lifecycle(stores).DeleteAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Referenced());
+        (await Lifecycle(stores).ReplaceAsync(Tenant1, Template(Vitals, "<vitals version=\"2\"/>"), CancellationToken.None))
+            .ShouldBe(new TemplateChangeResult.Referenced());
+    }
+
+    [Fact]
     public async Task GivenACommitAndAReplacementOfItsTemplateStartedTogether_WhenBothComplete_ThenExactlyOneWinsAndTheStateMatchesIt()
     {
         OpenEhrStoreSet stores = await CreateRacingStoresAsync();
@@ -442,6 +491,13 @@ public abstract class TemplateRevisionPreconditionContractTests : OpenEhrStoreCo
 
     private static async Task AddAsync(OpenEhrStoreSet stores, TenantId tenantId, string templateId, string optXml) =>
         (await stores.Templates.AddAsync(tenantId, Template(templateId, optXml), CancellationToken.None)).ShouldBeTrue();
+
+    private async Task ProtectAsync(OpenEhrStoreSet stores, string templateId, string optXml) =>
+        (await Lifecycle(stores).ProtectAsync(
+            Tenant1,
+            Owner,
+            new Dictionary<string, TemplateRevision>(StringComparer.Ordinal) { [templateId] = TemplateRevision.Of(optXml) },
+            CancellationToken.None)).IsSuccess.ShouldBeTrue();
 
     private static ContributionWrite Create(EhrIds ehr, Guid compositionUid, string templateId) =>
         TestWrites.CreateComposition(ehr.EhrId, compositionUid, TestRm.At(1), templateId: templateId);

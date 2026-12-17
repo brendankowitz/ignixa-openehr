@@ -170,6 +170,27 @@ public sealed class InMemoryOpenEhrStore :
             cancellationToken);
 
     /// <inheritdoc />
+    public Task<TemplateProtectionResult> ProtectAsync(
+        TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentException.ThrowIfNullOrEmpty(owner);
+                ArgumentNullException.ThrowIfNull(templates);
+
+                // The caller's map is read once, into an ordinal copy checked here, so the state never holds what it can change.
+                Dictionary<string, TemplateRevision> copy = new(templates, StringComparer.Ordinal);
+                if (copy.Values.Any(revision => revision is null))
+                {
+                    throw new ArgumentNullException(nameof(templates), "A template revision to protect must not be null.");
+                }
+
+                return state.ProtectTemplates(owner, copy);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
     public Task<bool> AddAsync(TenantId tenantId, StoredQueryRecord query, CancellationToken cancellationToken) =>
         Write(
             tenantId,
