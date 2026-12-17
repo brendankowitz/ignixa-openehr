@@ -297,7 +297,51 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
         (await UploadAsync(Other(BloodPressureOptText))).IsSuccess.ShouldBeTrue();
     }
 
-    // Returns optXml with its template id (the first <value> after <template_id>) replaced by templateId.
+    // Once the tenant folder is confirmed absent, the removal of the engine is decided: a cancellation arriving then (here,
+    // during the probe that confirms the absence) must not keep the old engine installed, with or without the lifecycle.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenCancellationAfterTheTenantFolderIsConfirmedAbsent_WhenReloaded_ThenTheEngineIsRemovedAnyway(bool withLifecycle)
+    {
+        _harness.CopyBloodPressure(Tenant);
+        ITemplateStore store = withLifecycle ? _harness.Store : new AddOnlyTemplateStore(_harness.Store);
+        (await BootstrapOverAsync(store)).Value.EngineRegistered.ShouldBeTrue();
+        string tenantFolder = Path.GetFullPath(_harness.TenantFolder(Tenant));
+        using var cancellation = new CancellationTokenSource();
+        int tenantProbes = 0;
+        var handler = new BootstrapFhirConnectHandler(
+            _harness.Settings,
+            store,
+            _harness.Upload,
+            _harness.Registry,
+            new OpenEhrApplicationOptions(),
+            path =>
+            {
+                if (!string.Equals(Path.GetFullPath(path), tenantFolder, StringComparison.Ordinal))
+                {
+                    return BootstrapFhirConnectHandler.AttributesOrAbsent(path);
+                }
+
+                // The second probe of the tenant folder confirms its absence; the request is canceled as it answers.
+                if (++tenantProbes == 2)
+                {
+                    cancellation.Cancel();
+                }
+
+                return null;
+            });
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await handler.HandleAsync(new BootstrapFhirConnectCommand(Tenant), cancellation.Token);
+
+        result.Value.ShouldBe(FhirConnectBootstrapView.NoEngine);
+        tenantProbes.ShouldBe(2);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+        if (withLifecycle)
+        {
+            (await UploadAsync(Other(BloodPressureOptText))).IsSuccess.ShouldBeTrue();
+        }
+    }
     private static string WithTemplateId(string optXml, string templateId)
     {
         const string Value = "<value>Blood Pressure</value>";

@@ -73,8 +73,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// first protects the installed engine's templates and its own together (a template changed since the comparison, for
 /// example by an upload that landed between the comparison and this step, is the "differs" failure, and the installed
 /// engine and its protection are kept), then installs its engine, then narrows the protection to its own templates,
-/// releasing those it dropped; once the first protection succeeded, the installation and the narrowing finish even if the
-/// request is canceled. A narrowing that fails leaves more protected than needed, never less, and throws, the engine
+/// releasing those it dropped. Waiting for its turn is not canceled, and once the first protection succeeded the
+/// installation and the narrowing finish even if the request is canceled, so a canceled request can stop only that first
+/// protection (changing nothing), and a confirmed absence always removes the engine. A narrowing that fails leaves more
+/// protected than needed, never less, and throws, the engine
 /// staying installed. A confirmed absence (no engine) is published before the protection is released, and a failed
 /// bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT file (and the mappings that
 /// use it) and reloads, which releases it, then replaces it, then restores the files with the new text and reloads; a
@@ -541,8 +543,12 @@ public sealed class BootstrapFhirConnectHandler
         TenantId tenantId, long ticket, FhirConnectTenantEngine? engine, IReadOnlyList<ParsedOpt> parsed, CancellationToken cancellationToken)
     {
         Dictionary<string, TemplateRevision> templates = parsed.ToDictionary(opt => opt.Template.TemplateId, opt => opt.Revision, StringComparer.Ordinal);
+
+        // The decision to publish is made, so the wait is not canceled: a canceled request must not keep an engine a
+        // confirmed absence removes, nor fail where there is nothing to protect. The gate is held only for the store calls
+        // below, so the wait is short.
         SemaphoreSlim gate = _registry.PublicationGate(tenantId);
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             // Checked before anything is protected, so a superseded reload changes neither the engine nor the protection.
