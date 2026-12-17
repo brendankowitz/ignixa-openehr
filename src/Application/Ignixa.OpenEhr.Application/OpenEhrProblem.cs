@@ -341,7 +341,8 @@ namespace Ignixa.OpenEhr.Application;
 /// decides "the stored text", "replaced" and "in use" in one atomic step, so concurrent uploads of one new text all
 /// succeed with the first's metadata, even after a composition was committed against it; the one residual
 /// "A template with this template id already exists in the tenant." (409) there is a template deleted after the upload
-/// found its id taken and then taken again by other text before the upload's own add. With the <c>Reject</c> policy every
+/// found its id taken and then taken again by another add, whatever its text (the upload's own text included), before the
+/// upload's one retry, itself an add. With the <c>Reject</c> policy every
 /// upload of a taken id is that last <see cref="AlreadyExists"/> (409).
 /// </description>
 /// </item>

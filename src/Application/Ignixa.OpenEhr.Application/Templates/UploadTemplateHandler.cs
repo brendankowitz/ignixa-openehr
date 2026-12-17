@@ -47,9 +47,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// reason). When the storage can replace templates, the store makes that whole decision atomically
 /// (<see cref="ITemplateLifecycle.ReplaceAsync"/> answers <see cref="TemplateChangeResult.Unchanged"/> for the same text),
 /// so concurrent uploads of one new text write it once and all succeed. A template deleted between the add and the
-/// replacement is added again, once; one taken again meanwhile is <see cref="OpenEhrProblem.AlreadyExists"/>. The
-/// capability is found by type checks on the injected store and unit of work, as <see cref="ListTemplatesHandler"/> finds
-/// its port.
+/// replacement is added again, once; one taken again meanwhile by any add, whatever its text, is
+/// <see cref="OpenEhrProblem.AlreadyExists"/>. The capability is found by type checks on the injected store and unit of
+/// work, as <see cref="ListTemplatesHandler"/> finds its port.
 /// </remarks>
 public sealed class UploadTemplateHandler(
     ITemplateStore templates,

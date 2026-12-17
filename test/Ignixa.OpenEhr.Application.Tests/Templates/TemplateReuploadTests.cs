@@ -201,16 +201,19 @@ public sealed class TemplateReuploadTests
         store.Adds.ShouldBe(2);
     }
 
-    [Fact]
-    public async Task GivenTheTemplateDeletedAndTakenAgainBeforeTheRetry_WhenDifferentTextIsUploaded_ThenAlreadyExistsTakenAfterOneRetry()
+    // The one retry is an add, which any competing add wins, whatever its text: the same text as this upload's included.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenTheTemplateDeletedAndTakenAgainBeforeTheRetry_WhenDifferentTextIsUploaded_ThenAlreadyExistsTakenAfterOneRetry(bool sameTextAsThisUpload)
     {
         await UploadAsync(Original);
-        string third = Original + "\n<!-- third -->";
+        string third = sameTextAsThisUpload ? Different : Original + "\n<!-- third -->";
         var store = new ScriptedTemplateStore(_app.Store)
         {
             BeforeReplace = async () =>
             {
-                // Another request deletes the template and another upload takes the id again with other text.
+                // Another request deletes the template and another upload takes the id again before this upload's retry.
                 await DeleteAsync();
                 (await _app.Store.AddAsync(Tenant, new TemplateRecord(TemplateId, third, "Test", null, _app.Time.GetUtcNow()), CancellationToken.None)).ShouldBeTrue();
             },

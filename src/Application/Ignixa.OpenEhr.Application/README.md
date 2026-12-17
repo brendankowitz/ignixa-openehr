@@ -272,7 +272,7 @@ lists only as an optional response; it now fails, and the conformance owner reco
 | `ReplaceUnreferenced`, the stored text | (none) | 201 | the stored template's metadata |
 | `ReplaceUnreferenced`, other text, unreferenced, storage can replace | (none) | 201 | the new metadata |
 | `ReplaceUnreferenced`, other text, referenced | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
-| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by other text before the upload's own add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
+| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
 
 **Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
 checked as upload checks it (`TemplateUploadRules`, the same texts) and must name the request's template id; its
