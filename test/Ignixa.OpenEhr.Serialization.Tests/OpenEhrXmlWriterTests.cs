@@ -388,6 +388,50 @@ public class OpenEhrXmlWriterTests
         OpenEhrXml.Serialize(new DvText { Value = "x" }).ShouldBe(OpenEhrXml.Serialize(new DvText { Value = "x" }, OpenEhrXmlNamespace.V2));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void GivenExtractSpecs_WhenSerialized_ThenEachXsdRenamedElementCarriesItsOwnAttributeValue(bool revisionHistory, bool data)
+    {
+        // The XSD names these three elements includes_*; the RM attributes are include_*. Opposite values for the two
+        // EXTRACT_VERSION_SPEC flags catch a swap of their RM sources, which the layout guard cannot see.
+        var spec = new ExtractSpec
+        {
+            IncludeMultimedia = data,
+            LinkDepth = 2,
+            Priority = 1,
+            VersionSpec = new ExtractVersionSpec { IncludeAllVersions = false, IncludeRevisionHistory = revisionHistory, IncludeData = data },
+        };
+
+        var xml = OpenEhrXml.Serialize(spec);
+
+        xml.ShouldBe(
+            Declaration
+            + $"<extract_spec {Namespaces} xsi:type=\"EXTRACT_SPEC\">"
+            + $"<includes_multimedia>{Text(data)}</includes_multimedia><link_depth>2</link_depth>"
+            + "<version_spec><include_all_versions>false</include_all_versions>"
+            + $"<includes_revision_history>{Text(revisionHistory)}</includes_revision_history><includes_data>{Text(data)}</includes_data></version_spec>"
+            + "<priority>1</priority></extract_spec>");
+    }
+
+    [Fact]
+    public void GivenASupplementaryCharacter_WhenSerialized_ThenTheSurrogatePairIsKeptInElementTextAndAttributes()
+    {
+        // U+1F600 is a valid XML character held as a UTF-16 surrogate pair; only unpaired surrogates are errors.
+        const string Grinning = "\U0001F600";
+        var text = new DvText { Value = $"a{Grinning}b" };
+        var element = new Element { ArchetypeNodeId = $"at{Grinning}" };
+
+        var textXml = OpenEhrXml.Serialize(text);
+        var elementBytes = OpenEhrXml.SerializeToUtf8Bytes(element);
+
+        textXml.ShouldBe($"{Declaration}<dv_text {Namespaces} xsi:type=\"DV_TEXT\"><value>a{Grinning}b</value></dv_text>");
+        Encoding.UTF8.GetString(elementBytes).ShouldBe($"{Declaration}<element {Namespaces} xsi:type=\"ELEMENT\" archetype_node_id=\"at{Grinning}\" />");
+        elementBytes.AsSpan().IndexOf(new byte[] { 0xF0, 0x9F, 0x98, 0x80 }).ShouldBeGreaterThan(0);
+    }
+
+    private static string Text(bool value) => value ? "true" : "false";
+
     private static CodePhrase Code(string terminology, string code) =>
         new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
 
