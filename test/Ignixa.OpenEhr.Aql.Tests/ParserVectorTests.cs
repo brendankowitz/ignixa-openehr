@@ -33,8 +33,8 @@ public class ParserVectorTests
         issue.ShouldBe(new AqlIssue(AqlIssueKind.Syntax, "Expected '}', found end of query.", new AqlPosition(1, endColumn)));
     }
 
-    // F18: a complete first value ends before '--', even if the entire run would be a valid URI. The legacy parser
-    // silently returned a URI here.
+    // F18: a complete first value ends before '--', even if the entire run would be a valid URI (TRUE--note:x has the
+    // scheme TRUE). The legacy parser silently returned a URI here.
     [Fact]
     public void GivenBooleanFollowedByUriLikeComment_WhenParsed_ThenTheValueIsNotReinterpretedAsAUri()
     {
@@ -43,7 +43,8 @@ public class ParserVectorTests
         list.Values.ShouldHaveSingleItem().ShouldBeOfType<AqlBooleanLiteral>().Value.ShouldBeTrue();
     }
 
-    // F18: the legacy parser rejected the comma on the next line instead of reading a list.
+    // F18: for TRUE/FALSE/NULL the legacy parser rejected the comma on the next line (it had read a URI); the other
+    // values were never URIs and always read as a list. All of them are a list now.
     [Theory]
     [InlineData("true")]
     [InlineData("FaLsE")]

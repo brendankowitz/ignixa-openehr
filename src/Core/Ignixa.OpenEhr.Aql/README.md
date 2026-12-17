@@ -1,11 +1,11 @@
 # Ignixa.OpenEhr.Aql
 
-A hand-written parser for a subset of [AQL 1.1](https://specifications.openehr.org/releases/QUERY/latest/AQL.html) (the openEHR Archetype Query Language). It produces an immutable, positioned AST. This package only parses and checks queries; it does not translate or execute them.
+A parser for a subset of [AQL 1.1](https://specifications.openehr.org/releases/QUERY/latest/AQL.html) (the openEHR Archetype Query Language), built on [Superpower](https://github.com/datalust/superpower). It produces an immutable, positioned AST. This package only parses and checks queries; it does not translate or execute them.
 
 ## API
 
 ```csharp
-AqlParseResult result = AqlParser.Parse(text);   // throws only for null text
+AqlParseResult result = AqlParser.Parse(text);   // throws for null text; see below for defects
 if (result.IsSuccess)
 {
     AqlQuery query = result.Query;               // Select, From, Where, OrderBy, Limit, Offset
@@ -25,6 +25,7 @@ else
   - `LimitExceeded`
 - Parsing stops at the first syntax, unsupported or limit error. A query that parses is then checked semantically, and every semantic issue is reported.
 - `AqlParser.Parse` is static and thread-safe.
+- Malformed input never throws; it returns issues. The one exception besides null text is a defect in the parser itself: if the grammar fails without producing an issue, `Parse` throws `InvalidOperationException` rather than reporting a syntax error about text that may be fine. No input is known to cause this.
 
 ### AST
 
@@ -151,7 +152,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - `TOP` is deprecated in AQL 1.1 in favour of `LIMIT`, so the parser accepts either but not both. `FORWARD`/`BACKWARD` after `TOP n` is a direction unless it is followed by `/`, `[`, `,`, `AS` or `FROM`; in those cases it is the first column's variable. `DISTINCT` comes before `TOP`.
 - The `[LATEST_VERSION]` and `[ALL_VERSIONS]` VERSION selectors follow the specification's examples; its prose does not define them as grammar. Neither word is reserved.
 - `CONCAT_WS` requires a separator and at least one value. `TERMINOLOGY` arguments must be strings or parameters, because the specification defines them as service parameters rather than data.
-- A `MATCHES` URI is recognised only as the sole item in the braces, and extends to the next whitespace or `}`, so a comma written directly after it becomes part of the URI. In that position, if the first raw run (up to whitespace, `}`, a comma, a quote or a parenthesis) holds `:` or `/` and the text is not a valid URI, the issue is a fixed syntax message at its start that does not repeat the text. This covers relative references, bad schemes and bad percent escapes. Other messages in later list items can still name the offending token.
+- A `MATCHES` URI is recognised only as the sole item in the braces, and extends to the next whitespace or `}`, so a comma written directly after it becomes part of the URI. In that position, if the first raw run (up to whitespace, `}`, a comma, a quote or a parenthesis) holds `:` or `/` and the text is not a valid URI, the issue is a fixed syntax message at its start that does not repeat the text. This covers relative references, bad schemes and bad percent escapes. Other messages in later list items can still name the offending token. A complete literal followed by `--` always wins over URI recognition: see [Differences from the previous parser](#differences-from-the-previous-parser).
 
 ### CNF conformance corpus
 
@@ -186,9 +187,17 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - Arithmetic operators (`+ - * /`) in expressions
 - `TIMEWINDOW`, which AQL 1.1 removed
 
-## Limits
+## Architecture
 
-The parser is LL(1) recursive descent with no backtracking, so parse time is linear in the input.
+`AqlParser.Parse` checks for null and the length limit, then runs three stages:
+
+1. **Tokenizer** (`AqlTokenizer`). Reads the whole text eagerly into Superpower tokens. It knows just enough context to read a `MATCHES` URI or a predicate head, and it never fails: malformed text becomes an invalid token, tokenizing stops there, and the grammar reports it only when it becomes the current token, so earlier problems keep their priority.
+2. **Grammar** (`AqlGrammar`, split by clause across the `AqlGrammar.*.cs` partial files). A predictive `TokenListParser` grammar. Each branch is chosen from the current token and at most one token of lookahead and is then committed to. After commitment a failure is an AQL issue, never a retry of another production. Repetitions (lists, paths, `AND`/`OR` chains) are iterative and always consume input, and there is no wide `Try`, so the parser does not speculatively re-parse text. Nesting depth is passed down the recursive edges.
+3. **Semantic check** (`AqlSemantics`). Runs only on a query that parsed.
+
+The tokenizer, grammar and semantic checks are internal. The public surface is `AqlParser`, the AST, `AqlParseResult` and `AqlIssue`.
+
+## Limits
 
 | Limit | Value | Applies to |
 | --- | --- | --- |
@@ -197,11 +206,26 @@ The parser is LL(1) recursive descent with no backtracking, so parse time is lin
 | `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths (counted separately) |
 
 - Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
+- The test suite guards allocation: parsing a flat list of about 32,700 items (just under the length limit) must stay under a fixed 32 MiB ceiling. That is a regression guard against per-item parser construction, not a performance claim.
 - `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
 - `ToString()` normalises spacing (`c/a=1` renders as `c/a = 1`), so the rendering of a query at exactly `MaxQueryLength` can be longer than the limit. Parsing that rendering back returns `LimitExceeded`. A rendering is not guaranteed to reparse when it is near the limit.
 - A `MATCHES` URI must be absolute: a scheme, `:`, then at least one character that is not whitespace or `}`. Every `%` must start a two-digit hex escape (`%41`). A relative reference or a bad escape is not accepted: the parser reports one fixed syntax issue at the start of the URI and the `AqlMatchesUri` constructor throws a fixed `ArgumentException`. Neither message repeats the rejected text.
 - `VERSION v[archetype_node_id='…']` and `VERSION v[data/archetype_node_id='…']` stay `Unsupported` (`VERSION archetype predicate`). The grammar is not widened to accept them.
 
+## Differences from the previous parser
+
+An earlier, independent hand-written parser was replaced by the Superpower grammar. Before it was retired, the two were compared on 103 differential tests, including 40,000 seeded inputs, comparing ASTs, values, positions, rendering, feature sets and ordered issues. The legacy parser is preserved at commit `ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2`, and its results on the deterministic vectors are frozen in `ParserVectorTests`. The only observed differences are in how `--` comments interact with the first item of a `MATCHES` list (class F18). A `--` comment normally runs to the end of the line; the old parser sometimes read a whole run such as `TRUE--note:x}` as a URI instead. The rule now is that a complete literal before `--` is the item and the rest is a comment. The positions below follow the prefix `SELECT c FROM COMPOSITION c WHERE c/a MATCHES {`, so the first item is at 1:48.
+
+| Class | Input (after the prefix) | Old result | New result |
+| --- | --- | --- | --- |
+| `TRUE`, `FALSE` or `NULL`, then a URI-shaped comment, with `}` on the next line | `TRUE--note:x` newline `}` | `AqlMatchesUri` holding the whole run, because the run is a valid URI whose scheme is `TRUE` | `AqlMatches` holding the boolean or null |
+| The same, with a comma on the next line | `TRUE--note:x` newline `, $second}` | Syntax: `Expected '}', found ','.` | A two-item list; the second item is at 2:3 |
+| The comment swallows `}` on the same line | `TRUE--note:x}` | `AqlMatchesUri` | Syntax `Expected '}', found end of query.` at 1:61 (`FALSE`: 1:62; `NULL`: 1:61) |
+| No complete value before `--`, malformed URI-like run | `private--note/path`, `a--b:x%ZZ`, `$--note:x`, `1.--note:x`, `9223372036854775808--note/x` | Syntax that echoed an identifier, or named a missing parameter name, a stray dot or an out-of-range integer | One fixed Syntax at 1:48 with no construct: `A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.` |
+| The same, for an unsupported number | `1e3--note:x`, or a real with a nonzero 29th fractional digit before `--` | `Unsupported` (`exponent notation`, `real literal beyond decimal precision`) | The same fixed Syntax at 1:48 |
+
+Unchanged: a complete legal number, parameter or quoted string before `--` (`1--note:/x`, `$p--note/x`) was never a URI, because a URI scheme starts with a letter, and still admits a comment; a valid URI with an internal `--` that does not follow a complete literal prefix (`a--b:x%20`, `http://a--b/c`, `trueX--y:z`) is still a URI; and a URI-shaped comment at the end of the query gets no special handling. No other difference was observed. A tokenizer or grammar change that alters one of these outcomes should update this table and `ParserVectorTests` together.
+
 ## Provenance and licence
 
-The parser is MIT licensed with the rest of this repository. It was written by hand from the prose of the openEHR AQL 1.1 specification. The openEHR ANTLR grammar (CC BY-SA) was neither consulted nor copied, and none of it is included. All test queries are original.
+The parser is MIT licensed with the rest of this repository. It was written from the prose of the openEHR AQL 1.1 specification. The openEHR ANTLR grammar (CC BY-SA) was neither consulted nor copied, and none of it is included. All test queries are original.
