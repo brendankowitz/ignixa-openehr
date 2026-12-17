@@ -49,6 +49,14 @@ internal sealed class RmXmlReader
 
     private readonly XNamespace _namespace;
 
+    /// <summary>
+    /// The in-scope namespace bindings of the element being read: prefix to the stack of URIs its enclosing declarations bind,
+    /// innermost last. Kept along the walk (<see cref="EnterScope"/>, <see cref="ExitScope"/>) so an <c>xsi:type</c> prefix resolves in
+    /// constant time; walking the ancestors' attributes for every lookup would make a document with many declarations and many
+    /// typed descendants quadratic within every budget.
+    /// </summary>
+    private readonly Dictionary<string, List<string>> _bindings = new(StringComparer.Ordinal);
+
     private RmXmlReader(XNamespace ns)
     {
         _namespace = ns;
@@ -80,6 +88,7 @@ internal sealed class RmXmlReader
         }
 
         var reader = new RmXmlReader(root.Name.Namespace);
+        reader.EnterScope(root);
         return staticType.IsEnumeration
             ? reader.ReadRootEnumeration(root, staticType, path)
             : reader.ReadObject(root, RmObjectSlot.ForRoot(staticType), null, Role.Root, path);
@@ -199,7 +208,7 @@ internal sealed class RmXmlReader
     {
         if (root.Attribute(XsiType) is { } typeAttribute)
         {
-            var (isXmlSchema, localName) = ResolveXsiType(root, typeAttribute, path);
+            var (isXmlSchema, localName) = ResolveXsiType(typeAttribute, path);
             if (isXmlSchema || localName != enumeration.RmName)
             {
                 throw Error($"The xsi:type of the root does not name the RM enumeration {enumeration.RmName}", path, typeAttribute);
@@ -231,7 +240,7 @@ internal sealed class RmXmlReader
             return ResolveDeclaredType(element, slot, xsdTypeName, path);
         }
 
-        var (isXmlSchema, localName) = ResolveXsiType(element, typeAttribute, path);
+        var (isXmlSchema, localName) = ResolveXsiType(typeAttribute, path);
         if (isXmlSchema)
         {
             throw Error("An XML Schema type in xsi:type is allowed only for a primitive in an Any slot", path, typeAttribute);
@@ -284,10 +293,10 @@ internal sealed class RmXmlReader
     }
 
     /// <summary>
-    /// Resolves an <c>xsi:type</c> QName against the element's in-scope namespaces: an unprefixed name, or one whose prefix maps
+    /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_bindings"/>): an unprefixed name, or one whose prefix maps
     /// to the document's openEHR namespace, names an RM type; one in the XML Schema namespace names a built-in type.
     /// </summary>
-    private (bool IsXmlSchema, string LocalName) ResolveXsiType(XElement element, XAttribute typeAttribute, RmXmlPath path)
+    private (bool IsXmlSchema, string LocalName) ResolveXsiType(XAttribute typeAttribute, RmXmlPath path)
     {
         var text = typeAttribute.Value.Trim(XmlWhitespace);
         var colon = text.IndexOf(':', StringComparison.Ordinal);
@@ -303,15 +312,51 @@ internal sealed class RmXmlReader
             return (false, localName);
         }
 
-        var ns = element.GetNamespaceOfPrefix(prefix) ?? throw Error("The xsi:type prefix is not declared", path, typeAttribute);
-        if (ns == _namespace)
+        var ns = LookupNamespace(prefix) ?? throw Error("The xsi:type prefix is not declared", path, typeAttribute);
+        if (ns == _namespace.NamespaceName)
         {
             return (false, localName);
         }
 
-        return ns.NamespaceName == RmXml.XsNamespace
+        return ns == RmXml.XsNamespace
             ? (true, localName)
             : throw Error("The xsi:type is in neither the document's openEHR namespace nor the XML Schema namespace", path, typeAttribute);
+    }
+
+    /// <summary>The URI a prefix is bound to where the current element is read; <c>xml</c> is bound implicitly.</summary>
+    private string? LookupNamespace(string prefix) =>
+        _bindings.TryGetValue(prefix, out var uris) && uris.Count > 0 ? uris[^1]
+        : prefix == "xml" ? XNamespace.Xml.NamespaceName
+        : null;
+
+    /// <summary>Binds the prefixes an element declares, shadowing outer bindings of the same prefixes.</summary>
+    private void EnterScope(XElement element)
+    {
+        foreach (var attribute in element.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration && attribute.Name.Namespace == XNamespace.Xmlns)
+            {
+                if (!_bindings.TryGetValue(attribute.Name.LocalName, out var uris))
+                {
+                    _bindings.Add(attribute.Name.LocalName, uris = []);
+                }
+
+                uris.Add(attribute.Value);
+            }
+        }
+    }
+
+    /// <summary>Unbinds what <see cref="EnterScope"/> bound for the same element, restoring the outer bindings.</summary>
+    private void ExitScope(XElement element)
+    {
+        foreach (var attribute in element.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration && attribute.Name.Namespace == XNamespace.Xmlns)
+            {
+                var uris = _bindings[attribute.Name.LocalName];
+                uris.RemoveAt(uris.Count - 1);
+            }
+        }
     }
 
     private static void ReadXmlAttributes(XElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, Role role, RmXmlPath path)
@@ -457,8 +502,19 @@ internal sealed class RmXmlReader
         return list;
     }
 
-    /// <summary>Reads one value of an attribute (one element, for containers).</summary>
+    /// <summary>
+    /// Reads one value of an attribute (one element, for containers), with the element's namespace declarations in scope for it
+    /// and its descendants. Errors abandon the whole read, so the scope needs no unwinding on failure.
+    /// </summary>
     private object ReadSingle(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
+    {
+        EnterScope(element);
+        var value = ReadValue(element, logical, storage, xsdTypeName, role, path);
+        ExitScope(element);
+        return value;
+    }
+
+    private object ReadValue(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
     {
         var clrType = storage.ElementClrType;
         if (clrType == typeof(object))
@@ -486,7 +542,7 @@ internal sealed class RmXmlReader
         var rmTypeName = logical.RmTypeName;
         if (rmTypeName == Any && element.Attribute(XsiType) is { } typeAttribute)
         {
-            var (isXmlSchema, localName) = ResolveXsiType(element, typeAttribute, path);
+            var (isXmlSchema, localName) = ResolveXsiType(typeAttribute, path);
             if (isXmlSchema)
             {
                 var primitive = XsdBuiltInClrType(localName)

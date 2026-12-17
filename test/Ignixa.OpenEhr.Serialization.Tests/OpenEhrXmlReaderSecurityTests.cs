@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Xml;
 using Ignixa.OpenEhr.Rm;
@@ -235,6 +237,49 @@ public class OpenEhrXmlReaderSecurityTests
     }
 
     [Fact]
+    public void GivenManyNamespaceDeclarationsInScopeOfManyPrefixedXsiTypes_WhenRead_ThenTheCostStaysLinear()
+    {
+        // 200 nested clusters each declare 60 unused prefixes (12,000 in scope at the bottom) and the prefix of the 100,000
+        // typed elements below them is declared on the root. Resolving each prefix by walking the ancestors' attributes would
+        // cost 100,000 x 12,000 comparisons; a scoped map resolves each in constant time.
+        var heavy = PrefixedTypesUnderDeclarations(declarationsPerAncestor: 60);
+        var light = PrefixedTypesUnderDeclarations(declarationsPerAncestor: 0);
+        OpenEhrXml.Deserialize<Cluster>(PrefixedTypesUnderDeclarations(declarationsPerAncestor: 1, ancestors: 2, typedElements: 10));
+
+        var lightTime = Time(() => OpenEhrXml.Deserialize<Cluster>(light));
+        var heavyTime = Time(() => OpenEhrXml.Deserialize<Cluster>(heavy));
+
+        heavyTime.ShouldBeLessThan((lightTime * 4) + TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public void GivenAShadowedPrefix_WhenAnXsiTypeUsesIt_ThenTheNearestDeclarationWins()
+    {
+        // p means another namespace on the root and the openEHR namespace on the element itself; q the reverse.
+        var xml = $"<cluster {Namespaces} xmlns:p=\"urn:other\" xmlns:q=\"http://schemas.openehr.org/v2\" archetype_node_id=\"at0\">"
+            + "<items xmlns:p=\"http://schemas.openehr.org/v2\" xsi:type=\"p:ELEMENT\" archetype_node_id=\"at1\"/>"
+            + "<items xmlns:q=\"urn:other\" xsi:type=\"q:ELEMENT\" archetype_node_id=\"at2\"/></cluster>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<Cluster>(xml));
+
+        error.Reason.ShouldBe("The xsi:type is in neither the document's openEHR namespace nor the XML Schema namespace");
+        error.XmlPath.ShouldBe("/cluster/items[1]");
+    }
+
+    [Fact]
+    public void GivenAPrefixDeclaredOnASiblingOnly_WhenAnXsiTypeUsesIt_ThenItIsUndeclared()
+    {
+        var xml = $"<cluster {Namespaces} archetype_node_id=\"at0\">"
+            + "<items xmlns:p=\"http://schemas.openehr.org/v2\" xsi:type=\"p:ELEMENT\" archetype_node_id=\"at1\"/>"
+            + "<items xsi:type=\"p:ELEMENT\" archetype_node_id=\"at2\"/></cluster>";
+
+        var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<Cluster>(xml));
+
+        error.Reason.ShouldBe("The xsi:type prefix is not declared");
+        error.XmlPath.ShouldBe("/cluster/items[1]");
+    }
+
+    [Fact]
     public void GivenAStringLongerThanTheBudget_WhenRead_ThenItIsRejectedBeforeParsing()
     {
         var xml = $"<dv_text {Namespaces}><value>x</value></dv_text>";
@@ -279,6 +324,40 @@ public class OpenEhrXmlReaderSecurityTests
 
         error.Message.ShouldNotContain(secret, Case.Insensitive, caseName);
         error.InnerException.ShouldBeNull(caseName);
+    }
+
+    /// <summary>
+    /// A CLUSTER document: <paramref name="ancestors"/> nested clusters, each declaring <paramref name="declarationsPerAncestor"/>
+    /// unused prefixes, around <paramref name="typedElements"/> elements typed <c>oe:ELEMENT</c> with <c>oe</c> declared on the root.
+    /// </summary>
+    private static string PrefixedTypesUnderDeclarations(int declarationsPerAncestor, int ancestors = 200, int typedElements = 100_000)
+    {
+        var xml = new StringBuilder($"<cluster {Namespaces} xmlns:oe=\"http://schemas.openehr.org/v2\" archetype_node_id=\"at0\">");
+        for (var level = 0; level < ancestors; level++)
+        {
+            xml.Append("<items xsi:type=\"CLUSTER\" archetype_node_id=\"at1\"");
+            for (var i = 0; i < declarationsPerAncestor; i++)
+            {
+                xml.Append(CultureInfo.InvariantCulture, $" xmlns:p{i}=\"urn:p{level}.{i}\"");
+            }
+
+            xml.Append('>');
+        }
+
+        for (var i = 0; i < typedElements; i++)
+        {
+            xml.Append("<items xsi:type=\"oe:ELEMENT\" archetype_node_id=\"at2\"/>");
+        }
+
+        xml.Insert(xml.Length, string.Concat(Enumerable.Repeat("</items>", ancestors)));
+        return xml.Append("</cluster>").ToString();
+    }
+
+    private static TimeSpan Time(System.Action action)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        action();
+        return stopwatch.Elapsed;
     }
 
     /// <summary>A DV_TEXT document whose root carries <paramref name="declarations"/> namespace declarations besides its own two.</summary>
