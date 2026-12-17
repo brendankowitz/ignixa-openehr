@@ -174,7 +174,8 @@ public class WebTemplateGeneratorBloodPressureTests
         systolic.AqlPath.ShouldBe(AnyEvent + "/data[at0003]/items[at0004]/value");
         systolic.LocalizedDescriptions["en"].ShouldStartWith("Peak systemic arterial blood pressure");
         systolic.TermBindings["SNOMED-CT"].ShouldBe(new WebTemplateTermBinding("[SNOMED-CT(2003)::271649006]", "SNOMED-CT"));
-        systolic.InputsJson().ShouldBe(InputProbe.Of(OptFixtures.BloodPressure, Observation, "/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value").Json);
+        systolic.InputsJson().ShouldBe(
+            """[{"suffix":"magnitude","type":"DECIMAL","validation":{"range":{"minOp":">=","min":0.0,"maxOp":"<","max":1000.0},"precision":{"minOp":">=","min":0,"maxOp":"<=","max":0}}},{"suffix":"unit","type":"CODED_TEXT","list":[{"value":"mm[Hg]","label":"mm[Hg]","localizedLabels":{"en":"mmHg"},"validation":{"range":{"minOp":">=","min":0.0,"maxOp":"<","max":1000.0},"precision":{"minOp":">=","min":0,"maxOp":"<=","max":0}}}]}]""");
         systolic.Kind.ShouldBe(WebTemplateNodeKind.ElementValue);
         systolic.RouteAttributes().ShouldBe(["data", "items", "value"]);
         systolic.ValueBranches.Select(branch => branch.RmType).ShouldBe(["DV_QUANTITY"]);
