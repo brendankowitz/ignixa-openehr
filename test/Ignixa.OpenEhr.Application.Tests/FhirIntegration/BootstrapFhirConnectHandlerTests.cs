@@ -445,18 +445,65 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
     }
 
+    // The comparison finds the id absent, another request then takes it, so the add-only upload fails; before bootstrap
+    // reads it again that request's template is deleted, so the read finds none: bootstrap adds once more, and succeeds.
+    [Fact]
+    public async Task GivenTheTemplateDeletedBetweenTheFailedAddAndTheReread_WhenBootstrapped_ThenItIsAddedAgainOnceAndProvisioned()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        TemplateRecord concurrent = Concurrent(BloodPressureOptText + $"<!-- {Marker} -->");
+        var store = new ScriptedReadsTemplateStore(
+            _harness.Store,
+            beforeRead: read => read == 2 ? DeleteAsync() : Task.CompletedTask,
+            afterRead: read => read == 1 ? AddAsync(concurrent) : Task.CompletedTask);
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapOverAsync(store);
+
+        result.Value.ShouldBe(new FhirConnectBootstrapView(
+            EngineRegistered: true, TemplatesProvisioned: 1, TemplatesUnchanged: 0, MappingDocumentsLoaded: 3, MappableTemplates: 1, Warnings: 0));
+        (await _harness.Store.GetAsync(Tenant, BloodPressureTemplateId, CancellationToken.None))!.OptXml.ShouldBe(BloodPressureOptText);
+        store.Reads.ShouldBe(2);
+    }
+
+    // As above, but the id is taken again after every read that finds it gone, so the one retry fails too: a fixed
+    // failure naming the file, never an exception, and the engine in place (none) is kept.
+    [Fact]
+    public async Task GivenTheTemplateIdTakenAndFreedAgainAroundEveryReread_WhenBootstrapped_ThenInvalidAfterOneRetryAndNothingThrows()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        TemplateRecord concurrent = Concurrent(BloodPressureOptText + $"<!-- {Marker} -->");
+        var store = new ScriptedReadsTemplateStore(
+            _harness.Store,
+            beforeRead: read => read >= 2 ? DeleteAsync() : Task.CompletedTask,
+            afterRead: _ => AddAsync(concurrent));
+
+        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapOverAsync(store);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
+            ["The OPT file templates/Blood Pressure.opt could not be provisioned: its template id was taken and freed again concurrently; retry the reload."]);
+        store.Reads.ShouldBe(3);
+        _harness.Registry.TryGet(Tenant, out _).ShouldBeFalse();
+    }
+
     private TemplateRecord Concurrent(string optXml) =>
         new(BloodPressureTemplateId, optXml, "Blood Pressure", null, _harness.Time.GetUtcNow().AddMinutes(-1));
 
+    private async Task AddAsync(TemplateRecord template) =>
+        (await _harness.Store.AddAsync(Tenant, template, CancellationToken.None)).ShouldBeTrue();
+
+    private async Task DeleteAsync() =>
+        (await _harness.Store.DeleteAsync(Tenant, BloodPressureTemplateId, CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Deleted>();
+
     // Bootstraps the tenant through a handler whose store, right after the comparison read the template id (and found it
     // absent), has another request store concurrent under it.
-    private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapStoringAfterTheComparisonAsync(TemplateRecord concurrent)
-    {
-        var store = new AfterFirstReadTemplateStore(_harness.Store, async () =>
-            (await _harness.Store.AddAsync(Tenant, concurrent, CancellationToken.None)).ShouldBeTrue());
-        return new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions())
+    private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapStoringAfterTheComparisonAsync(TemplateRecord concurrent) =>
+        BootstrapOverAsync(new ScriptedReadsTemplateStore(
+            _harness.Store, beforeRead: _ => Task.CompletedTask, afterRead: read => read == 1 ? AddAsync(concurrent) : Task.CompletedTask));
+
+    // Bootstraps the tenant through a handler that reads templates from store (the upload writes to the harness's store).
+    private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapOverAsync(ITemplateStore store) =>
+        new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions())
             .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
-    }
 
     // Bootstraps the tenant through a handler over the harness's store and registry whose file system probe is
     // attributesOrAbsent (see BootstrapFhirConnectHandler.AttributesOrAbsent for its contract).
@@ -483,22 +530,25 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(failure)),
     };
 
-    /// <summary>Delegates to another store, running a step once, right after its first template read returns.</summary>
-    private sealed class AfterFirstReadTemplateStore(ITemplateStore inner, Func<Task> afterFirstRead) : ITemplateStore
+    /// <summary>
+    /// Delegates to another store, running a step (another request) before and after each template read, given the read's
+    /// number (1 for the first): bootstrap's comparison is read 1, and each re-read after a failed add the next.
+    /// </summary>
+    private sealed class ScriptedReadsTemplateStore(ITemplateStore inner, Func<int, Task> beforeRead, Func<int, Task> afterRead) : ITemplateStore
     {
-        private Func<Task>? _afterFirstRead = afterFirstRead;
+        private int _reads;
+
+        public int Reads => _reads;
 
         public Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken) =>
             inner.AddAsync(tenantId, templateRecord, cancellationToken);
 
         public async Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
         {
+            int read = Interlocked.Increment(ref _reads);
+            await beforeRead(read);
             TemplateRecord? record = await inner.GetAsync(tenantId, templateId, cancellationToken);
-            if (Interlocked.Exchange(ref _afterFirstRead, null) is { } step)
-            {
-                await step();
-            }
-
+            await afterRead(read);
             return record;
         }
 

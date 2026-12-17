@@ -53,7 +53,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// The tenant's templates are never changed or removed: provisioning only adds (<see cref="UploadTemplateCommand.AddOnly"/>,
 /// whatever the upload route's re-upload policy), and a template another request stores under an absent template id
 /// between the comparison and the provisioning is compared again, the same text counting unchanged and other text a
-/// failure. Provisioning itself is not atomic: when it is canceled, or a concurrent upload takes a template id with other
+/// failure; one deleted again before that comparison is added once more, and if that add finds the id taken and the
+/// comparison finds it gone again, the OPT is a failure ("its template id was taken and freed again concurrently").
+/// Provisioning itself is not atomic: when it is canceled, or a concurrent upload takes a template id with other
 /// text, the templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. Finally the
 /// engine is built over the mappings and every bootstrapped template, with
 /// the tenant's carried security labels and the default data-type converter, and installed (see
@@ -79,6 +81,9 @@ public sealed class BootstrapFhirConnectHandler
     private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
     private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
     private const string TreeChanged = "The FHIR integration bootstrap folders changed during the reload; retry it.";
+
+    // The most add-only uploads of one OPT: the first, and one more when its template id was freed again meanwhile.
+    private const int MaxProvisionAttempts = 2;
 
     private readonly FhirIntegrationSettings _settings;
     private readonly ITemplateStore _templates;
@@ -382,12 +387,34 @@ public sealed class BootstrapFhirConnectHandler
         List<string> failures = [];
         foreach (ParsedOpt opt in absent)
         {
+            switch (await ProvisionOneAsync(tenantId, opt, failures, cancellationToken).ConfigureAwait(false))
+            {
+                case ProvisionOutcome.Provisioned:
+                    provisioned++;
+                    break;
+                case ProvisionOutcome.Unchanged:
+                    unchanged++;
+                    break;
+            }
+        }
+
+        return (provisioned, unchanged, failures);
+    }
+
+    // One OPT the tenant did not have at the comparison, added only. An add that finds the id taken (another request stored
+    // it since the comparison) reads what was stored and compares it. A read that finds it gone again (deleted since the
+    // add) adds once more; when that add finds the id taken again and the read finds it gone again too, the contention is
+    // reported, a fixed failure, rather than retried without bound.
+    private async Task<ProvisionOutcome> ProvisionOneAsync(
+        TenantId tenantId, ParsedOpt opt, List<string> failures, CancellationToken cancellationToken)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
             OpenEhrResult<TemplateView> result = await _upload.HandleAsync(
                 new UploadTemplateCommand(tenantId, opt.File.Text) { AddOnly = true }, cancellationToken).ConfigureAwait(false);
             if (result.IsSuccess)
             {
-                provisioned++;
-                continue;
+                return ProvisionOutcome.Provisioned;
             }
 
             switch (result.Problem)
@@ -395,27 +422,31 @@ public sealed class BootstrapFhirConnectHandler
                 case OpenEhrProblem.Invalid invalid:
                     // Checked by the same rules above, so only an upload configured with other options refuses here.
                     failures.AddRange(Refused(opt.File, invalid));
-                    break;
+                    return ProvisionOutcome.Failed;
                 case OpenEhrProblem.AlreadyExists:
-                    // Provisioned concurrently since the comparison: compare again with what was stored.
-                    TemplateRecord stored = await _templates.GetAsync(tenantId, opt.Template.TemplateId, cancellationToken).ConfigureAwait(false)
-                        ?? throw new InvalidOperationException("The template store reported a template id as taken and then had no template with it.");
-                    if (string.Equals(stored.OptXml, opt.File.Text, StringComparison.Ordinal))
+                    TemplateRecord? stored = await _templates.GetAsync(tenantId, opt.Template.TemplateId, cancellationToken).ConfigureAwait(false);
+                    if (stored is null)
                     {
-                        unchanged++;
-                    }
-                    else
-                    {
-                        failures.Add(Differs(opt));
+                        if (attempt < MaxProvisionAttempts)
+                        {
+                            continue;
+                        }
+
+                        failures.Add($"The OPT file {opt.File.Name} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.");
+                        return ProvisionOutcome.Failed;
                     }
 
-                    break;
+                    if (string.Equals(stored.OptXml, opt.File.Text, StringComparison.Ordinal))
+                    {
+                        return ProvisionOutcome.Unchanged;
+                    }
+
+                    failures.Add(Differs(opt));
+                    return ProvisionOutcome.Failed;
                 default:
                     throw new InvalidOperationException($"Template upload returned an unexpected problem: {result.Problem.GetType().Name}.");
             }
         }
-
-        return (provisioned, unchanged, failures);
     }
 
     private static string Differs(ParsedOpt opt) =>
@@ -441,4 +472,11 @@ public sealed class BootstrapFhirConnectHandler
     }
 
     private sealed record ParsedOpt(BootstrapOptFile File, OperationalTemplate Template);
+
+    private enum ProvisionOutcome
+    {
+        Provisioned,
+        Unchanged,
+        Failed,
+    }
 }

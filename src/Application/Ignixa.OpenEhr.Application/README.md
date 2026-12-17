@@ -466,7 +466,7 @@ concept is not blank) and the mappings are loaded before anything is stored, so 
 each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the
 upload route's re-upload policy: bootstrap never replaces a template); one it has with identical text (ordinal) is
 unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
-one stored with other text then is the "differs" failure. Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
+one stored with other text then is the "differs" failure. One deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
 
