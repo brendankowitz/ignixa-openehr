@@ -14,7 +14,7 @@ Every number below comes from `captures/` and can be recomputed from it.
 |---|---|
 | `tools/generate_oracle.py` | Generator: `run`, `compare`, `down`. Standard-library Python 3.12; drives `docker compose` |
 | `tools/compose.oracle.yml` | Private compose project `oehr-oracle` (EHRbase + PostgreSQL), loopback ports `18380`/`15432` only |
-| `tools/aql_corpus.json` | 172 original AQL queries, each with feature tags, an `ordered` flag and, where used, `query_parameters` |
+| `tools/aql_corpus.json` | 203 original AQL queries, each with feature tags, an `ordered` flag and, where used, `query_parameters` |
 | `tools/.env.example` | Secret keys with empty values. The real `tools/.env` is generated locally and git-ignored |
 | `captures/manifest.json` | sha256, size, stage, request and source of every captured file, plus the input hashes |
 | `captures/inventory.json` | Every file of both CNF vendor folders, with its use by the oracle or its exclusion reason |
@@ -192,13 +192,14 @@ On stack A a variant OPT is only installed over its primary through the admin `P
 - **Rejected: 3, each against the variant as well as the primary:** `cache/case_composition.xml` and `cache/case_composition_updated.xml` by `cache/case2.opt` (`AdminEntry` / `Evaluation` "not in template"), and `minimal/cache_composition.xml` by `minimal/cache_updated.opt` (`AdminEntry` "not in template"). The two `case` compositions are therefore not accepted under either OPT that declares `Case`.
 - **Re-ingest:** same result as stack A. Exact 12 × 400. Ctx-adapted 11 × 400 (`relationship`) and 1 × 422 (composer). Lossy 12 × 204 with 4–7 differences, in the categories above.
 
-## AQL corpus (172 queries)
+## AQL corpus (203 queries)
 
 Stack B holds 10 EHRs, 45 compositions and three versions of one composition (see `aql/seed.json` and `SOURCE.md`).
 
-**Outcomes:** 116 `result` (non-empty), 12 `empty`, 44 `refused` (HTTP 400), 0 server errors.
+**Outcomes:** 141 `result` (non-empty), 12 `empty`, 50 `refused` (HTTP 400), 0 server errors.
 
-- The 46 queries tagged `boundary-probe` are deliberate probes of features EHRbase may not support. 44 of them were refused and 2 returned results. All 44 refusals are probes; no ordinary query was refused.
+- The 52 queries tagged `boundary-probe` are deliberate probes of features EHRbase may not support. 50 of them were refused and 2 returned results. All 50 refusals are probes; no ordinary query was refused.
+- Queries 173–203 add DV_QUANTITY magnitude aggregates, scalar ordering with `LIMIT`/`OFFSET`, `NOT … MATCHES`, `LIKE … AND NOT LIKE`, typed literals in SELECT and WHERE, EHR_STATUS scalar filters, `VERSION` over EHR_STATUS, and probes of `TOP … FORWARD/BACKWARD`, `ALL_VERSIONS` and `LIKE` on a template id.
 - Results without `ORDER BY` are sorted canonically; ordered queries add tie-breaks so that row order is stable.
 - The query text is stored with placeholders such as `{{EHR:EHR01}}`, which the generator resolves at run time.
 - Each query is POSTed to `/query/aql` with a body of `{"q": …}`. If the corpus entry has `query_parameters`, the body also carries them under the ITS-REST key `query_parameters`, which `OpenehrQueryController` at `v2.39.0` reads. String placeholders in the values are resolved the same way as in `q`. The generator rejects an entry that binds a `$name` that `q` does not use. The result file records `query_parameters` in placeholder form.
@@ -207,23 +208,23 @@ Stack B holds 10 EHRs, 45 compositions and three versions of one composition (se
 
 | Feature | R | E | X | | Feature | R | E | X |
 |---|---|---|---|---|---|---|---|---|
-| contains | 13 | 3 | 2 | | count | 22 | | 3 |
-| contains-and | 3 | 1 | | | min | 4 | | 1 |
-| contains-or | 3 | | | | max | 5 | | 1 |
+| contains | 15 | 3 | 2 | | count | 30 | | 5 |
+| contains-and | 3 | 1 | | | min | 9 | | 1 |
+| contains-or | 3 | | | | max | 10 | | 1 |
 | contains-not | | | 2 | | avg | 4 | | |
-| select-null | 3 | | | | sum | 5 | | |
-| select-literal | 5 | | | | distinct | 10 | | |
+| select-null | 3 | | | | sum | 6 | | |
+| select-literal | 6 | | | | distinct | 18 | | 1 |
 | object-select | 10 | | 1 | | grouping | 10 | | 1 |
-| where-compare | 18 | 3 | 2 | | limit | 12 | 2 | |
-| where-and | 7 | | 1 | | offset | 6 | 1 | 1 |
-| where-or | 4 | | | | top | | | 2 |
-| where-not | 3 | 1 | 1 | | order-by | 58 | | 3 |
-| where-exists | | | 3 | | version | 8 | 1 | 8 |
-| like | 7 | 1 | | | versioned-object | | | 2 |
-| matches | 6 | | 1 | | all-versions | | | 2 |
-| temporal-compare | 8 | 1 | 2 | | ehr-metadata | 11 | 1 | |
-| function-string | | | 6 | | ehr-status | 8 | 1 | |
-| function-temporal | | | 4 | | composition-metadata | 16 | 1 | |
+| where-compare | 28 | 3 | 2 | | limit | 17 | 2 | |
+| where-and | 12 | | 1 | | offset | 8 | 1 | 1 |
+| where-or | 5 | | | | top | | | 4 |
+| where-not | 8 | 1 | 2 | | order-by | 69 | | 6 |
+| where-exists | | | 3 | | version | 10 | 1 | 10 |
+| like | 12 | 1 | 2 | | versioned-object | | | 2 |
+| matches | 10 | | 1 | | all-versions | | | 4 |
+| temporal-compare | 9 | 1 | 2 | | ehr-metadata | 14 | 1 | |
+| function-string | | | 6 | | ehr-status | 13 | 1 | 1 |
+| function-temporal | | | 4 | | composition-metadata | 23 | 1 | 2 |
 | function-arithmetic | | | 4 | | predicate | 3 | 1 | |
 | operator-arithmetic | | | 2 | | parameter | 1 | | 1 |
 | | | | | | terminology | | | 1 |
@@ -231,11 +232,11 @@ Stack B holds 10 EHRs, 45 compositions and three versions of one composition (se
 ### Supported, with real results
 
 - **CONTAINS.** Nested containment, plus `AND`/`OR` between CONTAINS operands.
-- **SELECT.** `NULL`, numeric, string and boolean literals (`1.5E2` returns `150.0`). Whole RM objects. Aliases.
-- **WHERE.** `=`, `!=`, `<`, `>` and their combinations with `AND`/`OR`/`NOT`; `LIKE`; `MATCHES {…}` value lists, including template ids.
-- **Aggregates.** `COUNT` (including `COUNT(DISTINCT …)`), `MIN`, `MAX`, `AVG`, `SUM` and `DISTINCT`. A non-aggregated column next to an aggregate groups implicitly (`agg-max-start-per-template`).
-- **Paging.** `ORDER BY … LIMIT … OFFSET`.
-- **VERSION.** `uid`, `commit_audit/change_type`, `commit_audit/time_committed`, `commit_audit/system_id` and `contribution`. The `LATEST_VERSION` predicate. The updated record is visible as its latest version only (`version-updated-record`, `comp-uid-old-version` empty).
+- **SELECT.** `NULL`, numeric, string and boolean literals (`1.5E2` returns `150.0`). A date-time literal next to a path is returned verbatim, offset included (`select-typed-literals-with-path`). Whole RM objects. Aliases.
+- **WHERE.** `=`, `!=`, `<`, `>` and their combinations with `AND`/`OR`/`NOT`; `LIKE` and `NOT … LIKE` on text values; `MATCHES {…}` value lists, including template ids, and `NOT … MATCHES`. Integer, real and same-offset date-time literals (`where-integer-ordinal-distinct`, `agg-magnitude-real-range`, `where-datetime-same-offset`).
+- **Aggregates.** `COUNT` (including `COUNT(DISTINCT …)`), `MIN`, `MAX`, `AVG`, `SUM` and `DISTINCT`, including over DV_QUANTITY `magnitude` with a WHERE range (`agg-magnitude-*`). A non-aggregated column next to an aggregate groups implicitly (`agg-max-start-per-template`).
+- **Paging.** `ORDER BY … LIMIT … OFFSET`, including a descending magnitude order paged in two windows (`order-magnitude-desc-limit`, `order-magnitude-desc-offset`).
+- **VERSION.** `uid`, `commit_audit/change_type`, `commit_audit/time_committed`, `commit_audit/system_id` and `contribution`. The `LATEST_VERSION` predicate. `VERSION` over EHR_STATUS (`version-ehr-status-audit`, `version-latest-ehr-status-count`). The updated record is visible as its latest version only (`version-updated-record`, `comp-uid-old-version` empty).
 - **Metadata.** EHR and EHR_STATUS (`ehr_id`, `time_created`, `subject`, `is_queryable`, `is_modifiable`). Composition metadata (`uid`, `name`, `archetype_details/template_id`, `context/start_time`, `composer`, `language`, `territory`, `category`).
 - **Bound `$parameters`.** `where-parameter-bound` binds `$ehr_id` (EHR01) and `$template_id` through `query_parameters` and returns the one matching composition. The response's `meta._executed_aql` shows that EHRbase rewrote both WHERE comparisons into FROM predicates (`EHR e[ehr_id/value='…'] CONTAINS COMPOSITION c[archetype_details/template_id/value='…'] WHERE ()`).
 
@@ -248,16 +249,17 @@ Stack B holds 10 EHRs, 45 compositions and three versions of one composition (se
 | Arithmetic operators | `op-multiply`, `op-add-where` | parse error at `*` / `+` |
 | `NOT CONTAINS`, `AND NOT CONTAINS` | `contains-not-probe`, `contains-and-not-probe` | "Not implemented: NOT CONTAINS" / parse error at `NOT` |
 | `EXISTS`, `NOT EXISTS` | `where-exists-probe`, `where-exists-and-probe`, `where-not-exists-probe` | "WHERE: EXISTS operator is not supported" |
-| `TOP`, `TOP … BACKWARD` | `top-probe`, `top-backward-probe` | "Deprecated keyword 'TOP' not implemented. Use 'LIMIT'." |
+| `TOP`, `TOP … FORWARD`, `TOP … BACKWARD` | `top-probe`, `top-backward-probe`, `top-forward-desc-probe`, `top-backward-magnitude-probe` | "Deprecated keyword 'TOP' not implemented. Use 'LIMIT'." |
 | `OFFSET` without `LIMIT` | `offset-without-limit-probe` | parse error |
 | `VERSIONED_OBJECT` | `contains-versioned-object-probe`, `contains-ehr-versioned-object-probe` | "Type VERSIONED_OBJECT is not supported in FROM" |
-| `ALL_VERSIONS` | `version-all-versions-probe`, `version-all-versions-ehr-probe` | "Only VERSION queries without predicate or on LATEST_VERSION" |
+| `ALL_VERSIONS`, including over EHR_STATUS and under `COUNT` | `version-all-versions-probe`, `version-all-versions-ehr-probe`, `version-all-versions-ehr-status-probe`, `version-all-versions-count-probe` | "Only VERSION queries without predicate or on LATEST_VERSION" |
 | VERSION `lifecycle_state`, `committer`, `preceding_version_uid`, whole `v`, WHERE/ORDER BY on `time_committed` | `version-lifecycle-probe`, `version-committer-probe`, `version-preceding-probe`, `version-object`, `version-where-time`, `version-order-by-probe` | "Not implemented: …VERSION path…" / "selecting the full VERSION object" |
 | `ORDER BY` an aggregate, or a path not in SELECT | `agg-order-by-aggregate-probe`, `ehr-order-by-unselected` | parse error / "ORDER BY: Path … is not present in SELECT statement" |
 | `MAX`/`MIN` over `c/name/value` | `comp-name-max-probe` | "Aggregate function MAX is not supported for path c/name/value (COUNT only)" |
 | Unbound `$parameter`: `q` uses `$name` but the request sends no `query_parameters` | `where-parameter-probe` | "Only primitive operands are supported". This refuses the missing binding, not parameters as such: the bound form (`where-parameter-bound`) succeeds |
 | `TERMINOLOGY(…)` in WHERE | `where-terminology-probe` | "Only primitive operands are supported" |
 | `MATCHES {/regex/}` | `matches-regex-probe` | parse error |
+| `LIKE` / `NOT … LIKE` on `archetype_details/template_id/value` | `like-template-pattern-probe`, `like-not-template-count-probe` | "Conditions on 'archetype_details/template_id/value' only support =,!= and MATCHES" |
 | `<>` | `where-angle-not-equal-probe` | parse error (`!=` works) |
 | Unquoted temporal literal | `where-temporal-unquoted` | parse error |
 | `ELEMENT[at…]` under an unpredicated parent | `contains-element-unarchetyped-probe` | "Parent CONTAINS expression … must have either an archetype predicate or node predicate" |
@@ -273,10 +275,21 @@ These are captured results, not refusals:
 |---|---|
 | `select-literals-limit` | `SELECT NULL, 1, 'x', true, 2.5 FROM EHR e LIMIT 1` returns **10** rows (one per EHR); `LIMIT` is ignored for a literal-only SELECT |
 | `where-temporal-utc-equivalent` | `start_time = '2021-10-16T13:16:16.166Z'` is **empty**, although a stored value is the same instant (`…10:16:16.166-03:00`). Equality is not instant-based |
-| `where-duration-string-compare` | `> 'PT45M'` returns only `PT50M`, not `PT1H`. Durations compare lexically |
+| `where-duration-string-compare` | `> 'PT45M'` on DV_DURATION `/value/value` returns only `PT50M`, not the `PT1H` that EHRbase stores for the source `PT60M`. The comparison is of strings (see below) |
 | `agg-avg-duration-probe` | `AVG` over durations returns `null`, not an error |
 | `agg-min-text-probe` | `MIN` over an archetyped DV_TEXT element returns the lexically smallest string. The same aggregate over the composition's `c/name/value` is refused (`comp-name-max-probe`), so support depends on path kind |
 | `like-*` | `LIKE` uses `*` and `?` wildcards (`like-single-char`, `like-multi-wildcard`). `%` is literal (`like-percent-literal` = 0), and matching is case-sensitive (`like-case` = 0) |
+
+## Known Ignixa vs EHRbase result differences
+
+The captures are evidence of what EHRbase 2.39.0 returned. They are not the specification. Where a capture disagrees with the specification, Ignixa follows the specification, and a differential comparison must expect the difference listed here instead of treating the EHRbase capture as the expected result. The primary sources are [AQL Release 1.1.0](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html) and [RM Release 1.1.0 data types](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html).
+
+| Id | EHRbase 2.39.0 (captured) | Ignixa (expected) | Basis |
+|---|---|---|---|
+| `select-literals-limit` | 10 rows, one per EHR, despite `LIMIT 1` | 1 row | [AQL §LIMIT](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit) caps the row count and has no exception for a literal-only SELECT |
+| `where-temporal-utc-equivalent` | No rows: `2021-10-16T13:16:16.166Z` does not match `2021-10-16T10:16:16.166-03:00` | The equivalent instants match | [AQL §Literals](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_literals) infers the temporal type from the path context, so the values compare as quantities rather than strings |
+| `select-dv-duration-object` | The source `PT60M` is returned as `PT1H` | Preserves `PT60M` | [RM DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class) defines a duration string and a magnitude in seconds. Both strings encode 3,600 seconds; this is serialization normalization, not a different duration |
+| `where-duration-string-compare` | Two `PT50M` rows | Two `PT50M` rows and two `PT60M` rows | The `/value/value` path ends at the string defined by [RM DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class). Lexically, `PT60M` is greater than `PT45M` but `PT1H` is not. The different spellings therefore change which rows match without changing either duration |
 
 ## E9: oehrpy issue 001 versus these measurements
 
@@ -297,7 +310,7 @@ These are captured results, not refusals:
 - No exact or value-preserving FLAT/STRUCTURED re-ingest succeeded. The only FLAT→canonical readbacks are the LOSSY diagnostic ones under `captures/diagnostics/`, and they must not be used as round-trip expectations.
 - The emitter-field measurement compares values, not structure. A value that also occurs elsewhere in the emitter output counts as present, so the absence counts are lower bounds. STRUCTURED omissions are measured from its output only, because no STRUCTURED re-ingest was accepted.
 - STRUCTURED adapted inputs are not captured. The claim that the FLAT blockers apply to STRUCTURED rests on the SDK source (`StructuredJson.unmarshal` → `FlatJsonUnmarshaller`) plus the exact-stage refusals.
-- Functions, `EXISTS`, `NOT CONTAINS`, `ALL_VERSIONS` and `VERSIONED_OBJECT` are refusal-only.
+- Functions, `EXISTS`, `NOT CONTAINS`, `TOP`, `ALL_VERSIONS` and `VERSIONED_OBJECT` are refusal-only.
 - `°C` versus `Cel` could not be tested with CNF data.
 - Stack A validates fixtures against the primary OPT of a duplicated template id; stack C validates the same fixtures against the variant. Pairing a fixture with "its" OPT is left to the reader.
 - Contributions, EHR_STATUS updates, folders, directory and demographic APIs are out of scope.

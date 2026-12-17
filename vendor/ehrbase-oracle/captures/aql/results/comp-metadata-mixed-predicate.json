@@ -1,0 +1,35 @@
+{
+  "id": "comp-metadata-mixed-predicate",
+  "title": "Count distinct templates after a language, territory and category predicate",
+  "features": [
+    "composition-metadata",
+    "count",
+    "distinct",
+    "matches",
+    "where-and",
+    "where-or"
+  ],
+  "q": "SELECT COUNT(DISTINCT c/archetype_details/template_id/value) FROM COMPOSITION c WHERE c/language/code_string = 'en' AND (c/territory/code_string MATCHES {'UY', 'AU'} OR c/category/defining_code/code_string = '431')",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(DISTINCT c/archetype_details/template_id/value) FROM COMPOSITION c WHERE (c/language/code_string = 'en' AND (c/territory/code_string MATCHES {'UY', 'AU'} OR c/category/defining_code/code_string = '431'))",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        5
+      ]
+    ]
+  }
+}

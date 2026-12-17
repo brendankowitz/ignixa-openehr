@@ -1,0 +1,18 @@
+{
+  "id": "version-all-versions-count-probe",
+  "title": "COUNT over ALL_VERSIONS of evaluation compositions",
+  "features": [
+    "version",
+    "all-versions",
+    "count",
+    "boundary-probe"
+  ],
+  "q": "SELECT COUNT(v/uid/value) FROM VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only VERSION queries without predicate or on LATEST_VERSION supported"
+  }
+}
