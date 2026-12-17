@@ -60,6 +60,25 @@ public sealed class TemplateLifecycleHandlerTests
         stored.Template.ShouldBe(view);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenATemplate_WhenReplacedByItsOwnText_ThenTheStoredMetadataIsAnsweredAndNothingIsWritten(bool referenced)
+    {
+        TemplateView uploaded = await UploadAsync(Tenant, Original);
+        if (referenced)
+        {
+            (await CreateAsync(Tenant, await _app.CreateEhrAsync(Tenant))).IsSuccess.ShouldBeTrue();
+        }
+
+        _app.Time.Advance(TimeSpan.FromMinutes(5));
+
+        OpenEhrResult<TemplateView> result = await _replace.HandleAsync(new ReplaceTemplateCommand(Tenant, TemplateId, Original), CancellationToken.None);
+
+        result.Value.ShouldBe(uploaded);
+        (await StoredAsync(Tenant)).CreatedTimestamp.ShouldBe(uploaded.CreatedTimestamp);
+    }
+
     [Fact]
     public async Task GivenAReplacementTheCompositionBreaks_WhenACompositionIsCommittedAfterIt_ThenItIsValidatedAgainstTheReplacement()
     {

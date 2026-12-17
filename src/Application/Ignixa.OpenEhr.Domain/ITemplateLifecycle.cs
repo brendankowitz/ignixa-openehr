@@ -39,12 +39,15 @@ public interface ITemplateLifecycle
 {
     /// <summary>
     /// Replaces the tenant's template with <paramref name="replacement"/>'s template id by <paramref name="replacement"/>
-    /// (its text, metadata and <see cref="TemplateRecord.CreatedTimestamp"/>, which the caller sets) when it exists and is
-    /// not referenced.
+    /// (its text, metadata and <see cref="TemplateRecord.CreatedTimestamp"/>, which the caller sets) when it exists, its
+    /// text differs, and it is not referenced. The text comparison is part of the same atomic decision, so concurrent
+    /// replacements by one text write it once, and a later one by the same text succeeds even once a composition uses it.
     /// </summary>
     /// <returns>
     /// <see cref="TemplateChangeResult.Replaced"/> with the template as stored before; otherwise, with nothing changed,
-    /// <see cref="TemplateChangeResult.NotFound"/> (the tenant has no such template) or
+    /// <see cref="TemplateChangeResult.NotFound"/> (the tenant has no such template),
+    /// <see cref="TemplateChangeResult.Unchanged"/> with the template as stored (its text is ordinal-equal to the
+    /// replacement's; the stored record, created timestamp included, is kept whether or not it is referenced) or
     /// <see cref="TemplateChangeResult.Referenced"/>, checked in that order.
     /// </returns>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>

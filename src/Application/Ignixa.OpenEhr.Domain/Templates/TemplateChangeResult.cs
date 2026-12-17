@@ -6,8 +6,9 @@
 namespace Ignixa.OpenEhr.Domain.Templates;
 
 /// <summary>
-/// The outcome of an <see cref="ITemplateLifecycle"/> operation: what was replaced or deleted, or why nothing was. The
-/// failures are checked in the order template (<see cref="NotFound"/>), then references (<see cref="Referenced"/>).
+/// The outcome of an <see cref="ITemplateLifecycle"/> operation: what was replaced or deleted, or why nothing was. They
+/// are decided in the order template (<see cref="NotFound"/>), then, for a replacement, its text
+/// (<see cref="Unchanged"/>), then references (<see cref="Referenced"/>).
 /// </summary>
 public abstract record TemplateChangeResult
 {
@@ -21,6 +22,17 @@ public abstract record TemplateChangeResult
     {
         /// <summary>Gets the template as stored before the replacement.</summary>
         public TemplateRecord Previous { get; } = Previous ?? throw new ArgumentNullException(nameof(Previous));
+    }
+
+    /// <summary>
+    /// The replacement's text is ordinal-equal to the stored text, so nothing was written: the stored template, its created
+    /// timestamp and metadata included, is kept whether or not a stored composition names it. <paramref name="Current"/>
+    /// is the template as stored.
+    /// </summary>
+    public sealed record Unchanged(TemplateRecord Current) : TemplateChangeResult
+    {
+        /// <summary>Gets the template as stored, unchanged.</summary>
+        public TemplateRecord Current { get; } = Current ?? throw new ArgumentNullException(nameof(Current));
     }
 
     /// <summary>The template was deleted. <paramref name="Previous"/> is the template as stored before.</summary>

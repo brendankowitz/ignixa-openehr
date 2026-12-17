@@ -16,6 +16,16 @@ public sealed class TemplateChangeResultTests
     {
         Should.Throw<ArgumentNullException>(() => new TemplateChangeResult.Replaced(null!));
         Should.Throw<ArgumentNullException>(() => new TemplateChangeResult.Deleted(null!));
+        Should.Throw<ArgumentNullException>(() => new TemplateChangeResult.Unchanged(null!));
+    }
+
+    [Fact]
+    public void GivenTheStoredTemplate_WhenUnchangedIsBuilt_ThenItCarriesItAndDiffersFromReplaced()
+    {
+        var unchanged = new TemplateChangeResult.Unchanged(Template);
+
+        unchanged.Current.ShouldBe(Template);
+        unchanged.ShouldNotBe<TemplateChangeResult>(new TemplateChangeResult.Replaced(Template));
     }
 
     [Fact]
@@ -32,7 +42,7 @@ public sealed class TemplateChangeResultTests
     }
 
     [Fact]
-    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyReplacedDeletedNotFoundAndReferenced()
+    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenThereAreExactlyReplacedUnchangedDeletedNotFoundAndReferenced()
     {
         // Pins the closed hierarchy so adding a kind is a deliberate contract change that callers' switches must handle.
         Type[] kinds = typeof(TemplateChangeResult)
@@ -40,7 +50,7 @@ public sealed class TemplateChangeResultTests
             .Where(type => typeof(TemplateChangeResult).IsAssignableFrom(type))
             .ToArray();
 
-        kinds.Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal).ShouldBe(["Deleted", "NotFound", "Referenced", "Replaced"]);
+        kinds.Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal).ShouldBe(["Deleted", "NotFound", "Referenced", "Replaced", "Unchanged"]);
         kinds.ShouldAllBe(type => type.IsSealed);
     }
 }

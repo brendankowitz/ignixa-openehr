@@ -41,8 +41,12 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// template store implements that port and the unit of work declares <see cref="IEnforcesTemplateRevisions"/>; otherwise
 /// <see cref="OpenEhrProblem.AlreadyExists"/> as with <see cref="TemplateReuploadPolicy.Reject"/>, never 501), answering
 /// the new metadata, unless a stored composition uses the template (<see cref="OpenEhrProblem.AlreadyExists"/> naming that
-/// reason). A template deleted between the add and the replacement is added again, once. The capability is found by type
-/// checks on the injected store and unit of work, as <see cref="ListTemplatesHandler"/> finds its port.
+/// reason). When the storage can replace templates, the store makes that whole decision atomically
+/// (<see cref="ITemplateLifecycle.ReplaceAsync"/> answers <see cref="TemplateChangeResult.Unchanged"/> for the same text),
+/// so concurrent uploads of one new text write it once and all succeed. A template deleted between the add and the
+/// replacement is added again, once; one taken again meanwhile is <see cref="OpenEhrProblem.AlreadyExists"/>. The
+/// capability is found by type checks on the injected store and unit of work, as <see cref="ListTemplatesHandler"/> finds
+/// its port.
 /// </remarks>
 public sealed class UploadTemplateHandler(
     ITemplateStore templates,
@@ -103,37 +107,35 @@ public sealed class UploadTemplateHandler(
     private async Task<OpenEhrResult<TemplateView>> ReuploadAsync(
         TenantId tenantId, OperationalTemplate template, TemplateRecord record, CancellationToken cancellationToken)
     {
-        TemplateRecord? stored = await _templates.GetAsync(tenantId, record.TemplateId, cancellationToken);
-        if (stored is not null)
+        if (_lifecycle is null)
         {
-            if (string.Equals(stored.OptXml, record.OptXml, StringComparison.Ordinal))
-            {
-                return TemplateView.From(stored);
-            }
-
-            if (_lifecycle is null)
-            {
-                return new OpenEhrProblem.AlreadyExists(TemplateIdTaken);
-            }
-
-            switch (await _lifecycle.ReplaceAsync(tenantId, record, cancellationToken))
-            {
-                case TemplateChangeResult.Replaced:
-                    _catalog.Evict(tenantId, record.TemplateId);
-                    return Stored(tenantId, template, record);
-                case TemplateChangeResult.Referenced:
-                    return new OpenEhrProblem.AlreadyExists(TemplateInUse);
-                case TemplateChangeResult.NotFound:
-                    break;
-                case var other:
-                    throw new InvalidOperationException($"A template replacement returned '{other.GetType().Name}'.");
-            }
+            // Storage that cannot replace templates cannot delete them either, so the stored text read here stays stored.
+            TemplateRecord? stored = await _templates.GetAsync(tenantId, record.TemplateId, cancellationToken);
+            return stored is not null && string.Equals(stored.OptXml, record.OptXml, StringComparison.Ordinal)
+                ? TemplateView.From(stored)
+                : new OpenEhrProblem.AlreadyExists(TemplateIdTaken);
         }
 
-        // Deleted since the add found it taken: added again, once.
-        return await _templates.AddAsync(tenantId, record, cancellationToken)
-            ? Stored(tenantId, template, record)
-            : new OpenEhrProblem.AlreadyExists(TemplateIdTaken);
+        // The store decides "this text already", "replaced" and "in use" in one atomic step, so two uploads of one new text
+        // write it once (the second answers the first's metadata), and one racing a composition committed against the first
+        // still succeeds.
+        switch (await _lifecycle.ReplaceAsync(tenantId, record, cancellationToken))
+        {
+            case TemplateChangeResult.Unchanged unchanged:
+                return TemplateView.From(unchanged.Current);
+            case TemplateChangeResult.Replaced:
+                _catalog.Evict(tenantId, record.TemplateId);
+                return Stored(tenantId, template, record);
+            case TemplateChangeResult.Referenced:
+                return new OpenEhrProblem.AlreadyExists(TemplateInUse);
+            case TemplateChangeResult.NotFound:
+                // Deleted since the add found it taken: added again, once.
+                return await _templates.AddAsync(tenantId, record, cancellationToken)
+                    ? Stored(tenantId, template, record)
+                    : new OpenEhrProblem.AlreadyExists(TemplateIdTaken);
+            case var other:
+                throw new InvalidOperationException($"A template replacement returned '{other.GetType().Name}'.");
+        }
     }
 
     private TemplateView Stored(TenantId tenantId, OperationalTemplate template, TemplateRecord record)

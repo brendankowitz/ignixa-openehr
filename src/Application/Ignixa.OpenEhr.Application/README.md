@@ -257,7 +257,10 @@ compositions (a later task) frees it. The store decides it atomically with the c
 host does not bind it from configuration yet, the Web owner binding it later, so until then it keeps its default). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
 the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below) and no stored composition uses it,
-answering the new metadata; a template deleted between the add and the replacement is added again, once. `Reject` is the
+answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
+storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
+record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
+once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
 v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. Why the default replaces: the
 openEHR conformance suite (CNF) expects 201 for an identical re-upload (NE-013, 33 tests; NE-010 `has_composition` and
 `has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
@@ -269,11 +272,13 @@ lists only as an optional response; it now fails, and the conformance owner reco
 | `ReplaceUnreferenced`, the stored text | (none) | 201 | the stored template's metadata |
 | `ReplaceUnreferenced`, other text, unreferenced, storage can replace | (none) | 201 | the new metadata |
 | `ReplaceUnreferenced`, other text, referenced | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
-| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject` | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
+| `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by other text before the upload's own add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
 
 **Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
 checked as upload checks it (`TemplateUploadRules`, the same texts) and must name the request's template id; its
-`created_timestamp` is now. `DeleteTemplateCommand(TenantId, TemplateId)` deletes it and answers its metadata. Both
+`created_timestamp` is now; an OPT whose text is the stored text writes nothing and answers the stored metadata
+(`TemplateChangeResult.Unchanged`, decided before references, so it succeeds even for a template in use).
+`DeleteTemplateCommand(TenantId, TemplateId)` deletes it and answers its metadata. Both
 answer 501 first, before anything is read, unless the storage can change templates safely: the injected `ITemplateStore`
 implements `ITemplateLifecycle` and the injected `IOpenEhrUnitOfWork` declares `IEnforcesTemplateRevisions` (type checks
 on the injected instances, so a decorator keeps the capability only by implementing both). On success the catalog's entry
@@ -287,6 +292,7 @@ validated against the new text, or refused as naming an unknown template.
 | Replace: the OPT fails the upload rules | `Invalid` | 400 | the upload's texts |
 | Replace: the OPT names another template id (ordinal) | `Invalid` | 400 | `The template's template id is not the template id of the request.` |
 | The tenant has no template with the id | `NotFound` | 404 | `The tenant has no template with this template id.` |
+| Replace: the OPT's text is the stored text (ordinal), used or not | (none) | the route's success status | the stored template's metadata, nothing written |
 | Replace: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
 | Delete: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
 
@@ -331,7 +337,9 @@ replacement and deletion it handles; cross-instance invalidation is a recorded f
 **For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
 DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
 `IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
-store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). The referenced check needs the
+store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
+stored text with the replacement's (ordinally, in the same transaction and under the same lock as the change) before the
+referenced check, answering `Unchanged` without writing. The referenced check needs the
 template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
 ordinally (not with `=`, which ignores trailing spaces). The revision is `TemplateRevision.Of` of the stored `nvarchar`
 text, taken once when the template is added or replaced and stored with it (a column written in the same statement), so

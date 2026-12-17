@@ -17,7 +17,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// (<see cref="TemplateUploadRules"/>, <see cref="OpenEhrProblem.Invalid"/> with the upload's fixed texts); an OPT naming
 /// another template id than the request (ordinal, <see cref="OpenEhrProblem.Invalid"/>); the tenant has no such template
 /// (<see cref="OpenEhrProblem.NotFound"/>); a stored composition uses it (<see cref="OpenEhrProblem.AlreadyExists"/>). The
-/// store checks the last two atomically with the replacement (<see cref="ITemplateLifecycle"/>). On success the template's
+/// store checks the last two atomically with the replacement (<see cref="ITemplateLifecycle"/>). An OPT whose text is
+/// ordinal-equal to the stored text writes nothing, whether or not the template is used: the answer is the stored
+/// template's metadata (<see cref="TemplateChangeResult.Unchanged"/>, decided before the use). On a replacement the template's
 /// created timestamp is now (a whole millisecond, as upload's), and the catalog's entry is evicted and replaced by this
 /// parse and its revision, so a composition committed after the answer is validated against the new text; a commit
 /// validated against the old text before it is refused by the store and checked again
@@ -73,6 +75,8 @@ public sealed class ReplaceTemplateHandler(
         TemplateRecord record = TemplateRecords.New(template, request.OptXml, _timeProvider);
         switch (await _lifecycle.ReplaceAsync(request.TenantId, record, cancellationToken))
         {
+            case TemplateChangeResult.Unchanged unchanged:
+                return TemplateView.From(unchanged.Current);
             case TemplateChangeResult.Replaced:
                 _catalog.Evict(request.TenantId, record.TemplateId);
                 _catalog.Warm(request.TenantId, template, TemplateRevision.Of(record.OptXml));

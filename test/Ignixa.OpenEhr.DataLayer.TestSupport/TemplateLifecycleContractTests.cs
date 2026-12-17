@@ -14,7 +14,8 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// <summary>
 /// Contract of the optional <see cref="ITemplateLifecycle"/> port, which a store implements alongside
 /// <see cref="ITemplateStore"/>: a template is replaced or deleted only while no COMPOSITION version stored in the tenant
-/// (in any EHR, at any point of its history) names it. A DataLayer subscribes (subclasses this suite) once its store
+/// (in any EHR, at any point of its history) names it, and a replacement by the stored text itself writes nothing
+/// (<see cref="TemplateChangeResult.Unchanged"/>, referenced or not). A DataLayer subscribes (subclasses this suite) once its store
 /// implements the port, and every test then fails if it does not. A DataLayer whose store lacks the port does not subclass
 /// it, so it runs none of these tests rather than passing them vacuously (xUnit 2 has no runtime skip); the application
 /// then refuses to replace or delete templates.
@@ -41,6 +42,50 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         {
             (await summaries.ListSummariesAsync(Tenant1, CancellationToken.None)).ShouldBe([TemplateSummary.From(replacement)]);
         }
+    }
+
+    [Fact]
+    public async Task GivenAnUnreferencedTemplate_WhenReplacedByItsOwnText_ThenUnchangedWithTheStoredTemplateAndNothingIsWritten()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord original = Template(Vitals, "<original/>", minutes: 1);
+        await AddAsync(stores, Tenant1, original);
+
+        // The same text with another timestamp and metadata: the text alone decides, and the stored record is kept whole.
+        TemplateChangeResult result = await Lifecycle(stores).ReplaceAsync(
+            Tenant1, new TemplateRecord(Vitals, "<original/>", "Other concept", null, TestRm.At(5)), CancellationToken.None);
+
+        result.ShouldBe(new TemplateChangeResult.Unchanged(original));
+        (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(original);
+    }
+
+    [Fact]
+    public async Task GivenATemplateAStoredCompositionNames_WhenReplacedByItsOwnText_ThenUnchangedIsAnsweredBeforeReferenced()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord original = Template(Vitals, "<original/>");
+        await AddAsync(stores, Tenant1, original);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, Guid.NewGuid(), TestRm.At(1), templateId: Vitals));
+
+        (await Lifecycle(stores).ReplaceAsync(Tenant1, Template(Vitals, "<original/>", minutes: 5), CancellationToken.None))
+            .ShouldBe(new TemplateChangeResult.Unchanged(original));
+        (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(original);
+    }
+
+    [Theory]
+    [InlineData("<original/> ")]
+    [InlineData("<Original/>")]
+    [InlineData("\uFEFF<original/>")]
+    public async Task GivenAnUnreferencedTemplate_WhenReplacedByTextThatDiffersOrdinally_ThenReplaced(string text)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord original = Template(Vitals, "<original/>");
+        await AddAsync(stores, Tenant1, original);
+        TemplateRecord replacement = Template(Vitals, text, minutes: 5);
+
+        (await Lifecycle(stores).ReplaceAsync(Tenant1, replacement, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Replaced(original));
+        (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(replacement);
     }
 
     [Fact]

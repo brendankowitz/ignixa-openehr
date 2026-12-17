@@ -236,21 +236,30 @@ internal sealed class TenantState
         }
     }
 
-    // The template, then its references, under the lock that commits serialise on, so no commit naming the template can
-    // apply between the check and the change.
+    // The template, then its text (the same text is no change, referenced or not), then its references, under the lock
+    // that commits serialise on, so no commit naming the template can apply between the check and the change.
     public TemplateChangeResult ReplaceTemplate(TemplateRecord replacement)
     {
         StoredTemplate stored = StoredTemplate.Of(replacement);
         lock (_gate)
         {
-            if (CheckTemplateChange(replacement.TemplateId) is { } refused)
+            if (!_templates.TryGetValue(replacement.TemplateId, out StoredTemplate? current))
             {
-                return refused;
+                return new TemplateChangeResult.NotFound();
             }
 
-            TemplateRecord previous = _templates[replacement.TemplateId].Record;
+            if (string.Equals(current.Record.OptXml, replacement.OptXml, StringComparison.Ordinal))
+            {
+                return new TemplateChangeResult.Unchanged(current.Record);
+            }
+
+            if (_templateReferences.ContainsKey(replacement.TemplateId))
+            {
+                return new TemplateChangeResult.Referenced();
+            }
+
             _templates[replacement.TemplateId] = stored;
-            return new TemplateChangeResult.Replaced(previous);
+            return new TemplateChangeResult.Replaced(current.Record);
         }
     }
 

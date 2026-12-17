@@ -146,19 +146,50 @@ public sealed class TemplateReuploadTests
     }
 
     [Fact]
-    public async Task GivenTheTemplateDeletedBetweenTheAddAndTheRead_WhenDifferentTextIsUploaded_ThenItIsAddedAgain()
+    public async Task GivenAnotherUploadOfTheSameNewTextBeforeTheReplacement_WhenUploaded_ThenTheOtherUploadsTemplateIsKeptAndAnswered()
     {
         await UploadAsync(Original);
-        var store = new ScriptedTemplateStore(_app.Store) { BeforeGet = () => DeleteAsync() };
+        _app.Time.Advance(TimeSpan.FromMinutes(5));
+        TemplateView? other = null;
+        var store = new ScriptedTemplateStore(_app.Store)
+        {
+            BeforeReplace = async () =>
+            {
+                // A concurrent upload of the same new text, a little later, replaces the template first.
+                _app.Time.Advance(TimeSpan.FromMinutes(5));
+                other = await UploadAsync(Different);
+            },
+        };
 
         OpenEhrResult<TemplateView> result = await Upload(store, _app.UnitOfWork).HandleAsync(new UploadTemplateCommand(Tenant, Different), CancellationToken.None);
 
-        result.IsSuccess.ShouldBeTrue();
+        // The store decides "already this text" atomically: this upload changes nothing, keeping the other's created_timestamp.
+        result.Value.ShouldBe(other.ShouldNotBeNull());
+        (await StoredAsync()).CreatedTimestamp.ShouldBe(other.CreatedTimestamp);
+    }
+
+    [Fact]
+    public async Task GivenAnotherUploadOfTheSameNewTextAndACompositionCommittedAgainstItBeforeTheReplacement_WhenUploaded_ThenItSucceedsUnchanged()
+    {
+        await UploadAsync(Original);
+        TemplateView? other = null;
+        var store = new ScriptedTemplateStore(_app.Store)
+        {
+            BeforeReplace = async () =>
+            {
+                other = await UploadAsync(Different);
+                await CreateCompositionAsync(Tenant);
+            },
+        };
+
+        OpenEhrResult<TemplateView> result = await Upload(store, _app.UnitOfWork).HandleAsync(new UploadTemplateCommand(Tenant, Different), CancellationToken.None);
+
+        result.Value.ShouldBe(other.ShouldNotBeNull());
         (await StoredAsync()).OptXml.ShouldBe(Different);
     }
 
     [Fact]
-    public async Task GivenTheTemplateDeletedBetweenTheReadAndTheReplacement_WhenDifferentTextIsUploaded_ThenItIsAddedAgain()
+    public async Task GivenTheTemplateDeletedBetweenTheAddAndTheReplacement_WhenDifferentTextIsUploaded_ThenItIsAddedAgain()
     {
         await UploadAsync(Original);
         var store = new ScriptedTemplateStore(_app.Store) { BeforeReplace = () => DeleteAsync() };
@@ -228,13 +259,12 @@ public sealed class TemplateReuploadTests
     }
 
     /// <summary>
-    /// Delegates to the in-memory store, running a step once before the next read or replacement (a concurrent request), and
+    /// Delegates to the in-memory store, running a step once before the next replacement (a concurrent request), and
     /// counting adds. With <see cref="ReplaceAnswersNotFound"/>, the replacement answers what the store holds after the step
     /// as if the template were gone.
     /// </summary>
     private sealed class ScriptedTemplateStore(ITemplateStore inner) : ITemplateStore, ITemplateLifecycle
     {
-        public Func<Task>? BeforeGet { get; set; }
 
         public Func<Task>? BeforeReplace { get; set; }
 
@@ -248,15 +278,8 @@ public sealed class TemplateReuploadTests
             return inner.AddAsync(tenantId, templateRecord, cancellationToken);
         }
 
-        public async Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
-        {
-            if (Take(BeforeGet, step => BeforeGet = step) is { } step)
-            {
-                await step();
-            }
-
-            return await inner.GetAsync(tenantId, templateId, cancellationToken);
-        }
+        public Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
+            inner.GetAsync(tenantId, templateId, cancellationToken);
 
         public Task<IReadOnlyList<TemplateRecord>> ListAsync(TenantId tenantId, CancellationToken cancellationToken) =>
             inner.ListAsync(tenantId, cancellationToken);
