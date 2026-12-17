@@ -29,6 +29,26 @@ public class WebTemplateModelTests
         WebTemplateScalar.FromBoolean(true).BooleanValue.ShouldBeTrue();
     }
 
+    [Fact]
+    public void GivenAnyScalarKind_WhenToString_ThenItDoesNotThrowAndShowsTheValue()
+    {
+        WebTemplateScalar.FromInteger(7).ToString().ShouldBe("WebTemplateScalar { Kind = WholeNumber, Value = 7 }");
+        WebTemplateScalar.FromDecimal(0.5).ToString().ShouldBe("WebTemplateScalar { Kind = RealNumber, Value = 0.5 }");
+        WebTemplateScalar.FromText("P1D").ToString().ShouldBe("WebTemplateScalar { Kind = Text, Value = P1D }");
+        WebTemplateScalar.FromBoolean(true).ToString().ShouldBe("WebTemplateScalar { Kind = Boolean, Value = True }");
+    }
+
+    [Fact]
+    public void GivenInterval_WhenToString_ThenItDoesNotThrowAndShowsTheBounds()
+    {
+        var interval = new WebTemplateInterval(WebTemplateScalar.FromInteger(1), true, WebTemplateScalar.FromDecimal(2.5), false);
+
+        var text = interval.ToString();
+
+        text.ShouldContain("Kind = WholeNumber, Value = 1");
+        text.ShouldContain("Kind = RealNumber, Value = 2.5");
+    }
+
     [Theory]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]

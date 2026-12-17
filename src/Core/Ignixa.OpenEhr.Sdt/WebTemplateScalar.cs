@@ -3,6 +3,9 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
+using System.Text;
+
 namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>
@@ -66,4 +69,27 @@ public sealed record WebTemplateScalar
 
     private InvalidOperationException WrongKind(WebTemplateScalarKind requested) =>
         new($"The value is {Kind}, not {requested}.");
+
+    // The synthesized PrintMembers would read every property, and all but the active one throw.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"Kind = {Kind}, Value = ");
+        switch (Kind)
+        {
+            case WebTemplateScalarKind.WholeNumber:
+                builder.Append(CultureInfo.InvariantCulture, $"{_integer}");
+                break;
+            case WebTemplateScalarKind.RealNumber:
+                builder.Append(CultureInfo.InvariantCulture, $"{_decimal}");
+                break;
+            case WebTemplateScalarKind.Text:
+                builder.Append(_text);
+                break;
+            default:
+                builder.Append(_boolean);
+                break;
+        }
+
+        return true;
+    }
 }
