@@ -219,21 +219,52 @@ public class OpenEhrXmlReaderTests
     }
 
     [Fact]
-    public void GivenTheLayout_WhenXsdDefaultsAreComparedWithRmDefaults_ThenNoConcreteXsdTypeTheSlotAcceptsHasAnotherName()
+    public void GivenTheLayout_WhenTheXsdAndRmDefaultsAreResolved_ThenTheyAgreeWhereverTheXsdBranchApplies()
     {
-        // The XSD default branch is distinguishable from the RM one only where this list is not empty; today the two agree
-        // wherever the XSD type is concrete and accepted, so read(write(x)) does not depend on which branch is taken.
-        var differing = RmTypeRegistry.All.Where(t => !t.IsEnumeration)
-            .SelectMany(type => RmXmlObjectLayout.For(type).Members
-                .Where(m => m.Xsd?.XsdTypeName is { } xsd
-                    && RmTypeRegistry.TryGet(xsd, out var xsdType) && !xsdType.IsAbstract
-                    && m.Attribute.TryResolveValueType(xsd, out _)
-                    && xsd != m.DeclaredTypeName(m.Attribute) && xsd != m.Attribute.RmTypeName.Split('<')[0])
-                .Select(m => $"{type.RmName}.{m.Attribute.Name}"));
+        // The XSD branch (a concrete XSD type the slot accepts) and the RM branch resolve to the same closure for every layout
+        // element of every registered closure, so read(write(x)) does not depend on which branch is taken. The count shows the
+        // comparison ran; the planted case below shows it would report a difference.
+        var compared = 0;
+        var differing = new List<string>();
+        foreach (var type in RmTypeRegistry.All.Where(t => !t.IsEnumeration))
+        {
+            foreach (var member in RmXmlObjectLayout.For(type).Members)
+            {
+                if (member.Xsd?.XsdTypeName is { } xsd && XsdDefault(member.Attribute, xsd) is { } fromXsd)
+                {
+                    compared++;
+                    if (fromXsd != RmDefault(member.Attribute))
+                    {
+                        differing.Add($"{type.RmName}.{member.Attribute.Name}: XSD {fromXsd}, RM {RmDefault(member.Attribute) ?? "(error)"}");
+                    }
+                }
+            }
+        }
 
+        compared.ShouldBeGreaterThan(500);
         differing.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void GivenAPlantedXsdTypeThatDiffersFromTheRmType_WhenTheDefaultsAreResolved_ThenTheComparisonSeesTheDifference()
+    {
+        var name = RmTypeRegistry.Get("ELEMENT").FindAttribute("name")!;
+        var interval = RmTypeRegistry.Get("PARTICIPATION").FindAttribute("time")!;
+        var value = RmTypeRegistry.Get("ELEMENT").FindAttribute("value")!;
+
+        XsdDefault(name, "DV_CODED_TEXT").ShouldBe("DV_CODED_TEXT");
+        RmDefault(name).ShouldBe("DV_TEXT");
+        XsdDefault(name, "DV_TEXT").ShouldBe(RmDefault(name));
+
+        // Generic closures are compared, not bare names: the XSD's DV_INTERVAL closes over the slot's argument.
+        XsdDefault(interval, "DV_INTERVAL").ShouldBe("DV_INTERVAL<DV_DATE_TIME>");
+        RmDefault(interval).ShouldBe("DV_INTERVAL<DV_DATE_TIME>");
+
+        // A planted concrete XSD type where the RM type is abstract: the XSD branch gives a type, the RM branch an error.
+        XsdDefault(value, "DV_BOOLEAN").ShouldBe("DV_BOOLEAN");
+        RmDefault(value).ShouldBeNull();
+        XsdDefault(value, "DATA_VALUE").ShouldBeNull();
+    }
     [Fact]
     public void GivenADocumentInTheV1Namespace_WhenRead_ThenItIsAccepted()
     {
@@ -372,6 +403,19 @@ public class OpenEhrXmlReaderTests
         Encoding.UTF8.GetString(bytes).ShouldContain("http://schemas.openehr.org/v1");
     }
 
+    /// <summary>The closure the reader's XSD branch gives an element without <c>xsi:type</c>; null where that branch does not apply.</summary>
+    private static string? XsdDefault(RmAttributeInfo slot, string xsdTypeName) =>
+        RmTypeRegistry.TryGet(xsdTypeName, out var xsdType) && !xsdType.IsAbstract
+        && slot.TryResolveValueType(xsdTypeName, out var resolution) && !resolution.Storage.IsAbstract
+            ? resolution.Logical.RmName
+            : null;
+
+    /// <summary>The closure the reader's RM branch gives an element without <c>xsi:type</c>; null where that is an error.</summary>
+    private static string? RmDefault(RmAttributeInfo slot) =>
+        RmTypeRegistry.TryGet(slot.RmTypeName, out var declared) && !declared.IsAbstract
+        && slot.TryResolveValueType(slot.RmTypeName, out var resolution)
+            ? resolution.Logical.RmName
+            : null;
     private static CodePhrase Code(string terminology, string code) =>
         new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
 
