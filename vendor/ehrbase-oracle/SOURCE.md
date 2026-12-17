@@ -105,7 +105,7 @@ Rules (enforced by `Normalizer` in the generator, which fails closed):
   - `tools/test_generate_oracle.py`: 48 tests passed. No `oehr-oracle` containers, volumes or networks remained after capture.
 - 2026-12-17, source-only hardening after the committed capture (three commits after `81169b47`): bounded HTTP response bodies, corpus-id and capture-path containment, and install-time revalidation for `--replace`. These changes affect only failure handling. None of them changes a request, a normalization rule or the bytes written for an accepted response.
   - The earlier capture kept generator sha256 `5f76b5a928acb13bfeed960e20c258517f4c6a5d45242d932d0fe6c73e960f3b` until the AQL extension recaptured with the hardened generator.
-  - The `compose.oracle.yml` and `aql_corpus.json` hashes in the manifest still match the current files.
+  - The `compose.oracle.yml` and `aql_corpus.json` hashes in the manifest matched the source files at that time.
   - After the change, `validate_capture` accepted the unchanged `captures/` (669 files). `compare` of `captures/` against the earlier scratch run reported "compared 669 vs 669 files: IDENTICAL". `tools/test_generate_oracle.py` passed 48 tests with no skips; the symlink, junction and hard-link cases ran.
   - No Docker run was made. The `oehr-oracle` label filters on containers, volumes and networks were empty.
 - 2026-12-17, generator with `query_parameters` support (172-query corpus), the loopback-only no-proxy/no-redirect client and the SDK citations unified on openEHR_SDK `v2.36.0` (`0c0f6de7`):
