@@ -13,22 +13,30 @@ namespace Ignixa.OpenEhr.Sdt;
 /// default's. Each default is mapped (its XML parsed and charged) once, on the first such node; every further node,
 /// such as the same object under another name, reuses the mapping. Every node on a default's path examines it, so
 /// each such examination is charged one work unit, whether or not the default maps. A default that reaches no such node is reported as
-/// <c>unrepresented-constraint</c> at its path.
+/// <c>unrepresented-constraint</c> at its path. Indexing the defaults by path is charged when the presets are created.
 /// </summary>
 internal sealed class WebTemplateDefaultPresets
 {
     private readonly WebTemplateGenerationContext _context;
     private readonly Dictionary<string, List<TemplateDefaultValue>> _byPath = new(StringComparer.Ordinal);
 
+    // Every default with its canonical path, in template order, so reporting does not build the path again.
+    private readonly List<(TemplateDefaultValue Value, string Path)> _paths = [];
+
     // The mapping of every default some node took (null when it could not be mapped). A matching node has the default's
     // own RM type, the only one Map accepts, so the default alone identifies its mapping.
     private readonly Dictionary<TemplateDefaultValue, WebTemplateDefaultMapping?> _mappings = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>
+    /// Indexes the template's defaults by canonical path, charging each one unit plus one per character of its
+    /// differential path and RM attribute name (the text its path is built from and hashed) before building it.
+    /// </summary>
     public WebTemplateDefaultPresets(WebTemplateGenerationContext context)
     {
         _context = context;
         foreach (var value in context.Template.DefaultValues)
         {
+            context.ChargeWork(IndexingWork(value), string.Empty);
             var path = WebTemplateDefaultValues.CanonicalPath(value);
             if (!_byPath.TryGetValue(path, out var values))
             {
@@ -36,6 +44,7 @@ internal sealed class WebTemplateDefaultPresets
             }
 
             values.Add(value);
+            _paths.Add((value, path));
         }
     }
 
@@ -66,10 +75,12 @@ internal sealed class WebTemplateDefaultPresets
     /// <summary>Reports every default no value node took, at its canonical path.</summary>
     public void ReportUnapplied()
     {
-        foreach (var value in _context.Template.DefaultValues.Where(value => !_mappings.ContainsKey(value)))
+        foreach (var (value, path) in _paths.Where(entry => !_mappings.ContainsKey(entry.Value)))
         {
-            _context.Warn(
-                WebTemplateDefaultValues.CanonicalPath(value), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            _context.Warn(path, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
     }
+
+    private static int IndexingWork(TemplateDefaultValue value) =>
+        (int)Math.Min(1L + value.DifferentialPath.Length + value.RmAttributeName.Length, int.MaxValue);
 }

@@ -267,8 +267,12 @@ public class WebTemplateDefaultValuesTests
 
         three.Warnings().ShouldBeEmpty();
 
-        // Parsing the default costs 9 units, once however many names the node has; each node examining it costs 1, and applying it 1 more per node it presets.
-        (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits).ShouldBe((32, 44, 32 + 9 + 1 + 1, 44 + 9 + 3 + 3));
+        // Indexing the default by path costs 1 plus its path text; parsing it costs 9 units, once however many names the node
+        // has; each node examining it costs 1, and applying it 1 more per node it presets.
+        var value = one.Source!.DefaultValues.ShouldHaveSingleItem();
+        var indexing = 1 + value.DifferentialPath.Length + value.RmAttributeName.Length;
+        (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits)
+            .ShouldBe((32, 44, 32 + indexing + 9 + 1 + 1, 44 + indexing + 9 + 3 + 3));
     }
 
     // A default that cannot be mapped is not re-parsed, but every node on its path still examines it: names x defaults

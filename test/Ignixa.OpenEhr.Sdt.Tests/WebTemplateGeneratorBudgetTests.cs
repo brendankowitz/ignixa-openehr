@@ -92,6 +92,27 @@ public class WebTemplateGeneratorBudgetTests
         refusal.ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
     }
 
+    [Fact]
+    public void GivenManyTemplateDefaultsThatMatchNoNode_WhenGenerated_ThenIndexingThemByPathIsChargedBeforeAnyNode()
+    {
+        const int defaults = 300;
+        var constraints = string.Concat(Enumerable.Range(0, defaults).Select(index =>
+            "<attributes><rm_attribute_name>value</rm_attribute_name>"
+            + "<children><default_value xsi:type=\"DV_COUNT\"><magnitude>7</magnitude></default_value></children>"
+            + $"<differential_path>[openEHR-EHR-COMPOSITION.sdt_inline.v1]/content[{OptXml.ClusterId}]/items[at9{index:D3}]</differential_path></attributes>"));
+        var template = InlineCluster(constraints: constraints);
+        var indexing = template.DefaultValues.Sum(value => 1 + value.DifferentialPath.Length + value.RmAttributeName.Length);
+
+        var need = Work(template);
+
+        // One unit per default plus one per character its canonical path is built from.
+        template.DefaultValues.Count.ShouldBe(defaults);
+        (need - Work(InlineCluster())).ShouldBe(indexing);
+        AssertWorkBoundary(template, need);
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = indexing - 1 })
+            .ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
 
     private static int Work(OperationalTemplate template) => WebTemplateGenerator.Generate(template).Usage.WorkUnits;
