@@ -6,7 +6,6 @@
 using System.Globalization;
 using System.Text;
 using System.Xml;
-using System.Xml.Linq;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization;
@@ -202,7 +201,7 @@ public static class OpenEhrXml
             : throw new ArgumentException($"RM type '{rmTypeName}' is not registered.", nameof(rmTypeName));
     }
 
-    private static XElement Load(string xml, OpenEhrXmlReaderOptions options)
+    private static XmlTreeElement Load(string xml, OpenEhrXmlReaderOptions options)
     {
         if (xml.Length > options.MaxDocumentSize)
         {
@@ -215,7 +214,7 @@ public static class OpenEhrXml
         return Parse(settings => XmlReader.Create(text, settings), options);
     }
 
-    private static XElement Load(Stream xml, OpenEhrXmlReaderOptions options)
+    private static XmlTreeElement Load(Stream xml, OpenEhrXmlReaderOptions options)
     {
         // Both budgets apply: the stream counts bytes, the parser counts decoded characters.
         using var budgeted = new SizeLimitedReadStream(xml, options.MaxDocumentSize);
@@ -223,20 +222,21 @@ public static class OpenEhrXml
     }
 
     /// <summary>
-    /// Creates the parser and builds the tree through <see cref="DepthLimitedXmlReader"/>, keeping line information and whitespace
-    /// (string values are read exactly). Creation is inside the same handler as loading, since <see cref="XmlReader.Create(Stream, XmlReaderSettings)"/>
+    /// Creates the parser and builds the <see cref="XmlTreeElement"/> tree through <see cref="DepthLimitedXmlReader"/>, keeping line
+    /// information and whitespace (string values are read exactly). No LINQ to XML tree is built: <c>XDocument.Load</c> would intern
+    /// every element, attribute and <c>xmlns</c> prefix name of untrusted input in process-wide name tables. Creation is inside the same handler as loading, since <see cref="XmlReader.Create(Stream, XmlReaderSettings)"/>
     /// already reads the start of a stream to detect its encoding. A parser error (malformed text, a DTD, an entity reference,
     /// invalid characters or an unsupported encoding) becomes the one fixed malformed error with only its line and position, since
     /// its own message quotes the input; the budget errors of the wrapper and the size-limited stream are already
     /// <see cref="OpenEhrXmlException"/>s and propagate unchanged.
     /// </summary>
-    private static XElement Parse(Func<XmlReaderSettings, XmlReader> createReader, OpenEhrXmlReaderOptions options)
+    private static XmlTreeElement Parse(Func<XmlReaderSettings, XmlReader> createReader, OpenEhrXmlReaderOptions options)
     {
         try
         {
             using var reader = createReader(CreateReaderSettings(options));
             using var limited = new DepthLimitedXmlReader(reader, options);
-            return XDocument.Load(limited, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Root!;
+            return XmlTreeBuilder.Load(limited);
         }
         catch (XmlException ex) when (ex is not OpenEhrXmlException)
         {
@@ -252,6 +252,8 @@ public static class OpenEhrXml
     /// The parser for untrusted input, shared by string and stream input: DTDs are refused outright (so no entity can be declared
     /// or expanded), nothing is ever resolved, comments and processing instructions are skipped, whitespace is kept, characters are
     /// checked and at most <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> decoded characters are read.
+    /// <see cref="XmlReaderSettings.NameTable"/> stays null, so every reader gets its own name table, collected with it; a shared
+    /// one would intern the names of every untrusted document for its lifetime.
     /// </summary>
     internal static XmlReaderSettings CreateReaderSettings(OpenEhrXmlReaderOptions options) => new()
     {

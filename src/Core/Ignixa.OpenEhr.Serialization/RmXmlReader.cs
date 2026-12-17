@@ -7,7 +7,6 @@ using System.Collections;
 using System.Globalization;
 using System.Text;
 using System.Xml;
-using System.Xml.Linq;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization;
@@ -15,8 +14,9 @@ namespace Ignixa.OpenEhr.Serialization;
 /// <summary>
 /// Reads canonical XML (openEHR ITS-XML) into RM objects, driven only by <see cref="RmTypeRegistry"/> metadata, its
 /// generated factories and accessors and the <see cref="RmXmlObjectLayout"/> of each type (no reflection, no schemas). The
-/// input is a parsed <see cref="XElement"/> tree, built under the budgets of <see cref="DepthLimitedXmlReader"/>, so
-/// recursion is bounded by <see cref="RmXml.MaxDepth"/>.
+/// input is an <see cref="XmlTreeElement"/> tree, built by <see cref="XmlTreeBuilder"/> under the budgets of
+/// <see cref="DepthLimitedXmlReader"/>, so recursion is bounded by <see cref="RmXml.MaxDepth"/>. Names are compared as plain
+/// strings; nothing is interned process-wide.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -37,20 +37,17 @@ internal sealed class RmXmlReader
 {
     private const string Any = "Any";
     private const string Hash = "Hash";
+    private const string NoNamespace = "";
+    private const string Xsi = RmXml.XsiNamespace;
+    private const string XsiType = "type";
+    private const string XsiNil = "nil";
 
-    private static readonly XNamespace Xsi = RmXml.XsiNamespace;
-    private static readonly XName XsiType = Xsi + "type";
-    private static readonly XName XsiNil = Xsi + "nil";
-    private static readonly XName XsiSchemaLocation = Xsi + "schemaLocation";
-    private static readonly XName XsiNoNamespaceSchemaLocation = Xsi + "noNamespaceSchemaLocation";
-    private static readonly XName ArchetypeNodeId = RmXml.ArchetypeNodeIdAttribute;
-    private static readonly XName HashKey = RmXml.HashKeyAttribute;
     private static readonly char[] XmlWhitespace = [' ', '\t', '\r', '\n'];
 
-    private readonly XNamespace _namespace;
+    private readonly string _namespace;
     private readonly RmXmlNamespaceScope _scope;
 
-    private RmXmlReader(XNamespace ns, RmXmlNamespaceScope scope)
+    private RmXmlReader(string ns, RmXmlNamespaceScope scope)
     {
         _namespace = ns;
         _scope = scope;
@@ -70,14 +67,14 @@ internal sealed class RmXmlReader
     }
 
     /// <exception cref="OpenEhrXmlException">The tree does not describe a value of <paramref name="staticType"/>.</exception>
-    public static object Read(XElement root, RmTypeInfo staticType) => Read(root, staticType, new RmXmlNamespaceScope());
+    public static object Read(XmlTreeElement root, RmTypeInfo staticType) => Read(root, staticType, new RmXmlNamespaceScope());
 
     /// <summary>Reads with a caller-supplied namespace scope, whose counters the tests inspect afterwards.</summary>
-    /// <inheritdoc cref="Read(XElement, RmTypeInfo)"/>
-    internal static object Read(XElement root, RmTypeInfo staticType, RmXmlNamespaceScope scope)
+    /// <inheritdoc cref="Read(XmlTreeElement, RmTypeInfo)"/>
+    internal static object Read(XmlTreeElement root, RmTypeInfo staticType, RmXmlNamespaceScope scope)
     {
         var path = RmXmlPath.Root(RmXml.RootElementName(staticType));
-        if (!RmXml.IsOpenEhrNamespace(root.Name.NamespaceName))
+        if (!RmXml.IsOpenEhrNamespace(root.NamespaceUri))
         {
             throw Error(
                 $"The root element is not in an openEHR namespace ({OpenEhrXml.V2NamespaceUri} or {OpenEhrXml.V1NamespaceUri})",
@@ -85,7 +82,7 @@ internal sealed class RmXmlReader
                 root);
         }
 
-        var reader = new RmXmlReader(root.Name.Namespace, scope);
+        var reader = new RmXmlReader(root.NamespaceUri, scope);
         scope.Enter(root);
         var value = staticType.IsEnumeration
             ? reader.ReadRootEnumeration(root, staticType, path)
@@ -94,13 +91,11 @@ internal sealed class RmXmlReader
         return value;
     }
 
-    private static OpenEhrXmlException Error(string reason, RmXmlPath path, XObject location)
-    {
-        IXmlLineInfo lineInfo = location;
-        return lineInfo.HasLineInfo()
-            ? new OpenEhrXmlException(reason, path.ToString(), lineInfo.LineNumber, lineInfo.LinePosition)
-            : new OpenEhrXmlException(reason, path.ToString());
-    }
+    private static OpenEhrXmlException Error(string reason, RmXmlPath path, XmlTreeNode location) =>
+        new(reason, path.ToString(), location.Line, location.Position);
+
+    private static OpenEhrXmlException Error(string reason, RmXmlPath path, XmlTreeAttribute location) =>
+        new(reason, path.ToString(), location.Line, location.Position);
 
     private static bool IsXmlWhitespace(string text) => text.AsSpan().IndexOfAnyExcept(XmlWhitespace) < 0;
 
@@ -151,7 +146,7 @@ internal sealed class RmXmlReader
         _ => null,
     };
 
-    private static object ParsePrimitive(string text, Type clrType, RmXmlPath path, XElement element)
+    private static object ParsePrimitive(string text, Type clrType, RmXmlPath path, XmlTreeElement element)
     {
         if (clrType == typeof(string))
         {
@@ -200,7 +195,7 @@ internal sealed class RmXmlReader
     /// itself, and one counting pass sizes the destination to the significant characters, so whitespace-heavy input allocates
     /// nothing per fragment and no buffer larger than the decoded value needs.
     /// </summary>
-    private static byte[] ParseOctets(string text, RmXmlPath path, XElement element)
+    private static byte[] ParseOctets(string text, RmXmlPath path, XmlTreeElement element)
     {
         var significant = text.Length;
         foreach (var character in text)
@@ -220,9 +215,9 @@ internal sealed class RmXmlReader
         return written == buffer.Length ? buffer : buffer[..written];
     }
 
-    private object ReadRootEnumeration(XElement root, RmTypeInfo enumeration, RmXmlPath path)
+    private object ReadRootEnumeration(XmlTreeElement root, RmTypeInfo enumeration, RmXmlPath path)
     {
-        if (root.Attribute(XsiType) is { } typeAttribute)
+        if (root.FindAttribute(Xsi, XsiType) is { } typeAttribute)
         {
             var (isXmlSchema, localName) = ResolveXsiType(typeAttribute, path);
             if (isXmlSchema || localName != enumeration.RmName)
@@ -238,7 +233,7 @@ internal sealed class RmXmlReader
     /// Reads an RM object element. <paramref name="xsdTypeName"/> is the XSD type the layout declares for the element (null at
     /// the root, for <c>xs:anyType</c>, simple types and attributes the XSD lacks); it is the default when <c>xsi:type</c> is absent.
     /// </summary>
-    private object ReadObject(XElement element, RmObjectSlot slot, string? xsdTypeName, Role role, RmXmlPath path)
+    private object ReadObject(XmlTreeElement element, RmObjectSlot slot, string? xsdTypeName, Role role, RmXmlPath path)
     {
         var (logical, storage) = ResolveType(element, slot, xsdTypeName, path);
         var layout = RmXmlObjectLayout.For(storage);
@@ -249,9 +244,9 @@ internal sealed class RmXmlReader
         return instance;
     }
 
-    private (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(XElement element, RmObjectSlot slot, string? xsdTypeName, RmXmlPath path)
+    private (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(XmlTreeElement element, RmObjectSlot slot, string? xsdTypeName, RmXmlPath path)
     {
-        if (element.Attribute(XsiType) is not { } typeAttribute)
+        if (element.FindAttribute(Xsi, XsiType) is not { } typeAttribute)
         {
             return ResolveDeclaredType(element, slot, xsdTypeName, path);
         }
@@ -281,7 +276,7 @@ internal sealed class RmXmlReader
     /// The type an element without <c>xsi:type</c> has: the XSD's declared type when it is a concrete RM type the slot accepts
     /// (what the writer compares against), else the slot's declared RM type, as a missing JSON <c>_type</c> means.
     /// </summary>
-    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveDeclaredType(XElement element, RmObjectSlot slot, string? xsdTypeName, RmXmlPath path)
+    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveDeclaredType(XmlTreeElement element, RmObjectSlot slot, string? xsdTypeName, RmXmlPath path)
     {
         if (TryResolveXsdDefault(slot, xsdTypeName, out var fromXsd))
         {
@@ -331,7 +326,7 @@ internal sealed class RmXmlReader
     /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_scope"/>): an unprefixed name, or one whose prefix maps
     /// to the document's openEHR namespace, names an RM type; one in the XML Schema namespace names a built-in type.
     /// </summary>
-    private (bool IsXmlSchema, string LocalName) ResolveXsiType(XAttribute typeAttribute, RmXmlPath path)
+    private (bool IsXmlSchema, string LocalName) ResolveXsiType(XmlTreeAttribute typeAttribute, RmXmlPath path)
     {
         var text = typeAttribute.Value.Trim(XmlWhitespace);
         var colon = text.IndexOf(':', StringComparison.Ordinal);
@@ -348,7 +343,7 @@ internal sealed class RmXmlReader
         }
 
         var ns = _scope.Lookup(prefix) ?? throw Error("The xsi:type prefix is not declared", path, typeAttribute);
-        if (ns == _namespace.NamespaceName)
+        if (ns == _namespace)
         {
             return (false, localName);
         }
@@ -358,11 +353,11 @@ internal sealed class RmXmlReader
             : throw Error("The xsi:type is in neither the document's openEHR namespace nor the XML Schema namespace", path, typeAttribute);
     }
 
-    private static void ReadXmlAttributes(XElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, Role role, RmXmlPath path)
+    private static void ReadXmlAttributes(XmlTreeElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, Role role, RmXmlPath path)
     {
-        foreach (var attribute in element.Attributes())
+        foreach (var attribute in element.Attributes)
         {
-            if (attribute.Name == XsiNil)
+            if (attribute.Is(Xsi, XsiNil))
             {
                 throw Error("xsi:nil is not allowed", path, attribute);
             }
@@ -372,7 +367,7 @@ internal sealed class RmXmlReader
                 continue;
             }
 
-            if (attribute.Name == ArchetypeNodeId && layout.ArchetypeNodeId is { } archetypeNodeId)
+            if (attribute.Is(NoNamespace, RmXml.ArchetypeNodeIdAttribute) && layout.ArchetypeNodeId is { } archetypeNodeId)
             {
                 archetypeNodeId.Set(instance, attribute.Value);
                 continue;
@@ -383,27 +378,27 @@ internal sealed class RmXmlReader
     }
 
     /// <summary>Namespace declarations, <c>xsi:type</c>, a hash entry's <c>id</c> and the root's schema locations (ignored metadata, never resolved).</summary>
-    private static bool IsAlwaysAllowed(XAttribute attribute, Role role) =>
+    private static bool IsAlwaysAllowed(XmlTreeAttribute attribute, Role role) =>
         attribute.IsNamespaceDeclaration
-            || attribute.Name == XsiType
-            || (role == Role.HashEntry && attribute.Name == HashKey)
-            || (role == Role.Root && (attribute.Name == XsiSchemaLocation || attribute.Name == XsiNoNamespaceSchemaLocation));
+            || attribute.Is(Xsi, XsiType)
+            || (role == Role.HashEntry && attribute.Is(NoNamespace, RmXml.HashKeyAttribute))
+            || (role == Role.Root && (attribute.Is(Xsi, "schemaLocation") || attribute.Is(Xsi, "noNamespaceSchemaLocation")));
 
     /// <summary>Reads the child elements into the attributes they carry; returns the members that were present.</summary>
-    private HashSet<RmXmlMember> ReadChildElements(XElement element, RmTypeInfo logical, RmTypeInfo storage, RmXmlObjectLayout layout, object instance, RmXmlPath path)
+    private HashSet<RmXmlMember> ReadChildElements(XmlTreeElement element, RmTypeInfo logical, RmTypeInfo storage, RmXmlObjectLayout layout, object instance, RmXmlPath path)
     {
-        var groups = new Dictionary<RmXmlMember, List<XElement>>(ReferenceEqualityComparer.Instance);
-        foreach (var node in element.Nodes())
+        var groups = new Dictionary<RmXmlMember, List<XmlTreeElement>>(ReferenceEqualityComparer.Instance);
+        foreach (var node in element.Children)
         {
             switch (node)
             {
-                case XElement child:
-                    if (child.Name.Namespace != _namespace)
+                case XmlTreeElement child:
+                    if (child.NamespaceUri != _namespace)
                     {
                         throw Error("An element is not in the document's openEHR namespace", path, child);
                     }
 
-                    var member = layout.FindMember(child.Name.LocalName)
+                    var member = layout.FindMember(child.LocalName)
                         ?? throw Error($"Unknown element for RM type {logical.RmName}", path, child);
                     if (!groups.TryGetValue(member, out var elements))
                     {
@@ -412,7 +407,7 @@ internal sealed class RmXmlReader
 
                     elements.Add(child);
                     break;
-                case XText text when !IsXmlWhitespace(text.Value):
+                case XmlTreeText text when !IsXmlWhitespace(text.Value):
                     throw Error($"Text content is not allowed in an element of RM type {logical.RmName}", path, text);
             }
         }
@@ -432,7 +427,7 @@ internal sealed class RmXmlReader
     /// and an absent mandatory container becomes an empty one, since XML cannot write an empty container. Every other absent
     /// attribute stays null; mandatory ones are left to <c>RmValidator</c>.
     /// </summary>
-    private static void CompleteAbsentAttributes(XElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, HashSet<RmXmlMember> present, RmXmlPath path)
+    private static void CompleteAbsentAttributes(XmlTreeElement element, RmTypeInfo logical, RmXmlObjectLayout layout, object instance, HashSet<RmXmlMember> present, RmXmlPath path)
     {
         foreach (var member in layout.Members)
         {
@@ -457,7 +452,7 @@ internal sealed class RmXmlReader
         }
     }
 
-    private object ReadAttribute(List<XElement> elements, RmXmlMember member, RmAttributeInfo logical, RmXmlPath parentPath)
+    private object ReadAttribute(List<XmlTreeElement> elements, RmXmlMember member, RmAttributeInfo logical, RmXmlPath parentPath)
     {
         var storage = member.Attribute;
         var xsdTypeName = member.Xsd?.XsdTypeName;
@@ -480,7 +475,7 @@ internal sealed class RmXmlReader
             for (var index = 0; index < elements.Count; index++)
             {
                 var entryPath = parentPath.Element(member.XmlName, index);
-                var key = elements[index].Attribute(HashKey)?.Value ?? throw Error("A Hash entry has no id attribute", entryPath, elements[index]);
+                var key = elements[index].FindAttribute(NoNamespace, RmXml.HashKeyAttribute)?.Value ?? throw Error("A Hash entry has no id attribute", entryPath, elements[index]);
                 if (hash.Contains(key))
                 {
                     throw Error("Two Hash entries have the same id", entryPath.Attribute(RmXml.HashKeyAttribute), elements[index]);
@@ -505,7 +500,7 @@ internal sealed class RmXmlReader
     /// Reads one value of an attribute (one element, for containers), with the element's namespace declarations in scope for it
     /// and its descendants. Errors abandon the whole read, so the scope needs no unwinding on failure.
     /// </summary>
-    private object ReadSingle(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
+    private object ReadSingle(XmlTreeElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
     {
         _scope.Enter(element);
         var value = ReadValue(element, logical, storage, xsdTypeName, role, path);
@@ -513,7 +508,7 @@ internal sealed class RmXmlReader
         return value;
     }
 
-    private object ReadValue(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
+    private object ReadValue(XmlTreeElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
     {
         var clrType = storage.ElementClrType;
         if (clrType == typeof(object))
@@ -536,10 +531,10 @@ internal sealed class RmXmlReader
     /// object) or an XSD built-in type (a primitive); a registered RM type is an object; a primitive RM type
     /// (<c>DV_AMOUNT.accuracy: Real</c>) is read as that primitive.
     /// </summary>
-    private object ReadUntyped(XElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
+    private object ReadUntyped(XmlTreeElement element, RmAttributeInfo logical, RmAttributeInfo storage, string? xsdTypeName, Role role, RmXmlPath path)
     {
         var rmTypeName = logical.RmTypeName;
-        if (rmTypeName == Any && element.Attribute(XsiType) is { } typeAttribute)
+        if (rmTypeName == Any && element.FindAttribute(Xsi, XsiType) is { } typeAttribute)
         {
             var (isXmlSchema, localName) = ResolveXsiType(typeAttribute, path);
             if (isXmlSchema)
@@ -555,7 +550,7 @@ internal sealed class RmXmlReader
             : ParsePrimitive(PrimitiveText(element, role, allowXsiType: false, path), PrimitiveClrType(rmTypeName), path, element);
     }
 
-    private static object ReadEnumeration(XElement element, RmTypeInfo enumeration, Role role, bool allowXsiType, RmXmlPath path)
+    private static object ReadEnumeration(XmlTreeElement element, RmTypeInfo enumeration, Role role, bool allowXsiType, RmXmlPath path)
     {
         var text = PrimitiveText(element, role, allowXsiType, path);
         object? rmValue = enumeration.EnumerationItems[0].RmValue is int
@@ -570,16 +565,16 @@ internal sealed class RmXmlReader
     /// The text of a primitive element: its text and CDATA content concatenated exactly. It may carry no child element and
     /// no XML attribute except namespace declarations, its <see cref="Role"/>'s attributes and, where allowed, <c>xsi:type</c>.
     /// </summary>
-    private static string PrimitiveText(XElement element, Role role, bool allowXsiType, RmXmlPath path)
+    private static string PrimitiveText(XmlTreeElement element, Role role, bool allowXsiType, RmXmlPath path)
     {
-        foreach (var attribute in element.Attributes())
+        foreach (var attribute in element.Attributes)
         {
-            if (attribute.Name == XsiNil)
+            if (attribute.Is(Xsi, XsiNil))
             {
                 throw Error("xsi:nil is not allowed", path, attribute);
             }
 
-            if (attribute.Name == XsiType ? !allowXsiType : !IsAlwaysAllowed(attribute, role))
+            if (attribute.Is(Xsi, XsiType) ? !allowXsiType : !IsAlwaysAllowed(attribute, role))
             {
                 throw Error("An XML attribute is not allowed on a primitive value element", path, attribute);
             }
@@ -588,16 +583,16 @@ internal sealed class RmXmlReader
         // Usually one text node, whose value is returned as is; only split text (CDATA beside text) is concatenated.
         string? single = null;
         StringBuilder? text = null;
-        foreach (var node in element.Nodes())
+        foreach (var node in element.Children)
         {
             switch (node)
             {
-                case XElement child:
+                case XmlTreeElement child:
                     throw Error("Element content is not allowed in a primitive value", path, child);
-                case XText content when single is null && text is null:
+                case XmlTreeText content when single is null && text is null:
                     single = content.Value;
                     break;
-                case XText content:
+                case XmlTreeText content:
                     (text ??= new StringBuilder(single)).Append(content.Value);
                     break;
             }

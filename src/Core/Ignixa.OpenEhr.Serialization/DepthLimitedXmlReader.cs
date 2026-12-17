@@ -9,7 +9,7 @@ using System.Xml;
 namespace Ignixa.OpenEhr.Serialization;
 
 /// <summary>
-/// Enforces the structural budgets of canonical XML reading before LINQ to XML materializes anything: a start element beyond
+/// Enforces the structural budgets of canonical XML reading before <see cref="XmlTreeBuilder"/> builds anything: a start element beyond
 /// <see cref="RmXml.MaxDepth"/> levels (the root is level 1) or beyond <see cref="OpenEhrXmlReaderOptions.MaxElements"/>
 /// elements; an element with more than <see cref="RmXml.MaxAttributesPerElement"/> XML attributes or a document with more than
 /// <see cref="OpenEhrXmlReaderOptions.MaxAttributes"/> (namespace declarations included, checked at the element's start, before its
@@ -122,7 +122,7 @@ internal sealed class DepthLimitedXmlReader(XmlReader reader, OpenEhrXmlReaderOp
             throw Budget(string.Create(CultureInfo.InvariantCulture, $"The document has more than the maximum of {options.MaxElements} elements"));
         }
 
-        // The parser has read the start tag's attributes, but LINQ to XML has not yet created them.
+        // The parser has read the start tag's attributes, but XmlTreeBuilder has not yet copied them.
         var attributes = reader.AttributeCount;
         if (attributes > RmXml.MaxAttributesPerElement)
         {

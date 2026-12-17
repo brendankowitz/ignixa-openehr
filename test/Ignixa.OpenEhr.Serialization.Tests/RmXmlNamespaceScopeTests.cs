@@ -4,7 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Text;
-using System.Xml.Linq;
+using System.Xml;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization.Tests;
@@ -20,8 +20,8 @@ public class RmXmlNamespaceScopeTests
     [Fact]
     public void GivenSiblingScopes_WhenTheyExit_ThenLiveBindingsReturnToTheEnclosingScopesCount()
     {
-        var root = XElement.Parse("<a xmlns:p=\"urn:1\"><b xmlns:q=\"urn:2\" xmlns:p=\"urn:3\"/><c xmlns:r=\"urn:4\"/></a>");
-        var (b, c) = (root.Elements().First(), root.Elements().Last());
+        var root = Parse("<a xmlns:p=\"urn:1\"><b xmlns:q=\"urn:2\" xmlns:p=\"urn:3\"/><c xmlns:r=\"urn:4\"/></a>");
+        var (b, c) = ((XmlTreeElement)root.Children[0], (XmlTreeElement)root.Children[1]);
         var scope = new RmXmlNamespaceScope();
 
         scope.Enter(root);
@@ -50,16 +50,26 @@ public class RmXmlNamespaceScopeTests
         // with oe declared on the root. Each resolution must be one probe, and entering and exiting elements must visit only each
         // element's own attributes, twice: an ancestor walk per resolution would visit about 3,000 attributes per typed element.
         const int TypedElements = 1_000;
-        var document = XDocument.Parse(PrefixedTypesUnderDeclarations(ancestors: 50, declarationsPerAncestor: 60, TypedElements), LoadOptions.SetLineInfo);
+        var root = Parse(PrefixedTypesUnderDeclarations(ancestors: 50, declarationsPerAncestor: 60, TypedElements));
         var scope = new RmXmlNamespaceScope();
 
-        var cluster = RmXmlReader.Read(document.Root!, RmTypeRegistry.Get("CLUSTER"), scope);
+        var cluster = RmXmlReader.Read(root, RmTypeRegistry.Get("CLUSTER"), scope);
 
         cluster.ShouldBeOfType<Cluster>();
         scope.Probes.ShouldBe(TypedElements);
-        scope.AttributeVisits.ShouldBe(2L * document.Root!.DescendantsAndSelf().Sum(e => e.Attributes().Count()));
+        scope.AttributeVisits.ShouldBe(2L * AttributeCount(root));
         scope.LiveBindings.ShouldBe(0);
     }
+
+    /// <summary>The tree the reader reads, built as <c>OpenEhrXml</c> builds it, with the production parser settings.</summary>
+    private static XmlTreeElement Parse(string xml)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml), OpenEhrXml.CreateReaderSettings(OpenEhrXmlReaderOptions.Default));
+        return XmlTreeBuilder.Load(reader);
+    }
+
+    private static long AttributeCount(XmlTreeElement element) =>
+        element.Attributes.Count + element.Children.OfType<XmlTreeElement>().Sum(AttributeCount);
 
     /// <summary>
     /// A CLUSTER document: <paramref name="ancestors"/> nested clusters, each declaring <paramref name="declarationsPerAncestor"/>
