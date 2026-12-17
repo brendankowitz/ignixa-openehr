@@ -25,7 +25,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// Every method checks, atomically with its read or write (under the tenant's lock or in one transaction), that the EHR
 /// exists and that the target exists in that EHR with that kind (and, for a version target, that the version exists), and
 /// answers <see cref="ItemTagResult.EhrNotFound"/> or <see cref="ItemTagResult.TargetNotFound"/> otherwise. A caller
-/// therefore never checks first, and a later physical delete of a target cannot leave tags on something that is gone.
+/// therefore never checks first. A later physical delete of a target (not implemented yet) must remove the target's tags
+/// in the same lock or transaction as the delete, so no tag outlives its target; for the in-memory store it must also
+/// decrement the template reference count of each COMPOSITION version it removes (see <see cref="ITemplateLifecycle"/>).
 /// </para>
 /// <para>
 /// Tags on a versioned object and tags on each of its versions are independent lists: committing a new version neither

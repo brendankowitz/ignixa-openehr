@@ -62,7 +62,8 @@ result adds its 16 bytes after them), so such a query can be refused although it
 A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
-`_generator`, `fetch` (the request's, or the configured default) and `offset` when the request gave them, and `resultsize`, the number of rows written), `q` (the
+`_generator`, `fetch` when the query ran with one (the request's, or the configured default applied when the request and
+the query gave none), `offset` when the request gave one, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
 any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
@@ -79,7 +80,7 @@ the parse and before the `ehr_id` scoping and the executor, so stored queries (w
 | Option | Effect | Problem | HTTP | Text |
 | --- | --- | --- | --- | --- |
 | `DefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
-| `MaxFetch` | a request `fetch` above it is refused and nothing runs | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
+| `MaxFetch` | a request `fetch` above it is refused and nothing runs; a request with no `fetch` is not bounded by it (only `DefaultFetch` bounds such a request) | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
 | `MaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
 
 `{N}` is the configured maximum, server configuration rather than a submitted value, so the text may state it. Each
@@ -95,7 +96,7 @@ its default, off.
 ## Stored queries
 
 ITS-REST 1.1.0 Definition and Query APIs: a stored query is one version of one named AQL query. Four requests serve it;
-the Api (task m1-10c) maps the ITS-REST routes to them: `PUT /definition/query/{name}[/{version}]` (`query_type`
+the Api owner's later task maps the ITS-REST routes to them: `PUT /definition/query/{name}[/{version}]` (`query_type`
 default `AQL`) to `StoreQueryCommand`, `GET /definition/query/{name pattern}` to `ListStoredQueriesQuery`,
 `GET /definition/query/{name}/{version}` to `GetStoredQueryQuery`, and `GET` and `POST /query/{name}[/{version}]`
 (`query_parameters`, `offset`, `fetch`, `ehr_id`) to `ExecuteStoredQuery`. A `StoredQueryView` is the resource: `name`
@@ -186,8 +187,8 @@ an empty list removes every tag, and the answer is the stored list. Tags on one 
 `("k", "")` and `("k", null)` are duplicates.
 
 **Deleting.** `DELETE .../tags/{key}` removes every tag of that target with that key (ordinal, nothing trimmed or
-case-folded), whatever its target path, and only on that target; the answer is the number removed
-(`ItemTagsDeleted.Count`).
+case-folded), whatever its target path, and only on that target; the request answers the number removed
+(`ItemTagsDeleted.Count`) for the Api's use, and the Api route answers 204 with no body (ITS-REST 1.1.0).
 
 **Bounds.** Key at most 256 characters, value 4096, target path 2048 (UTF-16 characters, `ItemTag.MaxKeyLength`,
 `MaxValueLength`, `MaxTargetPathLength`), and at most 100 tags per target (`IItemTagStore.MaxTagsPerTarget`).
@@ -201,7 +202,8 @@ valid tag. A list of more than 100 tags is refused whole, unread (`tags: ...`).
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
-| Read, replaced, deleted or listed | (none) | 200 | the list, or the count removed |
+| Read, replaced or listed | (none) | 200 | the list |
+| Deleted | (none) | 204 (the Api route; the request returns the count removed for the Api's use) | |
 | The storage has no item tag port (checked first, before any input is read, so nothing is read or written) | `NotSupported` | 501 | `This server's storage does not support item tags.` |
 | `uid_based_id` is not a UUID, a version uid or a `uuid::extension` id | `Invalid` | 400 | `uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).` |
 | `uid_based_id` has two or more `::` and is not an `OBJECT_VERSION_ID` | `Invalid` | 400 | `uid_based_id is not a valid version uid (uuid::system_id::version).` |
@@ -226,8 +228,10 @@ store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the
 `ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
 it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
 the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
-the write and a later physical delete cannot leave tags on a missing target; the handler checks the EHR itself only for a
-`uid_based_id` that can name no stored target. Tags are tenant-scoped.
+the write; a later physical delete of a target (not implemented yet) must remove the target's tags in the same lock or
+transaction, so no tag outlives its target (and, in the in-memory store, decrement the template reference count of each
+COMPOSITION version it removes). The handler checks the EHR itself only for a `uid_based_id` that can name
+no stored target. Tags are tenant-scoped.
 
 **For the Api owner.** The `openehr-item-tag` and `openehr-version-item-tag` headers on composition and EHR_STATUS reads
 and writes are Api work over these requests; they are not implemented here. Tag text may contain `"`, `;` and `,` (and

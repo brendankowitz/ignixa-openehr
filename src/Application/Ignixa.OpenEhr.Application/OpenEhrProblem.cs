@@ -311,7 +311,8 @@ namespace Ignixa.OpenEhr.Application;
 /// <c>/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags</c>, <c>DELETE .../tags/{key}</c> (<c>GetItemTagsQuery</c>,
 /// <c>SetItemTagsCommand</c>, <c>DeleteItemTagCommand</c>)</term>
 /// <description>
-/// 200 with the target's tags (<c>DELETE</c>: the number removed). <see cref="NotSupported"/> (no item tag port): 501,
+/// 200 with the target's tags (<c>GET</c>, <c>PUT</c>); the Api answers <c>DELETE</c> 204 (ITS-REST 1.1.0), the request
+/// returning the number removed for the Api's use. <see cref="NotSupported"/> (no item tag port): 501,
 /// before anything is read. <see cref="Invalid"/>: 400, for a <c>uid_based_id</c> that is neither a version uid nor a
 /// versioned object uid and, for <c>PUT</c>, the errors of the body, each fixed and prefixed <c>tags[i]: </c>.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no such target, or, for <c>DELETE</c>, the target has

@@ -30,7 +30,8 @@ public sealed class AqlGuardrailOptions
 
     /// <summary>
     /// Gets or sets the largest <c>fetch</c> an AQL request may ask for: a request above it is
-    /// <see cref="OpenEhrProblem.Invalid"/> and nothing runs. Default null: off.
+    /// <see cref="OpenEhrProblem.Invalid"/> and nothing runs. A request with no <c>fetch</c> is not bounded by it: only
+    /// <see cref="DefaultFetch"/> bounds such a request. Default null: off.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
     public int? MaxFetch
