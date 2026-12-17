@@ -335,9 +335,10 @@ namespace Ignixa.OpenEhr.Application;
 /// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
 /// A template id the tenant already has (<see cref="Templates.TemplateUploadOptions.Reupload"/>): with the default
 /// policy (<c>ReplaceUnreferenced</c>), the stored text again is success (201, the stored template's metadata, nothing
-/// changed); different text replaces the template (201, the new metadata) when the storage can replace templates and no
-/// stored composition uses it, else <see cref="AlreadyExists"/> (409): "A template with this template id already exists in
-/// the tenant and is used by stored compositions, so it cannot be replaced." when one does, "A template with this template
+/// changed); different text replaces the template (201, the new metadata) when the storage can replace templates, no
+/// stored composition uses it and the tenant's FHIR Connect bootstrap does not depend on it, else
+/// <see cref="AlreadyExists"/> (409): "A template with this template id already exists in the tenant and is used by stored
+/// compositions, so it cannot be replaced." when one does or the bootstrap depends on it, "A template with this template
 /// id already exists in the tenant." when the storage cannot (never 501). When the storage can replace templates, the store
 /// decides "the stored text", "replaced" and "in use" in one atomic step, so concurrent uploads of one new text all
 /// succeed with the first's metadata, even after a composition was committed against it; the one residual
@@ -365,15 +366,16 @@ namespace Ignixa.OpenEhr.Application;
 /// <c>ITemplateLifecycle</c> or the unit of work is not <c>IEnforcesTemplateRevisions</c>): 501, before anything is read.
 /// <see cref="Invalid"/> (the upload's OPT refusals, with its texts; or the OPT's template id is not the request's,
 /// ordinally): 400. <see cref="NotFound"/> (the tenant has no template with the id): 404. <see cref="AlreadyExists"/> (a
-/// stored composition uses the template: "The template is used by stored compositions, so it cannot be replaced."): 409.
+/// stored composition uses the template, or the tenant's FHIR Connect bootstrap depends on it: "The template is used by
+/// stored compositions, so it cannot be replaced."): 409.
 /// </description>
 /// </item>
 /// <item>
 /// <term>Template deletion (an admin route of the Api, a later task; <c>DeleteTemplateCommand</c>)</term>
 /// <description>
 /// Success (the status is the Api route's) with the deleted template's metadata. <see cref="NotSupported"/> (as for the replacement): 501, before anything is
-/// read. <see cref="NotFound"/>: 404. <see cref="AlreadyExists"/> (a stored composition uses the template: "The template
-/// is used by stored compositions, so it cannot be deleted."): 409.
+/// read. <see cref="NotFound"/>: 404. <see cref="AlreadyExists"/> (a stored composition uses the template, or the tenant's
+/// FHIR Connect bootstrap depends on it: "The template is used by stored compositions, so it cannot be deleted."): 409.
 /// </description>
 /// </item>
 /// <item>

@@ -29,6 +29,12 @@ public sealed class CommitFhirTemplateRevisionTests : IAsyncLifetime, IDisposabl
     {
         _harness.CopyBloodPressure(Tenant);
         (await _harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
+
+        // The bootstrap protects the template its engine maps to, so nothing can replace or delete it while the engine is
+        // installed. The committer must still handle a changed template (the precondition is the store's last line of
+        // defence), so these tests release that protection to change the template under a commit.
+        (await _harness.Store.ProtectAsync(Tenant, BootstrapFhirConnectHandler.ProtectionOwner, new Dictionary<string, TemplateRevision>(), CancellationToken.None))
+            .IsSuccess.ShouldBeTrue();
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

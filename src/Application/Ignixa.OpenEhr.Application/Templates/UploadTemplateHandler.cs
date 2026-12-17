@@ -43,8 +43,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// upload's); different text replaces the template through <see cref="ITemplateLifecycle"/> when the storage can (the
 /// template store implements that port and the unit of work declares <see cref="IEnforcesTemplateRevisions"/>; otherwise
 /// <see cref="OpenEhrProblem.AlreadyExists"/> as with <see cref="TemplateReuploadPolicy.Reject"/>, never 501), answering
-/// the new metadata, unless a stored composition uses the template (<see cref="OpenEhrProblem.AlreadyExists"/> naming that
-/// reason). When the storage can replace templates, the store makes that whole decision atomically
+/// the new metadata, unless a stored composition uses the template or the tenant's FHIR Connect bootstrap depends on it
+/// (<see cref="OpenEhrProblem.AlreadyExists"/> naming the first reason for both). When the storage can replace templates, the store makes that whole decision atomically
 /// (<see cref="ITemplateLifecycle.ReplaceAsync"/> answers <see cref="TemplateChangeResult.Unchanged"/> for the same text),
 /// so concurrent uploads of one new text write it once and all succeed. A template deleted between the add and the
 /// replacement is added again, once; one taken again meanwhile by any add, whatever its text, is

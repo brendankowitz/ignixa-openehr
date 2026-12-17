@@ -62,21 +62,25 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>
 /// <para>
-/// Known limit: the engine holds the parses it was built over, and nothing ties it to later template changes. A
-/// bootstrapped template can be changed by <see cref="ReplaceTemplateCommand"/>, <see cref="DeleteTemplateCommand"/>, or,
-/// under the default <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/> policy, a plain upload
-/// (<see cref="UploadTemplateCommand"/>, not add-only) of different text while no stored composition uses it. Any of them
-/// leaves the installed engine on the old parse, so <c>$commit</c> and the sync job compose against the old structure
-/// (refused as 422 by the new text, or naming a template no longer known) and <c>$tofhir</c> maps the old structure.
-/// A replaced template makes every later reload fail as "differs", since the OPT file no longer matches the stored text;
-/// the remedy is to update the tenant's OPT file to the new text and reload, or, while no stored composition uses the new
-/// text, to restore the original text and reload (once one does, the original is refused as referenced). A deleted
-/// template leaves the engine stale only until the next reload, which adds the file's text again and rebuilds the engine;
-/// that reload fails as "differs" only if another upload took the id with different text meanwhile. Setting
-/// <see cref="TemplateUploadOptions.Reupload"/> to <see cref="TemplateReuploadPolicy.Reject"/> for a server with
-/// bootstrapped templates removes the upload path. A follow-up is recorded: refuse replacing or deleting a template the
-/// installed engine uses, by every path (the replace and delete requests and an upload's replacement), or rebuild the
-/// engine on such a change.
+/// Template protection: a template the tenant's installed engine was built over (every OPT of the tenant's files, mapped
+/// or not) cannot be replaced or deleted by any path while the engine depends on it: <see cref="ReplaceTemplateCommand"/>,
+/// <see cref="DeleteTemplateCommand"/> and an upload of different text (<see cref="UploadTemplateCommand"/>, not add-only)
+/// are refused (409) exactly as for a template a stored composition uses, and an upload of the stored text still succeeds
+/// unchanged. Bootstrap holds that protection through the template store's <see cref="ITemplateLifecycle.ProtectAsync"/>,
+/// as owner <see cref="ProtectionOwner"/>, checking that each template is still stored with the revision of the text it
+/// parsed, atomically with the protection. The bootstraps of a tenant publish one at a time; a bootstrap that a later one
+/// has overtaken (see <see cref="FhirConnectEngineRegistry"/>) changes neither the engine nor the protection. Otherwise it
+/// first protects the installed engine's templates and its own together (a template changed since the comparison, for
+/// example by an upload that landed between the comparison and this step, is the "differs" failure, and the installed
+/// engine and its protection are kept), then installs its engine, then narrows the protection to its own templates,
+/// releasing those it dropped; once the first protection succeeded, the installation and the narrowing finish even if the
+/// request is canceled. A narrowing that fails leaves more protected than needed, never less, and throws, the engine
+/// staying installed. A confirmed absence (no engine) is published before the protection is released, and a failed
+/// bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT file (and the mappings that
+/// use it) and reloads, which releases it, then replaces it, then restores the files with the new text and reloads; a
+/// template a stored composition uses stays refused, so a new template id is the way to change it. A template store that
+/// does not implement <see cref="ITemplateLifecycle"/> cannot replace or delete templates, so bootstrap then protects
+/// nothing.
 /// </para>
 /// <para>
 /// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
@@ -94,10 +98,19 @@ public sealed class BootstrapFhirConnectHandler
     /// <summary>The most rejected mapping files a failure lists.</summary>
     public const int MaxMappingFailures = 100;
 
+    /// <summary>
+    /// The owner (<see cref="ITemplateLifecycle.ProtectAsync"/>) of the tenant's templates the installed engine depends on.
+    /// </summary>
+    public const string ProtectionOwner = "fhir-connect";
+
     private const string NotConfigured = "FHIR Connect is not configured for this tenant.";
     private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
     private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
     private const string TreeChanged = "The FHIR integration bootstrap folders changed during the reload; retry it.";
+
+    // A store answered a template the installed engine depends on, and so protects, as changed: a broken store contract.
+    private const string ProtectionBroken =
+        "The template store reports a template protected for the installed FHIR Connect engine as missing or changed.";
 
     // The most add-only uploads of one OPT: the first, and one more when its template id was freed again meanwhile.
     private const int MaxProvisionAttempts = 2;
@@ -108,6 +121,9 @@ public sealed class BootstrapFhirConnectHandler
     private readonly FhirConnectEngineRegistry _registry;
     private readonly OpenEhrApplicationOptions _options;
     private readonly Func<string, FileAttributes?> _attributesOrAbsent;
+
+    // Null when the template store cannot replace or delete templates, so there is nothing to protect them from.
+    private readonly ITemplateLifecycle? _lifecycle;
 
     public BootstrapFhirConnectHandler(
         FhirIntegrationSettings settings,
@@ -144,6 +160,7 @@ public sealed class BootstrapFhirConnectHandler
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _attributesOrAbsent = attributesOrAbsent ?? throw new ArgumentNullException(nameof(attributesOrAbsent));
+        _lifecycle = templates as ITemplateLifecycle;
     }
 
     public async Task<OpenEhrResult<FhirConnectBootstrapView>> HandleAsync(BootstrapFhirConnectCommand request, CancellationToken cancellationToken)
@@ -159,7 +176,7 @@ public sealed class BootstrapFhirConnectHandler
         long ticket = _registry.NextTicket();
         if (_settings.BootstrapPath is not { } bootstrapPath)
         {
-            return NoEngine(tenantId, ticket);
+            return await NoEngineAsync(tenantId, ticket, cancellationToken).ConfigureAwait(false);
         }
 
         if (!Directory.Exists(bootstrapPath))
@@ -167,55 +184,18 @@ public sealed class BootstrapFhirConnectHandler
             return Invalid(NoBootstrapPath);
         }
 
-        DirectoryInfo templatesFolder;
-        DirectoryInfo mappingsFolder;
-        try
+        (string? folderFailure, (DirectoryInfo Templates, DirectoryInfo Mappings)? folders) = ProbeTenantFolder(bootstrapPath, tenantId);
+        if (folderFailure is not null)
         {
-            // Without a final separator, so that the path names the link itself rather than the folder it points to.
-            if (new DirectoryInfo(Path.TrimEndingDirectorySeparator(bootstrapPath)).LinkTarget is not null)
-            {
-                return Invalid(BootstrapPathIsLink);
-            }
-
-            var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
-            if (_attributesOrAbsent(tenantFolder.FullName) is not { } attributes)
-            {
-                // Not found also when the bootstrap path itself went away since it was checked: only a tenant folder
-                // absent from a bootstrap path still in place removes the engine. The tenant folder is probed once more
-                // after that re-check, so a tree replaced in between (the root restored or swapped for a folder that
-                // holds the tenant) is not mistaken for an absence: bootstrap refuses it and keeps the engine.
-                if (BootstrapPathFailure(bootstrapPath) is { } failure)
-                {
-                    return Invalid(failure);
-                }
-
-                return _attributesOrAbsent(tenantFolder.FullName) is null ? NoEngine(tenantId, ticket) : Invalid(TreeChanged);
-            }
-
-            if (!attributes.HasFlag(FileAttributes.Directory))
-            {
-                return Invalid("The tenant's bootstrap folder is not a folder.");
-            }
-
-            if (tenantFolder.LinkTarget is not null)
-            {
-                return Invalid("The tenant's bootstrap folder is a link, which bootstrap does not follow.");
-            }
-
-            if (Subfolder(tenantFolder, "templates", out templatesFolder) is { } templatesFailure)
-            {
-                return Invalid(templatesFailure);
-            }
-
-            if (Subfolder(tenantFolder, "mappings", out mappingsFolder) is { } mappingsFailure)
-            {
-                return Invalid(mappingsFailure);
-            }
+            return Invalid(folderFailure);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        if (folders is not { } tenantFolders)
         {
-            return Invalid("The FHIR integration bootstrap folders cannot be read.");
+            return await NoEngineAsync(tenantId, ticket, cancellationToken).ConfigureAwait(false);
         }
+
+        (DirectoryInfo templatesFolder, DirectoryInfo mappingsFolder) = tenantFolders;
 
         (IReadOnlyList<BootstrapOptFile> files, IReadOnlyList<string> readFailures) = await BootstrapOptFiles.ReadAsync(templatesFolder, cancellationToken).ConfigureAwait(false);
         if (readFailures.Count > 0)
@@ -258,7 +238,12 @@ public sealed class BootstrapFhirConnectHandler
         }
 
         FhirConnectTenantEngine engine = Build(tenantId, mappings.Repository, parsed);
-        bool installed = _registry.TryInstall(tenantId, ticket, engine);
+        (bool installed, IReadOnlyList<string> protectionFailures) = await PublishAsync(tenantId, ticket, engine, parsed, cancellationToken).ConfigureAwait(false);
+        if (protectionFailures.Count > 0)
+        {
+            return new OpenEhrProblem.Invalid(protectionFailures);
+        }
+
         FhirConnectRepository repository = mappings.Repository;
         return new FhirConnectBootstrapView(
             installed,
@@ -270,6 +255,61 @@ public sealed class BootstrapFhirConnectHandler
     }
 
     private static OpenEhrProblem.Invalid Invalid(string failure) => new([failure]);
+
+    // The tenant's templates and mappings folders, or the fixed failure bootstrap refuses its folder with; neither when the
+    // tenant folder is confirmed absent (see the remarks), so the tenant then has no engine.
+    private (string? Failure, (DirectoryInfo Templates, DirectoryInfo Mappings)? Folders) ProbeTenantFolder(string bootstrapPath, TenantId tenantId)
+    {
+        try
+        {
+            // Without a final separator, so that the path names the link itself rather than the folder it points to.
+            if (new DirectoryInfo(Path.TrimEndingDirectorySeparator(bootstrapPath)).LinkTarget is not null)
+            {
+                return (BootstrapPathIsLink, null);
+            }
+
+            var tenantFolder = new DirectoryInfo(Path.Combine(bootstrapPath, tenantId.Value.ToString(CultureInfo.InvariantCulture)));
+            if (_attributesOrAbsent(tenantFolder.FullName) is not { } attributes)
+            {
+                // Not found also when the bootstrap path itself went away since it was checked: only a tenant folder
+                // absent from a bootstrap path still in place removes the engine. The tenant folder is probed once more
+                // after that re-check, so a tree replaced in between (the root restored or swapped for a folder that
+                // holds the tenant) is not mistaken for an absence: bootstrap refuses it and keeps the engine.
+                if (BootstrapPathFailure(bootstrapPath) is { } failure)
+                {
+                    return (failure, null);
+                }
+
+                return (_attributesOrAbsent(tenantFolder.FullName) is null ? null : TreeChanged, null);
+            }
+
+            if (!attributes.HasFlag(FileAttributes.Directory))
+            {
+                return ("The tenant's bootstrap folder is not a folder.", null);
+            }
+
+            if (tenantFolder.LinkTarget is not null)
+            {
+                return ("The tenant's bootstrap folder is a link, which bootstrap does not follow.", null);
+            }
+
+            if (Subfolder(tenantFolder, "templates", out DirectoryInfo templatesFolder) is { } templatesFailure)
+            {
+                return (templatesFailure, null);
+            }
+
+            if (Subfolder(tenantFolder, "mappings", out DirectoryInfo mappingsFolder) is { } mappingsFailure)
+            {
+                return (mappingsFailure, null);
+            }
+
+            return (null, (templatesFolder, mappingsFolder));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ("The FHIR integration bootstrap folders cannot be read.", null);
+        }
+    }
 
     // Confirms again that the bootstrap path is a folder and not a link, as its first checks did: null when it still is,
     // else why bootstrap refuses it. Throws IOException or UnauthorizedAccessException when that cannot be told.
@@ -331,7 +371,7 @@ public sealed class BootstrapFhirConnectHandler
             }
             else
             {
-                var opt = new ParsedOpt(file, template);
+                var opt = new ParsedOpt(file, template, checkedTemplate.Value.Revision);
                 byTemplateId.Add(template.TemplateId, opt);
                 parsed.Add(opt);
             }
@@ -482,13 +522,79 @@ public sealed class BootstrapFhirConnectHandler
             templatesOfEngine.Select(template => template.TemplateId).Where(id => repository.FindRootContextsByTemplateId(id).Count > 0));
     }
 
-    private OpenEhrResult<FhirConnectBootstrapView> NoEngine(TenantId tenantId, long ticket)
+    // A confirmed absence: no engine is published, then the protection of the engine it removes is released.
+    private async Task<OpenEhrResult<FhirConnectBootstrapView>> NoEngineAsync(TenantId tenantId, long ticket, CancellationToken cancellationToken)
     {
-        _registry.TryInstall(tenantId, ticket, engine: null);
+        await PublishAsync(tenantId, ticket, engine: null, parsed: [], cancellationToken).ConfigureAwait(false);
         return FhirConnectBootstrapView.NoEngine;
     }
 
-    private sealed record ParsedOpt(BootstrapOptFile File, OperationalTemplate Template);
+    // Publishes the candidate (an engine built over parsed, or none) unless a bootstrap of the tenant that started later has
+    // published already, one bootstrap of the tenant at a time, keeping protected (ProtectionOwner) every template of the
+    // engine installed at each step: first the installed engine's templates and the candidate's together, then the
+    // candidate is installed, then the protection is narrowed to the candidate's. A template missing or changed since the
+    // comparison (its stored revision is not the parse's) is the "differs" failure, with nothing published or protected.
+    // Once the protection is in place the installation and the narrowing finish whatever the token says, so a canceled
+    // reload never leaves an engine installed whose templates are unprotected; a narrowing that throws leaves the candidate
+    // installed and the old templates still protected too, which is safe, and the next reload narrows again.
+    private async Task<(bool Installed, IReadOnlyList<string> Failures)> PublishAsync(
+        TenantId tenantId, long ticket, FhirConnectTenantEngine? engine, IReadOnlyList<ParsedOpt> parsed, CancellationToken cancellationToken)
+    {
+        Dictionary<string, TemplateRevision> templates = parsed.ToDictionary(opt => opt.Template.TemplateId, opt => opt.Revision, StringComparer.Ordinal);
+        SemaphoreSlim gate = _registry.PublicationGate(tenantId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Checked before anything is protected, so a superseded reload changes neither the engine nor the protection.
+            if (_registry.IsSuperseded(tenantId, ticket))
+            {
+                return (false, []);
+            }
+
+            // With no template of its own the candidate adds nothing to the installed engine's protection.
+            if (_lifecycle is not null && templates.Count > 0)
+            {
+                Dictionary<string, TemplateRevision> both = new(_registry.InstalledTemplates(tenantId), StringComparer.Ordinal);
+                foreach ((string templateId, TemplateRevision revision) in templates)
+                {
+                    both[templateId] = revision;
+                }
+
+                TemplateProtectionResult protection = await _lifecycle.ProtectAsync(tenantId, ProtectionOwner, both, cancellationToken).ConfigureAwait(false);
+                if (!protection.IsSuccess)
+                {
+                    return (false, Mismatched(protection, parsed));
+                }
+            }
+
+            bool installed = _registry.TryInstall(tenantId, ticket, engine, templates);
+            if (installed && _lifecycle is not null)
+            {
+                TemplateProtectionResult narrowed = await _lifecycle.ProtectAsync(tenantId, ProtectionOwner, templates, CancellationToken.None).ConfigureAwait(false);
+                if (!narrowed.IsSuccess)
+                {
+                    throw new InvalidOperationException(ProtectionBroken);
+                }
+            }
+
+            return (installed, []);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    // The candidate's templates whose stored revision is not the parse's, in file order. The installed engine's templates
+    // are protected, so none of them can mismatch unless the store broke its protection.
+    private static List<string> Mismatched(TemplateProtectionResult protection, IReadOnlyList<ParsedOpt> parsed)
+    {
+        HashSet<string> mismatched = protection.MismatchedTemplateIds.ToHashSet(StringComparer.Ordinal);
+        List<string> failures = [.. parsed.Where(opt => mismatched.Contains(opt.Template.TemplateId)).Select(Differs)];
+        return failures.Count == mismatched.Count ? failures : throw new InvalidOperationException(ProtectionBroken);
+    }
+
+    private sealed record ParsedOpt(BootstrapOptFile File, OperationalTemplate Template, TemplateRevision Revision);
 
     private enum ProvisionOutcome
     {

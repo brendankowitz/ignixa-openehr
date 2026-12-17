@@ -14,7 +14,8 @@ public sealed class TemplateUploadOptions
     /// <summary>
     /// Gets or sets what an upload (<c>POST /definition/template/adl1.4</c>) of a template id the tenant already has does.
     /// Default <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/>: the stored text uploaded again succeeds and changes
-    /// nothing, and different text replaces the template while no stored composition uses it, when the storage can replace
+    /// nothing, and different text replaces the template while no stored composition uses it and the tenant's FHIR Connect
+    /// bootstrap does not depend on it, when the storage can replace
     /// templates (the template store implements <see cref="Domain.ITemplateLifecycle"/> and the unit of work declares
     /// <see cref="Domain.IEnforcesTemplateRevisions"/>); otherwise the upload is <see cref="OpenEhrProblem.AlreadyExists"/>.
     /// <see cref="TemplateReuploadPolicy.Reject"/> refuses every upload of a taken id.

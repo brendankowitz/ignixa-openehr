@@ -8,7 +8,7 @@ using Medino;
 namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
-/// Deletes the tenant's template <paramref name="TemplateId"/> while no stored composition uses it: an administrative
-/// request (the Api's route is a later task). Answers the deleted template's metadata.
+/// Deletes the tenant's template <paramref name="TemplateId"/> while no stored composition uses it and the tenant's FHIR
+/// Connect bootstrap does not depend on it: an administrative request (the Api's route is a later task). Answers the deleted template's metadata.
 /// </summary>
 public sealed record DeleteTemplateCommand(TenantId TenantId, string TemplateId) : IRequest<OpenEhrResult<TemplateView>>;

@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// (<see cref="TemplateLifecycleCapability"/>), before anything is read; the upload's checks of the OPT
 /// (<see cref="TemplateUploadRules"/>, <see cref="OpenEhrProblem.Invalid"/> with the upload's fixed texts); an OPT naming
 /// another template id than the request (ordinal, <see cref="OpenEhrProblem.Invalid"/>); the tenant has no such template
-/// (<see cref="OpenEhrProblem.NotFound"/>); a stored composition uses it (<see cref="OpenEhrProblem.AlreadyExists"/>). The
+/// (<see cref="OpenEhrProblem.NotFound"/>); a stored composition uses it or the tenant's FHIR Connect bootstrap depends on
+/// it (<see cref="OpenEhrProblem.AlreadyExists"/>, one text for both; see <see cref="FhirIntegration.BootstrapFhirConnectHandler"/>). The
 /// store checks the last two atomically with the replacement (<see cref="ITemplateLifecycle"/>). An OPT whose text is
 /// ordinal-equal to the stored text writes nothing, whether or not the template is used: the answer is the stored
 /// template's metadata (<see cref="TemplateChangeResult.Unchanged"/>, decided before the use). On a replacement the template's
@@ -38,7 +39,10 @@ public sealed class ReplaceTemplateHandler(
     /// <summary>The message of the <see cref="OpenEhrProblem.Invalid"/> for an OPT naming another template id.</summary>
     internal const string OtherTemplateId = "The template's template id is not the template id of the request.";
 
-    /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a template a stored composition uses.</summary>
+    /// <summary>
+    /// The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a template a stored composition uses or the
+    /// tenant's FHIR Connect bootstrap depends on.
+    /// </summary>
     internal const string InUse = "The template is used by stored compositions, so it cannot be replaced.";
 
     private readonly ITemplateLifecycle? _lifecycle = TemplateLifecycleCapability.Find(
