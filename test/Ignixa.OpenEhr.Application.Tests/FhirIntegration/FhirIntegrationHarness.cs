@@ -87,7 +87,7 @@ public sealed class FhirIntegrationHarness : IDisposable
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 15, 4, 5, 6, 789, TimeSpan.Zero));
         var applicationOptions = new OpenEhrApplicationOptions();
         Upload = new UploadTemplateHandler(Store, Store, Time, new TemplateCatalog(Store, applicationOptions), applicationOptions, new TemplateUploadOptions());
-        Bootstrap = new BootstrapFhirConnectHandler(Settings, Store, Upload, Registry, applicationOptions);
+        Bootstrap = new BootstrapFhirConnectHandler(Settings, Store, Upload, Registry, applicationOptions, Time);
     }
 
     /// <summary>Gets the bootstrap path: a fresh temporary directory.</summary>

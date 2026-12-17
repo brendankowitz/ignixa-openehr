@@ -47,42 +47,53 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// First everything is read and checked, and nothing is stored: each <c>templates/*.opt</c> file is checked by exactly
 /// the rules upload applies before it stores a template (<see cref="TemplateUploadRules"/>: it parses, its template id
 /// can be a get-route path segment within the configured length, its concept is not blank); two files with one template
-/// id must have identical text; a template the tenant already has must have identical text (ordinal); and
-/// <c>mappings/**</c> is loaded with the default load options, a fatal load issue rejecting it. So a predictable refusal
-/// stores nothing. Then each template the tenant does not have is provisioned through <see cref="UploadTemplateCommand"/>.
-/// The tenant's templates are never changed or removed: provisioning only adds (<see cref="UploadTemplateCommand.AddOnly"/>,
-/// whatever the upload route's re-upload policy), and a template another request stores under an absent template id
-/// between the comparison and the provisioning is compared again, the same text counting unchanged and other text a
-/// failure; one deleted again before that comparison is added once more, and if that add finds the id taken and the
-/// comparison finds it gone again, the OPT is a failure ("its template id was taken and freed again concurrently").
-/// Provisioning itself is not atomic: when it is canceled, or a concurrent upload takes a template id with other
-/// text, the templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. Finally the
-/// engine is built over the mappings and every bootstrapped template, with
-/// the tenant's carried security labels and the default data-type converter, and installed (see
-/// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
+/// id must have identical text; and <c>mappings/**</c> is loaded with the default load options, a fatal load issue
+/// rejecting it. So a predictable refusal stores nothing. The tenant's templates are never changed or removed: a template
+/// the tenant already has must have identical text (ordinal; otherwise the "differs" failure), and provisioning only adds.
+/// </para>
+/// <para>
+/// Provisioning, with a template store that implements <see cref="ITemplateLifecycle"/>: one
+/// <see cref="ITemplateLifecycle.ProvisionAsync"/> call, for a pending owner of this reload's own
+/// (<see cref="PendingOwnerPrefix"/> and a fresh GUID), stores every template the tenant does not have and reserves it and
+/// every one it has with identical text, atomically, so none of them can be replaced or deleted from the moment it is
+/// stored until the reload has settled the engine's own protection (below); one it has with other text is the "differs"
+/// failure, and the others of the call still apply (templates it added stay stored, unprotected once released). The
+/// pending owner is released whatever happens next (refusal, supersession, an exception, cancellation), after the
+/// engine's own protection step, never touching that protection. Without the lifecycle the store cannot change a template
+/// once stored, so nothing needs reserving: the stored text is compared, then each template the tenant does not have is
+/// added through <see cref="UploadTemplateCommand"/> (<see cref="UploadTemplateCommand.AddOnly"/>, whatever the upload
+/// route's re-upload policy), and a template another request stores under an absent template id between the comparison
+/// and the provisioning is compared again, the same text counting unchanged and other text a failure; one deleted again
+/// before that comparison is added once more, and if that add finds the id taken and the comparison finds it gone again,
+/// the OPT is a failure ("its template id was taken and freed again concurrently"). That provisioning is not atomic:
+/// when it is canceled, or a concurrent upload takes a template id with other text, the templates provisioned before stay
+/// provisioned, and the next bootstrap finds them unchanged. Finally the engine is built over the mappings and every
+/// bootstrapped template, with the tenant's carried security labels and the default data-type converter, and installed
+/// (see <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>
 /// <para>
 /// Template protection: a template the tenant's installed engine was built over (every OPT of the tenant's files, mapped
-/// or not) cannot be replaced or deleted by any path while the engine depends on it: <see cref="ReplaceTemplateCommand"/>,
+/// or not), and one a running reload has provisioned or found unchanged, cannot be replaced or deleted by any path while
+/// the engine or the reload depends on it: <see cref="ReplaceTemplateCommand"/>,
 /// <see cref="DeleteTemplateCommand"/> and an upload of different text (<see cref="UploadTemplateCommand"/>, not add-only)
 /// are refused (409) exactly as for a template a stored composition uses, and an upload of the stored text still succeeds
 /// unchanged. Bootstrap holds that protection through the template store's <see cref="ITemplateLifecycle.ProtectAsync"/>,
 /// as owner <see cref="ProtectionOwner"/>, checking that each template is still stored with the revision of the text it
 /// parsed, atomically with the protection. The bootstraps of a tenant publish one at a time; a bootstrap that a later one
 /// has overtaken (see <see cref="FhirConnectEngineRegistry"/>) changes neither the engine nor the protection. Otherwise it
-/// first protects the installed engine's templates and its own together (a template changed since the comparison, for
-/// example by an upload that landed between the comparison and this step, is the "differs" failure, and the installed
-/// engine and its protection are kept), then installs its engine, then narrows the protection to its own templates,
-/// releasing those it dropped. Waiting for its turn is not canceled, and once the first protection succeeded the
-/// installation and the narrowing finish even if the request is canceled, so a canceled request can stop only that first
-/// protection (changing nothing), and cancellation does not prevent a confirmed absence from removing the engine (only
-/// a newer bootstrap that has already published supersedes it, and its result then stays). A narrowing that fails leaves
-/// more protected than needed, never less, and throws, the engine staying installed. A confirmed absence (no engine) is published before the protection is released, and a failed
-/// bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT file (and the mappings that
-/// use it) and reloads, which releases it, then replaces it, then restores the files with the new text and reloads; a
-/// template a stored composition uses stays refused, so a new template id is the way to change it. A template store that
-/// does not implement <see cref="ITemplateLifecycle"/> cannot replace or delete templates, so bootstrap then protects
-/// nothing.
+/// first protects the installed engine's templates and its own together (a template missing or changed since it was
+/// parsed is the "differs" failure, and the installed engine and its protection are kept), then installs its engine, then
+/// narrows the protection to its own templates, releasing those it dropped. Waiting for its turn is not canceled, and once
+/// the first protection succeeded the installation and the narrowing finish even if the request is canceled, so a
+/// canceled request can stop only that first protection (changing nothing), and cancellation does not prevent a
+/// confirmed absence from removing the engine (only a newer bootstrap that has already published supersedes it, and its
+/// result then stays). A narrowing that fails leaves more protected than needed, never less, and throws, the engine
+/// staying installed; the next reload narrows again. A confirmed absence (no engine) is published before the protection
+/// is released, and a failed bootstrap changes neither. To change a bootstrapped template, the operator removes its OPT
+/// file (and the mappings that use it) and reloads, which releases it, then replaces it, then restores the files with the
+/// new text and reloads; a template a stored composition uses stays refused, so a new template id is the way to change it.
+/// A template store that does not implement <see cref="ITemplateLifecycle"/> cannot replace or delete templates, so
+/// bootstrap then protects nothing.
 /// </para>
 /// <para>
 /// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
@@ -105,6 +116,14 @@ public sealed class BootstrapFhirConnectHandler
     /// </summary>
     public const string ProtectionOwner = "fhir-connect";
 
+    /// <summary>
+    /// The prefix of the owner (<see cref="ITemplateLifecycle.ProvisionAsync"/>) each reload reserves the templates it
+    /// provisions for, followed by a fresh GUID per reload; the reload releases it once it has published or given up. A
+    /// persistent store's host releases every owner with this prefix at start (the leftovers of a reload a crash
+    /// interrupted).
+    /// </summary>
+    public const string PendingOwnerPrefix = "fhir-connect:pending:";
+
     private const string NotConfigured = "FHIR Connect is not configured for this tenant.";
     private const string NoBootstrapPath = "The FHIR integration bootstrap path does not exist.";
     private const string BootstrapPathIsLink = "The FHIR integration bootstrap path is a link, which bootstrap does not follow.";
@@ -117,11 +136,15 @@ public sealed class BootstrapFhirConnectHandler
     // The most add-only uploads of one OPT: the first, and one more when its template id was freed again meanwhile.
     private const int MaxProvisionAttempts = 2;
 
+    // What releases an owner (ITemplateLifecycle.ProtectAsync with no template).
+    private static readonly IReadOnlyDictionary<string, TemplateRevision> NoTemplates = new Dictionary<string, TemplateRevision>();
+
     private readonly FhirIntegrationSettings _settings;
     private readonly ITemplateStore _templates;
     private readonly IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> _upload;
     private readonly FhirConnectEngineRegistry _registry;
     private readonly OpenEhrApplicationOptions _options;
+    private readonly TimeProvider _timeProvider;
     private readonly Func<string, FileAttributes?> _attributesOrAbsent;
 
     // Null when the template store cannot replace or delete templates, so there is nothing to protect them from.
@@ -132,8 +155,9 @@ public sealed class BootstrapFhirConnectHandler
         ITemplateStore templates,
         IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
         FhirConnectEngineRegistry registry,
-        OpenEhrApplicationOptions options)
-        : this(settings, templates, upload, registry, options, AttributesOrAbsent)
+        OpenEhrApplicationOptions options,
+        TimeProvider timeProvider)
+        : this(settings, templates, upload, registry, options, timeProvider, AttributesOrAbsent)
     {
     }
 
@@ -142,6 +166,7 @@ public sealed class BootstrapFhirConnectHandler
     /// <param name="upload">The upload handler templates are provisioned through.</param>
     /// <param name="registry">The registry the engine is installed in.</param>
     /// <param name="options">The application options.</param>
+    /// <param name="timeProvider">The clock a template's created timestamp is taken from when bootstrap stores it.</param>
     /// <param name="attributesOrAbsent">
     /// Reads the attributes of the entry at a path, as <see cref="AttributesOrAbsent"/> does on the real file system:
     /// null only when nothing is there, and an <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
@@ -154,6 +179,7 @@ public sealed class BootstrapFhirConnectHandler
         IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload,
         FhirConnectEngineRegistry registry,
         OpenEhrApplicationOptions options,
+        TimeProvider timeProvider,
         Func<string, FileAttributes?> attributesOrAbsent)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -161,6 +187,7 @@ public sealed class BootstrapFhirConnectHandler
         _upload = upload ?? throw new ArgumentNullException(nameof(upload));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _attributesOrAbsent = attributesOrAbsent ?? throw new ArgumentNullException(nameof(attributesOrAbsent));
         _lifecycle = templates as ITemplateLifecycle;
     }
@@ -227,33 +254,43 @@ public sealed class BootstrapFhirConnectHandler
             return new OpenEhrProblem.Invalid(MappingFailures(mappings.Issues));
         }
 
-        (List<ParsedOpt> absent, int unchanged, List<string> storedFailures) = await CompareWithStoreAsync(tenantId, parsed, cancellationToken).ConfigureAwait(false);
-        if (storedFailures.Count > 0)
+        // A store that can change templates reserves the ones this reload provisions, from the moment it stores them, for
+        // an owner of this reload's own; it is released whatever happens next, once the engine's own protection is settled.
+        ITemplateLifecycle? lifecycle = _lifecycle;
+        string pendingOwner = PendingOwnerPrefix + Guid.NewGuid().ToString();
+        try
         {
-            return new OpenEhrProblem.Invalid(storedFailures);
-        }
+            (int provisioned, int unchanged, List<string> provisionFailures) = lifecycle is null
+                ? await ProvisionByUploadAsync(tenantId, parsed, cancellationToken).ConfigureAwait(false)
+                : await ProvisionReservedAsync(lifecycle, tenantId, pendingOwner, parsed, cancellationToken).ConfigureAwait(false);
+            if (provisionFailures.Count > 0)
+            {
+                return new OpenEhrProblem.Invalid(provisionFailures);
+            }
 
-        (int provisioned, int alsoUnchanged, List<string> uploadFailures) = await ProvisionAsync(tenantId, absent, cancellationToken).ConfigureAwait(false);
-        if (uploadFailures.Count > 0)
+            FhirConnectTenantEngine engine = Build(tenantId, mappings.Repository, parsed);
+            (bool installed, IReadOnlyList<string> protectionFailures) = await PublishAsync(tenantId, ticket, engine, parsed, cancellationToken).ConfigureAwait(false);
+            if (protectionFailures.Count > 0)
+            {
+                return new OpenEhrProblem.Invalid(protectionFailures);
+            }
+
+            FhirConnectRepository repository = mappings.Repository;
+            return new FhirConnectBootstrapView(
+                installed,
+                provisioned,
+                unchanged + (files.Count - parsed.Count),
+                repository.Models.Count + repository.Extensions.Count + repository.Contexts.Count,
+                engine.TemplateIds.Count,
+                mappings.Issues.Count);
+        }
+        finally
         {
-            return new OpenEhrProblem.Invalid(uploadFailures);
+            if (lifecycle is not null)
+            {
+                await lifecycle.ProtectAsync(tenantId, pendingOwner, NoTemplates, CancellationToken.None).ConfigureAwait(false);
+            }
         }
-
-        FhirConnectTenantEngine engine = Build(tenantId, mappings.Repository, parsed);
-        (bool installed, IReadOnlyList<string> protectionFailures) = await PublishAsync(tenantId, ticket, engine, parsed, cancellationToken).ConfigureAwait(false);
-        if (protectionFailures.Count > 0)
-        {
-            return new OpenEhrProblem.Invalid(protectionFailures);
-        }
-
-        FhirConnectRepository repository = mappings.Repository;
-        return new FhirConnectBootstrapView(
-            installed,
-            provisioned,
-            unchanged + alsoUnchanged + (files.Count - parsed.Count),
-            repository.Models.Count + repository.Extensions.Count + repository.Contexts.Count,
-            engine.TemplateIds.Count,
-            mappings.Issues.Count);
     }
 
     private static OpenEhrProblem.Invalid Invalid(string failure) => new([failure]);
@@ -412,6 +449,35 @@ public sealed class BootstrapFhirConnectHandler
         return failures;
     }
 
+    // Stores every template the tenant does not have and reserves it and every one it has with the same text for
+    // pendingOwner, in one atomic step; one it has with other text is the "differs" failure, in file order.
+    private async Task<(int Provisioned, int Unchanged, List<string> Failures)> ProvisionReservedAsync(
+        ITemplateLifecycle lifecycle, TenantId tenantId, string pendingOwner, IReadOnlyList<ParsedOpt> parsed, CancellationToken cancellationToken)
+    {
+        TemplateRecord[] records = [.. parsed.Select(opt => TemplateRecords.New(opt.Template, opt.File.Text, _timeProvider))];
+        TemplateProvisionResult result = await lifecycle.ProvisionAsync(tenantId, pendingOwner, records, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<TemplateProvisionOutcome> outcomes = result.Outcomes;
+        return (
+            outcomes.Count(outcome => outcome == TemplateProvisionOutcome.Added),
+            outcomes.Count(outcome => outcome == TemplateProvisionOutcome.Existing),
+            [.. parsed.Where((_, i) => outcomes[i] == TemplateProvisionOutcome.Differs).Select(Differs)]);
+    }
+
+    // Without the lifecycle the store cannot change a template once stored, so nothing needs reserving: the stored text is
+    // compared, then each absent template is added through the upload.
+    private async Task<(int Provisioned, int Unchanged, List<string> Failures)> ProvisionByUploadAsync(
+        TenantId tenantId, IReadOnlyList<ParsedOpt> parsed, CancellationToken cancellationToken)
+    {
+        (List<ParsedOpt> absent, int unchanged, List<string> storedFailures) = await CompareWithStoreAsync(tenantId, parsed, cancellationToken).ConfigureAwait(false);
+        if (storedFailures.Count > 0)
+        {
+            return (0, unchanged, storedFailures);
+        }
+
+        (int provisioned, int alsoUnchanged, List<string> uploadFailures) = await ProvisionAsync(tenantId, absent, cancellationToken).ConfigureAwait(false);
+        return (provisioned, unchanged + alsoUnchanged, uploadFailures);
+    }
+
     private async Task<(List<ParsedOpt> Absent, int Unchanged, List<string> Failures)> CompareWithStoreAsync(
         TenantId tenantId, IReadOnlyList<ParsedOpt> parsed, CancellationToken cancellationToken)
     {
@@ -460,7 +526,7 @@ public sealed class BootstrapFhirConnectHandler
         return (provisioned, unchanged, failures);
     }
 
-    // One OPT the tenant did not have at the comparison, added only. An add that finds the id taken (another request stored
+    // One OPT the tenant did not have at the comparison, added only (a store without the lifecycle). An add that finds the id taken (another request stored
     // it since the comparison) reads what was stored and compares it. A read that finds it gone again (deleted since the
     // add) adds once more; when that add finds the id taken again and the read finds it gone again too, the contention is
     // reported, a fixed failure, rather than retried without bound.

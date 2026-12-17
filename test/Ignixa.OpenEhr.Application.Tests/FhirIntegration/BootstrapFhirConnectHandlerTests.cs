@@ -502,13 +502,13 @@ public sealed class BootstrapFhirConnectHandlerTests : IDisposable
 
     // Bootstraps the tenant through a handler that reads templates from store (the upload writes to the harness's store).
     private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapOverAsync(ITemplateStore store) =>
-        new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions())
+        new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions(), _harness.Time)
             .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
 
     // Bootstraps the tenant through a handler over the harness's store and registry whose file system probe is
     // attributesOrAbsent (see BootstrapFhirConnectHandler.AttributesOrAbsent for its contract).
     private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapProbingAsync(Func<string, FileAttributes?> attributesOrAbsent) =>
-        new BootstrapFhirConnectHandler(_harness.Settings, _harness.Store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions(), attributesOrAbsent)
+        new BootstrapFhirConnectHandler(_harness.Settings, _harness.Store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions(), _harness.Time, attributesOrAbsent)
             .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
 
     private bool IsTenantFolder(string path) =>

@@ -8,7 +8,6 @@ using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
-using Medino;
 using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
@@ -176,61 +175,6 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
         await AssertKeptAsync(stored, installed);
     }
 
-    // The window between the reload's comparison and provisioning and its protection: a template the reload provisioned is
-    // replaced by an ordinary upload before the reload protects it. The reload must fail as "differs", and the engine it
-    // would have replaced must stay installed and protected.
-    [Fact]
-    public async Task GivenAnUploadOfOtherTextLandingAfterTheReloadProvisionedATemplate_WhenReloaded_ThenInvalidDiffersAndTheOldEngineAndItsProtectionAreKept()
-    {
-        _harness.CopyBloodPressure(Tenant);
-        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
-        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? installed).ShouldBeTrue();
-        TemplateRecord stored = await StoredAsync(BloodPressureTemplateId);
-        _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
-        var upload = new HookedUploadHandler(_harness.Upload, async provisioned =>
-        {
-            if (provisioned == CopyTemplateId)
-            {
-                (await UploadAsync(Other(CopyOptText))).IsSuccess.ShouldBeTrue();
-            }
-        });
-
-        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapThroughAsync(upload);
-
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(
-            [$"The OPT file templates/{CopyOptFile} differs from the tenant's stored template with its template id."]);
-        (await UploadAsync(Other(BloodPressureOptText))).Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(UploadInUse));
-        await AssertKeptAsync(stored, installed);
-    }
-
-    // A reload that a later one overtakes (the later one installs first) changes neither the engine nor the protection: the
-    // template only the overtaken reload read stays replaceable, and the later reload's template stays protected.
-    [Fact]
-    public async Task GivenAReloadOvertakenByALaterOne_WhenItFinishes_ThenItChangesNeitherTheEngineNorTheProtection()
-    {
-        _harness.CopyBloodPressure(Tenant);
-        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
-        _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
-        FhirConnectTenantEngine? later = null;
-        var upload = new HookedUploadHandler(_harness.Upload, async provisioned =>
-        {
-            if (provisioned == CopyTemplateId)
-            {
-                File.Delete(Path.Combine(_harness.TenantFolder(Tenant), "templates", CopyOptFile));
-                (await _harness.BootstrapAsync(Tenant)).Value.EngineRegistered.ShouldBeTrue();
-                _harness.Registry.TryGet(Tenant, out later).ShouldBeTrue();
-            }
-        });
-
-        OpenEhrResult<FhirConnectBootstrapView> result = await BootstrapThroughAsync(upload);
-
-        result.Value.EngineRegistered.ShouldBeFalse();
-        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? current).ShouldBeTrue();
-        current.ShouldBeSameAs(later.ShouldNotBeNull());
-        (await UploadAsync(Other(CopyOptText))).IsSuccess.ShouldBeTrue();
-        (await UploadAsync(Other(BloodPressureOptText))).Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(UploadInUse));
-    }
-
     // After every protection step of a reload that drops a template, while the old engine is still installed, every
     // template it was built over (the dropped one included) must still refuse a change: the old engine never serves a
     // template that can change under it, whatever the order of protecting, installing and narrowing.
@@ -316,6 +260,7 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
             _harness.Upload,
             _harness.Registry,
             new OpenEhrApplicationOptions(),
+            _harness.Time,
             path =>
             {
                 if (!string.Equals(Path.GetFullPath(path), tenantFolder, StringComparison.Ordinal))
@@ -358,13 +303,9 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
     private async Task<TemplateRecord> StoredAsync(string templateId) =>
         (await _harness.Store.GetAsync(Tenant, templateId, CancellationToken.None)).ShouldNotBeNull();
 
-    private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapThroughAsync(IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload) =>
-        new BootstrapFhirConnectHandler(_harness.Settings, _harness.Store, upload, _harness.Registry, new OpenEhrApplicationOptions())
-            .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
-
     // Bootstraps through a handler that reads and protects templates through store (the upload writes to the harness's store).
     private Task<OpenEhrResult<FhirConnectBootstrapView>> BootstrapOverAsync(ITemplateStore store) =>
-        new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions())
+        new BootstrapFhirConnectHandler(_harness.Settings, store, _harness.Upload, _harness.Registry, new OpenEhrApplicationOptions(), _harness.Time)
             .HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None);
 
     // The stored template (its text, revision and created timestamp) and the installed engine are the ones before.
@@ -375,26 +316,6 @@ public sealed class BootstrapTemplateProtectionTests : IDisposable
         TemplateRevision.Of(current.OptXml).ShouldBe(TemplateRevision.Of(stored.OptXml));
         _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? engine).ShouldBeTrue();
         engine.ShouldBeSameAs(installed);
-    }
-
-    /// <summary>
-    /// The upload bootstrap provisions through, running a step (another request) after each successful add-only upload,
-    /// given the provisioned template id: a point between the reload's provisioning and its publication.
-    /// </summary>
-    private sealed class HookedUploadHandler(
-        IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> inner, Func<string, Task> afterProvisioned)
-        : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
-    {
-        public async Task<OpenEhrResult<TemplateView>> HandleAsync(UploadTemplateCommand request, CancellationToken cancellationToken)
-        {
-            OpenEhrResult<TemplateView> result = await inner.HandleAsync(request, cancellationToken);
-            if (request.AddOnly && result.IsSuccess)
-            {
-                await afterProvisioned(result.Value.TemplateId);
-            }
-
-            return result;
-        }
     }
 
     /// <summary>The in-memory store's template store and lifecycle, running a step after each protection it applies.</summary>
