@@ -43,11 +43,16 @@ internal sealed partial class AqlGrammar
         return Constant<AqlTopDirection?>(null);
     });
 
-    private TokenListParser<K, AqlColumn> Column() =>
-        from expression in ColumnExpression()
-        from alias in Word("AS").IgnoreThen(Alias()).OptionalOrDefault()
-        select new AqlColumn(expression, alias.HasValue ? alias.ToStringValue() : null,
-            expression.Position, alias.HasValue ? At(alias) : AqlPosition.None);
+    private TokenListParser<K, AqlColumn> Column()
+    {
+        TokenListParser<K, Lexeme> optionalAlias = Word("AS").IgnoreThen(Alias()).OptionalOrDefault();
+        return Superpower.Parse.Sequence(ColumnExpression(), optionalAlias).Select(parts =>
+        {
+            (IAqlColumnExpression expression, Lexeme alias) = parts;
+            return new AqlColumn(expression, alias.HasValue ? alias.ToStringValue() : null,
+                expression.Position, alias.HasValue ? At(alias) : AqlPosition.None);
+        });
+    }
 
     private TokenListParser<K, Lexeme> Alias() => Decide<Lexeme>(input =>
     {
@@ -57,34 +62,38 @@ internal sealed partial class AqlGrammar
             : throw Syntax($"Expected an alias after AS, found {Describe(token)}.", token);
     });
 
-    private TokenListParser<K, IAqlColumnExpression> ColumnExpression() => Decide<IAqlColumnExpression>(input =>
+    private TokenListParser<K, IAqlColumnExpression> ColumnExpression()
     {
-        Lexeme start = Current(input);
-        if (IsCall(input))
+        var literal = _value.Select(value => (IAqlColumnExpression)value);
+        var path = _identifiedPath.Select(value => (IAqlColumnExpression)value);
+        var call = Function(0).Select(value => (IAqlColumnExpression)value);
+        return Decide<IAqlColumnExpression>(input =>
         {
-            AqlAggregateFunction? aggregate = start.ToStringValue().ToUpperInvariant() switch
+            Lexeme start = Current(input);
+            if (IsCall(input))
             {
-                "COUNT" => AqlAggregateFunction.Count,
-                "SUM" => AqlAggregateFunction.Sum,
-                "AVG" => AqlAggregateFunction.Avg,
-                "MIN" => AqlAggregateFunction.Min,
-                "MAX" => AqlAggregateFunction.Max,
-                _ => null,
-            };
-            return aggregate is { } function
-                ? Aggregate(function).Select(a => (IAqlColumnExpression)a)
-                : Function(0).Select(f => (IAqlColumnExpression)f);
-        }
+                AqlAggregateFunction? aggregate = start.ToStringValue().ToUpperInvariant() switch
+                {
+                    "COUNT" => AqlAggregateFunction.Count,
+                    "SUM" => AqlAggregateFunction.Sum,
+                    "AVG" => AqlAggregateFunction.Avg,
+                    "MIN" => AqlAggregateFunction.Min,
+                    "MAX" => AqlAggregateFunction.Max,
+                    _ => null,
+                };
+                return aggregate is { } function
+                    ? Aggregate(function).Select(a => (IAqlColumnExpression)a)
+                    : call;
+            }
 
-        if (start.Kind == K.Parameter)
-        {
-            throw Unsupported("parameter column", "A parameter is not supported as a column; select a literal or path.", At(start));
-        }
+            if (start.Kind == K.Parameter)
+            {
+                throw Unsupported("parameter column", "A parameter is not supported as a column; select a literal or path.", At(start));
+            }
 
-        return IsValue(start)
-            ? Value().Select(v => (IAqlColumnExpression)v)
-            : IdentifiedPath().Select(p => (IAqlColumnExpression)p);
-    });
+            return IsValue(start) ? literal : path;
+        });
+    }
 
     private TokenListParser<K, AqlAggregate> Aggregate(AqlAggregateFunction function) =>
         from name in Kind(K.Identifier)
@@ -106,7 +115,7 @@ internal sealed partial class AqlGrammar
             Lexeme token = Current(input);
             if (token.Kind != K.Star)
             {
-                return IdentifiedPath().AsNullable();
+                return _identifiedPath.AsNullable();
             }
 
             return function == AqlAggregateFunction.Count && !distinct.HasValue
@@ -120,12 +129,14 @@ internal sealed partial class AqlGrammar
             .IgnoreThen(OrderItem().AtLeastOnceDelimitedBy(Comma))
             .Select(items => items.ToImmutableArray()).OptionalOrDefault([]);
 
-    private TokenListParser<K, AqlOrderBy> OrderItem() =>
-        from path in IdentifiedPath()
-        from direction in Word("DESC").Or(Word("DESCENDING")).Value(AqlSortDirection.Descending)
+    private TokenListParser<K, AqlOrderBy> OrderItem()
+    {
+        var direction = Word("DESC").Or(Word("DESCENDING")).Value(AqlSortDirection.Descending)
             .Or(Word("ASC").Or(Word("ASCENDING")).Value(AqlSortDirection.Ascending))
-            .OptionalOrDefault(AqlSortDirection.Ascending)
-        select new AqlOrderBy(path, direction, path.Position);
+            .OptionalOrDefault(AqlSortDirection.Ascending);
+        return Superpower.Parse.Sequence(_identifiedPath, direction)
+            .Select(parts => new AqlOrderBy(parts.Item1, parts.Item2, parts.Item1.Position));
+    }
 
     private TokenListParser<K, (int? Limit, int? Offset)> Window(bool hasTop) => Decide<(int?, int?)>(input =>
     {

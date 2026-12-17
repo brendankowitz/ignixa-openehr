@@ -14,6 +14,20 @@ public class ParserParityTests
 {
     private const string Prefix = "SELECT c FROM COMPOSITION c WHERE c/a MATCHES {";
 
+    [Theory]
+    [InlineData("TRUE--note:x", 61)]
+    [InlineData("FALSE--note:x", 62)]
+    [InlineData("NULL--note:x", 61)]
+    public void GivenCommentOnTheOnlyLine_WhenParsed_ThenClosingBraceIsPartOfTheComment(string item, int endColumn)
+    {
+        string text = Prefix + item + "}";
+        AqlMatchesUri old = AqlParser.Parse(text).Query.ShouldNotBeNull().Where.ShouldBeOfType<AqlMatchesUri>();
+        old.Uri.ShouldBe(item);
+
+        AqlIssue issue = AqlGrammar.Parse(text).Issues.ShouldHaveSingleItem();
+        issue.ShouldBe(new AqlIssue(AqlIssueKind.Syntax, "Expected '}', found end of query.", new AqlPosition(1, endColumn)));
+    }
+
     // F18: a complete first value ends before '--', even if the entire run would be a valid URI.
     // The oracle can silently return a URI, or reject a following comma instead of parsing a list.
     [Fact]
@@ -42,7 +56,7 @@ public class ParserParityTests
         list.ToString().ShouldBe(Aql.Where($"c/a MATCHES {{{value}, $second}}").ToString());
     }
 
-    // The only intentional change in refusals: a URI-like run without a complete value before '--'
+    // A URI-like run without a complete value before '--'
     // gets fixed Syntax at its start, rather than an echoed prefix, parameter or numeric diagnostic.
     [Theory]
     [InlineData("private--note/path")]

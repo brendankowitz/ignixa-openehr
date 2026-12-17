@@ -28,7 +28,7 @@ internal sealed partial class AqlGrammar
 
         if (Is(start, "EXISTS"))
         {
-            return Word("EXISTS").IgnoreThen(IdentifiedPath())
+            return Word("EXISTS").IgnoreThen(_identifiedPath)
                 .Select(path => (AqlCondition)new AqlExists(path, At(start)));
         }
 
@@ -83,7 +83,7 @@ internal sealed partial class AqlGrammar
         }
 
         // Validate the literal first, even if its type cannot be a pattern.
-        return Value().Select(value => value is AqlStringLiteral or AqlParameter
+        return _value.Select(value => value is AqlStringLiteral or AqlParameter
             ? (AqlCondition)new AqlLike(path, value, path.Position)
             : throw InvalidPattern());
     });
@@ -127,7 +127,7 @@ internal sealed partial class AqlGrammar
 
         if (IsValue(token))
         {
-            return Value();
+            return _value;
         }
 
         string expected = first ? "a literal, parameter, URI, or TERMINOLOGY()" : "a literal, parameter, or TERMINOLOGY()";

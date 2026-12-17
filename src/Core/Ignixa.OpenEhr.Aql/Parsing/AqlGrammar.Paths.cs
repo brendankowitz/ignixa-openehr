@@ -15,10 +15,8 @@ namespace Ignixa.OpenEhr.Aql.Parsing;
 internal sealed partial class AqlGrammar
 {
     private TokenListParser<K, AqlIdentifiedPath> IdentifiedPath() =>
-        from variable in PathVariable()
-        from predicate in OptionalPredicate(0)
-        from path in Slash.IgnoreThen(Path(0)).AsNullable().OptionalOrDefault()
-        select new AqlIdentifiedPath(variable.ToStringValue(), predicate, path, At(variable));
+        Superpower.Parse.Sequence(PathVariable(), OptionalPredicate(0), Slash.IgnoreThen(Path(0)).AsNullable().OptionalOrDefault())
+            .Select(parts => new AqlIdentifiedPath(parts.Item1.ToStringValue(), parts.Item2, parts.Item3, At(parts.Item1)));
 
     private TokenListParser<K, Lexeme> PathVariable() => Decide<Lexeme>(input =>
     {
@@ -37,16 +35,15 @@ internal sealed partial class AqlGrammar
         Segment(depth).AtLeastOnceDelimitedBy(Slash).Select(parts => new AqlPath([.. parts], parts[0].Position));
 
     private TokenListParser<K, AqlPathSegment> Segment(int depth) =>
-        from attribute in Expect(K.Identifier, "an attribute name in path")
-        from predicate in OptionalPredicate(depth)
-        select new AqlPathSegment(attribute.ToStringValue(), predicate, At(attribute));
+        Superpower.Parse.Sequence(Expect(K.Identifier, "an attribute name in path"), OptionalPredicate(depth))
+            .Select(parts => new AqlPathSegment(parts.Item1.ToStringValue(), parts.Item2, At(parts.Item1)));
 
     private TokenListParser<K, AqlPredicate?> OptionalPredicate(int depth) => Decide<AqlPredicate?>(input =>
     {
         Lexeme open = Current(input);
         if (open.Kind != K.LeftBracket)
         {
-            return Constant<AqlPredicate?>(null);
+            return NoPredicate;
         }
 
         return Kind(K.LeftBracket).IgnoreThen(PredicateBody(open, Nested(depth, open))).AsNullable();
@@ -135,7 +132,7 @@ internal sealed partial class AqlGrammar
         Lexeme token = Current(input);
         if (token.Kind == K.Parameter)
         {
-            return Value();
+            return _value;
         }
 
         return IsNodeId(token)
@@ -148,7 +145,7 @@ internal sealed partial class AqlGrammar
         Lexeme token = Current(input);
         return token.Kind switch
         {
-            K.String or K.Parameter => Value(),
+            K.String or K.Parameter => _value,
             K.Identifier => throw Unsupported("coded-term name predicate", "Coded-term name predicates are not supported.", At(token)),
             _ => throw Syntax($"Expected a name string or parameter after ',', found {Describe(token)}.", token),
         };
@@ -172,7 +169,7 @@ internal sealed partial class AqlGrammar
 
         if (IsValue(token))
         {
-            return Value();
+            return _value;
         }
 
         throw token.Kind is K.Identifier or K.NodeId

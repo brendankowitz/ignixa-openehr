@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Ignixa.OpenEhr.Aql.Ast;
 using Superpower;
@@ -19,10 +20,31 @@ namespace Ignixa.OpenEhr.Aql.Parsing;
 /// failures carry an AQL issue, never a Superpower expectation or a retry of a different production.
 /// Depth is passed down the recursive edges, not accumulated across siblings.
 /// </summary>
-internal sealed partial class AqlGrammar(AqlPosition end)
+internal sealed partial class AqlGrammar
 {
+    // Only context-free terminals are shared. Productions that can report end-of-input capture
+    // this query's position, and are reused across its flat lists rather than rebuilt per item.
+    private static readonly TokenListParser<K, Lexeme>[] Terminals =
+        Enum.GetValues<K>().Select(kind => Checked(Match.EqualTo(kind))).ToArray();
+    private static readonly FrozenDictionary<string, TokenListParser<K, Lexeme>> Keywords =
+        AqlSyntax.ReservedWords.ToFrozenDictionary(word => word, word => Checked(Match.EqualToValueIgnoreCase(K.Identifier, word)));
     private static readonly TokenListParser<K, Lexeme> Comma = Kind(K.Comma);
     private static readonly TokenListParser<K, Lexeme> Slash = Kind(K.Slash);
+    private static readonly TokenListParser<K, Lexeme> NegativeNumber = Kind(K.Minus).IgnoreThen(Kind(K.Number));
+    private static readonly TokenListParser<K, AqlPredicate?> NoPredicate = Constant<AqlPredicate?>(null);
+
+    private readonly AqlPosition _end;
+    private readonly TokenListParser<K, AqlOperand> _value;
+    private readonly TokenListParser<K, AqlIdentifiedPath> _identifiedPath;
+    private readonly TokenListParser<K, AqlOperand> _pathOperand;
+
+    private AqlGrammar(AqlPosition end)
+    {
+        _end = end;
+        _value = ReadValue;
+        _identifiedPath = IdentifiedPath();
+        _pathOperand = _identifiedPath.Select(path => (AqlOperand)path);
+    }
 
     public static AqlParseResult Parse(string text)
     {
@@ -83,7 +105,7 @@ internal sealed partial class AqlGrammar(AqlPosition end)
     };
 
     private AqlPosition At(Lexeme token) =>
-        token.HasValue ? new AqlPosition(token.Position.Line, token.Position.Column) : end;
+        token.HasValue ? new AqlPosition(token.Position.Line, token.Position.Column) : _end;
 
     private ParseAbortedException Syntax(string message, Lexeme token) =>
         new(new AqlIssue(AqlIssueKind.Syntax, message, At(token)));
@@ -125,9 +147,9 @@ internal sealed partial class AqlGrammar(AqlPosition end)
         return result;
     };
 
-    private static TokenListParser<K, Lexeme> Kind(K kind) => Checked(Match.EqualTo(kind));
+    private static TokenListParser<K, Lexeme> Kind(K kind) => Terminals[(int)kind];
 
-    private static TokenListParser<K, Lexeme> Word(string word) => Checked(Match.EqualToValueIgnoreCase(K.Identifier, word));
+    private static TokenListParser<K, Lexeme> Word(string word) => Keywords[word];
 
     private TokenListParser<K, Lexeme> Required(TokenListParser<K, Lexeme> parser, string expected) => input =>
     {

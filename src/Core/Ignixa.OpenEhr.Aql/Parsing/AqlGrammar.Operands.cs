@@ -6,6 +6,7 @@
 using System.Text;
 using Ignixa.OpenEhr.Aql.Ast;
 using Superpower;
+using Superpower.Model;
 using K = Ignixa.OpenEhr.Aql.Parsing.AqlTokenKind;
 using Lexeme = Superpower.Model.Token<Ignixa.OpenEhr.Aql.Parsing.AqlTokenKind>;
 
@@ -20,7 +21,7 @@ internal sealed partial class AqlGrammar
             return Function(depth).Select(call => (AqlOperand)call);
         }
 
-        return IsValue(Current(input)) ? Value() : IdentifiedPath().Select(path => (AqlOperand)path);
+        return IsValue(Current(input)) ? _value : _pathOperand;
     });
 
     private ParseAbortedException UnsupportedFunction(Lexeme name)
@@ -48,21 +49,25 @@ internal sealed partial class AqlGrammar
     private TokenListParser<K, AqlOperand[]> Arguments(AqlFunction function, int depth) => Decide<AqlOperand[]>(input =>
         Current(input).Kind == K.RightParen ? Constant<AqlOperand[]>([]) : Argument(function, depth).AtLeastOnceDelimitedBy(Comma));
 
-    private TokenListParser<K, AqlOperand> Argument(AqlFunction function, int depth) => Decide<AqlOperand>(input =>
+    private TokenListParser<K, AqlOperand> Argument(AqlFunction function, int depth)
     {
-        Lexeme token = Current(input);
-        if (token.Kind == K.RightParen)
+        TokenListParser<K, AqlOperand> operand = Operand(depth);
+        return Decide<AqlOperand>(input =>
         {
-            throw Syntax($"Expected a function argument, found {Describe(token)}.", token);
-        }
+            Lexeme token = Current(input);
+            if (token.Kind == K.RightParen)
+            {
+                throw Syntax($"Expected a function argument, found {Describe(token)}.", token);
+            }
 
-        if (function == AqlFunction.Terminology && token.Kind is not (K.String or K.Parameter))
-        {
-            throw Syntax($"TERMINOLOGY arguments are strings or parameters, found {Describe(token)}.", token);
-        }
+            if (function == AqlFunction.Terminology && token.Kind is not (K.String or K.Parameter))
+            {
+                throw Syntax($"TERMINOLOGY arguments are strings or parameters, found {Describe(token)}.", token);
+            }
 
-        return Operand(depth);
-    });
+            return operand;
+        });
+    }
 
     private TokenListParser<K, Lexeme> EndCall(Lexeme name, AqlFunction function, int count) => Decide<Lexeme>(input =>
     {
@@ -82,7 +87,9 @@ internal sealed partial class AqlGrammar
         token.Kind is K.String or K.Parameter or K.Minus or K.Number
         || Is(token, "TRUE") || Is(token, "FALSE") || Is(token, "NULL");
 
-    private TokenListParser<K, AqlOperand> Value() => Decide<AqlOperand>(input =>
+    // Validate before advancing, then return the value directly. Binding it with parser.Value(value)
+    // would allocate a new parser and capture the literal for every item in a MATCHES list.
+    private TokenListParserResult<K, AqlOperand> ReadValue(TokenList<K> input)
     {
         Lexeme token = Current(input);
         AqlPosition position = At(token);
@@ -101,7 +108,8 @@ internal sealed partial class AqlGrammar
                 throw new ParseAbortedException(issue);
             }
 
-            return Kind(K.Minus).OptionalOrDefault().IgnoreThen(Kind(K.Number)).Value((AqlOperand)literal!);
+            TokenListParser<K, Lexeme> number = token.Kind == K.Minus ? NegativeNumber : Kind(K.Number);
+            return TokenListParserResult.Value((AqlOperand)literal!, input, number(input).Remainder);
         }
 
         AqlOperand value = token.Kind switch
@@ -112,8 +120,8 @@ internal sealed partial class AqlGrammar
             K.Identifier when Is(token, "TRUE") || Is(token, "FALSE") => new AqlBooleanLiteral(Is(token, "TRUE"), position),
             _ => throw new InvalidOperationException("Expected a literal or parameter token."),
         };
-        return Kind(token.Kind).Value(value);
-    });
+        return TokenListParserResult.Value(value, input, Kind(token.Kind)(input).Remainder);
+    }
 
     private static string Unquote(string quoted)
     {
