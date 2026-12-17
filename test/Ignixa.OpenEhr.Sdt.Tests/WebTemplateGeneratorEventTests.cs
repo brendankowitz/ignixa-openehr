@@ -69,4 +69,21 @@ public class WebTemplateGeneratorEventTests
 
         template.Tree.SelfAndDescendants().Select(node => node.RmType).Intersect(["HISTORY", "ITEM_TREE", "EVENT"]).ShouldBeEmpty();
     }
+
+    [Fact]
+    public void GivenSplicedChildWhoseIdMatchesASibling_WhenGenerated_ThenTheLaterSiblingGetsASuffix()
+    {
+        const string evaluation = "openEHR-EHR-EVALUATION.sdt_inline.v1";
+        var data = OptXml.Single("data", OptXml.Complex("ITEM_TREE", "at0001", OptXml.Multiple("items", OptXml.Element("at0002")), lower: 1), lower: 1, upper: 1);
+        var terms = OptXml.Term("at0000", "Inline evaluation") + OptXml.Term("at0001", "Tree") + OptXml.Term("at0002", "Language");
+        var parsed = OptFixtures.Parse(OptXml.Composition(OptXml.Root("EVALUATION", evaluation, data, terms)));
+
+        var node = WebTemplateGenerator.Generate(parsed).ByPath("/content[" + evaluation + "]");
+
+        node.ChildIds().ShouldBe(["language", "language_1", "encoding", "subject"]);
+        node.At("language").AqlPath.ShouldBe("/content[" + evaluation + "]/data[at0001]/items[at0002]/value");
+        node.At("language").RouteAttributes().ShouldBe(["data", "items", "value"]);
+        node.At("language_1").AqlPath.ShouldBe("/content[" + evaluation + "]/language");
+        node.At("language_1").Kind.ShouldBe(WebTemplateNodeKind.SyntheticAttribute);
+    }
 }
