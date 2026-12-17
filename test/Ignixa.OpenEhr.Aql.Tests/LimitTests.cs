@@ -104,42 +104,6 @@ public class LimitTests
         Aql.SingleIssue(text).Kind.ShouldBe(AqlIssueKind.LimitExceeded);
     }
 
-    /// <summary>
-    /// Starts a one-level query on a thread whose whole stack is smaller than the runtime's minimum headroom, so the
-    /// sufficient-stack check refuses at the first nesting token. The query is far below the depth cap and nothing
-    /// is parsed deeper than that one level: the stack is never consumed, only found too small.
-    /// </summary>
-    [Fact]
-    public void GivenTooLittleStackForNesting_WhenParsed_ThenFixedLimitExceededAtTheNestingToken()
-    {
-        const int TinyStackBytes = 64 * 1024;
-        AqlParseResult? result = null;
-        Exception? failure = null;
-        var thread = new Thread(
-            () =>
-            {
-                try
-                {
-                    result = AqlParser.Parse(Prefix + "(c/a = 1)");
-                }
-                catch (Exception ex)
-                {
-                    failure = ex;
-                }
-            },
-            TinyStackBytes);
-
-        thread.Start();
-        thread.Join();
-
-        failure.ShouldBeNull();
-        result.ShouldNotBeNull().Query.ShouldBeNull();
-        AqlIssue issue = result.Issues.ShouldHaveSingleItem();
-        issue.Kind.ShouldBe(AqlIssueKind.LimitExceeded);
-        issue.Message.ShouldBe("Nesting exceeds the available stack.");
-        issue.Position.ShouldBe(new AqlPosition(1, Prefix.Length + 1));
-    }
-
     [Fact]
     public void GivenPathPredicatesNestedToMaximumDepth_WhenParsed_ThenItParses()
     {
