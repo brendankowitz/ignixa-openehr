@@ -332,7 +332,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="OpenEhrApplicationOptions.TemplateIdMaxUtf8Bytes"/> UTF-8 bytes, also a fixed message, so no template is
 /// stored that the get route's segment bound refuses); or a blank concept): 400. A
 /// template the parser reads with warnings is accepted, and every composition commit against it is then 422.
-/// A template id the tenant already has (<see cref="OpenEhrApplicationOptions.TemplateReupload"/>): with the default
+/// A template id the tenant already has (<see cref="Templates.TemplateUploadOptions.Reupload"/>): with the default
 /// policy (<c>ReplaceUnreferenced</c>), the stored text again is success (201, the stored template's metadata, nothing
 /// changed); different text replaces the template (201, the new metadata) when the storage can replace templates and no
 /// stored composition uses it, else <see cref="AlreadyExists"/> (409): "A template with this template id already exists in
@@ -390,7 +390,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
 /// refused to admit the query now; retry later): 503. The AQL guardrails
-/// (<see cref="OpenEhrApplicationOptions.AqlMaxFetch"/>, <see cref="OpenEhrApplicationOptions.AqlMaxLimit"/>) add
+/// (<see cref="Queries.AqlGuardrailOptions.MaxFetch"/>, <see cref="Queries.AqlGuardrailOptions.MaxLimit"/>) add
 /// <see cref="Invalid"/> 400 for a <c>fetch</c> or a <c>LIMIT</c> above the configured maximum, with a fixed sentence that
 /// states the maximum.
 /// </description>

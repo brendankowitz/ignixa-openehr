@@ -71,21 +71,24 @@ it knows the request URL. `name` (the qualified name) is written at the top leve
 places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have
 none).
 
-**AQL guardrails.** Three optional `OpenEhrApplicationOptions` bound what a query may ask for; all are null (off) by
+**AQL guardrails.** Three optional properties of `AqlGuardrailOptions` (namespace `Ignixa.OpenEhr.Application.Queries`)
+bound what a query may ask for; all are null (off) by
 default, so a server without them behaves as before. They apply, in `ExecuteAqlQueryHandler`, after the paging check and
 the parse and before the `ehr_id` scoping and the executor, so stored queries (which delegate to it) are bound alike.
 
 | Option | Effect | Problem | HTTP | Text |
 | --- | --- | --- | --- | --- |
-| `AqlDefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
-| `AqlMaxFetch` | a request `fetch` above it is refused and nothing runs | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
-| `AqlMaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
+| `DefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
+| `MaxFetch` | a request `fetch` above it is refused and nothing runs | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
+| `MaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
 
 `{N}` is the configured maximum, server configuration rather than a submitted value, so the text may state it. Each
 option is a positive integer or null (set to zero or a negative number it throws `ArgumentOutOfRangeException`). A
 default above the maximum `fetch` is a configuration error: the module resolves `AqlGuardrails` (a snapshot of the three
 options) when the container is built, so `Build()` fails with an `InvalidOperationException` naming both options rather
-than the first query.
+than the first query. The module registers one `AqlGuardrailOptions` (single instance) unless the host registered its own.
+The host does not bind it from configuration yet (the Web owner binds it later), so until then every guardrail keeps
+its default, off.
 
 <a id="stored-queries"></a>
 
@@ -249,8 +252,9 @@ older version of a composition since moved to another template, and the versions
 count). Versions are never removed today, so a referenced template stays referenced; only a physical delete of the
 compositions (a later task) frees it. The store decides it atomically with the change (`ITemplateLifecycle`).
 
-**Re-upload.** An upload of a template id the tenant already has follows `OpenEhrApplicationOptions.TemplateReupload`
-(`TemplateReuploadPolicy`). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+**Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
+(`TemplateReuploadPolicy`; the module registers one `TemplateUploadOptions` unless the host registered its own, and the
+host does not bind it from configuration yet, the Web owner binding it later, so until then it keeps its default). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
 the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below) and no stored composition uses it,
 answering the new metadata; a template deleted between the add and the replacement is added again, once. `Reject` is the

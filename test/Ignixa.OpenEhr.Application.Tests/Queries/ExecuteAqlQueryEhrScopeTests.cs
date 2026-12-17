@@ -27,7 +27,7 @@ public sealed class ExecuteAqlQueryEhrScopeTests
 
     public ExecuteAqlQueryEhrScopeTests()
     {
-        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(new OpenEhrApplicationOptions()));
+        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(new AqlGuardrailOptions()));
     }
 
     [Fact]

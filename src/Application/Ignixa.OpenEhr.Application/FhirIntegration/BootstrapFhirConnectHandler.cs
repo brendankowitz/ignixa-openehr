@@ -53,7 +53,7 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// A template the tenant has is never changed or removed. Provisioning itself is not atomic: when it is canceled, the
 /// templates provisioned before stay provisioned, and the next bootstrap finds them unchanged. A template another request
 /// uploads under an absent template id between the comparison and the provisioning is decided by the upload's re-upload
-/// policy (<see cref="OpenEhrApplicationOptions.TemplateReupload"/>): the same text is provisioned (the stored template is
+/// policy (<see cref="TemplateUploadOptions.Reupload"/>): the same text is provisioned (the stored template is
 /// kept); other text is a failure with <see cref="TemplateReuploadPolicy.Reject"/>, or when the storage cannot replace
 /// templates or a stored composition already uses it, and is otherwise replaced by the tenant's OPT file, the text the
 /// engine is built over. Finally the engine is built over the mappings and every bootstrapped template, with

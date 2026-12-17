@@ -13,7 +13,7 @@ using NSubstitute;
 namespace Ignixa.OpenEhr.Application.Tests.Queries;
 
 /// <summary>
-/// The AQL guardrails of <see cref="OpenEhrApplicationOptions"/> as <see cref="ExecuteAqlQueryHandler"/> applies them:
+/// The AQL guardrails of <see cref="AqlGuardrailOptions"/> as <see cref="ExecuteAqlQueryHandler"/> applies them:
 /// after the paging check and the parse, before the EHR scoping and the executor.
 /// </summary>
 public sealed class ExecuteAqlQueryGuardrailsTests
@@ -37,7 +37,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenNoGuardrails_WhenExecutingWithoutFetch_ThenNoFetchIsApplied()
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions(), NoLimit, fetch: null);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions(), NoLimit, fetch: null);
 
         result.Value.Fetch.ShouldBeNull();
         await _executor.Received(1).ExecuteAsync(Tenant, Arg.Any<AqlQuery>(), NoParameters, null, null, CancellationToken.None);
@@ -46,7 +46,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenADefaultFetch_WhenTheRequestHasNoFetchAndTheQueryNoLimit_ThenTheDefaultIsAppliedAndReported()
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlDefaultFetch = 50 }, NoLimit, fetch: null, offset: 3);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { DefaultFetch = 50 }, NoLimit, fetch: null, offset: 3);
 
         result.Value.Fetch.ShouldBe(50);
         result.Value.Offset.ShouldBe(3);
@@ -56,7 +56,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenADefaultFetch_WhenTheRequestHasAFetch_ThenTheRequestsFetchIsKept()
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlDefaultFetch = 50 }, NoLimit, fetch: 5);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { DefaultFetch = 50 }, NoLimit, fetch: 5);
 
         result.Value.Fetch.ShouldBe(5);
         await _executor.Received(1).ExecuteAsync(Tenant, Arg.Any<AqlQuery>(), NoParameters, 5, null, CancellationToken.None);
@@ -65,7 +65,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenADefaultFetch_WhenTheQueryHasALimit_ThenNoDefaultIsApplied()
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlDefaultFetch = 50 }, Limit, fetch: null);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { DefaultFetch = 50 }, Limit, fetch: null);
 
         result.Value.Fetch.ShouldBeNull();
         await _executor.Received(1).ExecuteAsync(Tenant, Arg.Any<AqlQuery>(), NoParameters, null, null, CancellationToken.None);
@@ -78,7 +78,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [InlineData(int.MaxValue, false)]
     public async Task GivenAMaximumFetch_WhenTheRequestsFetchIsAboveIt_ThenInvalidWithTheFixedSentenceAndNothingRuns(int fetch, bool accepted)
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlMaxFetch = 100 }, NoLimit, fetch);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { MaxFetch = 100 }, NoLimit, fetch);
 
         if (accepted)
         {
@@ -93,7 +93,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenAMaximumFetch_WhenTheRequestHasNoFetch_ThenNoFetchIsApplied()
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlMaxFetch = 100 }, NoLimit, fetch: null);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { MaxFetch = 100 }, NoLimit, fetch: null);
 
         result.Value.Fetch.ShouldBeNull();
     }
@@ -106,7 +106,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [InlineData("SELECT e/ehr_id/value FROM EHR e", true)]
     public async Task GivenAMaximumLimit_WhenTheQueryLimitIsAboveIt_ThenInvalidWithTheFixedSentenceAndNothingRuns(string q, bool accepted)
     {
-        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new OpenEhrApplicationOptions { AqlMaxLimit = 1000 }, q, fetch: null);
+        OpenEhrResult<AqlResultSet> result = await ExecuteAsync(new AqlGuardrailOptions { MaxLimit = 1000 }, q, fetch: null);
 
         if (accepted)
         {
@@ -121,7 +121,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenAllGuardrails_WhenTheDefaultAppliesAtTheMaximum_ThenItIsAccepted()
     {
-        var options = new OpenEhrApplicationOptions { AqlDefaultFetch = 100, AqlMaxFetch = 100, AqlMaxLimit = 100 };
+        var options = new AqlGuardrailOptions { DefaultFetch = 100, MaxFetch = 100, MaxLimit = 100 };
 
         OpenEhrResult<AqlResultSet> result = await ExecuteAsync(options, NoLimit, fetch: null);
 
@@ -131,7 +131,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenGuardrailsAndAnInvalidQuery_WhenFetchIsAboveTheMaximum_ThenTheParseProblemComesFirst()
     {
-        var options = new OpenEhrApplicationOptions { AqlMaxFetch = 10 };
+        var options = new AqlGuardrailOptions { MaxFetch = 10 };
 
         OpenEhrResult<AqlResultSet> result = await ExecuteAsync(options, "SELECT FROM", fetch: 11);
 
@@ -141,7 +141,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenGuardrails_WhenPagingIsNegative_ThenTheNegativePagingProblemComesFirst()
     {
-        var options = new OpenEhrApplicationOptions { AqlMaxFetch = 10 };
+        var options = new AqlGuardrailOptions { MaxFetch = 10 };
 
         OpenEhrResult<AqlResultSet> result = await ExecuteAsync(options, NoLimit, fetch: -1);
 
@@ -151,7 +151,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     [Fact]
     public async Task GivenAGuardrailViolationAndAnUnknownEhr_WhenExecuting_ThenTheGuardrailProblemComesBeforeTheEhrLookup()
     {
-        var options = new OpenEhrApplicationOptions { AqlMaxFetch = 10 };
+        var options = new AqlGuardrailOptions { MaxFetch = 10 };
         var handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(options));
 
         OpenEhrResult<AqlResultSet> result = await handler.HandleAsync(
@@ -166,7 +166,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);
         var handler = new ExecuteAqlQueryHandler(
-            _executor, _app.Store, _app.Time, new AqlGuardrails(new OpenEhrApplicationOptions { AqlDefaultFetch = 7 }));
+            _executor, _app.Store, _app.Time, new AqlGuardrails(new AqlGuardrailOptions { DefaultFetch = 7 }));
 
         OpenEhrResult<AqlResultSet> result = await handler.HandleAsync(
             new ExecuteAqlQuery(Tenant, NoLimit, NoParameters, Offset: null, Fetch: null, EhrId: ehr.EhrId),
@@ -177,7 +177,7 @@ public sealed class ExecuteAqlQueryGuardrailsTests
     }
 
     private Task<OpenEhrResult<AqlResultSet>> ExecuteAsync(
-        OpenEhrApplicationOptions options, string q, int? fetch, int? offset = null) =>
+        AqlGuardrailOptions options, string q, int? fetch, int? offset = null) =>
         new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(options)).HandleAsync(
             new ExecuteAqlQuery(Tenant, q, NoParameters, offset, fetch, EhrId: null), CancellationToken.None);
 }

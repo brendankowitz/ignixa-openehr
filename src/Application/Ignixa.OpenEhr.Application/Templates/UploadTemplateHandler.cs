@@ -33,7 +33,7 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// evicted it meanwhile.
 /// </summary>
 /// <remarks>
-/// A template id the tenant already has is decided by <see cref="OpenEhrApplicationOptions.TemplateReupload"/>. With
+/// A template id the tenant already has is decided by <see cref="TemplateUploadOptions.Reupload"/>. With
 /// <see cref="TemplateReuploadPolicy.Reject"/> the upload is <see cref="OpenEhrProblem.AlreadyExists"/> and the stored
 /// template is kept. With <see cref="TemplateReuploadPolicy.ReplaceUnreferenced"/> (the default): text ordinal-equal to the
 /// stored text succeeds and changes nothing, answering the stored template's metadata (its created timestamp is the first
@@ -49,7 +49,8 @@ public sealed class UploadTemplateHandler(
     IOpenEhrUnitOfWork unitOfWork,
     TimeProvider timeProvider,
     TemplateCatalog catalog,
-    OpenEhrApplicationOptions options)
+    OpenEhrApplicationOptions options,
+    TemplateUploadOptions uploadOptions)
     : IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>
 {
     /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a template id the upload cannot take.</summary>
@@ -63,6 +64,7 @@ public sealed class UploadTemplateHandler(
     private readonly TemplateCatalog _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     private readonly OpenEhrApplicationOptions _options = options ?? throw new ArgumentNullException(nameof(options));
+    private readonly TemplateUploadOptions _uploadOptions = uploadOptions ?? throw new ArgumentNullException(nameof(uploadOptions));
 
     // Replacing is safe only when commits state and the store enforces the revisions they validated against.
     private readonly ITemplateLifecycle? _lifecycle = TemplateLifecycleCapability.Find(
@@ -93,7 +95,7 @@ public sealed class UploadTemplateHandler(
 
         // The stored template is kept unless the policy replaces it, and its text may differ from this one, so nothing parsed
         // here is cached until this text is stored.
-        return _options.TemplateReupload == TemplateReuploadPolicy.Reject
+        return _uploadOptions.Reupload == TemplateReuploadPolicy.Reject
             ? new OpenEhrProblem.AlreadyExists(TemplateIdTaken)
             : await ReuploadAsync(request.TenantId, template, record, cancellationToken);
     }

@@ -15,7 +15,7 @@ using NSubstitute;
 namespace Ignixa.OpenEhr.Application.Tests.Templates;
 
 /// <summary>
-/// An upload of a template id the tenant already has (<see cref="OpenEhrApplicationOptions.TemplateReupload"/>): the policy,
+/// An upload of a template id the tenant already has (<see cref="TemplateUploadOptions.Reupload"/>): the policy,
 /// identical or different text, a template stored compositions use or not, and storage that can replace templates or not.
 /// </summary>
 public sealed class TemplateReuploadTests
@@ -135,7 +135,7 @@ public sealed class TemplateReuploadTests
     [InlineData(false)]
     public async Task GivenTheRejectPolicy_WhenATakenTemplateIdIsUploadedAgain_ThenAlreadyExistsTakenWhateverTheText(bool identical)
     {
-        _app.Options.TemplateReupload = TemplateReuploadPolicy.Reject;
+        _app.UploadOptions.Reupload = TemplateReuploadPolicy.Reject;
         await UploadAsync(Original);
 
         OpenEhrResult<TemplateView> result = await _app.UploadTemplate.HandleAsync(
@@ -209,7 +209,7 @@ public sealed class TemplateReuploadTests
     }
 
     private UploadTemplateHandler Upload(ITemplateStore store, IOpenEhrUnitOfWork unitOfWork) =>
-        new(store, unitOfWork, _app.Time, _app.Templates, _app.Options);
+        new(store, unitOfWork, _app.Time, _app.Templates, _app.Options, _app.UploadOptions);
 
     private async Task<TemplateView> UploadAsync(string optXml) =>
         (await _app.UploadTemplate.HandleAsync(new UploadTemplateCommand(Tenant, optXml), CancellationToken.None)).Value;

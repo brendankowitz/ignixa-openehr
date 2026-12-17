@@ -198,7 +198,7 @@ public sealed class ExecuteStoredQueryHandlerTests
         executor
             .ExecuteAsync(default, default!, default!, default, default, default)
             .ReturnsForAnyArgs(new AqlExecutionResult.NotSupported("detail") { Scope = AqlNotSupportedScope.Store });
-        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new OpenEhrApplicationOptions());
+        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new AqlGuardrailOptions());
         await AddAsync(app.Store, Tenant, "q", "1.0.0", "SELECT e/ehr_id/value FROM EHR e");
 
         OpenEhrResult<AqlResultSet> unsupported = await handler.HandleAsync(
@@ -219,7 +219,7 @@ public sealed class ExecuteStoredQueryHandlerTests
         // A store may hold text the parser of today refuses (it was stored by an older server): the ad-hoc check answers.
         var app = new ApplicationHarness();
         var executor = Substitute.For<IAqlExecutor>();
-        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new OpenEhrApplicationOptions());
+        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new AqlGuardrailOptions());
         await AddAsync(app.Store, Tenant, "q", "1.0.0", $"SELECT {Marker}/uid/value FROM EHR e");
 
         OpenEhrResult<AqlResultSet> result = await handler.HandleAsync(
@@ -237,7 +237,7 @@ public sealed class ExecuteStoredQueryHandlerTests
         executor
             .ExecuteAsync(default, default!, default!, default, default, default)
             .ReturnsForAnyArgs(new AqlExecutionResult.Rows([new AqlResultColumn("#0", "/e/ehr_id/value")], []));
-        var options = new OpenEhrApplicationOptions { AqlDefaultFetch = 7, AqlMaxFetch = 10, AqlMaxLimit = 100 };
+        var options = new AqlGuardrailOptions { DefaultFetch = 7, MaxFetch = 10, MaxLimit = 100 };
         ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, options);
         await AddAsync(app.Store, Tenant, "bare", "1.0.0", "SELECT e/ehr_id/value FROM EHR e");
         await AddAsync(app.Store, Tenant, "limited", "1.0.0", "SELECT e/ehr_id/value FROM EHR e LIMIT 20");
@@ -263,7 +263,7 @@ public sealed class ExecuteStoredQueryHandlerTests
         executor
             .ExecuteAsync(default, default!, default!, default, default, default)
             .ReturnsForAnyArgs(new AqlExecutionResult.Rows([new AqlResultColumn("#0", "/e/ehr_id/value")], [["a"]]));
-        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new OpenEhrApplicationOptions());
+        ExecuteStoredQueryHandler handler = StoredHandlerOver(app, executor, new AqlGuardrailOptions());
         await AddAsync(app.Store, Tenant, "org.openehr::ehrs", "2.1.0", "SELECT e/ehr_id/value FROM EHR e");
 
         AqlResultSet result = (await handler.HandleAsync(
@@ -286,7 +286,7 @@ public sealed class ExecuteStoredQueryHandlerTests
     private static AqlResultSet Result(string q) =>
         new(q, [new AqlResultColumn("#0", "/e/ehr_id/value")], [["a"]], null, null, Saved);
 
-    private static ExecuteStoredQueryHandler StoredHandlerOver(ApplicationHarness app, IAqlExecutor executor, OpenEhrApplicationOptions options) =>
+    private static ExecuteStoredQueryHandler StoredHandlerOver(ApplicationHarness app, IAqlExecutor executor, AqlGuardrailOptions options) =>
         new(app.Store, new ExecuteAqlQueryHandler(executor, app.Store, app.Time, new AqlGuardrails(options)));
 
     private static async Task AddAsync(IStoredQueryStore store, TenantId tenant, string name, string version, string q) =>

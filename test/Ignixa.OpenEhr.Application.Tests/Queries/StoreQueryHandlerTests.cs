@@ -289,7 +289,7 @@ public sealed class StoreQueryHandlerTests
     public async Task GivenAnEmptyOrBlankQuery_WhenStoring_ThenInvalidWithExactlyWhatTheAdHocHandlerReports(string q, string expected)
     {
         var adHoc = new ExecuteAqlQueryHandler(
-            Substitute.For<IAqlExecutor>(), new InMemoryOpenEhrStore(), _time, new AqlGuardrails(new OpenEhrApplicationOptions()));
+            Substitute.For<IAqlExecutor>(), new InMemoryOpenEhrStore(), _time, new AqlGuardrails(new AqlGuardrailOptions()));
 
         OpenEhrResult<StoredQueryView> stored = await StoreAsync("q", "1.0.0", null, q);
         OpenEhrResult<AqlResultSet> executed = await adHoc.HandleAsync(

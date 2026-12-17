@@ -8,7 +8,7 @@ using Ignixa.OpenEhr.Aql.Ast;
 namespace Ignixa.OpenEhr.Application.Queries;
 
 /// <summary>
-/// A snapshot of the AQL guardrails of <see cref="OpenEhrApplicationOptions"/>, applied by
+/// A snapshot of the AQL guardrails of <see cref="AqlGuardrailOptions"/>, applied by
 /// <see cref="ExecuteAqlQueryHandler"/> to every executed query, ad-hoc or stored. Constructing it checks the pair of
 /// options the setters cannot (a default <c>fetch</c> above the maximum <c>fetch</c> is a configuration error), and the
 /// module resolves it when the container is built, so a bad pairing fails <c>Build()</c> rather than the first query.
@@ -21,21 +21,21 @@ public sealed class AqlGuardrails
 {
     /// <summary>Initializes a new instance of the <see cref="AqlGuardrails"/> class.</summary>
     /// <exception cref="InvalidOperationException">
-    /// <see cref="OpenEhrApplicationOptions.AqlDefaultFetch"/> is above <see cref="OpenEhrApplicationOptions.AqlMaxFetch"/>:
+    /// <see cref="AqlGuardrailOptions.DefaultFetch"/> is above <see cref="AqlGuardrailOptions.MaxFetch"/>:
     /// the default would be a request the maximum refuses.
     /// </exception>
-    public AqlGuardrails(OpenEhrApplicationOptions options)
+    public AqlGuardrails(AqlGuardrailOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.AqlDefaultFetch > options.AqlMaxFetch)
+        if (options.DefaultFetch > options.MaxFetch)
         {
             throw new InvalidOperationException(
-                $"{nameof(OpenEhrApplicationOptions.AqlDefaultFetch)} must not exceed {nameof(OpenEhrApplicationOptions.AqlMaxFetch)}.");
+                $"{nameof(AqlGuardrailOptions)}.{nameof(AqlGuardrailOptions.DefaultFetch)} must not exceed {nameof(AqlGuardrailOptions)}.{nameof(AqlGuardrailOptions.MaxFetch)}.");
         }
 
-        DefaultFetch = options.AqlDefaultFetch;
-        MaxFetch = options.AqlMaxFetch;
-        MaxLimit = options.AqlMaxLimit;
+        DefaultFetch = options.DefaultFetch;
+        MaxFetch = options.MaxFetch;
+        MaxLimit = options.MaxLimit;
     }
 
     /// <summary>Gets the <c>fetch</c> applied when a request has none and its query no <c>LIMIT</c>; null: none.</summary>
