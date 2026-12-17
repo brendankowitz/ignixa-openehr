@@ -20,6 +20,8 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
     private const string MinimalObservationOpt = "cnf/valid_templates/minimal/minimal_observation.opt";
     private const string MinimalObservationCapture = "ehrbase-oracle/templates/web-templates/minimal/minimal_observation.opt.webtemplate.json";
     private const int MaxReported = 200;
+    private const string ObsEvaOpt = "cnf/valid_templates/minimal_entry_combination/obs_eva.opt";
+    private const string ObsEvaCapture = "ehrbase-oracle/templates/web-templates/minimal_entry_combination/obs_eva.opt.webtemplate.json";
 
     private static readonly Lazy<(OracleCase Case, IReadOnlyList<OracleDifference> Differences)[]> Comparisons =
         new(() => [.. OracleCases.Load().Select(oracleCase => (oracleCase, OracleComparer.Compare(oracleCase)))]);
@@ -133,6 +135,42 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
             + "'root-name' covers the member but its condition 'root-named-after-template-id' is false");
     }
 
+    [Fact]
+    public void GivenACaptureWithAnArchetypedNodeDeleted_WhenComparedAndClassified_ThenTheMissingNodeIsReportedUnclassified()
+    {
+        const string evaluation = "/content[openEHR-EHR-EVALUATION.minimal.v1]";
+        var oracleCase = OracleCases.Load(ObsEvaOpt, ObsEvaCapture);
+        var table = OracleRuleTable.Load();
+        OracleComparer.Compare(oracleCase).Where(difference => table.Classify(difference).Length != 1).ShouldBeEmpty("the unperturbed capture must be fully classified");
+        var perturbed = oracleCase with { Oracle = Delete(oracleCase.Oracle, evaluation) };
+
+        var unclassified = OracleComparer.Compare(perturbed).Where(difference => table.Classify(difference).Length != 1).ToArray();
+
+        unclassified.ShouldAllBe(difference => difference.Member.ToString() == "#node" && difference.Change == OracleChange.OursOnly);
+        unclassified.Select(difference => difference.Describe()).ShouldContain(description => description.Contains($"'{evaluation}'", StringComparison.Ordinal));
+        table.Explain(unclassified[0]).ShouldStartWith("no rule matched");
+    }
+
+    [Fact]
+    public void GivenACaptureWithTwoArchetypedSiblingsSwapped_WhenComparedAndClassified_ThenTheChildOrderIsReportedUnclassified()
+    {
+        var oracleCase = OracleCases.Load(ObsEvaOpt, ObsEvaCapture);
+        var table = OracleRuleTable.Load();
+        OracleComparer.Compare(oracleCase).Where(difference => table.Classify(difference).Length != 1).ShouldBeEmpty("the unperturbed capture must be fully classified");
+        var perturbed = oracleCase with
+        {
+            Oracle = Swap(oracleCase.Oracle, "/content[openEHR-EHR-OBSERVATION.minimal.v1]", "/content[openEHR-EHR-EVALUATION.minimal.v1]"),
+        };
+
+        var unclassified = OracleComparer.Compare(perturbed).Where(difference => table.Classify(difference).Length != 1).ToArray();
+
+        unclassified.Select(difference => difference.Describe()).ShouldBe(
+            ["minimal_entry_combination/obs_eva.opt.webtemplate.json '' (COMPOSITION) #children-order: Differs; "
+             + "ours [\"category\",\"minimal\",\"minimal_1\",\"language\",\"territory\",\"composer\",\"context\"], "
+             + "EHRbase [\"category\",\"minimal_1\",\"minimal\",\"composer\",\"language\",\"context\",\"territory\"]"]);
+        table.Explain(unclassified[0]).ShouldStartWith("no rule matched");
+    }
+
     [Theory]
     [InlineData("/content[openEHR-EHR-SECTION.s.v0,'Section #0']/items[at0001]/value", "/content[openEHR-EHR-SECTION.s.v0 and name/value='Section #0']/items[at0001]/value")]
     [InlineData("/items[at0004,'It\\'s']", "/items[at0004 and name/value='It\\'s']")]
@@ -158,6 +196,32 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
         var copy = document.DeepClone().AsObject();
         var node = OracleTreeNode.Flatten(copy["tree"]!.AsObject()).Single(candidate => candidate.AqlPath == aqlPath);
         node.Json[member] = value;
+        return copy;
+    }
+
+    private static JsonObject Delete(JsonObject document, string aqlPath)
+    {
+        var copy = document.DeepClone().AsObject();
+        var node = OracleTreeNode.Flatten(copy["tree"]!.AsObject()).Single(candidate => candidate.AqlPath == aqlPath);
+        var siblings = node.Parent!.Json["children"]!.AsArray();
+        siblings.Remove(node.Json);
+        return copy;
+    }
+
+    private static JsonObject Swap(JsonObject document, string firstAqlPath, string secondAqlPath)
+    {
+        var copy = document.DeepClone().AsObject();
+        var nodes = OracleTreeNode.Flatten(copy["tree"]!.AsObject());
+        var first = nodes.Single(candidate => candidate.AqlPath == firstAqlPath);
+        var second = nodes.Single(candidate => candidate.AqlPath == secondAqlPath);
+        first.Parent.ShouldBeSameAs(second.Parent, "only siblings are swapped");
+        var siblings = first.Parent!.Json["children"]!.AsArray();
+        var firstIndex = siblings.IndexOf(first.Json);
+        var secondIndex = siblings.IndexOf(second.Json);
+        siblings.Remove(first.Json);
+        siblings.Remove(second.Json);
+        siblings.Insert(Math.Min(firstIndex, secondIndex), second.Json);
+        siblings.Insert(Math.Max(firstIndex, secondIndex), first.Json);
         return copy;
     }
 
