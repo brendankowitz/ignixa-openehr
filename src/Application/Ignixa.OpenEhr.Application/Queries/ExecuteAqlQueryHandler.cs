@@ -94,7 +94,7 @@ public sealed class ExecuteAqlQueryHandler(
         };
     }
 
-    private static string NotValid(AqlPosition position) =>
+    internal static string NotValid(AqlPosition position) =>
         position == AqlPosition.None
             ? QueryNotValid
             : string.Create(
