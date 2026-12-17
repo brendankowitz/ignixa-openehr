@@ -91,6 +91,7 @@ public class OpenEhrXmlReaderSecurityTests
             File.Delete(secretFile);
         }
     }
+
     [Fact]
     public void GivenAnUndeclaredEntityOnTheSecondLineOfAStream_WhenRead_ThenTheMalformedErrorCarriesItsLinePosition()
     {
@@ -408,6 +409,7 @@ public class OpenEhrXmlReaderSecurityTests
             return string.Empty;
         }
     }
+
     /// <summary>A DV_TEXT document whose root carries <paramref name="declarations"/> namespace declarations besides its own two.</summary>
     private static string ElementWithDeclarations(int declarations) =>
         $"<dv_text {Namespaces}"

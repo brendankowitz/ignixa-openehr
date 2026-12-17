@@ -278,6 +278,7 @@ public class OpenEhrXmlReaderTests
         DefaultDifference((quantity, ordered), (quantity, quantity)).ShouldBe(
             "XSD DV_INTERVAL<DV_QUANTITY> stored as DV_INTERVAL<DV_ORDERED>, RM DV_INTERVAL<DV_QUANTITY> stored as DV_INTERVAL<DV_QUANTITY>");
     }
+
     [Fact]
     public void GivenAnElementWithBothValueAndNullFlavour_WhenReadAndValidated_ThenNeitherTheReaderNorRmValidatorRejectsIt()
     {
@@ -482,6 +483,7 @@ public class OpenEhrXmlReaderTests
 
         return pairs;
     }
+
     private static CodePhrase Code(string terminology, string code) =>
         new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
 

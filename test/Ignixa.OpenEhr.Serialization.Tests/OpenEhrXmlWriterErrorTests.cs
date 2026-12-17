@@ -171,6 +171,7 @@ public class OpenEhrXmlWriterErrorTests
         error.Message.ShouldBe($"{reason} at {path}.", caseName);
         error.Message.ShouldNotContain(valueText, Case.Insensitive, caseName);
     }
+
     [Fact]
     public void GivenAnUnregisteredOrNullRoot_WhenSerialized_ThenArgumentExceptionsAreThrown()
     {

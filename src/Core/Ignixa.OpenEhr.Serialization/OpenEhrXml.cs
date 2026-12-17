@@ -118,11 +118,22 @@ public static class OpenEhrXml
     }
 
     /// <summary>
-    /// Reads canonical XML from <paramref name="xml"/>, whose encoding is detected from its byte order mark or XML declaration
-    /// (UTF-8 by default). The stream is read forward only and not disposed; reading stops with an error once more than
-    /// <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> bytes have been read.
+    /// Reads canonical XML whose static type is <typeparamref name="T"/> from <paramref name="xml"/>, as
+    /// <see cref="Deserialize{T}(string, OpenEhrXmlReaderOptions?)"/> does. The encoding is detected from the byte order mark or
+    /// XML declaration (UTF-8 by default); the stream is read forward only and not disposed.
     /// </summary>
-    /// <inheritdoc cref="Deserialize{T}(string, OpenEhrXmlReaderOptions?)"/>
+    /// <param name="xml">
+    /// The document. At most <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> bytes are read, counted while reading, so an
+    /// oversized stream is rejected without being buffered; the decoded characters are bounded by the same number.
+    /// </param>
+    /// <param name="options">Reading budgets; <see cref="OpenEhrXmlReaderOptions.Default"/> unless given.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="xml"/> is null.</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="T"/> is not a registered RM type.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// The input is not canonical XML for a <typeparamref name="T"/>, or exceeds a budget. The message is fixed text that never
+    /// quotes the input; <see cref="OpenEhrXmlException.XmlPath"/> locates the value and <see cref="XmlException.LineNumber"/> and
+    /// <see cref="XmlException.LinePosition"/> the text where known.
+    /// </exception>
     public static T Deserialize<T>(Stream xml, OpenEhrXmlReaderOptions? options = null)
         where T : class
     {
@@ -136,9 +147,16 @@ public static class OpenEhrXml
     /// <c>ORIGINAL_VERSION</c>, <c>ORIGINAL_VERSION&lt;COMPOSITION&gt;</c>, or an enumeration such as <c>PROPORTION_KIND</c>); a bare
     /// generic name means its default closure.
     /// </summary>
+    /// <param name="xml">The document. Its length is checked against <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> (characters) before parsing.</param>
+    /// <param name="rmTypeName">The static RM type of the document's root.</param>
+    /// <param name="options">Reading budgets; <see cref="OpenEhrXmlReaderOptions.Default"/> unless given.</param>
     /// <exception cref="ArgumentNullException"><paramref name="xml"/> or <paramref name="rmTypeName"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="rmTypeName"/> is not registered.</exception>
-    /// <inheritdoc cref="Deserialize{T}(string, OpenEhrXmlReaderOptions?)"/>
+    /// <exception cref="OpenEhrXmlException">
+    /// The input is not canonical XML for that type, or exceeds a budget. The message is fixed text that never quotes the input;
+    /// <see cref="OpenEhrXmlException.XmlPath"/> locates the value and <see cref="XmlException.LineNumber"/> and
+    /// <see cref="XmlException.LinePosition"/> the text where known.
+    /// </exception>
     public static object Deserialize(string xml, string rmTypeName, OpenEhrXmlReaderOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(xml);
@@ -146,7 +164,24 @@ public static class OpenEhrXml
         return RmXmlReader.Read(Load(xml, options ?? OpenEhrXmlReaderOptions.Default), staticType);
     }
 
-    /// <inheritdoc cref="Deserialize(string, string, OpenEhrXmlReaderOptions?)"/>
+    /// <summary>
+    /// Reads canonical XML whose static type is the RM type <paramref name="rmTypeName"/> from <paramref name="xml"/>, as
+    /// <see cref="Deserialize(string, string, OpenEhrXmlReaderOptions?)"/> does. The encoding is detected from the byte order mark or
+    /// XML declaration (UTF-8 by default); the stream is read forward only and not disposed.
+    /// </summary>
+    /// <param name="xml">
+    /// The document. At most <see cref="OpenEhrXmlReaderOptions.MaxDocumentSize"/> bytes are read, counted while reading, so an
+    /// oversized stream is rejected without being buffered; the decoded characters are bounded by the same number.
+    /// </param>
+    /// <param name="rmTypeName">The static RM type of the document's root.</param>
+    /// <param name="options">Reading budgets; <see cref="OpenEhrXmlReaderOptions.Default"/> unless given.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="xml"/> or <paramref name="rmTypeName"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="rmTypeName"/> is not registered.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// The input is not canonical XML for that type, or exceeds a budget. The message is fixed text that never quotes the input;
+    /// <see cref="OpenEhrXmlException.XmlPath"/> locates the value and <see cref="XmlException.LineNumber"/> and
+    /// <see cref="XmlException.LinePosition"/> the text where known.
+    /// </exception>
     public static object Deserialize(Stream xml, string rmTypeName, OpenEhrXmlReaderOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(xml);

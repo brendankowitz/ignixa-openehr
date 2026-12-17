@@ -326,6 +326,7 @@ internal sealed class RmXmlReader
             && !declaredType.IsAbstract
             && slot.TryResolve(declared, out resolution);
     }
+
     /// <summary>
     /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_scope"/>): an unprefixed name, or one whose prefix maps
     /// to the document's openEHR namespace, names an RM type; one in the XML Schema namespace names a built-in type.
