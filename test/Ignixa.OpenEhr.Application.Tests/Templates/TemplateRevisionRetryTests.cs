@@ -222,6 +222,30 @@ public sealed class TemplateRevisionRetryTests
     }
 
     [Fact]
+    public async Task GivenTheTemplateReplacedBeforeTheFirstCommitAndTheContributionUidUsedMeanwhile_WhenCommitting_ThenTheReplayAnswerWinsAndTheStaleEntryIsEvicted()
+    {
+        EhrView ehr = await ProvisionAsync();
+        var contributionUid = Guid.NewGuid();
+        EhrView other = await _app.CreateEhrAsync(Tenant);
+        var recorded = new RecordingUnitOfWork(_app.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(
+            recorded,
+            Once(() => ReplaceAsync(Conforming)),
+            Once(async () =>
+                (await _app.CommitContribution.HandleAsync(
+                    Contribution(other, contributionUid, OpenEhrTestRm.TemplateId), CancellationToken.None))
+                    .IsSuccess.ShouldBeTrue()));
+
+        OpenEhrResult<ContributionView> result = await ContributionHandler(racing).HandleAsync(Contribution(ehr, contributionUid), CancellationToken.None);
+
+        // Answered as the replay at once (no retry), but the catalog no longer holds the text the store refused.
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(ContributionCommitter.ContributionUidInUse));
+        recorded.Commits.Count.ShouldBe(1);
+        (await _app.Templates.GetWithRevisionAsync(Tenant, TemplateId, CancellationToken.None)).ShouldNotBeNull()
+            .Revision.ShouldBe(TemplateRevision.Of(Conforming));
+    }
+
+    [Fact]
     public async Task GivenTheTemplateReplacedInTheOtherTenant_WhenCreatingInThisTenant_ThenTheCommitIsNotRetried()
     {
         EhrView ehr = await ProvisionAsync();

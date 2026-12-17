@@ -55,6 +55,7 @@ public sealed class CommitContributionHandler(
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
     private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
@@ -142,6 +143,13 @@ public sealed class CommitContributionHandler(
             && attempted is not { IsSuccess: true, Value.Result: CommitResult.Committed }
             && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
         {
+            // The replay answer wins without a retry, but a template the store reported changed is evicted all the same, so
+            // the next request reads the stored template rather than the entry this command was checked against.
+            if (attempted is { IsSuccess: true, Value.Result: CommitResult.TemplateChanged changed })
+            {
+                _templates.Evict(request.TenantId, changed.TemplateId);
+            }
+
             return AlreadyExists();
         }
 

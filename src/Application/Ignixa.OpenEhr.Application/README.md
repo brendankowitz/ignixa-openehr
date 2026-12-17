@@ -310,7 +310,8 @@ not state is a programmer error (`ArgumentException`).
 | FHIR `$commit` and the sync job (`FhirSourceCommitter`) | evict, and plan again from the receipt read (a concurrency outcome, like a stale version), within `MaxAttempts` | the contention 409 of exhausted attempts |
 
 A contribution carrying its own uid that a replay committed meanwhile is still answered as the replay (409, the uid in
-use), whichever failure, a changed template included, its own commit met.
+use), whichever failure, a changed template included, its own commit met; it is not retried, but the catalog entry of
+a template the store reported changed is evicted all the same.
 
 **Listing.** `ListTemplatesQuery` keeps its positional `TenantId` and gains init properties: `TemplateIdPattern` and
 `ConceptPattern` (ITS-REST `template_id` and `concept`: `*` matches any run of characters, none included, every other
