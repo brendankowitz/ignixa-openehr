@@ -211,4 +211,17 @@ public class WebTemplateModelTests
         exception.Message.ShouldBe("The web template depth limit was exceeded.");
         exception.Issue.Code.ShouldBe("depth-limit");
     }
+
+    [Theory]
+    [InlineData(null, "missing-term", "A term is missing.", "Path")]
+    [InlineData("/", null, "A term is missing.", "Code")]
+    [InlineData("/", "missing-term", null, "Message")]
+    public void GivenNullIssueArgument_WhenIssueCreated_ThenItIsRefusedNamingTheArgument(string? path, string? code, string? message, string argument) =>
+        Should.Throw<ArgumentNullException>(() => new WebTemplateIssue(path!, code!, message!)).ParamName.ShouldBe(argument);
+
+    [Theory]
+    [InlineData(null, "SNOMED-CT", "Value")]
+    [InlineData("[SNOMED-CT::12345]", null, "TerminologyId")]
+    public void GivenNullTermBindingArgument_WhenBindingCreated_ThenItIsRefusedNamingTheArgument(string? value, string? terminologyId, string argument) =>
+        Should.Throw<ArgumentNullException>(() => new WebTemplateTermBinding(value!, terminologyId!)).ParamName.ShouldBe(argument);
 }
