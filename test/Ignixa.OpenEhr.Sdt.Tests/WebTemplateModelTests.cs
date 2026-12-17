@@ -94,7 +94,7 @@ public class WebTemplateModelTests
         node.Children.Count.ShouldBe(1);
         node.LocalizedNames.Count.ShouldBe(1);
         Should.Throw<NotSupportedException>(() => ((IList<WebTemplateNode>)node.Children).Add(node));
-        Should.Throw<NotSupportedException>(() => ((IDictionary<string, string>)node.LocalizedNames).Add("de", "Name"));
+        node.LocalizedNames.ShouldNotBeAssignableTo<IDictionary<string, string>>();
     }
 
     [Fact]
