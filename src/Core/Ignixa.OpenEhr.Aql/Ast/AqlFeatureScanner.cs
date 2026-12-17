@@ -18,6 +18,13 @@ namespace Ignixa.OpenEhr.Aql.Ast;
 /// when paths are classified. A node's features do not depend on where it is reached from, so each node instance is
 /// visited once: a tree built in code may share one subtree under many parents, and re-walking it per parent would
 /// cost exponential time in the nesting depth.
+/// <para>
+/// Exception to ADR 2613 Amendment 1 rule (d): this visitor holds mutable state (the feature and EHR variable
+/// builders, the visited set, the pending worklist and the class predicates). It is private and single-use: the
+/// constructor is private, <see cref="Scan"/> creates one instance per call and discards it, and no instance is ever
+/// shared, cached or exposed, so concurrent scans of the same tree cannot see each other's state. The mutable worklist
+/// is what makes the walk stack-safe at any depth, and the visited set is what deduplicates shared subtrees.
+/// </para>
 /// </summary>
 internal sealed class AqlFeatureScanner : IAqlExpressionVisitor<AqlFeatureScanner.ScanContext, object?>
 {
