@@ -44,9 +44,12 @@ Output safety:
 
 - `run` writes into a sibling staging directory (`.captures.staging`, ignored by `vendor/ehrbase-oracle/.gitignore`). It moves the result into `--out` only after all three stacks have finished and the staged tree validates against its own manifest.
 - `--out` must be absent or empty. The exception is `--replace` with an intact capture tree: one whose `manifest.json` names this generator and whose files match the manifest inventory and sha256s exactly.
+- `--replace` approves only the tree that was present when the run started, identified by a fingerprint of every path and its sha256. Just before installing, the generator moves the destination aside and checks it again. It installs only if that tree still validates and still has the approved fingerprint; otherwise it moves the tree back. A destination that was absent or empty at start must still be absent or empty. A destination replaced by a symlink or junction is never followed. On any refusal, the new capture stays in the staging directory and the destination is left as it was.
 - The repository root, `tools/`, `.git`, the CNF source folders and any directory containing them are refused as destinations.
 - A failed run leaves the existing `--out` untouched.
 - `compare` accepts only two intact, non-empty capture trees.
+- Every HTTP response body, whether the status is success or error, is read up to `MAX_RESPONSE_BYTES` (16 MiB, more than 60 times the largest captured file). A larger body aborts the run.
+- AQL corpus ids must match `^[a-z0-9][a-z0-9-]*$` and be unique. They are checked before Docker or `.env` is touched. Every capture write must be a relative POSIX path made of portable segments: no `..`, drive letters, backslashes, control characters, trailing dots or spaces, or Windows device names. It must stay inside the capture root once resolved, and it may not pass through an existing symlink or junction or overwrite a hard-linked file.
 - Every captured path, relative to `captures/`, is at most 109 characters (`MAX_CAPTURE_PATH`), so the repository-relative path stays within 140 characters for Windows checkouts. Composition folders are named by case id (the file name cut to 40 characters, then `-` and 8 hex digits of the sha256 of the source path). `stages.json`, `summary.json` and `manifest.json` map each case id back to its full CNF source path. A write over budget aborts the run.
 - Lossy diagnostic payloads, readbacks and stage logs, plus the `emitter-fields.json` measurement, are written only under `captures/diagnostics/`. The README explains why none of them is an expectation.
 
@@ -95,6 +98,12 @@ Rules (enforced by `Normalizer` in the generator, which fails closed):
 
 ## Verification
 
+- 2026-12-17, source-only hardening after the committed capture (three commits after `81169b47`): bounded HTTP response bodies, corpus-id and capture-path containment, and install-time revalidation for `--replace`. These changes affect only failure handling. None of them changes a request, a normalization rule or the bytes written for an accepted response.
+  - **Not recaptured, by decision.** `captures/` is the tree produced by generator sha256 `5f76b5a928acb13bfeed960e20c258517f4c6a5d45242d932d0fe6c73e960f3b`. That historical value is left in `manifest.json`, so it no longer matches the current `tools/generate_oracle.py`.
+  - This is a verification caveat. The committed bytes were not produced by the current generator. The rule above (re-run after a generator change) is deferred to the next capture-affecting change, and that run must record the new hash.
+  - The `compose.oracle.yml` and `aql_corpus.json` hashes in the manifest still match the current files.
+  - After the change, `validate_capture` accepted the unchanged `captures/` (669 files). `compare` of `captures/` against the earlier scratch run reported "compared 669 vs 669 files: IDENTICAL". `tools/test_generate_oracle.py` passed 48 tests with no skips; the symlink, junction and hard-link cases ran.
+  - No Docker run was made. The `oehr-oracle` label filters on containers, volumes and networks were empty.
 - 2026-12-17, generator with `query_parameters` support (172-query corpus), the loopback-only no-proxy/no-redirect client and the SDK citations unified on openEHR_SDK `v2.36.0` (`0c0f6de7`):
   - Two fresh runs produced trees with identical file sets and bytes: the committed `captures/` run and a scratch run.
   - Each tree has 669 files, and the longest repository-relative path is 130 characters.

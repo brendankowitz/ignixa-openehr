@@ -6,6 +6,7 @@ Run: python vendor/ehrbase-oracle/tools/test_generate_oracle.py
 
 from __future__ import annotations
 
+import contextlib
 import http.server
 import io
 import json
@@ -139,21 +140,120 @@ class InstallTests(unittest.TestCase):
 
     def test_install_replaces_valid_capture(self):
         out = make_capture(self.tmp / "out", {"old.json": "{}\n"})
+        approved = g.tree_fingerprint(g.validate_capture(out))
         staging = make_capture(self.tmp / ".out.staging", {"new.json": "{}\n"})
-        g._install(staging, out)
+        g._install(staging, out, approved)
         self.assertEqual(sorted(snapshot(out)), ["manifest.json", "new.json"])
         self.assertFalse(staging.exists())
         self.assertFalse((self.tmp / ".out.retired").exists())
 
     def test_install_keeps_existing_tree_changed_during_run(self):
         out = make_capture(self.tmp / "out", {"old.json": "{}\n"})
+        approved = g.tree_fingerprint(g.validate_capture(out))
         (out / "old.json").write_text("edited")
         before = snapshot(out)
         staging = make_capture(self.tmp / ".out.staging", {"new.json": "{}\n"})
         with self.assertRaises(g.OracleError):
-            g._install(staging, out)
+            g._install(staging, out, approved)
         self.assertEqual(snapshot(out), before)
         self.assertTrue(staging.exists())
+
+
+class StagedInstallTests(unittest.TestCase):
+    """`run` re-checks the destination at install time against what it approved at start.
+
+    Docker and the stacks are stubbed; `during` runs while the run is "in progress" (inside the AQL
+    stage), which is when a foreign process could change the destination.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        self.out = self.tmp / "out"
+
+    def run_with(self, during, *flags: str) -> tuple[int, str]:
+        class FakeClient:
+            def __init__(self, env):
+                pass
+
+            def call(self, method, path, **_):
+                return g.Response(200, "application/json", None, b"{}")
+
+        def fake_corpus(client, norm, out):
+            out.write("aql/summary.json", {"queries": 0}, {"stage": "aql"})
+            during()
+
+        patches = [mock.patch.object(g, "ensure_env", return_value={}),
+                   mock.patch.object(g, "Client", FakeClient),
+                   mock.patch.object(g, "owned_stack", lambda client: contextlib.nullcontext()),
+                   mock.patch.object(g, "inventory", return_value=[]),
+                   mock.patch.object(g, "source_uuids", return_value=frozenset()),
+                   mock.patch.object(g, "capture_templates", return_value=({}, [])),
+                   mock.patch.object(g, "capture_formats"),
+                   mock.patch.object(g, "capture_variants"),
+                   mock.patch.object(g, "seed_aql", return_value={}),
+                   mock.patch.object(g, "run_corpus", fake_corpus)]
+        with contextlib.ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            return cli("run", "--out", str(self.out), *flags)
+
+    def assert_refused_and_kept(self, result, expected: dict[str, bytes]) -> None:
+        code, err = result
+        self.assertEqual(code, 2, err)
+        self.assertEqual(snapshot(self.out), expected, "the destination changed")
+        self.assertIn("aql/summary.json", snapshot(self.tmp / ".out.staging"), "the staged run was discarded")
+        self.assertFalse((self.tmp / ".out.retired").exists())
+
+    def test_unchanged_approved_capture_is_replaced(self):
+        make_capture(self.out, {"old.json": "{}\n"})
+        self.assertEqual(self.run_with(lambda: None, "--replace")[0], 0)
+        self.assertIn("aql/summary.json", snapshot(self.out))
+        self.assertNotIn("old.json", snapshot(self.out))
+        self.assertFalse((self.tmp / ".out.staging").exists())
+
+    def test_absent_destination_is_installed(self):
+        self.assertEqual(self.run_with(lambda: None)[0], 0)
+        self.assertIn("aql/summary.json", snapshot(self.out))
+
+    def test_approved_capture_swapped_for_another_valid_capture_is_kept(self):
+        make_capture(self.out, {"old.json": "{}\n"})
+
+        def swap():
+            shutil.rmtree(self.out)
+            make_capture(self.out, {"foreign.json": "{}\n"})
+
+        result = self.run_with(swap, "--replace")
+        self.assert_refused_and_kept(result, snapshot(make_capture(self.tmp / "expect", {"foreign.json": "{}\n"})))
+
+    def test_approved_capture_edited_during_run_is_kept(self):
+        make_capture(self.out, {"old.json": "{}\n"})
+        result = self.run_with(lambda: (self.out / "old.json").write_text("edited"), "--replace")
+        expected = snapshot(make_capture(self.tmp / "expect", {"old.json": "{}\n"}))
+        expected["old.json"] = b"edited"
+        self.assert_refused_and_kept(result, expected)
+
+    def test_capture_that_appears_in_an_absent_destination_is_kept(self):
+        result = self.run_with(lambda: make_capture(self.out, {"foreign.json": "{}\n"}), "--replace")
+        self.assert_refused_and_kept(result, snapshot(make_capture(self.tmp / "expect", {"foreign.json": "{}\n"})))
+
+    def test_approved_capture_replaced_by_a_link_is_not_followed(self):
+        make_capture(self.out, {"old.json": "{}\n"})
+        twin = self.tmp / "twin"
+        shutil.copytree(self.out, twin)
+        before = snapshot(twin)
+
+        def relink():
+            shutil.rmtree(self.out)
+            try:
+                self.out.symlink_to(twin, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"cannot create a directory symlink here: {exc}")
+
+        code, err = self.run_with(relink, "--replace")
+        self.assertEqual(code, 2, err)
+        self.assertEqual(snapshot(twin), before)
+        self.assertTrue(self.out.is_symlink())
 
 
 class StackOwnershipTests(unittest.TestCase):

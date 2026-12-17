@@ -1365,24 +1365,48 @@ def validate_capture(root: Path) -> dict[str, bytes]:
     return files
 
 
-def _install(staging: Path, out_dir: Path) -> None:
-    """Move a finished staging tree to out_dir, replacing only a still-valid previous capture."""
-    if out_dir.exists():
-        if any(out_dir.iterdir()):
-            validate_capture(out_dir)
-            retired = out_dir.with_name(f".{out_dir.name}.retired")
-            if retired.exists():
-                raise OracleError(f"{retired} exists from an earlier replace; inspect and remove it")
-            out_dir.rename(retired)
-            try:
-                staging.rename(out_dir)
-            except OSError:
-                retired.rename(out_dir)
-                raise
-            shutil.rmtree(retired)
-            return
-        out_dir.rmdir()
-    staging.rename(out_dir)
+def tree_fingerprint(files: dict[str, bytes]) -> str:
+    """Identity of a validated capture tree: every relative path with the sha256 of its bytes."""
+    listing = "".join(f"{rel}\0{hashlib.sha256(files[rel]).hexdigest()}\n" for rel in sorted(files))
+    return hashlib.sha256(listing.encode("utf-8")).hexdigest()
+
+
+def _install(staging: Path, out_dir: Path, approved: str | None) -> None:
+    """Move a finished staging tree to out_dir, replacing only the tree approved at start.
+
+    `approved` is the `tree_fingerprint` of the capture `--replace` accepted when the run began, or
+    None if out_dir was absent or empty then. The destination is re-checked here, immediately before
+    it is touched: an absent/empty destination must still be absent/empty, and an approved tree is
+    first moved aside and must still have exactly the approved files and bytes, or it is moved back.
+    A link in place of out_dir is never followed. On refusal staging is kept for inspection.
+    """
+    if _is_link(out_dir):
+        raise OracleError(f"{out_dir} became a symlink or junction during the run; nothing was replaced")
+    occupied = out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir()))
+    if approved is None:
+        if occupied:
+            raise OracleError(f"{out_dir} was absent or empty when the run started and is not now; "
+                              f"nothing was replaced (the new capture is in {staging})")
+        if out_dir.exists():
+            out_dir.rmdir()
+        staging.rename(out_dir)
+        return
+    if not occupied:
+        raise OracleError(f"{out_dir} no longer holds the capture approved for --replace; nothing was replaced "
+                          f"(the new capture is in {staging})")
+    retired = out_dir.with_name(f".{out_dir.name}.retired")
+    if retired.exists():
+        raise OracleError(f"{retired} exists from an earlier replace; inspect and remove it")
+    out_dir.rename(retired)
+    try:
+        if tree_fingerprint(validate_capture(retired)) != approved:
+            raise OracleError(f"{out_dir} changed after it was approved for --replace; nothing was replaced "
+                              f"(the new capture is in {staging})")
+        staging.rename(out_dir)
+    except BaseException:
+        retired.rename(out_dir)
+        raise
+    shutil.rmtree(retired)
 
 
 def check_output_root(out_dir: Path) -> None:
@@ -1405,10 +1429,12 @@ def check_output_root(out_dir: Path) -> None:
 def run(out_dir: Path, replace: bool) -> None:
     # Output checks come first: nothing (docker, .env, files) is touched for a refused destination.
     check_output_root(out_dir)
+    approved = None
     if out_dir.is_dir() and any(out_dir.iterdir()):
         if not replace:
             raise OracleError(f"{out_dir} is not empty (pass --replace to overwrite a previous capture tree)")
-        validate_capture(out_dir)  # --replace applies only to an intact capture tree
+        # --replace applies only to this intact capture tree; _install re-checks it before replacing.
+        approved = tree_fingerprint(validate_capture(out_dir))
     staging = out_dir.with_name(f".{out_dir.name}.staging")
     if staging.exists():
         raise OracleError(f"{staging} exists (output of an unfinished run); inspect and remove it")
@@ -1463,7 +1489,7 @@ def run(out_dir: Path, replace: bool) -> None:
         "generator_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
     })
     validate_capture(staging)
-    _install(staging, out_dir)
+    _install(staging, out_dir, approved)
     print(f"wrote {len(out.provenance)} files to {out_dir}")
 
 
