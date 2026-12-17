@@ -31,9 +31,9 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
     public double TargetMilliseconds { get; } = targetMilliseconds;
 
     /// <summary>
-    /// Whether this series decides the benchmark verdict. A gating series takes every sample unless a warmup is hopeless or a
-    /// command times out, so its full distribution is recorded; a reported series may stop as soon as its target is missed.
-    /// An infinite target means there is nothing to compare against and the series only reports its figures.
+    /// Whether this series decides the benchmark verdict. A gating series takes every warmup and sample unless a command
+    /// times out, so its full distribution is recorded; a reported series may stop as soon as a warmup is hopeless or its
+    /// target can no longer be met. An infinite target means there is nothing to compare against and the series only reports.
     /// </summary>
     public bool Gates { get; } = gates;
 
@@ -107,7 +107,7 @@ internal sealed class AqlBenchmarkSeries(string name, double targetMilliseconds,
             if (isWarmup)
             {
                 WarmupMilliseconds.Add(milliseconds);
-                if (milliseconds > TargetMilliseconds * WarmupStopFactor)
+                if (!Gates && milliseconds > TargetMilliseconds * WarmupStopFactor)
                 {
                     StoppedEarly = FormattableString.Invariant($"warmup {i + 1} took {milliseconds:F0} ms, over {WarmupStopFactor:F0}x the target, so no samples were taken");
                     return;
