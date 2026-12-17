@@ -69,6 +69,21 @@ public class WebTemplateGeneratorElementTests
     }
 
     [Fact]
+    public void GivenElementWhoseValueIsProhibited_WhenGenerated_ThenTheElementIsKeptWithoutValueChoices()
+    {
+        var xml = OptXml.Template(
+            OptXml.Complex("ELEMENT", "at0001", OptXml.Single("value", string.Empty, lower: 0, upper: 0)),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Withheld"));
+
+        var element = WebTemplateGenerator.Generate(OptFixtures.Parse(xml)).ByPath(OptXml.Cluster + "/items[at0001]");
+
+        element.Id.ShouldBe("withheld");
+        element.RmType.ShouldBe("ELEMENT");
+        element.Children.ShouldBeEmpty();
+        element.Inputs.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void GivenIntervalValue_WhenGenerated_ThenLowerAndUpperAreChildrenWithTheirOwnInputs()
     {
         var range = ShapesTemplate.Value.Tree.At("shapes_cluster", "range");

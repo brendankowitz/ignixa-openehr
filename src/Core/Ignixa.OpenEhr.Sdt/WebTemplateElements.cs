@@ -10,7 +10,7 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// The element rules (design C.3): an element with one value alternative collapses into a value node, coded text
 /// beside text merges into one coded node with an <c>other</c> input, and any other element keeps its node with one
-/// choice child per value type (every data value type when the value is unconstrained).
+/// choice child per value type (every data value type when the value is unconstrained, none when it is prohibited).
 /// </summary>
 internal sealed class WebTemplateElements(WebTemplateGenerationContext context, WebTemplateReferences references, WebTemplateNodeFactory factory)
 {
@@ -43,7 +43,7 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         {
             [var single] => Collapsed(element, identity, name, step, single, path, depth),
             [var first, var second] when IsCodedTextOrText(first.Node, second.Node) => Merged(element, identity, name, step, first, second, path),
-            _ => WithChoices(element, identity, name, step, prohibited ? [] : values, path, depth),
+            _ => WithChoices(element, identity, name, step, values, prohibited, path, depth),
         };
         return draft with { InContext = inContext };
     }
@@ -93,20 +93,28 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         };
     }
 
+    /// <summary>
+    /// Returns the element kept with one choice child per value alternative; with no alternatives, one per data value type
+    /// when the value is unconstrained, and none when the template prohibits it.
+    /// </summary>
     private WebTemplateDraft WithChoices(
         TemplateNode element,
         WebTemplateIdentity identity,
         WebTemplateName? name,
         WebTemplateRouteStep step,
         IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> values,
+        bool prohibited,
         string path,
         int depth)
     {
         var valuePath = WebTemplatePaths.Child(path, Value, predicate: null, name: null, context);
         var valueAttribute = element.Effective.FindAttributes(Value) is [var declared, ..] ? declared : null;
-        IEnumerable<(CAttribute? Attribute, TemplateNode? Node, string RmType)> choices = values.Count == 0
-            ? AnyValueTypes.Select(rmType => (valueAttribute, (TemplateNode?)null, rmType))
-            : values.Select(value => ((CAttribute?)value.Attribute, (TemplateNode?)value.Node, value.Node.Effective.RmTypeName));
+        IEnumerable<(CAttribute? Attribute, TemplateNode? Node, string RmType)> choices = (values.Count, prohibited) switch
+        {
+            (0, true) => [],
+            (0, false) => AnyValueTypes.Select(rmType => (valueAttribute, (TemplateNode?)null, rmType)),
+            _ => values.Select(value => ((CAttribute?)value.Attribute, (TemplateNode?)value.Node, value.Node.Effective.RmTypeName)),
+        };
         var drafts = new WebTemplateDrafts();
         foreach (var (attribute, value, rmType) in choices)
         {
