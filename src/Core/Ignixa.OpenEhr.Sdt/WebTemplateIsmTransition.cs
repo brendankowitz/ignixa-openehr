@@ -54,12 +54,17 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     {
         var path = WebTemplatePaths.Child(ismPath, name, predicate: null, name: null, context).Text;
         factory.Enter(depth, path);
+        (TemplateNode Transition, CAttribute Attribute, TemplateNode Value)[] values =
+            [.. transitions.SelectMany(transition => references.Alternatives(transition.Node, name, path).Select(value => (transition.Node, value.Attribute, value.Node)))];
+        WebTemplateRouteStep[] branches =
+            [.. values.Select(value => new WebTemplateRouteStep(name, value.Attribute, value.Value.UseSite, value.Value.Effective, owner, Predicate: null))];
         return new WebTemplateDraft(factory.NextSerial(), name, CodedText, path, min, 1, WebTemplateNodeKind.SyntheticAttribute)
         {
             Name = context.ChargeText(WebTemplateNodeFactory.Capitalized(name), path),
-            Inputs = Inputs(name, transitions, owner, path),
+            Inputs = Inputs(name, values, owner, path),
             InContext = true,
-            Route = [new WebTemplateRouteStep(name, Constraint: null, UseSite: null, Effective: null, owner, Predicate: null)],
+            Route = [branches is [var first, ..] ? first : new WebTemplateRouteStep(name, Constraint: null, UseSite: null, Effective: null, owner, Predicate: null)],
+            ValueBranches = branches,
         };
     }
 
@@ -68,17 +73,15 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// careflow step with its current states), or the inputs of an unconstrained coded text when no transition constrains it.
     /// Transitions that constrain it in different forms cannot be united; the first one's inputs are kept and the rest reported.
     /// </summary>
-    private IReadOnlyList<WebTemplateInput> Inputs(string part, IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, CArchetypeRoot owner, string path)
+    private IReadOnlyList<WebTemplateInput> Inputs(
+        string part, IReadOnlyList<(TemplateNode Transition, CAttribute Attribute, TemplateNode Value)> values, CArchetypeRoot owner, string path)
     {
-        var constrained = new List<(WebTemplateInput[] Inputs, string[] States)>();
-        foreach (var (_, transition) in transitions)
-        {
-            foreach (var (_, value) in references.Alternatives(transition, part, path))
-            {
-                var inputs = WebTemplateCodedInputs.CodedText(value.Effective, owner, path, context, openList: false);
-                constrained.Add((inputs, part == CareflowStep ? CurrentStates(transition, path) : []));
-            }
-        }
+        List<(WebTemplateInput[] Inputs, string[] States)> constrained =
+        [
+            .. values.Select(value => (
+                WebTemplateCodedInputs.CodedText(value.Value.Effective, owner, path, context, openList: false),
+                part == CareflowStep ? CurrentStates(value.Transition, path) : [])),
+        ];
 
         if (constrained.Count == 0)
         {

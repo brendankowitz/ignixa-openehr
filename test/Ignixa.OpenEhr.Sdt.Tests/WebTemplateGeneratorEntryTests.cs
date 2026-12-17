@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Sdt.Tests;
 
 /// <summary>RM attribute nodes the template does not constrain (design C.7) and the action's ISM transition (C.8).</summary>
@@ -163,6 +165,39 @@ public class WebTemplateGeneratorEntryTests
         careflowStep.Inputs.ShouldHaveSingleItem().List.ShouldHaveSingleItem().CurrentStates.ShouldBe("526,532");
     }
 
+    [Fact]
+    public void GivenTransitionsConstrainingTheCareflowStep_WhenGenerated_ThenItsRouteNamesTheFirstConstraintAndItsBranchesEveryOne()
+    {
+        var transitions = Transition("at0002", "at0003", "526") + Transition("at0004", "at0003", "532");
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single("ism_transition", transitions, lower: 1, upper: 1))));
+        var first = CareflowStepAttribute(parsed, "at0002");
+        var second = CareflowStepAttribute(parsed, "at0004");
+
+        var careflowStep = WebTemplateGenerator.Generate(parsed).ByPath(InlineActionPath + "/ism_transition/careflow_step");
+
+        var step = careflowStep.Route.ShouldHaveSingleItem();
+        step.Attribute.ShouldBe("careflow_step");
+        step.Constraint.ShouldBeSameAs(first);
+        step.UseSite.ShouldBeSameAs(first.Children.Single());
+        step.Effective.ShouldBeSameAs(first.Children.Single());
+        careflowStep.ValueBranches.Select(branch => branch.Constraint).ShouldBe([first, second]);
+        careflowStep.ValueBranches.Select(branch => branch.UseSite).ShouldBe([first.Children.Single(), second.Children.Single()]);
+    }
+
+    [Fact]
+    public void GivenActionWithoutTransitionConstraint_WhenGenerated_ThenTheIsmTransitionHasThreeUnconstrainedCodedTextChildren()
+    {
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(string.Empty)));
+
+        var ism = WebTemplateGenerator.Generate(parsed).ByPath(InlineActionPath + "/ism_transition");
+
+        ism.ChildIds().ShouldBe(["careflow_step", "current_state", "transition"]);
+        ism.Children.Select(child => (child.Min, child.Max)).ShouldBe([(0, 1), (1, 1), (0, 1)]);
+        ism.Children.ShouldAllBe(child => child.RmType == "DV_CODED_TEXT" && child.InContext && child.ValueBranches.Count == 0);
+        ism.Children.ShouldAllBe(child => child.InputsJson() == "[{\"suffix\":\"code\",\"type\":\"TEXT\"},{\"suffix\":\"value\",\"type\":\"TEXT\"}]");
+        ism.Children.ShouldAllBe(child => child.Route.Single().Constraint == null && child.Route.Single().UseSite == null);
+    }
+
     private static string InlineAction(string attributes) =>
         OptXml.Root(
             "ACTION",
@@ -176,4 +211,7 @@ public class WebTemplateGeneratorEntryTests
             "ISM_TRANSITION",
             nodeId,
             OptXml.Single("current_state", OptXml.CodedText("openehr", states), lower: 1, upper: 1) + OptXml.Single("careflow_step", OptXml.CodedText("local", step)));
+
+    private static CAttribute CareflowStepAttribute(OperationalTemplate template, string transition) =>
+        template.FindByPath(InlineActionPath + "/ism_transition[" + transition + "]").Single().Children.Single(attribute => attribute.RmAttributeName == "careflow_step");
 }

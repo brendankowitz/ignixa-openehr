@@ -9,7 +9,10 @@ namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>
 /// One step of a node's canonical route from its nearest retained ancestor, including the steps through levels
-/// the web template collapses (history, item structures, a collapsed event or element).
+/// the web template collapses (history, item structures, a collapsed event or element). A node that merges
+/// alternatives (coded text with text, an <c>ism_transition</c> part over several transitions) has one route but
+/// several branches: its last route step is the first alternative, and <see cref="WebTemplateNode.ValueBranches"/>
+/// is authoritative for the constraints it represents.
 /// </summary>
 /// <param name="Attribute">The RM attribute name.</param>
 /// <param name="Constraint">The template's constraint on the attribute, or <see langword="null"/> when the template does not name it.</param>

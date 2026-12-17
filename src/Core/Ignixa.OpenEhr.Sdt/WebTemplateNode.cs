@@ -106,9 +106,10 @@ public sealed class WebTemplateNode
     internal WebTemplateNodeKind Kind { get; init; }
 
     /// <summary>
-    /// The value alternatives an element-derived node represents, in template order, each with its own RM type and
-    /// use-site/effective constraint: one for an element with a single value, several for a node that merges
-    /// alternatives (coded text and text). Empty for nodes that do not come from an element.
+    /// The value alternatives a node represents, in template order, each with its own RM type and use-site/effective
+    /// constraint: one for an element with a single value, several for a node that merges alternatives (coded text and
+    /// text, or an <c>ism_transition</c> part united over the transitions that constrain it). Empty for nodes that come
+    /// neither from an element nor from a constrained <c>ism_transition</c> part.
     /// </summary>
     internal IReadOnlyList<WebTemplateRouteStep> ValueBranches
     {
@@ -116,7 +117,11 @@ public sealed class WebTemplateNode
         init => field = value.ToReadOnlyList();
     } = WebTemplateCollections.EmptyList<WebTemplateRouteStep>();
 
-    /// <summary>The route from the nearest retained ancestor to this node, collapsed levels included.</summary>
+    /// <summary>
+    /// The route from the nearest retained ancestor to this node, collapsed levels included. For a node that merges
+    /// alternatives, the last step is only the first alternative; <see cref="ValueBranches"/> is authoritative for which
+    /// constraints the node represents.
+    /// </summary>
     internal IReadOnlyList<WebTemplateRouteStep> Route
     {
         get;
