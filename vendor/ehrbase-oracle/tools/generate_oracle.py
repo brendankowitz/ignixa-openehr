@@ -74,6 +74,9 @@ SECRET_KEYS = (
 )
 API_USER = "oracle"
 API_ADMIN_USER = "oracle-admin"
+# Upper bound on any EHRbase response body. The largest capture (the manifest) is about 0.25 MiB and
+# the largest web template far less, so 16 MiB only trips on a runaway or hostile response.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 class OracleError(RuntimeError):
@@ -282,15 +285,23 @@ class Client:
         if if_match:
             headers["If-Match"] = if_match
         request = urllib.request.Request(url, data=body, method=method, headers=headers)
+
+        def response(resp, status: int) -> Response:
+            # Shared by success and HTTPError responses: never buffer more than the cap (+1 to detect excess).
+            data = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(data) > MAX_RESPONSE_BYTES:
+                raise OracleError(f"HTTP {status} response to {method} {path} exceeds {MAX_RESPONSE_BYTES} bytes")
+            return Response(status, resp.headers.get("Content-Type"), resp.headers.get("ETag"), data)
+
         try:
             with self._opener.open(request, timeout=300) as resp:
-                return Response(resp.status, resp.headers.get("Content-Type"), resp.headers.get("ETag"), resp.read())
+                return response(resp, resp.status)
         except urllib.error.HTTPError as err:
-            if 300 <= err.code < 400:
-                err.close()
-                raise OracleError(f"unexpected HTTP {err.code} redirect on {method} {path} "
-                                  f"(to {err.headers.get('Location')!r}); redirects are never followed") from None
-            return Response(err.code, err.headers.get("Content-Type"), err.headers.get("ETag"), err.read())
+            with err:
+                if 300 <= err.code < 400:
+                    raise OracleError(f"unexpected HTTP {err.code} redirect on {method} {path} "
+                                      f"(to {err.headers.get('Location')!r}); redirects are never followed") from None
+                return response(err, err.code)
         except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as exc:
             raise OracleError(f"transport failure on {method} {path}: {exc}") from exc
 

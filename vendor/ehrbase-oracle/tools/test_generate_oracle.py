@@ -350,7 +350,7 @@ class CorpusParameterTests(unittest.TestCase):
 
 
 class _Recorder(http.server.BaseHTTPRequestHandler):
-    """Loopback test server: records each request; answers 200 or a configured redirect."""
+    """Loopback test server: records each request; answers a configured redirect or status/body."""
 
     def _handle(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -361,11 +361,11 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        self.send_response(200)
+        self.send_response(self.server.status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", "2")
+        self.send_header("Content-Length", str(len(self.server.body)))
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(self.server.body)
 
     do_GET = do_POST = _handle
 
@@ -378,9 +378,10 @@ class TransportTests(unittest.TestCase):
 
     DUMMY_ENV = {"ORACLE_API_PASSWORD": "dummy-not-a-secret", "ORACLE_API_ADMIN_PASSWORD": "dummy-not-a-secret"}
 
-    def server(self, redirect_to=None, redirect_status=302):
+    def server(self, redirect_to=None, redirect_status=302, status=200, body=b"{}"):
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
         srv.seen, srv.redirect_to, srv.redirect_status = [], redirect_to, redirect_status
+        srv.status, srv.body = status, body
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
@@ -418,6 +419,24 @@ class TransportTests(unittest.TestCase):
         with mock.patch.object(g, "BASE_URL", "http://example.invalid/ehrbase"):
             with self.assertRaisesRegex(g.OracleError, "non-loopback"):
                 g.Client(self.DUMMY_ENV).call("GET", "/rest/status")
+
+    def test_response_bodies_are_bounded_for_success_and_error_statuses(self):
+        cap = 64
+        for status in (200, 400, 500):
+            with self.subTest(status=status):
+                at_cap, over_cap = self.server(status=status, body=b"x" * cap), \
+                    self.server(status=status, body=b"x" * (cap + 1))
+                with mock.patch.object(g, "MAX_RESPONSE_BYTES", cap, create=True):
+                    with mock.patch.object(g, "BASE_URL", self.url(at_cap) + "/ehrbase"):
+                        resp = g.Client(self.DUMMY_ENV).call("GET", "/rest/x")
+                    self.assertEqual((resp.status, len(resp.body)), (status, cap))
+                    with mock.patch.object(g, "BASE_URL", self.url(over_cap) + "/ehrbase"):
+                        with self.assertRaisesRegex(g.OracleError, f"exceeds {cap} bytes"):
+                            g.Client(self.DUMMY_ENV).call("GET", "/rest/x")
+
+    def test_default_response_cap_is_far_above_the_largest_capture(self):
+        largest = max(p.stat().st_size for p in (g.ORACLE_ROOT / "captures").rglob("*") if p.is_file())
+        self.assertGreaterEqual(getattr(g, "MAX_RESPONSE_BYTES", 0), 16 * largest)
 
 
 class EnvFileTests(unittest.TestCase):
