@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Templates;
+
 namespace Ignixa.OpenEhr.Sdt.Tests;
 
 public class WebTemplateModelTests
@@ -122,6 +124,38 @@ public class WebTemplateModelTests
         };
 
         node.LocalizedNames.Keys.ShouldBe(["zz", "aa", "mm"]);
+    }
+
+    [Fact]
+    public void GivenNodeWithoutValueBranches_WhenRead_ThenTheyAreEmpty() =>
+        new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1).ValueBranches.ShouldBeEmpty();
+
+    [Fact]
+    public void GivenMergedNodeWithTwoValueBranches_WhenRead_ThenEachBranchKeepsItsOwnConstraints()
+    {
+        using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "openfhir", "Blood Pressure.opt"));
+        var definition = OperationalTemplateParser.Parse(stream).Definition;
+        var firstAttribute = definition.Children[0];
+        var codedUseSite = firstAttribute.Children[0];
+        var textUseSite = definition;
+        var coded = new WebTemplateRouteStep("value", firstAttribute, codedUseSite, codedUseSite, definition, "at0001");
+        var text = new WebTemplateRouteStep("value", null, textUseSite, textUseSite, null, null);
+        var branches = new List<WebTemplateRouteStep> { coded, text };
+
+        var node = new WebTemplateNode("code", "DV_CODED_TEXT", "/code", 0, 1)
+        {
+            Kind = WebTemplateNodeKind.ElementValue,
+            ValueBranches = branches,
+        };
+        branches.Clear();
+
+        node.ValueBranches.Count.ShouldBe(2);
+        node.ValueBranches[0].ShouldBeSameAs(coded);
+        node.ValueBranches[0].UseSite.ShouldBeSameAs(codedUseSite);
+        node.ValueBranches[0].RmType.ShouldBe(codedUseSite.RmTypeName);
+        node.ValueBranches[1].UseSite.ShouldBeSameAs(textUseSite);
+        node.ValueBranches[1].RmType.ShouldBe("COMPOSITION");
+        Should.Throw<NotSupportedException>(() => ((IList<WebTemplateRouteStep>)node.ValueBranches).Add(coded));
     }
 
     [Fact]

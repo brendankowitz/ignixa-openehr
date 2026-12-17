@@ -105,6 +105,17 @@ public sealed class WebTemplateNode
 
     internal WebTemplateNodeKind Kind { get; init; }
 
+    /// <summary>
+    /// The value alternatives an element-derived node represents, in template order, each with its own RM type and
+    /// use-site/effective constraint: one for an element with a single value, several for a node that merges
+    /// alternatives (coded text and text). Empty for nodes that do not come from an element.
+    /// </summary>
+    internal IReadOnlyList<WebTemplateRouteStep> ValueBranches
+    {
+        get;
+        init => field = value.ToReadOnlyList();
+    } = WebTemplateCollections.EmptyList<WebTemplateRouteStep>();
+
     /// <summary>The route from the nearest retained ancestor to this node, collapsed levels included.</summary>
     internal IReadOnlyList<WebTemplateRouteStep> Route
     {

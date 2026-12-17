@@ -23,4 +23,8 @@ internal sealed record WebTemplateRouteStep(
     CObject? UseSite,
     CObject? Effective,
     CArchetypeRoot? OwningRoot,
-    string? Predicate);
+    string? Predicate)
+{
+    /// <summary>Gets the RM type of the object the step reaches, or <see langword="null"/> for a synthetic attribute.</summary>
+    internal string? RmType => (Effective ?? UseSite)?.RmTypeName;
+}
