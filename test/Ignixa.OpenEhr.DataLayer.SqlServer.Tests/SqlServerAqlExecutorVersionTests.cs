@@ -235,20 +235,25 @@ public sealed class SqlServerAqlExecutorVersionTests(SqlServerTestDatabases data
             .ShouldBeEmpty();
     }
 
-    [SqlServerFact]
-    public async Task GivenAllVersionRows_WhenPaging_ThenPagesConcatenateToTheFullStableResult()
+    /// <summary>
+    /// Paging is stable by row identity: a version is identified by its object and trunk, so pages concatenate to the
+    /// full result whether or not a contained node also identifies the row.
+    /// </summary>
+    [SqlServerTheory]
+    [InlineData("SELECT v/uid/value, c/name/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c", 6)]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]", 9)]
+    public async Task GivenAllVersionRows_WhenPaging_ThenPagesConcatenateToTheFullStableResult(string statement, int expected)
     {
         Seeded seed = await SeedAsync();
-        const string Statement = "SELECT v/uid/value, c/name/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c";
 
-        IReadOnlyList<IReadOnlyList<object?>> all = RowsOf(await QueryAsync(seed.Database, Statement));
+        IReadOnlyList<IReadOnlyList<object?>> all = RowsOf(await QueryAsync(seed.Database, statement));
         var paged = new List<IReadOnlyList<object?>>();
-        for (int offset = 0; offset < 8; offset += 2)
+        for (int offset = 0; offset <= expected; offset += 2)
         {
-            paged.AddRange(RowsOf(await QueryAsync(seed.Database, Statement + " LIMIT 2 OFFSET " + offset.ToString(CultureInfo.InvariantCulture))));
+            paged.AddRange(RowsOf(await QueryAsync(seed.Database, statement + " LIMIT 2 OFFSET " + offset.ToString(CultureInfo.InvariantCulture))));
         }
 
-        all.Count.ShouldBe(6);
+        all.Count.ShouldBe(expected);
         paged.ShouldBe(all);
     }
 
