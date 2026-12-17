@@ -24,6 +24,7 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// </summary>
 public sealed class InMemoryOpenEhrStore :
     IEnforcesSubjectLinkIdentity,
+    IEnforcesTemplateRevisions,
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,

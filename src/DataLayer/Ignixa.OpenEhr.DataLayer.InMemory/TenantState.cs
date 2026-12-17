@@ -67,6 +67,7 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
+            ValidateExpectedTemplates(contribution, versions);
             // The SQL Server store's order. A commit that states a subject (ContributionWrite.ExpectedSubject, F165): the
             // EHR's existence, then the subject link, then the contribution uid. One that states none keeps the duplicate
             // contribution uid first, then the EHR's existence. Every other precondition follows.
@@ -94,7 +95,10 @@ internal sealed class TenantState
                 }
             }
 
-            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion) ?? CheckAssociation(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions)
+                ?? CheckReceipt(ingestion)
+                ?? CheckAssociation(ingestion)
+                ?? CheckTemplates(contribution);
             if (failure is not null)
             {
                 return failure;
@@ -746,6 +750,43 @@ internal sealed class TenantState
 
         SourceAssociation? current = _associations.GetValueOrDefault(ingestion.Receipt.Resource);
         return current == precondition.Expected ? null : new CommitResult.AssociationConflict(current);
+    }
+
+    // A programmer error, checked on the captures before any precondition: when a map is stated, every COMPOSITION the
+    // store would keep names a template the writer validated it against (the template id is read from the snapshot stored).
+    private static void ValidateExpectedTemplates(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (contribution.ExpectedTemplates is not { } expected)
+        {
+            return;
+        }
+
+        if (versions.Any(version => version.TemplateId is { } templateId && !expected.ContainsKey(templateId)))
+        {
+            throw new ArgumentException(
+                "A composition of the contribution names a template that is not among its expected templates.", nameof(contribution));
+        }
+    }
+
+    // Last of the preconditions, under the lock that the template lifecycle takes too, so no replacement or deletion can
+    // apply between this check and the write. Entries are checked in ordinal order of template id, so the one reported is
+    // the same whichever order the map enumerates in.
+    private CommitResult? CheckTemplates(ContributionWrite contribution)
+    {
+        if (contribution.ExpectedTemplates is not { } expected)
+        {
+            return null;
+        }
+
+        foreach ((string templateId, TemplateRevision revision) in expected.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            if (!_templates.TryGetValue(templateId, out TemplateRecord? template) || TemplateRevision.Of(template.OptXml) != revision)
+            {
+                return new CommitResult.TemplateChanged(templateId);
+            }
+        }
+
+        return null;
     }
 
     // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.

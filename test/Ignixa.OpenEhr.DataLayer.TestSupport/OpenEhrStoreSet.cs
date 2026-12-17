@@ -58,6 +58,12 @@ public sealed record OpenEhrStoreSet(
     public ITemplateLifecycle? TemplateLifecycle => Templates as ITemplateLifecycle;
 
     /// <summary>
+    /// Gets <see cref="UnitOfWork"/> as an <see cref="IEnforcesTemplateRevisions"/>, or null when it does not declare that
+    /// capability. Derived from <see cref="UnitOfWork"/>, as the application finds it, so it is always the same unit of work.
+    /// </summary>
+    public IEnforcesTemplateRevisions? TemplateRevisions => UnitOfWork as IEnforcesTemplateRevisions;
+
+    /// <summary>
     /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
     /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
     /// </summary>
