@@ -495,6 +495,8 @@ revision-1 baseline decisions are retained except as amended here. This amendmen
 rules for parsers and visitors, four swaps (A1 to A4) that M1 must finish, and M1 acceptance
 criterion 8.
 
+> our Ignixa Fhirpath was also efficient because of our Immutable Context and Visitor pattern exeuction design too. Yes I think you should reuse the existing Ignixa libraries where the functionality existed there, and move these libraries towards these stable patterns
+
 ### Context
 
 [ADR 2612](adr-2612-ignixa-openehr-architecture.md) weighed the official AQL ANTLR grammar
