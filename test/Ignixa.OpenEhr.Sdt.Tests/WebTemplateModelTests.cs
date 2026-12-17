@@ -77,6 +77,40 @@ public class WebTemplateModelTests
     }
 
     [Fact]
+    public void GivenInputWithEveryField_WhenCopiedWithNothingReplaced_ThenEveryFieldIsKept()
+    {
+        var item = new WebTemplateInputValue("at0001");
+        var validation = new WebTemplateValidation(pattern: "[a-z]+");
+        var input = new WebTemplateInput(WebTemplateInputType.CodedText)
+        {
+            Suffix = "code",
+            List = [item],
+            ListOpen = true,
+            Validation = validation,
+            Terminology = "SNOMED-CT",
+            DefaultValue = WebTemplateScalar.FromText("at0001"),
+        };
+
+        var copy = input.With();
+
+        copy.ShouldNotBeSameAs(input);
+        (copy.Suffix, copy.Type, copy.ListOpen, copy.Validation, copy.Terminology, copy.DefaultValue)
+            .ShouldBe(("code", WebTemplateInputType.CodedText, true, validation, "SNOMED-CT", WebTemplateScalar.FromText("at0001")));
+        copy.List.ShouldBe([item]);
+    }
+
+    [Fact]
+    public void GivenInput_WhenCopiedWithListOpenAndDefaultReplaced_ThenOnlyThoseChange()
+    {
+        var input = new WebTemplateInput(WebTemplateInputType.Text) { Suffix = "value", Terminology = "local", ListOpen = true };
+
+        var copy = input.With(listOpen: false, defaultValue: WebTemplateScalar.FromText("x"));
+
+        (copy.Suffix, copy.Type, copy.ListOpen, copy.Terminology, copy.DefaultValue)
+            .ShouldBe(("value", WebTemplateInputType.Text, false, "local", WebTemplateScalar.FromText("x")));
+    }
+
+    [Fact]
     public void GivenEmptyValidation_WhenCreated_ThenItIsRejected()
     {
         Should.Throw<ArgumentException>(() => new WebTemplateValidation());

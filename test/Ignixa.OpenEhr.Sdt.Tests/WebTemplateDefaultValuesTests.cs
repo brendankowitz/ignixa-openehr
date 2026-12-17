@@ -249,6 +249,21 @@ public class WebTemplateDefaultValuesTests
     }
 
     [Fact]
+    public void GivenDefaults_WhenApplied_ThenEachCostsOneWorkUnitAndTextDefaultsAreChargedAsText()
+    {
+        var probe = InputProbe.Unconstrained("DV_QUANTITY");
+        var (work, text) = (probe.Context.WorkUsed, probe.Context.TextUsed);
+
+        WebTemplateDefaultValues.Apply(
+            probe.Result.Inputs,
+            [new WebTemplateInputDefault("magnitude", WebTemplateScalar.FromDecimal(37.5)), new WebTemplateInputDefault("unit", WebTemplateScalar.FromText("Cel"))],
+            probe.Context,
+            probe.Path).ShouldNotBeNull();
+
+        (probe.Context.WorkUsed - work, probe.Context.TextUsed - text).ShouldBe((2, 3L));
+    }
+
+    [Fact]
     public void GivenDefaultForMissingSuffix_WhenApplied_ThenItIsUnmappable()
     {
         var probe = InputProbe.Unconstrained("DV_TEXT");
