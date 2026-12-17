@@ -23,6 +23,10 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
     private const string ObsEvaOpt = "cnf/valid_templates/minimal_entry_combination/obs_eva.opt";
     private const string ObsEvaCapture = "ehrbase-oracle/templates/web-templates/minimal_entry_combination/obs_eva.opt.webtemplate.json";
 
+    // An OPT that declares the xsi namespace without its colon, so EHRbase reads none of its typed constraints.
+    private const string CaseOpt = "cnf/valid_templates/cache/case.opt";
+    private const string CaseCapture = "ehrbase-oracle/templates/web-templates/cache/case.opt.webtemplate.json";
+
     private static readonly Lazy<(OracleCase Case, IReadOnlyList<OracleDifference> Differences)[]> Comparisons =
         new(() => [.. OracleCases.Load().Select(oracleCase => (oracleCase, OracleComparer.Compare(oracleCase)))]);
 
@@ -168,6 +172,23 @@ public partial class WebTemplateOracleTests(ITestOutputHelper output)
             ["minimal_entry_combination/obs_eva.opt.webtemplate.json '' (COMPOSITION) #children-order: Differs; "
              + "ours [\"category\",\"minimal\",\"minimal_1\",\"language\",\"territory\",\"composer\",\"context\"], "
              + "EHRbase [\"category\",\"minimal_1\",\"minimal\",\"composer\",\"language\",\"context\",\"territory\"]"]);
+        table.Explain(unclassified[0]).ShouldStartWith("no rule matched");
+    }
+
+    [Theory]
+    [InlineData("", 7, "'' (COMPOSITION) min: Differs; ours 1, EHRbase 7")]
+    [InlineData("/context", 2, "'/context' (EVENT_CONTEXT) min: Differs; ours 1, EHRbase 2")]
+    public void GivenTheMalformedNamespaceCaptureWithAMinChanged_WhenComparedAndClassified_ThenThatMinIsReportedUnclassified(string aqlPath, int min, string expected)
+    {
+        var oracleCase = OracleCases.Load(CaseOpt, CaseCapture);
+        var table = OracleRuleTable.Load();
+        OracleComparer.Compare(oracleCase).Where(difference => table.Classify(difference).Length != 1).ShouldBeEmpty("the unperturbed capture must be fully classified");
+        var perturbed = oracleCase with { Oracle = Perturb(oracleCase.Oracle, aqlPath, "min", min) };
+
+        var unclassified = OracleComparer.Compare(perturbed).Where(difference => table.Classify(difference).Length != 1).ToArray();
+
+        // The root's min is never a malformed-namespace difference; below it, EHRbase's min must be the RM default (0 for context).
+        unclassified.Select(difference => difference.Describe()).ShouldBe(["cache/case.opt.webtemplate.json " + expected]);
         table.Explain(unclassified[0]).ShouldStartWith("no rule matched");
     }
 

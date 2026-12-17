@@ -473,7 +473,13 @@ captures in `vendor/ehrbase-oracle`):
 - `malformed-xsi-namespace`: `cache/case.opt` and `cache/case2.opt` declare the `xsi` namespace without its colon
   (`http //www.w3.org/...`). The template parser accepts that (see the Templates README), so this generator reads the
   whole template; EHRbase reads none of its typed constraints and returns a web template with only the composition's
-  RM attribute nodes and unconstrained `category` and `context`.
+  RM attribute nodes and unconstrained `category` and `context`. Only the differences that follow from that are
+  accepted, each pinned on both sides: the nested archetype roots EHRbase dropped and everything below them (EHRbase
+  has no node at the root's path); a coded text the OPT constrains with a code list (EHRbase's inputs are those of an
+  unconstrained `DV_CODED_TEXT`, ours the OPT's terminology and codes); the `min` of a node below the root (EHRbase's
+  is the RM default of its attribute, ours the OPT object's lower occurrence bound); and `inContext` on RM attribute
+  nodes under a node below the root that the OPT constrains. Any other difference in these captures, the root's
+  `min` and `max` included, is unclassified.
 
 ## EHRbase oracle comparison
 

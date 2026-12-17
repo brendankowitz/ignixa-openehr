@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Tests.Oracle;
 
@@ -43,7 +44,10 @@ internal static partial class OraclePredicates
         ["string-pattern"] = d => d.OurNode!.RmType == "STRING" && d.Ours is JsonObject { Count: 1 } validation && Text(validation["pattern"]) is not null,
         ["duration-range-unsplit"] = DurationRangeUnsplit,
         ["duration-pattern-fields"] = DurationPatternFields,
-        ["malformed-xsi-namespace"] = MalformedNamespace,
+        ["malformed-xsi-dropped-archetype-root"] = MalformedDroppedArchetypeRoot,
+        ["malformed-xsi-coded-text-default-shape"] = MalformedCodedTextDefaultShape,
+        ["malformed-xsi-min-from-occurrences"] = MalformedMinFromOccurrences,
+        ["malformed-xsi-in-context-of-dropped-constraint"] = MalformedInContextOfDroppedConstraint,
     };
 
     public static IReadOnlyCollection<string> Names => Conditions.Keys;
@@ -146,12 +150,70 @@ internal static partial class OraclePredicates
         && difference.Ours is JsonArray { Count: > 0 } inputs
         && inputs.All(input => Text(input?["type"]) == "INTEGER" && DurationFields.Contains(Text(input?["suffix"])));
 
-    // EHRbase does not see the typed constraints of an OPT whose xsi namespace is malformed, so a difference at a node the
-    // OPT constrains (or directly below one) comes from a constraint only this generator reads.
-    private static bool MalformedNamespace(OracleDifference difference) =>
+    // EHRbase reads none of the typed constraints of an OPT whose xsi namespace is malformed. The conditions below accept
+    // only the differences that follow from that, each pinned on both sides: EHRbase's value is what it writes without
+    // the constraint (nothing, or the RM default), ours is what the OPT's constraint says. The root is never covered.
+
+    // A node at or below a nested archetype root that EHRbase dropped: the OPT has the archetype root, EHRbase has no
+    // node at its path.
+    private static bool MalformedDroppedArchetypeRoot(OracleDifference difference)
+    {
+        if (!IsMalformed(difference.Case) || difference.OurNode is not { Parent: not null } node || difference.OracleNode is not null)
+        {
+            return false;
+        }
+
+        var root = AncestorsAndSelf(node).FirstOrDefault(candidate => candidate.Parent is not null
+            && difference.Case.Template.FindByPath(candidate.Path.WithoutNames) is [CArchetypeRoot]);
+        return root is not null
+            && OracleTreeNode.Flatten(difference.Case.Oracle["tree"]!.AsObject()).All(candidate => candidate.AqlPath != root.AqlPath);
+    }
+
+    // A coded text the OPT constrains with a code list: EHRbase writes the inputs of an unconstrained DV_CODED_TEXT,
+    // ours is the one code input with the OPT's terminology and codes.
+    private static bool MalformedCodedTextDefaultShape(OracleDifference difference) =>
         IsMalformed(difference.Case)
-        && difference.OurNode is { } node
-        && (IsConstrained(difference.Case, node) || (node.Parent is { } parent && IsConstrained(difference.Case, parent)));
+        && difference is { OurNode: { RmType: "DV_CODED_TEXT", Parent: not null } node, OracleNode.RmType: "DV_CODED_TEXT" }
+        && JsonNode.DeepEquals(difference.OracleNode.Json["inputs"], JsonNode.Parse("""[{"suffix":"code","type":"TEXT"},{"suffix":"value","type":"TEXT"}]"""))
+        && difference.Case.Template.FindByPath(node.Path.WithoutNames + "/defining_code") is [CCodePhrase { CodeList.Count: > 0 } phrase]
+        && node.Json["inputs"] is JsonArray { Count: 1 } inputs && inputs[0] is JsonObject input
+        && Text(input["suffix"]) == "code" && Text(input["type"]) == "CODED_TEXT"
+        && Text(input["terminology"]) == phrase.TerminologyId
+        && input["list"] is JsonArray list
+        && list.Select(item => Text(item?["value"])).SequenceEqual(phrase.CodeList);
+
+    // The min of a node below the root: EHRbase writes the RM default of its attribute (1 when mandatory, else 0), ours
+    // is the effective lower occurrence bound of the OPT's one object at the node's path.
+    private static bool MalformedMinFromOccurrences(OracleDifference difference)
+    {
+        if (!IsMalformed(difference.Case)
+            || difference.OurNode is not { Parent: { } parent } node
+            || difference.Case.Template.FindByPath(node.Path.WithoutNames) is not [{ Occurrences: var occurrences }]
+            || WebTemplateRmTypes.Find(parent.RmType)?.Attributes.FirstOrDefault(attribute => attribute.Name == Attribute(node)) is not { } attribute)
+        {
+            return false;
+        }
+
+        var lower = occurrences.Lower is { } bound ? (occurrences.LowerIncluded ? bound : bound + 1L) : 0L;
+        return Number(difference.Ours) == lower && Number(difference.Oracle) == (attribute.IsMandatory ? 1 : 0);
+    }
+
+    // inContext on an RM attribute node under a node below the root that the OPT constrains: EHRbase, not seeing the
+    // constraint, writes no inContext there (as under any node it sees unconstrained), ours is set by RM type.
+    private static bool MalformedInContextOfDroppedConstraint(OracleDifference difference) =>
+        IsMalformed(difference.Case)
+        && difference is { OurNode: { NodeId: null, Parent: { Parent: not null } parent } node, Oracle: null }
+        && difference.Ours is JsonValue value && value.TryGetValue<bool>(out var inContext) && inContext
+        && WebTemplateSyntheticAttributes.IsInContext(parent.RmType, Attribute(node))
+        && IsConstrained(difference.Case, parent);
+
+    private static IEnumerable<OracleTreeNode> AncestorsAndSelf(OracleTreeNode node)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            yield return current;
+        }
+    }
 
     private static bool IsMalformed(OracleCase oracleCase) => oracleCase.OptText.Contains(MalformedXsiNamespace, StringComparison.Ordinal);
 

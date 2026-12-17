@@ -178,12 +178,36 @@
       "note": "A duration pattern such as PTM gives the field inputs it names; EHRbase writes no inputs for it."
     },
     {
-      "id": "malformed-xsi-namespace",
+      "id": "malformed-xsi-archetype-roots",
       "divergence": "malformed-xsi-namespace",
-      "members": [ "#node", "min", "inContext", "inputs[*]", "inputs[*].list", "inputs[*].type", "inputs[*].terminology" ],
+      "members": [ "#node" ],
+      "changes": [ "ours-only" ],
+      "where": "malformed-xsi-dropped-archetype-root",
+      "note": "The OPT declares the xsi namespace without its colon and EHRbase reads none of its typed constraints: a nested archetype root of the OPT, and every node below it, is only ours; EHRbase has no node at the root's path."
+    },
+    {
+      "id": "malformed-xsi-coded-text",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "inputs[*]", "inputs[*].list", "inputs[*].type", "inputs[*].terminology" ],
       "changes": [ "ours-only", "oracle-only", "differs" ],
-      "where": "malformed-xsi-namespace",
-      "note": "The OPT declares the xsi namespace without its colon; EHRbase reads none of its typed constraints, so the two differ at every node the OPT constrains and directly below one."
+      "where": "malformed-xsi-coded-text-default-shape",
+      "note": "A coded text the OPT constrains with a code list (category): EHRbase writes the inputs of an unconstrained DV_CODED_TEXT (code and value TEXT); ours is the one CODED_TEXT code input with the OPT's terminology and codes."
+    },
+    {
+      "id": "malformed-xsi-min",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "min" ],
+      "changes": [ "differs" ],
+      "where": "malformed-xsi-min-from-occurrences",
+      "note": "The min of a node below the root (context): EHRbase writes the RM default of its attribute, ours is the lower occurrence bound of the OPT's object there. Never the root."
+    },
+    {
+      "id": "malformed-xsi-in-context",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "inContext" ],
+      "changes": [ "ours-only" ],
+      "where": "malformed-xsi-in-context-of-dropped-constraint",
+      "note": "inContext on an RM attribute node under a node below the root that the OPT constrains (context): EHRbase does not see the constraint, so, as under any node it sees unconstrained, writes no inContext."
     }
   ]
 }
