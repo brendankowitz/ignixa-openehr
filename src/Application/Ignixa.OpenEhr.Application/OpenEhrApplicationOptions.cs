@@ -163,4 +163,59 @@ public sealed class OpenEhrApplicationOptions
 
     /// <summary>Gets or sets the name of the committer recorded when a commit supplies none.</summary>
     public string DefaultCommitterName { get; set; } = "Ignixa openEHR";
+
+    /// <summary>
+    /// Gets or sets the <c>fetch</c> an AQL query runs with when the request gives none and the query has no
+    /// <c>LIMIT</c>, so a bare <c>SELECT</c> cannot return every row; the RESULT_SET then reports it as the applied
+    /// <c>fetch</c>. Default null: off, so such a query is unbounded (but still bound by the store's own limits). Must not
+    /// exceed <see cref="AqlMaxFetch"/> when both are set; the pair is checked when the container is built.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int? AqlDefaultFetch
+    {
+        get;
+        set
+        {
+            field = RequirePositive(value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the largest <c>fetch</c> an AQL request may ask for: a request above it is
+    /// <see cref="OpenEhrProblem.Invalid"/> and nothing runs. Default null: off.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int? AqlMaxFetch
+    {
+        get;
+        set
+        {
+            field = RequirePositive(value);
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the largest <c>LIMIT</c> an AQL query may state: a query with a larger one is
+    /// <see cref="OpenEhrProblem.Invalid"/> and nothing runs. A query with no <c>LIMIT</c> is not affected (see
+    /// <see cref="AqlDefaultFetch"/>). Default null: off.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
+    public int? AqlMaxLimit
+    {
+        get;
+        set
+        {
+            field = RequirePositive(value);
+        }
+    }
+
+    private static int? RequirePositive(int? value)
+    {
+        if (value is { } number)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(number, nameof(value));
+        }
+
+        return value;
+    }
 }

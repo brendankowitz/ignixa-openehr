@@ -65,7 +65,7 @@ public sealed class ApplicationHarness
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
         Aql = new InMemoryAqlExecutor();
-        ExecuteAqlQuery = new ExecuteAqlQueryHandler(Aql, Store, Time);
+        ExecuteAqlQuery = new ExecuteAqlQueryHandler(Aql, Store, Time, new AqlGuardrails(Options));
 
         // Every test COMPOSITION (OpenEhrTestRm.Composition) conforms to this template, so both tenants provision it. The
         // in-memory store completes synchronously, so waiting here does not block.

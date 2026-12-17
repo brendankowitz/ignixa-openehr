@@ -6,6 +6,7 @@ using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -239,6 +240,39 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = builder.Build();
 
         container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
+    }
+
+    [Fact]
+    public void GivenADefaultFetchAboveTheMaximumFetch_WhenBuildingTheContainer_ThenBuildThrowsNamingBothOptions()
+    {
+        // The setters validate each value on its own; only the pair is checked when the container is built.
+        ContainerBuilder builder = BuilderWith(new OpenEhrApplicationOptions { AqlDefaultFetch = 11, AqlMaxFetch = 10 });
+
+        InvalidOperationException invalid = Innermost<InvalidOperationException>(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain(nameof(OpenEhrApplicationOptions.AqlDefaultFetch));
+        invalid.Message.ShouldContain(nameof(OpenEhrApplicationOptions.AqlMaxFetch));
+    }
+
+    [Fact]
+    public async Task GivenGuardrailOptions_WhenResolvingTheAdHocHandler_ThenTheGuardrailsApply()
+    {
+        using IContainer container = BuilderWith(new OpenEhrApplicationOptions { AqlMaxFetch = 10 }).Build();
+
+        OpenEhrResult<AqlResultSet> result = await container.Resolve<IRequestHandler<ExecuteAqlQuery, OpenEhrResult<AqlResultSet>>>()
+            .HandleAsync(
+                new ExecuteAqlQuery(new TenantId(1), "SELECT e/ehr_id/value FROM EHR e", new Dictionary<string, object?>(), null, 11, null),
+                CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["fetch exceeds this server's maximum of 10."]);
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheGuardrails_ThenOneInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        container.Resolve<AqlGuardrails>().ShouldBeSameAs(container.Resolve<AqlGuardrails>());
     }
 
     private static ContainerBuilder BuilderWith(OpenEhrApplicationOptions options)
