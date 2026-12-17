@@ -26,7 +26,8 @@ public class DiagnosticSinkTests
         var sinks = new Dictionary<Type, MethodBase[]>
         {
             [typeof(BuildIssue)] = [typeof(BuildDiagnostics).GetMethod(nameof(BuildDiagnostics.Add), members)!],
-            [typeof(ArchetypePathIssue)] = [typeof(ArchetypePathParser).GetMethod("Issue", members)!],
+            [typeof(ArchetypePathIssue)] = [typeof(ArchetypePathParser).GetMethod("Issue", members)!,
+                typeof(ArchetypePathGrammar).GetMethod("Issue", members)!],
             [typeof(TemplateValidationIssue)] = [reported.GetMethod("Result", members)!],
             [typeof(OperationalTemplateIssue)] = [warn],
             [typeof(OperationalTemplateParseException)] = [warn, typeof(ParserDiagnostics).GetMethod(nameof(ParserDiagnostics.Error),

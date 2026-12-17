@@ -36,6 +36,17 @@ bool ok = ArchetypePath.TryParse(text, out ArchetypePath? parsed);
     - `Conflict`: a repeated predicate kind, or a misplaced position.
     - `LimitExceeded`: input longer than `ArchetypePath.MaxLength` (4096) characters.
   - Numbers parse with the invariant culture.
+- Diagnostics: an issue's `Message` can contain a bounded excerpt of the input (an ADR 2613 Amendment 1 rule (e) exception). An untrusted-client boundary should map it to fixed text using `Kind` and `Span` only.
+- AST: exception to ADR 2613 Amendment 1 rule (c): no visitor until a consumer walks the AST; the first such consumer adds IArchetypePathVisitor<TContext,TOutput> as C-PATH@2 (additive). Existing callers index or iterate flat segments.
+
+### Grammar migration
+
+`ArchetypePath.Parse` still uses the hand-written `ArchetypePathParser`. The internal `ArchetypePathGrammar` is a Superpower candidate that will replace it. It is predictive and forward-only, with no `Try`, and reads steps, groups and terms in loops. The candidate must match the legacy parser exactly: the same result structure, spans and issue tuples, with the same diagnostic precedence.
+
+`Paths.Tests/Oracle` pins this parity:
+
+- `LegacyPathStructures.cs` holds structural snapshots generated only from the legacy parser at commit `208a6621`, by `New-LegacyPathStructures.ps1`.
+- The candidate must reproduce those snapshots, inputs derived from them, and 42,000 seeded inputs (seed `17172025`).
 
 ## Reading
 
