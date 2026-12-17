@@ -258,14 +258,17 @@ count). Versions are never removed today, so a referenced template stays referen
 compositions (a later task) frees it. The store decides it atomically with the change (`ITemplateLifecycle`).
 
 **Protected (FHIR Connect bootstrap).** A template the tenant's FHIR Connect bootstrap depends on (every OPT of the
-tenant's bootstrap files the installed engine was built over, mapped or not) cannot be replaced or deleted by any path
-while it is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
+tenant's bootstrap files the installed engine was built over, mapped or not, and every one a running reload has just
+provisioned or found unchanged, from the moment the reload stores it) cannot be replaced or deleted by any path while it
+is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
 with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
 operator's reload keeps working. An upload of the stored text still succeeds unchanged (201) under the default
 `ReplaceUnreferenced` policy, whether or not the storage can replace templates (`Reject` refuses it, 409, as for any taken
 id). The bootstrap holds this
-as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, which the store checks in the same lock or transaction as
-the references; see [Bootstrap and reload](#bootstrap-and-reload-bootstrapfhirconnectcommand) for how a reload moves it.
+as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, and each reload holds what it provisions as a pending owner
+of its own until it has published or given up (`ITemplateLifecycle.ProvisionAsync`), which the store checks in the same
+lock or transaction as the references. The 409 texts name stored compositions, but `Referenced` covers both reasons, a
+composition reference and an owner's protection; see [Bootstrap and reload](#bootstrap-and-reload-bootstrapfhirconnectcommand) for how a reload moves it.
 To change a bootstrapped template, the operator removes its OPT file and the mappings that use it from the tenant's
 bootstrap files and reloads (which releases it), replaces it, then restores the files with the new text and reloads. A
 template a stored composition uses stays refused whatever the bootstrap does; use a new template id for a changed one.
@@ -387,9 +390,15 @@ the owner's set (for example rows keyed by tenant, owner and template id) in one
 not serialise it: two calls for one tenant and owner naming disjoint templates (or an empty release, which names none)
 would interleave their rewrites of the owner's set, so the replacement of a whole (tenant, owner) set, releases included,
 must be serialised too, as well as with the replacements and deletions of every template the old or new set names; a
-tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on the tenant) does both. The protection is persistent,
+tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on the tenant) does both. `ProvisionAsync`
+belongs to the port too: in one transaction under that tenant-wide lock it decides every record against the stored
+revisions, inserts the absent templates (with their revision, as an add does) and adds the absent and identical ones to
+the owner's set, never removing an id from it and never claiming a template of another revision. The protection is persistent,
 so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
-`fhir-connect` owner of every served tenant without a FHIR integration, since no bootstrap runs for it to release it.
+`fhir-connect` owner (`BootstrapFhirConnectHandler.ProtectionOwner`) of every served tenant without a FHIR integration,
+since no bootstrap runs for it to release it, and, in every tenant, every owner whose name starts with
+`BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
+between its provisioning and its release. Compare with that constant, not a copy of its value.
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
@@ -494,11 +503,19 @@ files and 64 MiB together, strict UTF-8 after one leading UTF-8 byte order mark 
 links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
 Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
 (`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
-concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing;
-each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the
-upload route's re-upload policy: bootstrap never replaces a template); one it has with identical text (ordinal) is
-unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
-one stored with other text then is the "differs" failure. One deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
+concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing.
+Bootstrap never replaces a template: one the tenant has with identical text (ordinal) is unchanged, and one it has with
+other text is the "differs" failure. With a template store that implements `ITemplateLifecycle` (the in-memory store),
+provisioning is one atomic `ITemplateLifecycle.ProvisionAsync` call for a pending owner of the reload's own
+(`BootstrapFhirConnectHandler.PendingOwnerPrefix`, `fhir-connect:pending:`, then a fresh GUID): every OPT the tenant does
+not have is stored and reserved for the reload at once, and every identical one reserved, so no upload, replacement or
+deletion can change it before the reload protects its engine's templates (below); templates it added beside an OPT that
+differs stay stored, released. The reload releases its pending owner whatever happens next (installed, refused,
+superseded, canceled or failed), after the engine's own protection step, and never touches that protection when it does
+not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
+policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
+one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
 
@@ -507,8 +524,8 @@ Every OPT of the tenant's files is then protected for as long as the installed e
 upload, replacement or deletion can change it, so none can make a later reload fail as "differs". The bootstraps of a
 tenant publish one at a time. A reload overtaken by a later one changes neither the engine nor the protection; otherwise
 it first protects the installed engine's templates and its own together, checking that each is still stored with the
-revision of the text it parsed (one changed since the comparison, for example by an upload landing between the
-comparison and this step, is the "differs" failure, and the installed engine and its protection are kept), then installs
+revision of the text it parsed (one missing or changed, which the reservation rules out for a store that keeps its
+contract, is the "differs" failure, and the installed engine and its protection are kept), then installs
 its engine, then narrows the protection to its own templates, releasing those its files dropped. Once the first
 protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
 is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
