@@ -24,7 +24,13 @@ The store checks optional subject and source-association expectations under the 
 
 ## AQL execution
 
-`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's queryable EHRs and latest live compositions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+
+Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. Whole status, `other_details`, and class predicates on `EHR_STATUS` are not supported.
+
+`SELECT` supports literals (including `NULL`), `DISTINCT`, `COUNT`, `COUNT(DISTINCT ...)`, `MIN`, `MAX`, `SUM` and `AVG`. Aggregate and nonaggregate paths cannot be mixed; implicit grouping is not supported. `WHERE` supports `AND`, `OR`, `NOT`, `EXISTS`, `LIKE` and literal-list `MATCHES`. Remote terminology expansion is not supported. `TOP BACKWARD` requires `ORDER BY`; `LIMIT` and `OFFSET` are applied to the AQL result window.
+
+Supported scalar functions are `LENGTH`, `CONTAINS`, `POSITION`, `SUBSTRING`, `CONCAT`, `CONCAT_WS`, `ABS`, `MOD`, `CEIL`, `FLOOR`, `ROUND`, `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_DATE_TIME`, `CURRENT_TIMEZONE` and `NOW`. Arguments and results are checked against the supported scalar domains. AQL `CONCAT` propagates `NULL`, unlike SQL Server's native `CONCAT`.
 
 Repeated steps shared by projected paths bind the same occurrence. Missing optional values are returned as `null`. In `WHERE`, conjuncts on the same unprojected repeated step must match the same occurrence, without adding result rows. Negating the whole conjunction is supported; combining a negated test with a sibling test on the same unprojected repeated step returns `NotSupported` because the scope of the negation is ambiguous.
 
@@ -48,6 +54,8 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 | `MaxPredicateTerms` | 64 | WHERE Boolean operators and tests (one per `MATCHES` value), plus FROM and path constraints |
 
 `MATCHES` also charges path work per value. Containment, WHERE and nested path syntax each have a fixed 24-level ceiling to bound recursive lowering and formatting. These are conservative work estimates, not SQL plan estimates; budget refusals return `NotSupported` without including query values. For deployments where untrusted users share SQL Server, use Resource Governor or workload isolation: static shape limits do not bound database cost on live data.
+
+The [EHRbase oracle corpus](../../../vendor/ehrbase-oracle/) pins four result differences. EHRbase returns all rows for the literal-only `select-literals-limit` case despite the [AQL 1.1 LIMIT clause](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit), and does not match offset-equivalent instants in `where-temporal-utc-equivalent` despite [AQL 1.1's rules for date/time literals](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_literals). The two duration cases differ because EHRbase renders `PT60M` as `PT1H` and the scalar comparison sees that string; [RM 1.1.0 DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class) distinguishes ISO 8601 representation from magnitude. None of these cases counts as a direct match.
 
 ### Work admission
 
