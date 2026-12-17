@@ -77,6 +77,14 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
             calls["ItemTags.ListByEhrAsync"] = () => itemTags.ListByEhrAsync(none, ehrId, new ItemTagFilter(null, null, null), token);
         }
 
+        // Likewise for the template lifecycle port (TemplateLifecycleContractTests requires it).
+        if (stores.TemplateLifecycle is { } lifecycle)
+        {
+            calls["TemplateLifecycle.ReplaceAsync"] = () => lifecycle.ReplaceAsync(
+                none, new TemplateRecord("t", "<t/>", "c", null, TestRm.At(1)), token);
+            calls["TemplateLifecycle.DeleteAsync"] = () => lifecycle.DeleteAsync(none, "t", token);
+        }
+
         foreach ((string name, Func<Task> call) in calls)
         {
             await Should.ThrowAsync<ArgumentException>(call, name);
