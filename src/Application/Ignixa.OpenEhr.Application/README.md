@@ -326,8 +326,9 @@ maps the old structure. The two kinds of change then differ:
   reload fixes it. Only if another upload took the id with different text meanwhile does that reload fail as "differs"
   (the replaced case's remedy then applies).
 
-Mitigation: for a tenant with bootstrapped templates, set `TemplateUploadOptions.Reupload` to `Reject`, so an upload
-never replaces a template, and do not replace or delete bootstrapped templates. A follow-up is recorded: refuse
+Mitigation: for a server with bootstrapped templates, register `TemplateUploadOptions` with `Reupload` = `Reject`
+(server-wide; not configuration-bound yet, see Re-upload above), so an upload never replaces a template, and do not
+replace or delete bootstrapped templates. A follow-up is recorded: refuse
 replacing or deleting a template the installed engine uses, by every path (the replace and delete requests and an
 upload's replacement), or rebuild the engine on such a change. Nothing enforces this today.
 
@@ -499,7 +500,7 @@ different text while no composition uses it) leaves the installed engine on the 
 later reload fail as "differs" until the tenant's OPT file is updated to the new text (or, while no composition uses the
 new text, the original is restored); a deleted one is re-added and the engine rebuilt by the next reload, which fails as
 "differs" only if another upload took the id with different text meanwhile. See the known limit under
-[Template lifecycle](#template-lifecycle), which also names the mitigation (`TemplateUploadOptions.Reupload` = `Reject`).
+[Template lifecycle](#template-lifecycle), which also names the mitigation (a server-wide `TemplateUploadOptions` registered with `Reupload` = `Reject`).
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
