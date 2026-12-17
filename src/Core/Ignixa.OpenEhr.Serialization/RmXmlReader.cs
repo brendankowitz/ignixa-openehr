@@ -283,31 +283,49 @@ internal sealed class RmXmlReader
     /// </summary>
     private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveDeclaredType(XElement element, RmObjectSlot slot, string? xsdTypeName, RmXmlPath path)
     {
-        if (xsdTypeName is not null
-            && RmTypeRegistry.TryGet(xsdTypeName, out var xsdType)
-            && !xsdType.IsAbstract
-            && slot.TryResolve(xsdTypeName, out var fromXsd)
-            && !fromXsd.Storage.IsAbstract)
+        if (TryResolveXsdDefault(slot, xsdTypeName, out var fromXsd))
         {
             return fromXsd;
         }
 
+        if (TryResolveRmDefault(slot, out var fromRm))
+        {
+            return fromRm;
+        }
+
         var declared = slot.DeclaredRmTypeName;
-        if (declared == Any)
-        {
-            throw Error("xsi:type is required in an Any slot", path, element);
-        }
-
-        if (!RmTypeRegistry.TryGet(declared, out var declaredType) || declaredType.IsAbstract)
-        {
-            throw Error($"xsi:type is required for the abstract type {declared}", path, element);
-        }
-
-        return slot.TryResolve(declared, out var resolution)
-            ? resolution
-            : throw Error($"The declared RM type {declared} cannot be stored in this attribute", path, element);
+        throw declared == Any ? Error("xsi:type is required in an Any slot", path, element)
+            : !RmTypeRegistry.TryGet(declared, out var declaredType) || declaredType.IsAbstract ? Error($"xsi:type is required for the abstract type {declared}", path, element)
+            : Error($"The declared RM type {declared} cannot be stored in this attribute", path, element);
     }
 
+    /// <summary>
+    /// The first default of <see cref="ResolveDeclaredType"/>: the logical and storage closures of the XSD's declared type when it is
+    /// a concrete RM type the slot accepts with a concrete storage closure; false when the branch does not apply.
+    /// </summary>
+    internal static bool TryResolveXsdDefault(RmObjectSlot slot, string? xsdTypeName, out (RmTypeInfo Logical, RmTypeInfo Storage) resolution)
+    {
+        resolution = default;
+        return xsdTypeName is not null
+            && RmTypeRegistry.TryGet(xsdTypeName, out var xsdType)
+            && !xsdType.IsAbstract
+            && slot.TryResolve(xsdTypeName, out resolution)
+            && !resolution.Storage.IsAbstract;
+    }
+
+    /// <summary>
+    /// The second default of <see cref="ResolveDeclaredType"/>: the logical and storage closures of the slot's declared RM type; false
+    /// when that is <c>Any</c>, abstract, unregistered or not storable in the slot, which the reader reports as an error.
+    /// </summary>
+    internal static bool TryResolveRmDefault(RmObjectSlot slot, out (RmTypeInfo Logical, RmTypeInfo Storage) resolution)
+    {
+        resolution = default;
+        var declared = slot.DeclaredRmTypeName;
+        return declared != Any
+            && RmTypeRegistry.TryGet(declared, out var declaredType)
+            && !declaredType.IsAbstract
+            && slot.TryResolve(declared, out resolution);
+    }
     /// <summary>
     /// Resolves an <c>xsi:type</c> QName against the in-scope namespaces of the element being read (<see cref="_scope"/>): an unprefixed name, or one whose prefix maps
     /// to the document's openEHR namespace, names an RM type; one in the XML Schema namespace names a built-in type.

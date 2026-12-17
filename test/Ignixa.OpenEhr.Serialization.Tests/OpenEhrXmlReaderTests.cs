@@ -219,51 +219,64 @@ public class OpenEhrXmlReaderTests
     }
 
     [Fact]
-    public void GivenTheLayout_WhenTheXsdAndRmDefaultsAreResolved_ThenTheyAgreeWhereverTheXsdBranchApplies()
+    public void GivenEveryLogicalAndStorageSlot_WhenTheReadersDefaultBranchesAreResolved_ThenTheyAgreeWhereverTheXsdBranchApplies()
     {
-        // The XSD branch (a concrete XSD type the slot accepts) and the RM branch resolve to the same closure for every layout
-        // element of every registered closure, so read(write(x)) does not depend on which branch is taken. The count shows the
-        // comparison ran; the planted case below shows it would report a difference.
+        // Runs the reader's own default branches over every (logical, storage) owner pair it can produce, widened generic
+        // closures included, and compares logical and storage closures. They agree everywhere, so read(write(x)) does not depend
+        // on which branch is taken; the counts show the comparison ran, the planted cases below that it would report a difference.
         var compared = 0;
+        var widened = 0;
         var differing = new List<string>();
-        foreach (var type in RmTypeRegistry.All.Where(t => !t.IsEnumeration))
+        foreach (var (logical, storage) in OwnerPairs())
         {
-            foreach (var member in RmXmlObjectLayout.For(type).Members)
+            foreach (var member in RmXmlObjectLayout.For(storage).Members)
             {
-                if (member.Xsd?.XsdTypeName is { } xsd && XsdDefault(member.Attribute, xsd) is { } fromXsd)
+                if (member.Xsd?.XsdTypeName is not { } xsd || logical.FindAttribute(member.Attribute.Name) is not { } logicalAttribute)
+                {
+                    continue;
+                }
+
+                var slot = RmObjectSlot.ForAttribute(logicalAttribute, member.Attribute);
+                if (RmXmlReader.TryResolveXsdDefault(slot, xsd, out var fromXsd))
                 {
                     compared++;
-                    if (fromXsd != RmDefault(member.Attribute))
+                    widened += ReferenceEquals(logical, storage) ? 0 : 1;
+                    if (DefaultDifference(fromXsd, RmXmlReader.TryResolveRmDefault(slot, out var fromRm) ? fromRm : null) is { } difference)
                     {
-                        differing.Add($"{type.RmName}.{member.Attribute.Name}: XSD {fromXsd}, RM {RmDefault(member.Attribute) ?? "(error)"}");
+                        differing.Add($"{logical.RmName} stored as {storage.RmName}, {member.Attribute.Name}: {difference}");
                     }
                 }
             }
         }
 
         compared.ShouldBeGreaterThan(500);
+        widened.ShouldBeGreaterThan(0);
         differing.ShouldBeEmpty();
     }
 
     [Fact]
-    public void GivenAPlantedXsdTypeThatDiffersFromTheRmType_WhenTheDefaultsAreResolved_ThenTheComparisonSeesTheDifference()
+    public void GivenPlantedXsdTypes_WhenTheReadersDefaultBranchesAreCompared_ThenLogicalStorageAndErrorDifferencesAreReported()
     {
-        var name = RmTypeRegistry.Get("ELEMENT").FindAttribute("name")!;
-        var interval = RmTypeRegistry.Get("PARTICIPATION").FindAttribute("time")!;
-        var value = RmTypeRegistry.Get("ELEMENT").FindAttribute("value")!;
+        var element = RmTypeRegistry.Get("ELEMENT");
+        var name = Slot(element, element, "name");
+        var value = Slot(element, element, "value");
+        var range = Slot(RmTypeRegistry.Get("REFERENCE_RANGE<DV_QUANTITY>"), RmTypeRegistry.Get("REFERENCE_RANGE<DV_ORDERED>"), "range");
+        var quantity = RmTypeRegistry.Get("DV_INTERVAL<DV_QUANTITY>");
+        var ordered = RmTypeRegistry.Get("DV_INTERVAL<DV_ORDERED>");
 
-        XsdDefault(name, "DV_CODED_TEXT").ShouldBe("DV_CODED_TEXT");
-        RmDefault(name).ShouldBe("DV_TEXT");
-        XsdDefault(name, "DV_TEXT").ShouldBe(RmDefault(name));
+        // A different logical type, and a type where the RM default is an error.
+        CompareDefaults(name, "DV_CODED_TEXT").ShouldBe("XSD DV_CODED_TEXT stored as DV_CODED_TEXT, RM DV_TEXT stored as DV_TEXT");
+        CompareDefaults(name, "DV_TEXT").ShouldBeNull();
+        CompareDefaults(value, "DV_BOOLEAN").ShouldBe("XSD DV_BOOLEAN stored as DV_BOOLEAN, RM (error)");
 
-        // Generic closures are compared, not bare names: the XSD's DV_INTERVAL closes over the slot's argument.
-        XsdDefault(interval, "DV_INTERVAL").ShouldBe("DV_INTERVAL<DV_DATE_TIME>");
-        RmDefault(interval).ShouldBe("DV_INTERVAL<DV_DATE_TIME>");
+        // A widened generic: both branches give DV_INTERVAL<DV_QUANTITY> stored as DV_INTERVAL<DV_ORDERED>.
+        RmXmlReader.TryResolveXsdDefault(range, "DV_INTERVAL", out var widened).ShouldBeTrue();
+        (widened.Logical, widened.Storage).ShouldBe((quantity, ordered));
+        CompareDefaults(range, "DV_INTERVAL").ShouldBeNull();
 
-        // A planted concrete XSD type where the RM type is abstract: the XSD branch gives a type, the RM branch an error.
-        XsdDefault(value, "DV_BOOLEAN").ShouldBe("DV_BOOLEAN");
-        RmDefault(value).ShouldBeNull();
-        XsdDefault(value, "DATA_VALUE").ShouldBeNull();
+        // The comparison sees a storage-only difference too.
+        DefaultDifference((quantity, ordered), (quantity, quantity)).ShouldBe(
+            "XSD DV_INTERVAL<DV_QUANTITY> stored as DV_INTERVAL<DV_ORDERED>, RM DV_INTERVAL<DV_QUANTITY> stored as DV_INTERVAL<DV_QUANTITY>");
     }
     [Fact]
     public void GivenAnElementWithBothValueAndNullFlavour_WhenReadAndValidated_ThenNeitherTheReaderNorRmValidatorRejectsIt()
@@ -419,19 +432,56 @@ public class OpenEhrXmlReaderTests
         Encoding.UTF8.GetString(bytes).ShouldContain("http://schemas.openehr.org/v1");
     }
 
-    /// <summary>The closure the reader's XSD branch gives an element without <c>xsi:type</c>; null where that branch does not apply.</summary>
-    private static string? XsdDefault(RmAttributeInfo slot, string xsdTypeName) =>
-        RmTypeRegistry.TryGet(xsdTypeName, out var xsdType) && !xsdType.IsAbstract
-        && slot.TryResolveValueType(xsdTypeName, out var resolution) && !resolution.Storage.IsAbstract
-            ? resolution.Logical.RmName
+    /// <summary>How the reader's two default branches differ for a slot and a (planted) XSD type; null when they agree or the XSD branch does not apply.</summary>
+    private static string? CompareDefaults(RmObjectSlot slot, string xsdTypeName) =>
+        RmXmlReader.TryResolveXsdDefault(slot, xsdTypeName, out var fromXsd)
+            ? DefaultDifference(fromXsd, RmXmlReader.TryResolveRmDefault(slot, out var fromRm) ? fromRm : null)
             : null;
 
-    /// <summary>The closure the reader's RM branch gives an element without <c>xsi:type</c>; null where that is an error.</summary>
-    private static string? RmDefault(RmAttributeInfo slot) =>
-        RmTypeRegistry.TryGet(slot.RmTypeName, out var declared) && !declared.IsAbstract
-        && slot.TryResolveValueType(slot.RmTypeName, out var resolution)
-            ? resolution.Logical.RmName
-            : null;
+    /// <summary>The difference between the XSD branch's closures and the RM branch's (null when the RM branch is an error).</summary>
+    private static string? DefaultDifference((RmTypeInfo Logical, RmTypeInfo Storage) fromXsd, (RmTypeInfo Logical, RmTypeInfo Storage)? fromRm) =>
+        fromRm is { } rm && ReferenceEquals(rm.Logical, fromXsd.Logical) && ReferenceEquals(rm.Storage, fromXsd.Storage)
+            ? null
+            : $"XSD {fromXsd.Logical.RmName} stored as {fromXsd.Storage.RmName}, RM {(fromRm is { } other ? $"{other.Logical.RmName} stored as {other.Storage.RmName}" : "(error)")}";
+
+    private static RmObjectSlot Slot(RmTypeInfo logical, RmTypeInfo storage, string attribute) =>
+        RmObjectSlot.ForAttribute(logical.FindAttribute(attribute)!, storage.FindAttribute(attribute)!);
+
+    /// <summary>
+    /// Every (logical, storage) owner pair the reader can read attributes through: each concrete registered type as itself, then,
+    /// to a fixed point, every pair an attribute slot of a known pair resolves a generic name or closure to.
+    /// </summary>
+    private static HashSet<(RmTypeInfo Logical, RmTypeInfo Storage)> OwnerPairs()
+    {
+        var concrete = RmTypeRegistry.All.Where(t => !t.IsEnumeration && !t.IsAbstract).ToList();
+        var names = concrete.Where(t => t.RmName.Contains('<', StringComparison.Ordinal))
+            .SelectMany(t => new[] { t.RmName, t.RmGenericName })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var pairs = concrete.Select(t => (t, t)).ToHashSet();
+        var pending = new Queue<(RmTypeInfo Logical, RmTypeInfo Storage)>(pairs);
+        while (pending.TryDequeue(out var owner))
+        {
+            foreach (var storageAttribute in owner.Storage.Attributes)
+            {
+                if (owner.Logical.FindAttribute(storageAttribute.Name) is not { } logicalAttribute)
+                {
+                    continue;
+                }
+
+                var slot = RmObjectSlot.ForAttribute(logicalAttribute, storageAttribute);
+                foreach (var name in names)
+                {
+                    if (slot.TryResolve(name, out var resolution) && !resolution.Storage.IsAbstract && pairs.Add(resolution))
+                    {
+                        pending.Enqueue(resolution);
+                    }
+                }
+            }
+        }
+
+        return pairs;
+    }
     private static CodePhrase Code(string terminology, string code) =>
         new() { TerminologyId = new TerminologyId { Value = terminology }, CodeString = code };
 
