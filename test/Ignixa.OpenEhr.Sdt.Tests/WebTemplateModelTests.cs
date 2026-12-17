@@ -1,0 +1,126 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+namespace Ignixa.OpenEhr.Sdt.Tests;
+
+public class WebTemplateModelTests
+{
+    [Fact]
+    public void GivenIntegerScalar_WhenRead_ThenKindAndValueAreKept()
+    {
+        var scalar = WebTemplateScalar.FromInteger(1000);
+
+        scalar.Kind.ShouldBe(WebTemplateScalarKind.WholeNumber);
+        scalar.IntegerValue.ShouldBe(1000L);
+        Should.Throw<InvalidOperationException>(() => scalar.DecimalValue);
+    }
+
+    [Fact]
+    public void GivenIntegerAndDecimalWithSameNumber_WhenCompared_ThenTheyAreDifferent() =>
+        WebTemplateScalar.FromInteger(1).ShouldNotBe(WebTemplateScalar.FromDecimal(1));
+
+    [Fact]
+    public void GivenEqualScalars_WhenCompared_ThenTheyAreEqual()
+    {
+        WebTemplateScalar.FromText("P1D").ShouldBe(WebTemplateScalar.FromText("P1D"));
+        WebTemplateScalar.FromDecimal(0.5).ShouldBe(WebTemplateScalar.FromDecimal(0.5));
+        WebTemplateScalar.FromBoolean(true).BooleanValue.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void GivenNonFiniteDecimal_WhenScalarCreated_ThenItIsRejected(double value) =>
+        Should.Throw<ArgumentOutOfRangeException>(() => WebTemplateScalar.FromDecimal(value));
+
+    [Fact]
+    public void GivenNullText_WhenScalarCreated_ThenItIsRejected() =>
+        Should.Throw<ArgumentNullException>(() => WebTemplateScalar.FromText(null!));
+
+    [Fact]
+    public void GivenIntervalWithoutBounds_WhenCreated_ThenItIsRejected() =>
+        Should.Throw<ArgumentException>(() => new WebTemplateInterval(null, true, null, true));
+
+    [Fact]
+    public void GivenUnboundedSide_WhenIntervalCreated_ThenItsInclusiveFlagIsFalse()
+    {
+        var interval = new WebTemplateInterval(WebTemplateScalar.FromInteger(1), true, null, true);
+
+        interval.MinInclusive.ShouldBeTrue();
+        interval.Max.ShouldBeNull();
+        interval.MaxInclusive.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenEmptyValidation_WhenCreated_ThenItIsRejected()
+    {
+        Should.Throw<ArgumentException>(() => new WebTemplateValidation());
+        Should.Throw<ArgumentException>(() => new WebTemplateValidation(pattern: string.Empty));
+    }
+
+    [Fact]
+    public void GivenNodeCollections_WhenCastToMutableInterfaces_ThenMutationIsRejected()
+    {
+        var children = new List<WebTemplateNode> { new("c", "ELEMENT", "/c", 0, 1) };
+        var names = new Dictionary<string, string> { ["en"] = "Name" };
+        var node = new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1) { Children = children, LocalizedNames = names };
+
+        children.Clear();
+        names.Clear();
+
+        node.Children.Count.ShouldBe(1);
+        node.LocalizedNames.Count.ShouldBe(1);
+        Should.Throw<NotSupportedException>(() => ((IList<WebTemplateNode>)node.Children).Add(node));
+        Should.Throw<NotSupportedException>(() => ((IDictionary<string, string>)node.LocalizedNames).Add("de", "Name"));
+    }
+
+    [Fact]
+    public void GivenNodeWithoutOptionalMembers_WhenRead_ThenCollectionsAreEmptyAndFlagsFalse()
+    {
+        var node = new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1);
+
+        node.Children.ShouldBeEmpty();
+        node.Inputs.ShouldBeEmpty();
+        node.DependsOn.ShouldBeEmpty();
+        node.LocalizedNames.ShouldBeEmpty();
+        node.TermBindings.ShouldBeEmpty();
+        node.InContext.ShouldBeFalse();
+        node.NodeId.ShouldBeNull();
+        node.Route.ShouldBeEmpty();
+        node.Kind.ShouldBe(WebTemplateNodeKind.Archetyped);
+    }
+
+    [Fact]
+    public void GivenMapWithOrder_WhenCopied_ThenEnumerationOrderIsKept()
+    {
+        var node = new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1)
+        {
+            LocalizedNames = new Dictionary<string, string> { ["zz"] = "1", ["aa"] = "2", ["mm"] = "3" },
+        };
+
+        node.LocalizedNames.Keys.ShouldBe(["zz", "aa", "mm"]);
+    }
+
+    [Fact]
+    public void GivenTemplate_WhenRead_ThenVersionIsTheWebTemplateFormatVersion()
+    {
+        var template = new WebTemplate("t", "en", ["en", "de"], new WebTemplateNode("t", "COMPOSITION", string.Empty, 1, 1));
+
+        template.Version.ShouldBe("2.3");
+        template.Languages.ShouldBe(["en", "de"]);
+        template.Issues.ShouldBeEmpty();
+        template.Source.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenIssue_WhenExceptionCreated_ThenMessageIsTheFixedIssueMessage()
+    {
+        var exception = new WebTemplateGenerationException(new WebTemplateIssue("/", "depth-limit", "The web template depth limit was exceeded."));
+
+        exception.Message.ShouldBe("The web template depth limit was exceeded.");
+        exception.Issue.Code.ShouldBe("depth-limit");
+    }
+}
