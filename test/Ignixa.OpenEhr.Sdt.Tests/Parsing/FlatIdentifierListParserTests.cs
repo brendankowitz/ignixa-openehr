@@ -1,0 +1,156 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Sdt.Ast;
+using static Ignixa.OpenEhr.Sdt.Tests.Parsing.FlatKeyParserLimitTests;
+using static Ignixa.OpenEhr.Sdt.Tests.Parsing.FlatKeyParserTests;
+
+namespace Ignixa.OpenEhr.Sdt.Tests.Parsing;
+
+public class FlatIdentifierListParserTests
+{
+    [Fact]
+    public void GivenOneFullRow_WhenParsed_ThenComponentsAreIssuerAssignerIdType()
+    {
+        FlatIdentifierList list = Parsed("Hospital X::Dept Y::12 34::MR");
+
+        list.Rows.Select(Describe).ShouldBe(["Hospital X|Dept Y|12 34|MR@0+29"]);
+        list.Span.ShouldBe(new SdtSpan(0, 29));
+    }
+
+    [Fact]
+    public void GivenEmptyOptionalComponents_WhenParsed_ThenTheyAreAbsent()
+    {
+        FlatIdentifierList list = Parsed("::::id::");
+
+        FlatIdentifierRow row = list.Rows.ShouldHaveSingleItem();
+        (row.Issuer, row.Assigner, row.Id, row.Type).ShouldBe((null, null, "id", null));
+    }
+
+    [Fact]
+    public void GivenSeveralRows_WhenParsed_ThenRowsKeepTextOrderAndSpans()
+    {
+        FlatIdentifierList list = Parsed("a::b::c::d;::::e::;größe::::体温::");
+
+        list.Rows.Select(Describe).ShouldBe(["a|b|c|d@0+10", "||e|@11+7", "größe||体温|@19+13"]);
+        list.ToString().ShouldBe("a::b::c::d;::::e::;größe::::体温::");
+    }
+
+    [Theory]
+    [InlineData("", 0, 0)]
+    [InlineData("id", 2, 0)]
+    [InlineData(";", 0, 1)]
+    [InlineData("a::b::c", 7, 0)]
+    [InlineData("a::b::::d", 6, 2)]
+    [InlineData("a::b::;", 6, 1)]
+    [InlineData("a::b::c::d::e", 10, 2)]
+    [InlineData("a::b::c::d;", 11, 0)]
+    [InlineData("a::b::c::d;;", 11, 1)]
+    [InlineData("a:b::c::d::e", 1, 1)]
+    [InlineData("a:::b::c::d", 3, 1)]
+    [InlineData("a::b::c:", 7, 1)]
+    public void GivenMalformedList_WhenParsed_ThenInvalidValueAtTheOffendingToken(string text, int start, int length) =>
+        Refused(text).ShouldBe(Issue("invalid-value", SdtIssueKind.Identifier, start, length));
+
+    [Fact]
+    public void GivenLoneSurrogate_WhenParsed_ThenInvalidCharacter() =>
+        Refused("a::b::c\uD800::d").ShouldBe(Issue("invalid-character", SdtIssueKind.Character, 7, 1));
+
+    [Fact]
+    public void GivenCanaryInARefusedList_WhenParsed_ThenNoIssueTextRepeatsIt()
+    {
+        foreach (string text in new[] { "CANARY-1::b", "a::b::CANARY:x::d", "a::b::CANARY::d;;", "CANARY::::id::;::::id2::" })
+        {
+            SdtIssue issue = Refused(text, new SdtFormatOptions { MaxArrayLength = 1 });
+
+            issue.ToString().ShouldNotContain("CANARY");
+        }
+    }
+
+    [Fact]
+    public void GivenRowCountAtAndAboveTheLimit_WhenParsed_ThenTheFirstExcessSeparatorIsReported()
+    {
+        const string text = "::::a::;::::b::;::::c::";
+
+        Parsed(text, new SdtFormatOptions { MaxArrayLength = 3 }).Rows.Length.ShouldBe(3);
+        Refused(text, new SdtFormatOptions { MaxArrayLength = 2 }).ShouldBe(Issue("array-limit", SdtIssueKind.Limit, 15, 1));
+    }
+
+    [Fact]
+    public void GivenLengthAtAndAboveTheValueLimit_WhenParsed_ThenOnlyTheLongerOneIsRefused()
+    {
+        const string text = "i::a::id::t";
+
+        Parsed(text, new SdtFormatOptions { MaxValueBytes = 11 }).Rows.Length.ShouldBe(1);
+        Refused(text, new SdtFormatOptions { MaxValueBytes = 10 }).ShouldBe(Issue("value-limit", SdtIssueKind.Limit, 10, 1));
+    }
+
+    [Fact]
+    public void GivenHugeText_WhenParsedUnderASmallValueLimit_ThenRefusedAllocatingFarLessThanTheText()
+    {
+        var options = new SdtFormatOptions { MaxValueBytes = 16 };
+        string text = new('a', 4 * 1024 * 1024);
+        string doubled = new('a', 8 * 1024 * 1024);
+        FlatIdentifierListParser.Parse(text, options);
+
+        long allocated = Allocated(() => FlatIdentifierListParser.Parse(text, options));
+        long allocatedDoubled = Allocated(() => FlatIdentifierListParser.Parse(doubled, options));
+
+        Refused(text, options).Code.ShouldBe("value-limit");
+        allocated.ShouldBeLessThan(1024);
+        allocatedDoubled.ShouldBe(allocated);
+    }
+
+    [Fact]
+    public void GivenRowsFarPastTheRowLimit_WhenParsed_ThenAllocationDoesNotGrowWithTheExcess()
+    {
+        var options = new SdtFormatOptions { MaxArrayLength = 2 };
+        string text = Rows(10_000);
+        string doubled = Rows(20_000);
+        FlatIdentifierListParser.Parse(text, options);
+
+        long allocated = Allocated(() => FlatIdentifierListParser.Parse(text, options));
+        long allocatedDoubled = Allocated(() => FlatIdentifierListParser.Parse(doubled, options));
+
+        Refused(doubled, options).Code.ShouldBe("array-limit");
+        allocatedDoubled.ShouldBe(allocated);
+    }
+
+    [Fact]
+    public void GivenListsWithMoreRows_WhenParsed_ThenWorkGrowsByTheSameAmountPerRow()
+    {
+        long[] work = [.. Enumerable.Range(1, 200).Select(count =>
+        {
+            FlatIdentifierListParser.Parse(Rows(count), null, out long workUnits).IsSuccess.ShouldBeTrue();
+            return workUnits;
+        })];
+
+        work.Zip(work.Skip(1), (previous, next) => next - previous).Distinct().ShouldHaveSingleItem().ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public void GivenNullText_WhenParsed_ThenArgumentNullException() =>
+        Should.Throw<ArgumentNullException>(() => FlatIdentifierListParser.Parse(null!)).ParamName.ShouldBe("text");
+
+    private static FlatIdentifierList Parsed(string text, SdtFormatOptions? options = null)
+    {
+        FlatIdentifierListParseResult result = FlatIdentifierListParser.Parse(text, options);
+        result.Issue.ShouldBeNull();
+        return result.List.ShouldNotBeNull();
+    }
+
+    private static SdtIssue Refused(string text, SdtFormatOptions? options = null)
+    {
+        FlatIdentifierListParseResult result = FlatIdentifierListParser.Parse(text, options);
+        result.IsSuccess.ShouldBeFalse();
+        result.List.ShouldBeNull();
+        return result.Issue;
+    }
+
+    private static string Describe(FlatIdentifierRow row) =>
+        $"{row.Issuer}|{row.Assigner}|{row.Id}|{row.Type}@{row.Span.Start}+{row.Span.Length}";
+
+    private static string Rows(int count) => string.Join(';', Enumerable.Repeat("i::a::id::t", count));
+}
