@@ -118,7 +118,7 @@ internal sealed class WebTemplateWalker
             drafts.Add(Named(node, attribute, identity, named, parentPath, depth, collapses, inContext));
         }
 
-        if (attribute.Cardinality?.Interval is { } interval && WebTemplateBounds.Of(interval) is var cardinality && IsNonTrivial(cardinality, objects.Count))
+        if (attribute.Cardinality?.Interval is { } interval && WebTemplateBounds.Of(interval) is var cardinality && IsNonTrivial(cardinality, objects))
         {
             drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Min, cardinality.WrittenMax, [.. drafts.Nodes.Select(draft => draft.Serial)]));
         }
@@ -160,9 +160,28 @@ internal sealed class WebTemplateWalker
             .Where(group => group.Skip(1).Any())
             .Select(group => group.Key)];
 
-    /// <summary>A container cardinality matters when it requires more than one member or allows fewer than there are alternatives.</summary>
-    private static bool IsNonTrivial(WebTemplateBounds cardinality, int alternatives) =>
-        cardinality.Min > 1 || (cardinality.Max is { } upper && upper < alternatives);
+    /// <summary>
+    /// A container cardinality matters when the members' own occurrences do not already imply its upper bound, which is
+    /// below the sum of the members' upper occurrence bounds (unbounded when any member is), or when it requires more
+    /// than one member. Slots count as members: what fills them occupies the attribute too. A lower bound of 1 is not
+    /// carried even over optional members, as EHRbase does not carry it; it stays on the members' routes
+    /// (<see cref="WebTemplateRouteStep.Constraint"/>) with the rest of the attribute constraint.
+    /// </summary>
+    private static bool IsNonTrivial(WebTemplateBounds cardinality, IReadOnlyList<TemplateNode> members)
+    {
+        if (cardinality.Min > 1)
+        {
+            return true;
+        }
+
+        if (cardinality.Max is not { } upper)
+        {
+            return false;
+        }
+
+        var occurrences = members.Select(member => WebTemplateBounds.Of(member.Occurrences)).ToArray();
+        return occurrences.Any(bounds => bounds.Max is null) || upper < occurrences.Sum(bounds => (long)bounds.Max!.Value);
+    }
 
     /// <summary>Returns the drafts one object contributes under one of its names: itself, or its children when it collapses.</summary>
     private WebTemplateDrafts Node(

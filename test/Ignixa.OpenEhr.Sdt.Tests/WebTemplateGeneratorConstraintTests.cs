@@ -60,6 +60,35 @@ public class WebTemplateGeneratorConstraintTests
     }
 
     [Fact]
+    public void GivenOneRepeatableMemberUnderACardinalityOfAtMostTwo_WhenGenerated_ThenTheCardinalityIsCarriedOverIt()
+    {
+        var node = InlineClusterNode(OptXml.Multiple("items", OptXml.Element("at0001", upper: null), upper: 2));
+
+        var cardinality = node.Cardinalities.ShouldHaveSingleItem();
+        (cardinality.Min, cardinality.Max).ShouldBe((0, 2));
+        cardinality.Ids.ShouldBe(["member"]);
+        var member = node.At("member");
+        (member.Min, member.Max).ShouldBe((0, -1));
+
+        // The attribute constraint also stays on the member's route, for a data format that validates against it.
+        member.Route[0].Constraint.ShouldNotBeNull().Cardinality.ShouldNotBeNull().Interval.Upper.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("two members of at most one each, at most two in all", 0, 1, 2, 2)]
+    [InlineData("one member of at most two, at most two in all", 1, 2, 1, 2)]
+    [InlineData("one member of at most two, at most three in all", 0, 2, 1, 3)]
+    public void GivenACardinalityTheMembersOccurrencesAlreadyImply_WhenGenerated_ThenNoneIsCarried(
+        string shape, int memberLower, int memberUpper, int members, int cardinalityUpper)
+    {
+        var items = string.Concat(Enumerable.Range(1, members).Select(index => OptXml.Element($"at000{index}", lower: memberLower, upper: memberUpper)));
+
+        var node = InlineClusterNode(OptXml.Multiple("items", items, upper: cardinalityUpper));
+
+        node.Cardinalities.ShouldBeEmpty(shape);
+    }
+
+    [Fact]
     public void GivenTemplateDefaultForAProportion_WhenGenerated_ThenItPresetsTheNumeratorAndDenominator()
     {
         var template = WebTemplateTrees.Generate(OptFixtures.VitalSigns);
@@ -94,4 +123,13 @@ public class WebTemplateGeneratorConstraintTests
         copied.Length.ShouldBe(parsed.Issues.Count(issue => issue.Code == "unaddressable-children"));
         copied.ShouldAllBe(issue => issue.Path == "/" && issue.Message == "The template parser left out part of the template; it is not in the web template.");
     }
+
+    /// <summary>The inline cluster with <paramref name="items"/> (members named Member, Second, Third), generated.</summary>
+    private static WebTemplateNode InlineClusterNode(string items) =>
+        WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+        "CLUSTER",
+        OptXml.ClusterId,
+        items,
+        OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Member") + OptXml.Term("at0002", "Second") + OptXml.Term("at0003", "Third")))))
+        .ByPath(OptXml.Cluster);
 }
