@@ -82,12 +82,25 @@ internal sealed class WebTemplateNodeFactory(
         return new WebTemplateValueContent(inputs, built.ProportionTypes, children);
     }
 
-    /// <summary>Returns a synthetic node for each RM attribute of <paramref name="rmType"/> that <paramref name="constraint"/> leaves out (design C.7).</summary>
-    public IEnumerable<WebTemplateDraft> SyntheticAttributes(string rmType, CObject? constraint, CArchetypeRoot owner, WebTemplatePath path, int depth) =>
-        WebTemplateRmTypes.Find(rmType) is { } type
-            ? [.. WebTemplateSyntheticAttributes.Missing(type, constraint)
-                .Select(missing => Synthetic(rmType, missing.Attribute, missing.Constraint, owner, path, depth))]
-            : [];
+    /// <summary>
+    /// Returns a synthetic node for each RM attribute of <paramref name="rmType"/> that <paramref name="constraint"/> leaves
+    /// out (design C.7), and reports <c>unrepresented-constraint</c> at each locatable-valued attribute it requires
+    /// without an object, which gets no node.
+    /// </summary>
+    public IEnumerable<WebTemplateDraft> SyntheticAttributes(string rmType, CObject? constraint, CArchetypeRoot owner, WebTemplatePath path, int depth)
+    {
+        if (WebTemplateRmTypes.Find(rmType) is not { } type)
+        {
+            return [];
+        }
+
+        foreach (var attribute in WebTemplateSyntheticAttributes.Unrepresented(type, constraint))
+        {
+            context.Warn(path.Text + "/" + attribute, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+        }
+
+        return [.. WebTemplateSyntheticAttributes.Missing(type, constraint).Select(missing => Synthetic(rmType, missing.Attribute, missing.Constraint, owner, path, depth))];
+    }
 
     /// <summary>
     /// Returns a synthetic node for RM attribute <paramref name="attribute"/> of a <paramref name="parentRmType"/> node:

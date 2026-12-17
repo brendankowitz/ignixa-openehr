@@ -39,32 +39,52 @@ internal static class WebTemplateSyntheticAttributes
 
     /// <summary>
     /// Returns the attributes of <paramref name="type"/> that get a synthetic node, each with the template's constraint on
-    /// it when the template names the attribute without giving it an object: mandatory or forced, not given an object
-    /// (or prohibited) by <paramref name="constraint"/>, not locatable-valued and not one the generator handles otherwise
-    /// (<c>name</c>, <c>archetype_node_id</c>, <c>HISTORY.origin</c>, <c>ELEMENT.value</c>, <c>ACTION.ism_transition</c>).
+    /// it when the template names the attribute without giving it an object: mandatory, forced or required by that
+    /// constraint (existence at least 1), not given an object (or prohibited) by <paramref name="constraint"/>, not
+    /// locatable-valued (see <see cref="Unrepresented"/>) and not one the generator handles otherwise (<c>name</c>,
+    /// <c>archetype_node_id</c>, <c>HISTORY.origin</c>, <c>ELEMENT.value</c>, <c>ACTION.ism_transition</c>).
     /// </summary>
     public static IEnumerable<(RmAttributeInfo Attribute, CAttribute? Constraint)> Missing(RmTypeInfo type, CObject? constraint)
     {
         var missing = type.Attributes
-            .Where(attribute => IsCandidate(type, attribute))
+            .Where(attribute => IsSynthesizable(type, attribute) && !WebTemplateRmTypes.IsLocatable(attribute.RmTypeName))
             .Select(attribute => (Attribute: attribute, Constraints: constraint?.FindAttributes(attribute.Name) ?? []))
-            .Where(candidate => !candidate.Constraints.Any(IsGivenOrProhibited))
+            .Where(candidate => !candidate.Constraints.Any(IsGivenOrProhibited)
+                && (IsMandatoryOrForced(type, candidate.Attribute) || candidate.Constraints.Any(IsRequired)))
             .Select(candidate => (candidate.Attribute, candidate.Constraints is [var first, ..] ? first : null));
         return type.Conforms("COMPOSITION") ? missing.OrderBy(candidate => CompositionPosition(candidate.Attribute.Name)) : missing;
     }
+
+    /// <summary>
+    /// Returns the locatable-valued attributes of <paramref name="type"/> that <paramref name="constraint"/> requires
+    /// (existence at least 1) without giving them an object. No node represents them: a locatable's structure comes from
+    /// its archetype, so none is synthesized.
+    /// </summary>
+    public static IEnumerable<string> Unrepresented(RmTypeInfo type, CObject? constraint) =>
+        constraint is null
+            ? []
+            : type.Attributes
+                .Where(attribute => IsSynthesizable(type, attribute) && WebTemplateRmTypes.IsLocatable(attribute.RmTypeName))
+                .Where(attribute => constraint.FindAttributes(attribute.Name) is var constraints
+                    && constraints.Any(IsRequired) && !constraints.Any(IsGivenOrProhibited))
+                .Select(attribute => attribute.Name);
 
     /// <summary>Whether a direct child through <paramref name="attribute"/> of a <paramref name="parentRmType"/> node is context.</summary>
     public static bool IsInContext(string parentRmType, string attribute) =>
         WebTemplateRmTypes.Find(parentRmType) is { } parent
         && ContextAttributes.Any(entry => entry.Attributes.Contains(attribute, StringComparer.Ordinal) && parent.Conforms(entry.Owner));
 
-    private static bool IsCandidate(RmTypeInfo owner, RmAttributeInfo attribute) =>
+    /// <summary>Whether <paramref name="attribute"/> is one the generator does not handle otherwise.</summary>
+    private static bool IsSynthesizable(RmTypeInfo owner, RmAttributeInfo attribute) =>
         attribute.Name is not ("name" or "archetype_node_id")
         && !(attribute.Name == "origin" && owner.Conforms("HISTORY"))
         && !(attribute.Name == "value" && owner.Conforms("ELEMENT"))
-        && !(attribute.Name == "ism_transition" && owner.Conforms("ACTION"))
-        && !WebTemplateRmTypes.IsLocatable(attribute.RmTypeName)
-        && (attribute.IsMandatory || Forced.Any(forced => forced.Attribute == attribute.Name && owner.Conforms(forced.Owner)));
+        && !(attribute.Name == "ism_transition" && owner.Conforms("ACTION"));
+
+    private static bool IsMandatoryOrForced(RmTypeInfo owner, RmAttributeInfo attribute) =>
+        attribute.IsMandatory || Forced.Any(forced => forced.Attribute == attribute.Name && owner.Conforms(forced.Owner));
+
+    private static bool IsRequired(CAttribute constrained) => constrained.Existence.Lower >= 1;
 
     private static bool IsGivenOrProhibited(CAttribute constrained) => constrained.Children.Count > 0 || constrained.Existence.Upper == 0;
 

@@ -139,6 +139,47 @@ public class WebTemplateGeneratorEntryTests
     }
 
     [Fact]
+    public void GivenOptionalEntryAttributeRequiredWithoutObjects_WhenGenerated_ThenASyntheticNodeTakesTheTemplateExistence()
+    {
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single("provider", string.Empty, lower: 1, upper: 1))));
+
+        var template = WebTemplateGenerator.Generate(parsed);
+
+        var provider = template.ByPath(InlineActionPath + "/provider");
+        provider.Kind.ShouldBe(WebTemplateNodeKind.SyntheticAttribute);
+        provider.RmType.ShouldBe("PARTY_PROXY");
+        (provider.Min, provider.Max).ShouldBe((1, 1));
+        provider.InContext.ShouldBeTrue();
+        provider.Route.ShouldHaveSingleItem().Constraint.ShouldNotBeNull().RmAttributeName.ShouldBe("provider");
+        template.Warnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenOptionalEntryAttributeNamedWithoutObjectsOrRequirement_WhenGenerated_ThenItHasNoNode()
+    {
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single("provider", string.Empty, lower: 0, upper: 1))));
+
+        var template = WebTemplateGenerator.Generate(parsed);
+
+        template.ByPath(InlineActionPath).ChildIds().ShouldNotContain("provider");
+        template.Warnings().ShouldBeEmpty();
+    }
+
+    // A locatable has no synthetic node (its archetype gives its structure), so a required one without objects is reported.
+    [Theory]
+    [InlineData("protocol")]
+    [InlineData("description")]
+    public void GivenLocatableAttributeRequiredWithoutObjects_WhenGenerated_ThenItIsReportedAsUnrepresentedAtItsPath(string attribute)
+    {
+        var parsed = OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single(attribute, string.Empty, lower: 1, upper: 1))));
+
+        var template = WebTemplateGenerator.Generate(parsed);
+
+        template.ByPath(InlineActionPath).ChildIds().ShouldNotContain(attribute);
+        template.Warnings().ShouldBe(["unrepresented-constraint@" + InlineActionPath + "/" + attribute]);
+    }
+
+    [Fact]
     public void GivenIntervalBoundsConstrainedWithoutObjects_WhenGenerated_ThenARequiredBoundTakesTheExistenceAndAProhibitedOneIsLeftOut()
     {
         const string interval = "DV_INTERVAL&lt;DV_COUNT&gt;";
