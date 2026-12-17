@@ -7,6 +7,8 @@ using Ignixa.OpenEhr.Application.Tests.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Queries;
+using Ignixa.OpenEhr.Domain.Storage;
+using NSubstitute;
 
 namespace Ignixa.OpenEhr.Application.Tests.Queries;
 
@@ -281,17 +283,22 @@ public sealed class StoreQueryHandlerTests
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData("\r\n\t ")]
-    public async Task GivenAnEmptyOrBlankQuery_WhenStoring_ThenInvalid(string q)
+    [InlineData("", "The AQL query is not valid (line 1, column 1).")]
+    [InlineData(" ", "The AQL query is not valid (line 1, column 2).")]
+    [InlineData("\r\n\t ", "The AQL query is not valid (line 2, column 3).")]
+    public async Task GivenAnEmptyOrBlankQuery_WhenStoring_ThenInvalidWithExactlyWhatTheAdHocHandlerReports(string q, string expected)
     {
-        OpenEhrResult<StoredQueryView> result = await StoreAsync("q", "1.0.0", null, q);
+        var adHoc = new ExecuteAqlQueryHandler(
+            Substitute.For<IAqlExecutor>(), new InMemoryOpenEhrStore(), _time, new AqlGuardrails(new OpenEhrApplicationOptions()));
 
-        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.Single().ShouldStartWith("The AQL query is not valid");
+        OpenEhrResult<StoredQueryView> stored = await StoreAsync("q", "1.0.0", null, q);
+        OpenEhrResult<AqlResultSet> executed = await adHoc.HandleAsync(
+            new ExecuteAqlQuery(Tenant, q, new Dictionary<string, object?>(), null, null, null), CancellationToken.None);
+
+        stored.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([expected]);
+        executed.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([expected]);
         AssertNoStoreAccess();
     }
-
     [Fact]
     public async Task GivenSeveralInvalidFields_WhenStoring_ThenTheNameIsReportedFirst()
     {

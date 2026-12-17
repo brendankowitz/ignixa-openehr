@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Aql;
-using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -83,11 +82,6 @@ public sealed class StoreQueryHandler(ITemplateStore templates, TimeProvider tim
     private static OpenEhrProblem? QueryProblem(string q, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(q))
-        {
-            return new OpenEhrProblem.Invalid([ExecuteAqlQueryHandler.NotValid(AqlPosition.None)]);
-        }
-
         AqlParseResult parsed = AqlParser.Parse(q);
         return parsed.IsSuccess
             ? null
