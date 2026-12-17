@@ -19,8 +19,6 @@ namespace Ignixa.OpenEhr.Serialization;
 /// </remarks>
 internal sealed class RmXmlObjectLayout
 {
-    private const string ArchetypeNodeIdName = "archetype_node_id";
-
     private static readonly FrozenDictionary<RmTypeInfo, RmXmlObjectLayout> Layouts = RmTypeRegistry.All
         .Where(type => !type.IsEnumeration)
         .ToFrozenDictionary(type => type, Resolve);
@@ -42,7 +40,7 @@ internal sealed class RmXmlObjectLayout
 
     private static RmXmlObjectLayout Resolve(RmTypeInfo type)
     {
-        var archetypeNodeId = type.Conforms("LOCATABLE") ? type.FindAttribute(ArchetypeNodeIdName) : null;
+        var archetypeNodeId = type.Conforms("LOCATABLE") ? type.FindAttribute(RmXml.ArchetypeNodeIdAttribute) : null;
         var members = new List<RmXmlMember>();
         foreach (var element in RmXmlLayout.XsdSequences.GetValueOrDefault(type.RmGenericName) ?? [])
         {
