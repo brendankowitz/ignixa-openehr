@@ -115,7 +115,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - A function call on the left of a comparison (`LENGTH(c/name/value) > 3`)
   - `LIKE 'pattern' | $p`
   - `MATCHES {literal | $p, ...}`
-  - `MATCHES {uri}`: a single URI such as `{terminology://snomed-ct/hierarchy?rootConceptId=50043002}`, kept verbatim
+  - `MATCHES {uri}`: a single absolute URI such as `{terminology://snomed-ct/hierarchy?rootConceptId=50043002}`, kept verbatim; a `%` must start a valid escape
   - `MATCHES TERMINOLOGY(...)`, or a `MATCHES {...}` list holding one or more `TERMINOLOGY(...)` calls among literals and parameters
 - **Path predicates**
   - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
@@ -192,6 +192,9 @@ The parser is LL(1) recursive descent with no backtracking, so parse time is lin
 
 - Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
 - `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
+- `ToString()` normalises spacing (`c/a=1` renders as `c/a = 1`), so the rendering of a query at exactly `MaxQueryLength` can be longer than the limit. Parsing that rendering back returns `LimitExceeded`. A rendering is not guaranteed to reparse when it is near the limit.
+- A `MATCHES` URI must be absolute: a scheme, `:`, then at least one character that is not whitespace or `}`. Every `%` must start a two-digit hex escape (`%41`). A relative reference or a bad escape is not read as a URI, so the parser reports its usual fixed syntax issue and the `AqlMatchesUri` constructor throws a fixed `ArgumentException`. Neither message repeats the rejected text.
+- `VERSION v[archetype_node_id='…']` and `VERSION v[data/archetype_node_id='…']` stay `Unsupported` (`VERSION archetype predicate`). The grammar is not widened to accept them.
 
 ## Provenance and licence
 
