@@ -477,6 +477,60 @@ public abstract class ItemTagStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenTheSameEhrIdAndObjectUidInBothTenants_WhenEachUsesTheirTags_ThenEachSeesAndChangesOnlyItsOwn()
+    {
+        // Ids are unique per tenant, not across tenants, so two tenants may hold the very same EHR and composition uids.
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        IItemTagStore tags = stores.ItemTags.ShouldNotBeNull("The store does not implement IItemTagStore.");
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        var scenes = new List<Scene>();
+        foreach (TenantId tenant in (TenantId[])[Tenant1, Tenant2])
+        {
+            EhrIds ehr = await CreateEhrAsync(stores, tenant, ehrId: ehrId);
+            await CreateCompositionAsync(stores, tenant, ehrId, compositionUid);
+            scenes.Add(new Scene(stores, tags, tenant, ehrId, ehr.StatusUid, compositionUid));
+        }
+
+        Scene one = scenes[0];
+        Scene two = scenes[1];
+        await ReplaceAsync(one, one.Composition, Tag("one"), Tag("shared", "from-one"));
+        await ReplaceAsync(two, two.Composition, Tag("two"), Tag("shared", "from-two"), Tag("two-more"));
+        await ReplaceAsync(one, one.CompositionVersion(1), Tag("one-version"));
+
+        // Each sees only its own, by every read.
+        (await TagsOfAsync(one, one.Composition)).ShouldBe([Tag("one"), Tag("shared", "from-one")]);
+        (await TagsOfAsync(two, two.Composition)).ShouldBe([Tag("shared", "from-two"), Tag("two"), Tag("two-more")]);
+        (await ByEhrAsync(one)).Select(r => r.Tag.Key).ShouldBe(["one", "shared", "one-version"]);
+        (await ByEhrAsync(two)).Select(r => r.Tag.Key).ShouldBe(["shared", "two", "two-more"]);
+        (await ByEhrAsync(one, key: "shared")).Select(r => r.Tag.Value).ShouldBe(["from-one"]);
+        (await TagsOfAsync(two, two.CompositionVersion(1))).ShouldBeEmpty();
+
+        // A replace by one leaves the other's list as it was, and a delete removes only the caller's tags.
+        await ReplaceAsync(one, one.Composition, Tag("one-replaced"));
+        (await TagsOfAsync(two, two.Composition)).ShouldBe([Tag("shared", "from-two"), Tag("two"), Tag("two-more")]);
+
+        Records(await tags.DeleteAsync(Tenant2, ehrId, two.Composition, "shared", CancellationToken.None))
+            .Select(r => r.Tag.Value).ShouldBe(["from-two"]);
+        (await tags.DeleteAsync(Tenant2, ehrId, two.Composition, "one-replaced", CancellationToken.None))
+            .ShouldBeOfType<ItemTagResult.KeyNotFound>();
+        (await TagsOfAsync(one, one.Composition)).ShouldBe([Tag("one-replaced")]);
+        (await TagsOfAsync(two, two.Composition)).ShouldBe([Tag("two"), Tag("two-more")]);
+
+        Records(await tags.DeleteAsync(Tenant1, ehrId, one.Composition, "one-replaced", CancellationToken.None)).Count.ShouldBe(1);
+        (await tags.DeleteAsync(Tenant1, ehrId, one.Composition, "two", CancellationToken.None)).ShouldBeOfType<ItemTagResult.KeyNotFound>();
+        (await TagsOfAsync(one, one.Composition)).ShouldBeEmpty();
+        (await TagsOfAsync(two, two.Composition)).ShouldBe([Tag("two"), Tag("two-more")]);
+        (await ByEhrAsync(one)).Select(r => r.Tag.Key).ShouldBe(["one-version"]);
+        (await ByEhrAsync(two)).Select(r => r.Tag.Key).ShouldBe(["two", "two-more"]);
+
+        // Clearing one tenant's list leaves the other's.
+        await ReplaceAsync(two, two.Composition);
+        (await ByEhrAsync(two)).ShouldBeEmpty();
+        (await ByEhrAsync(one)).Select(r => r.Tag.Key).ShouldBe(["one-version"]);
+    }
+
+    [Fact]
     public async Task GivenTheDefaultTenantId_WhenAnyMethodIsCalled_ThenItThrowsArgumentException()
     {
         Scene scene = await CreateSceneAsync();
