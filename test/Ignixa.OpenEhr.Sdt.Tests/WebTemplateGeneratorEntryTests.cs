@@ -184,6 +184,39 @@ public class WebTemplateGeneratorEntryTests
         careflowStep.ValueBranches.Select(branch => branch.UseSite).ShouldBe([first.Children.Single(), second.Children.Single()]);
     }
 
+    // Every careflow step lists every current state of its transition, so the union is careflow steps x states of work;
+    // 2,000 x 2,000 is twice the default work limit and is refused before the states are listed.
+    [Fact]
+    public void GivenCareflowStepsTimesCurrentStatesBeyondTheWorkLimit_WhenGenerated_ThenItIsRefusedAtTheCareflowStep()
+    {
+        var issue = WebTemplateTrees.Refusal(CareflowUnion(steps: 2000, states: 2000));
+
+        issue.ShouldBe(new WebTemplateIssue(InlineActionPath + "/ism_transition/careflow_step", "work-limit", "The web template work limit was exceeded."));
+    }
+
+    [Fact]
+    public void GivenCareflowUnion_WhenOneStepAndOneStateAreAdded_ThenTheStepStatePairCostsOneMoreWorkUnit()
+    {
+        var work = new[] { (40, 40), (40, 41), (41, 40), (41, 41) }
+            .Select(size => WebTemplateGenerator.Generate(CareflowUnion(size.Item1, size.Item2)).Usage.WorkUnits)
+            .ToArray();
+
+        // Each listed careflow step costs 1, each current state given to a step 1 more, and reading the transition's states
+        // 1 per code: the step x state term makes the mixed difference exactly one unit.
+        work.ShouldBe([1893, 1936, 1936, 1980]);
+        (work[3] - work[2] - work[1] + work[0]).ShouldBe(1);
+    }
+
+    [Fact]
+    public void GivenCareflowUnion_WhenWorkLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    {
+        var template = CareflowUnion(40, 40);
+        var need = WebTemplateGenerator.Generate(template).Usage.WorkUnits;
+
+        Should.NotThrow(() => WebTemplateGenerator.Generate(template, new WebTemplateOptions { MaxWorkUnits = need }));
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = need - 1 }).Code.ShouldBe("work-limit");
+    }
+
     [Fact]
     public void GivenActionWithoutTransitionConstraint_WhenGenerated_ThenTheIsmTransitionHasThreeUnconstrainedCodedTextChildren()
     {
@@ -214,4 +247,18 @@ public class WebTemplateGeneratorEntryTests
 
     private static CAttribute CareflowStepAttribute(OperationalTemplate template, string transition) =>
         template.FindByPath(InlineActionPath + "/ism_transition[" + transition + "]").Single().Children.Single(attribute => attribute.RmAttributeName == "careflow_step");
+
+    /// <summary>An action with one transition whose careflow step lists <paramref name="steps"/> local codes and whose current state lists <paramref name="states"/> codes.</summary>
+    private static OperationalTemplate CareflowUnion(int steps, int states)
+    {
+        static string[] Codes(string prefix, int count) =>
+            [.. Enumerable.Range(1000, count).Select(code => prefix + code.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+
+        var transition = OptXml.Complex(
+            "ISM_TRANSITION",
+            "at0002",
+            OptXml.Single("current_state", OptXml.CodedText("openehr", Codes(string.Empty, states)), lower: 1, upper: 1)
+            + OptXml.Single("careflow_step", OptXml.CodedText("local", Codes("at", steps))));
+        return OptFixtures.Parse(OptXml.Composition(InlineAction(OptXml.Single("ism_transition", transition, lower: 1, upper: 1))));
+    }
 }

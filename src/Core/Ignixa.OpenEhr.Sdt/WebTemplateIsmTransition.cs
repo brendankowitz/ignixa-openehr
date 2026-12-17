@@ -76,11 +76,13 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     private IReadOnlyList<WebTemplateInput> Inputs(
         string part, IReadOnlyList<(TemplateNode Transition, CAttribute Attribute, TemplateNode Value)> values, CArchetypeRoot owner, string path)
     {
+        // A transition with several careflow step alternatives lists its current states once.
+        var currentStates = new Dictionary<TemplateNode, string[]>(ReferenceEqualityComparer.Instance);
         List<(WebTemplateInput[] Inputs, string[] States)> constrained =
         [
             .. values.Select(value => (
                 WebTemplateCodedInputs.CodedText(value.Value.Effective, owner, path, context, openList: false),
-                part == CareflowStep ? CurrentStates(value.Transition, path) : [])),
+                part == CareflowStep ? CurrentStates(value.Transition, currentStates, path) : [])),
         ];
 
         if (constrained.Count == 0)
@@ -103,39 +105,82 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
 
     /// <summary>
     /// Unites the listed codes in template order; a careflow step listed by several transitions gets all their states,
-    /// each state code once, in the order first seen.
+    /// each state code once, in the order first seen. Each listed item costs one work unit and each state it is given one
+    /// more, and a step's joined states are charged as text, all before they are built: a careflow step list times a
+    /// state list is quadratic in the template.
     /// </summary>
     private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
     {
         var items = new List<WebTemplateInputValue>();
-        var states = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (item, transitionStates) in constrained.SelectMany(alternative => alternative.Inputs[0].List.Select(item => (item, alternative.States))))
+        var listedBy = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (var alternative = 0; alternative < constrained.Count; alternative++)
         {
-            context.ChargeWork(1, path);
-            if (!states.TryGetValue(item.Value, out var itemStates))
+            foreach (var item in constrained[alternative].Inputs[0].List)
             {
-                items.Add(item);
-                states[item.Value] = itemStates = [];
-            }
+                context.ChargeWork(1, path);
+                if (!listedBy.TryGetValue(item.Value, out var alternatives))
+                {
+                    items.Add(item);
+                    listedBy[item.Value] = alternatives = [];
+                }
 
-            itemStates.AddRange([.. transitionStates.Except(itemStates, StringComparer.Ordinal)]);
+                if (alternatives is not [.., var last] || last != alternative)
+                {
+                    alternatives.Add(alternative);
+                }
+            }
         }
 
-        var list = items.Select(item => states[item.Value] is { Count: > 0 } itemStates
-            ? item.WithCurrentStates(context.ChargeText(string.Join(',', itemStates), path))
-            : item);
-        return constrained[0].Inputs[0].With(list: [.. list]);
+        WebTemplateInputValue[] list = [.. items.Select(item => WithCurrentStates(item, listedBy[item.Value], constrained, path))];
+        return constrained[0].Inputs[0].With(list: list);
     }
 
-    /// <summary>Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order; none when it lists none.</summary>
-    private string[] CurrentStates(TemplateNode transition, string path) =>
-        references.Alternatives(transition, CurrentState, path)
+    /// <summary>Returns <paramref name="item"/> with the current states of the <paramref name="alternatives"/> that list it, each code once.</summary>
+    private WebTemplateInputValue WithCurrentStates(
+        WebTemplateInputValue item, List<int> alternatives, List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
+    {
+        var states = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var length = 0L;
+        foreach (var alternative in alternatives)
+        {
+            var transitionStates = constrained[alternative].States;
+            context.ChargeWork(transitionStates.Length, path);
+            foreach (var state in transitionStates.Where(seen.Add))
+            {
+                states.Add(state);
+                length += state.Length;
+            }
+        }
+
+        if (states.Count == 0)
+        {
+            return item;
+        }
+
+        context.ChargeTextLength(length + states.Count - 1, path);
+        return item.WithCurrentStates(string.Join(',', states));
+    }
+
+    /// <summary>
+    /// Returns the distinct <c>current_state</c> codes of <paramref name="transition"/> in template order (none when it
+    /// lists none), read once per transition into <paramref name="read"/> for one work unit per listed code.
+    /// </summary>
+    private string[] CurrentStates(TemplateNode transition, Dictionary<TemplateNode, string[]> read, string path)
+    {
+        if (read.TryGetValue(transition, out var states))
+        {
+            return states;
+        }
+
+        var phrases = references.Alternatives(transition, CurrentState, path)
             .SelectMany(state => state.Node.Effective.FindAttributes("defining_code"))
             .SelectMany(attribute => attribute.Children)
             .OfType<CCodePhrase>()
-            .SelectMany(phrase => phrase.CodeList)
-            .Distinct(StringComparer.Ordinal)
             .ToArray();
+        context.ChargeWork(phrases.Sum(phrase => phrase.CodeList.Count), path);
+        return read[transition] = [.. phrases.SelectMany(phrase => phrase.CodeList).Distinct(StringComparer.Ordinal)];
+    }
 
     private void ReportOtherAttributes(IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, string path)
     {
