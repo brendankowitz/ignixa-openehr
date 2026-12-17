@@ -24,16 +24,17 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     private static readonly (string Name, int Min)[] Parts = [(CareflowStep, 0), (CurrentState, 1), (Transition, 0)];
 
     /// <summary>Returns the <c>ism_transition</c> node of the action <paramref name="action"/> at <paramref name="actionPath"/>.</summary>
-    public WebTemplateDraft Build(TemplateNode action, string actionPath, int depth)
+    public WebTemplateDraft Build(TemplateNode action, WebTemplatePath actionPath, int depth)
     {
-        var path = WebTemplatePaths.Child(actionPath, Attribute, predicate: null, name: null, context);
+        var ismPath = WebTemplatePaths.Child(actionPath, Attribute, predicate: null, name: null, context);
+        var path = ismPath.Text;
         factory.Enter(depth, path);
         var transitions = references.Alternatives(action, Attribute, path);
         ReportOtherAttributes(transitions, path);
         var drafts = new WebTemplateDrafts();
         foreach (var (name, min) in Parts)
         {
-            drafts.Nodes.Add(Part(name, min, transitions, action.Archetype, path, depth + 1));
+            drafts.Nodes.Add(Part(name, min, transitions, action.Archetype, ismPath, depth + 1));
         }
 
         var declared = RmTypeRegistry.Get("ACTION").FindAttribute(Attribute)!;
@@ -49,9 +50,9 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
         };
     }
 
-    private WebTemplateDraft Part(string name, int min, IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, CArchetypeRoot owner, string ismPath, int depth)
+    private WebTemplateDraft Part(string name, int min, IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> transitions, CArchetypeRoot owner, WebTemplatePath ismPath, int depth)
     {
-        var path = WebTemplatePaths.Child(ismPath, name, predicate: null, name: null, context);
+        var path = WebTemplatePaths.Child(ismPath, name, predicate: null, name: null, context).Text;
         factory.Enter(depth, path);
         return new WebTemplateDraft(factory.NextSerial(), name, CodedText, path, min, 1, WebTemplateNodeKind.SyntheticAttribute)
         {

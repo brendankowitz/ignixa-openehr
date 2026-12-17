@@ -34,10 +34,10 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
     /// <param name="depth">The element's nesting level.</param>
     /// <param name="inContext">Whether the node is context.</param>
     public WebTemplateDraft Build(
-        TemplateNode element, WebTemplateIdentity identity, WebTemplateName? name, WebTemplateRouteStep step, string path, int depth, bool inContext)
+        TemplateNode element, WebTemplateIdentity identity, WebTemplateName? name, WebTemplateRouteStep step, WebTemplatePath path, int depth, bool inContext)
     {
-        ReportOtherAttributes(element, path);
-        var values = references.Alternatives(element, Value, path + "/" + Value);
+        ReportOtherAttributes(element, path.Text);
+        var values = references.Alternatives(element, Value, path.Text + "/" + Value);
         var prohibited = values.Count == 0 && element.Effective.FindAttributes(Value) is { Count: > 0 } declared && declared.All(attribute => attribute.Existence.Upper == 0);
         var draft = values switch
         {
@@ -58,13 +58,13 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         WebTemplateIds.FromName((rmType.StartsWith("DV_", StringComparison.Ordinal) ? rmType[3..] : rmType) + "_" + Value);
 
     private WebTemplateDraft Collapsed(
-        TemplateNode element, WebTemplateIdentity identity, WebTemplateName? name, WebTemplateRouteStep step, (CAttribute Attribute, TemplateNode Node) value, string path, int depth)
+        TemplateNode element, WebTemplateIdentity identity, WebTemplateName? name, WebTemplateRouteStep step, (CAttribute Attribute, TemplateNode Node) value, WebTemplatePath path, int depth)
     {
         var valuePath = WebTemplatePaths.Child(path, Value, predicate: null, name: null, context);
         var rmType = value.Node.Effective.RmTypeName;
         var valueStep = ValueStep(value.Attribute, value.Node, element.Archetype);
         var content = factory.Value(rmType, value.Node, element.Archetype, valuePath, depth);
-        return factory.Draft(identity, name, Value, rmType, valuePath, element.Occurrences, WebTemplateNodeKind.ElementValue, [step, valueStep]) with
+        return factory.Draft(identity, name, Value, rmType, valuePath.Text, element.Occurrences, WebTemplateNodeKind.ElementValue, [step, valueStep]) with
         {
             Inputs = content.Inputs,
             ProportionTypes = content.ProportionTypes,
@@ -80,13 +80,13 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         WebTemplateRouteStep step,
         (CAttribute Attribute, TemplateNode Node) first,
         (CAttribute Attribute, TemplateNode Node) second,
-        string path)
+        WebTemplatePath path)
     {
         const string coded = "DV_CODED_TEXT";
         var valuePath = WebTemplatePaths.Child(path, Value, predicate: null, name: null, context);
         var (codedValue, textValue) = first.Node.Effective.RmTypeName == coded ? (first.Node, second.Node) : (second.Node, first.Node);
-        var built = WebTemplateInputBuilder.BuildCodedTextOrText(codedValue.Effective, textValue.Effective, element.Archetype, valuePath, context);
-        return factory.Draft(identity, name, Value, coded, valuePath, element.Occurrences, WebTemplateNodeKind.ElementValue, [step, ValueStep(first.Attribute, first.Node, element.Archetype)]) with
+        var built = WebTemplateInputBuilder.BuildCodedTextOrText(codedValue.Effective, textValue.Effective, element.Archetype, valuePath.Text, context);
+        return factory.Draft(identity, name, Value, coded, valuePath.Text, element.Occurrences, WebTemplateNodeKind.ElementValue, [step, ValueStep(first.Attribute, first.Node, element.Archetype)]) with
         {
             Inputs = factory.ApplyDefaults(built.Inputs, coded, valuePath),
             ValueBranches = [ValueStep(first.Attribute, first.Node, element.Archetype), ValueStep(second.Attribute, second.Node, element.Archetype)],
@@ -104,7 +104,7 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         WebTemplateRouteStep step,
         IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> values,
         bool prohibited,
-        string path,
+        WebTemplatePath path,
         int depth)
     {
         var valuePath = WebTemplatePaths.Child(path, Value, predicate: null, name: null, context);
@@ -118,10 +118,10 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         var drafts = new WebTemplateDrafts();
         foreach (var (attribute, value, rmType) in choices)
         {
-            factory.Enter(depth + 1, valuePath);
+            factory.Enter(depth + 1, valuePath.Text);
             var valueStep = ValueStep(attribute, value, element.Archetype);
             var content = factory.Value(rmType, value, element.Archetype, valuePath, depth + 1);
-            drafts.Nodes.Add(factory.Draft(identity, name, Value, rmType, valuePath, Choice, WebTemplateNodeKind.ElementChoice, [valueStep]) with
+            drafts.Nodes.Add(factory.Draft(identity, name, Value, rmType, valuePath.Text, Choice, WebTemplateNodeKind.ElementChoice, [valueStep]) with
             {
                 IdSource = ChoiceId(rmType),
                 TermBindings = WebTemplateCollections.EmptyMap<WebTemplateTermBinding>(),
@@ -132,8 +132,8 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
             });
         }
 
-        var children = WebTemplateSiblings.Finalize(element.Effective.RmTypeName, drafts, context, path);
-        return factory.Draft(identity, name, element.Effective.RmTypeName, element.Effective.RmTypeName, path, element.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
+        var children = WebTemplateSiblings.Finalize(element.Effective.RmTypeName, drafts, context, path.Text);
+        return factory.Draft(identity, name, element.Effective.RmTypeName, element.Effective.RmTypeName, path.Text, element.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
         {
             Children = children.Nodes,
         };

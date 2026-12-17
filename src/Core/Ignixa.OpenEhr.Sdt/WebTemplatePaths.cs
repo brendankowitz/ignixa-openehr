@@ -13,19 +13,19 @@ internal static class WebTemplatePaths
 {
     /// <summary>
     /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> and, when given, the predicate
-    /// <c>[predicate]</c> or <c>[predicate,'name']</c> (<c>'</c> and <c>\</c> escaped). A predicate that
-    /// <see cref="ArchetypePath"/> would not read back as the node id alone is refused with <c>invalid-node-id</c> at the
-    /// attribute's path. A path longer than <see cref="ArchetypePath.MaxLength"/> is refused with <c>path-limit</c>; an
-    /// accepted one is charged as text.
+    /// <c>[predicate]</c> or <c>[predicate,'name']</c> (<c>'</c> and <c>\</c> escaped), with its name-free form. A
+    /// predicate that <see cref="ArchetypePath"/> would not read back as the node id alone is refused with
+    /// <c>invalid-node-id</c> at the attribute's path. A path longer than <see cref="ArchetypePath.MaxLength"/> is refused
+    /// with <c>path-limit</c>; an accepted one is charged as text.
     /// </summary>
-    public static string Child(string parent, string attribute, string? predicate, string? name, WebTemplateGenerationContext context)
+    public static WebTemplatePath Child(WebTemplatePath parent, string attribute, string? predicate, string? name, WebTemplateGenerationContext context)
     {
         if (predicate is not null && !IsWritable(predicate))
         {
-            throw WebTemplateGenerationContext.Refusal(parent + "/" + attribute, WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
+            throw WebTemplateGenerationContext.Refusal(parent.Text + "/" + attribute, WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
         }
 
-        var builder = new StringBuilder(parent, parent.Length + attribute.Length + (predicate?.Length ?? 0) + (name?.Length ?? 0) + 8);
+        var builder = new StringBuilder(parent.Text, parent.Text.Length + attribute.Length + (predicate?.Length ?? 0) + (name?.Length ?? 0) + 8);
         builder.Append('/').Append(attribute);
         if (predicate is not null)
         {
@@ -46,40 +46,11 @@ internal static class WebTemplatePaths
             throw WebTemplateGenerationContext.Refusal(path, WebTemplateIssueCodes.PathLimit, WebTemplateIssueCodes.PathLimitMessage);
         }
 
-        return context.ChargeText(path, path);
-    }
-
-    /// <summary>Returns a path this class built with its name predicates (<c>,'name'</c>) removed.</summary>
-    public static string WithoutNames(string path)
-    {
-        if (!path.Contains(",'", StringComparison.Ordinal))
-        {
-            return path;
-        }
-
-        var builder = new StringBuilder(path.Length);
-        for (var index = 0; index < path.Length; index++)
-        {
-            if (path[index] == ',' && index + 1 < path.Length && path[index + 1] == '\'')
-            {
-                index = ClosingQuote(path, index + 2);
-                continue;
-            }
-
-            builder.Append(path[index]);
-        }
-
-        return builder.ToString();
-    }
-
-    private static int ClosingQuote(string path, int index)
-    {
-        while (path[index] != '\'')
-        {
-            index += path[index] == '\\' ? 2 : 1;
-        }
-
-        return index;
+        context.ChargeText(path, path);
+        var nameFree = name is null && !parent.HasNames
+            ? path
+            : string.Concat(parent.NameFree, "/", attribute, predicate is null ? string.Empty : "[" + predicate + "]");
+        return new WebTemplatePath(path, nameFree);
     }
 
     /// <summary>

@@ -8,8 +8,8 @@ using Ignixa.OpenEhr.Templates;
 namespace Ignixa.OpenEhr.Sdt;
 
 /// <summary>
-/// Applies the template-level default values (design C.3) to the value nodes whose canonical path, without name
-/// predicates, equals the default's <see cref="WebTemplateDefaultValues.CanonicalPath"/> and whose RM type is the
+/// Applies the template-level default values (design C.3) to the value nodes whose name-free path
+/// (<see cref="WebTemplatePath.NameFree"/>) equals the default's <see cref="WebTemplateDefaultValues.CanonicalPath"/> and whose RM type is the
 /// default's. A default that reaches no such node is reported as <c>unrepresented-constraint</c> at its path.
 /// </summary>
 internal sealed class WebTemplateDefaultPresets
@@ -34,16 +34,16 @@ internal sealed class WebTemplateDefaultPresets
     }
 
     /// <summary>Returns <paramref name="inputs"/> with the defaults for a value node of <paramref name="rmType"/> at <paramref name="path"/> preset.</summary>
-    public IReadOnlyList<WebTemplateInput> Apply(IReadOnlyList<WebTemplateInput> inputs, string rmType, string path)
+    public IReadOnlyList<WebTemplateInput> Apply(IReadOnlyList<WebTemplateInput> inputs, string rmType, WebTemplatePath path)
     {
-        if (_byPath.Count == 0 || !_byPath.TryGetValue(WebTemplatePaths.WithoutNames(path), out var values))
+        if (_byPath.Count == 0 || !_byPath.TryGetValue(path.NameFree, out var values))
         {
             return inputs;
         }
 
         foreach (var value in values.Where(value => value.RmTypeName == rmType))
         {
-            inputs = WebTemplateDefaultValues.Preset(inputs, value, rmType, _context, path);
+            inputs = WebTemplateDefaultValues.Preset(inputs, value, rmType, _context, path.Text);
             _applied.Add(value);
         }
 

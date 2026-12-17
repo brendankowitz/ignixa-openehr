@@ -37,26 +37,26 @@ internal sealed class WebTemplateWalker
     /// <summary>Returns the root node: the template definition, at the empty path.</summary>
     public WebTemplateNode Root()
     {
-        const string path = "";
+        var path = WebTemplatePath.Root;
         const int depth = 1;
         var root = TemplateNode.Root(_context.Template);
-        _factory.Enter(depth, path);
+        _factory.Enter(depth, path.Text);
         var identity = _names.Root(root);
         var rmType = root.Effective.RmTypeName;
-        var children = WebTemplateSiblings.Finalize(rmType, Children(root, path, depth), _context, path);
-        var draft = _factory.Draft(identity, identity.Names[0], rmType, rmType, path, root.Occurrences, WebTemplateNodeKind.Archetyped, []) with
+        var children = WebTemplateSiblings.Finalize(rmType, Children(root, path, depth), _context, path.Text);
+        var draft = _factory.Draft(identity, identity.Names[0], rmType, rmType, path.Text, root.Occurrences, WebTemplateNodeKind.Archetyped, []) with
         {
             Children = children.Nodes,
             Cardinalities = children.Cardinalities,
         };
-        return draft.ToNode(_context.ChargeText(draft.IdSource, path), []);
+        return draft.ToNode(_context.ChargeText(draft.IdSource, path.Text), []);
     }
 
     /// <summary>
     /// Returns the children of a pathable node: its attributes' objects in template order (its name and an action's
     /// <c>ism_transition</c> handled apart), then synthetic nodes for the RM attributes the template leaves out.
     /// </summary>
-    private WebTemplateDrafts Children(TemplateNode node, string path, int depth)
+    private WebTemplateDrafts Children(TemplateNode node, WebTemplatePath path, int depth)
     {
         var rmType = node.Effective.RmTypeName;
         var isAction = WebTemplateRmTypes.Conforms(rmType, "ACTION");
@@ -97,16 +97,16 @@ internal sealed class WebTemplateWalker
     /// node id or archetype id, each gets its name in its path predicate. A non-trivial container cardinality is passed up
     /// to the retained ancestor with the drafts it counts.
     /// </summary>
-    private WebTemplateDrafts Attribute(TemplateNode parent, string parentRmType, CAttribute attribute, string parentPath, int depth)
+    private WebTemplateDrafts Attribute(TemplateNode parent, string parentRmType, CAttribute attribute, WebTemplatePath parentPath, int depth)
     {
         var name = attribute.RmAttributeName;
-        var objects = _references.Children(parent, attribute, parentPath + "/" + name);
+        var objects = _references.Children(parent, attribute, parentPath.Text + "/" + name);
         var events = objects.Count(node => WebTemplateRmTypes.Conforms(node.Effective.RmTypeName, "EVENT"));
         var walks = new List<(TemplateNode Node, bool Collapses, WebTemplateIdentity Identity)>(objects.Count);
         foreach (var node in objects.Where(node => node.Effective is not ArchetypeSlot))
         {
             var collapses = Collapses(node, events);
-            walks.Add((node, collapses, _names.Identify(node, parentPath, name, collapses)));
+            walks.Add((node, collapses, _names.Identify(node, parentPath.Text, name, collapses)));
         }
 
         var shared = SharedPredicates(walks.Where(walk => !walk.Collapses).Select(walk => walk.Identity));
@@ -153,9 +153,9 @@ internal sealed class WebTemplateWalker
 
     /// <summary>Returns the drafts one object contributes under one of its names: itself, or its children when it collapses.</summary>
     private WebTemplateDrafts Node(
-        TemplateNode node, CAttribute attribute, WebTemplateIdentity identity, WebTemplateName? name, string path, int depth, bool collapses, bool inContext)
+        TemplateNode node, CAttribute attribute, WebTemplateIdentity identity, WebTemplateName? name, WebTemplatePath path, int depth, bool collapses, bool inContext)
     {
-        _factory.Enter(depth, path);
+        _factory.Enter(depth, path.Text);
         var step = new WebTemplateRouteStep(attribute.RmAttributeName, attribute, node.UseSite, node.Effective, node.Archetype, identity.Predicate);
         var rmType = node.Effective.RmTypeName;
         if (WebTemplateRmTypes.Conforms(rmType, "ELEMENT"))
@@ -166,7 +166,7 @@ internal sealed class WebTemplateWalker
         if (!WebTemplateRmTypes.IsPathable(rmType))
         {
             var content = _factory.Value(rmType, node, node.Archetype, path, depth);
-            return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
+            return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path.Text, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
             {
                 Inputs = content.Inputs,
                 ProportionTypes = content.ProportionTypes,
@@ -181,8 +181,8 @@ internal sealed class WebTemplateWalker
             return Spliced(children, step);
         }
 
-        var final = WebTemplateSiblings.Finalize(rmType, children, _context, path);
-        return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
+        var final = WebTemplateSiblings.Finalize(rmType, children, _context, path.Text);
+        return WebTemplateDrafts.Of(_factory.Draft(identity, name, attribute.RmAttributeName, rmType, path.Text, node.Occurrences, WebTemplateNodeKind.Archetyped, [step]) with
         {
             Children = final.Nodes,
             Cardinalities = final.Cardinalities,
