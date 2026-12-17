@@ -1,0 +1,82 @@
+{
+  "id": "contains-admin",
+  "title": "ADMIN_ENTRY ordinals",
+  "features": [
+    "contains",
+    "order-by"
+  ],
+  "q": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value, ad/data[at0001]/items[at0002]/value/symbol/defining_code/code_string FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value, ad/data[at0001]/items[at0002]/value/symbol/defining_code/code_string FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/value",
+        "name": "#0"
+      },
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/symbol/value",
+        "name": "#1"
+      },
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/symbol/defining_code/code_string",
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        1,
+        "option 1",
+        "at0003"
+      ],
+      [
+        1,
+        "option 1",
+        "at0003"
+      ],
+      [
+        1,
+        "option 1",
+        "at0003"
+      ],
+      [
+        2,
+        "option 2",
+        "at0004"
+      ],
+      [
+        2,
+        "option 2",
+        "at0004"
+      ],
+      [
+        2,
+        "option 2",
+        "at0004"
+      ],
+      [
+        3,
+        "option 3",
+        "at0005"
+      ],
+      [
+        3,
+        "option 3",
+        "at0005"
+      ],
+      [
+        3,
+        "option 3",
+        "at0005"
+      ]
+    ]
+  }
+}

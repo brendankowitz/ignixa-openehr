@@ -32,12 +32,37 @@ Every node is a sealed class deriving from `AqlNode`, with a 1-based `Position`.
 
 | Clause | Nodes |
 | --- | --- |
-| SELECT | `AqlSelect` (`Distinct`, `Columns`), `AqlColumn` (`Expression`, `Alias`, `AliasPosition`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`, `Distinct`) |
-| FROM | `AqlClassExpression` (`RmType`, `Variable`, `ArchetypeId`, `EhrId`, `Contains`), `AqlContainmentAnd`, `AqlContainmentOr`, `AqlEhrIdPredicate` |
-| WHERE | `AqlAnd`, `AqlOr` (n-ary), `AqlNot`, `AqlExists`, `AqlComparison`, `AqlLike`, `AqlMatches` |
+| SELECT | `AqlSelect` (`Distinct`, `Top`, `Columns`), `AqlTop` (`Count`, `Direction`), `AqlColumn` (`Expression`, `Alias`, `AliasPosition`), `AqlIdentifiedPath`, `AqlAggregate` (`COUNT`/`MIN`/`MAX`/`SUM`/`AVG`, `Distinct`), `AqlFunctionCall` (`Function`, `Arguments`), any `AqlLiteral` |
+| FROM | `AqlClassExpression` (`RmType`, `Variable`, `ArchetypeId`, `EhrId`, `StandardPredicate`, `VersionSelector`, `Contains`), `AqlContainmentAnd`, `AqlContainmentOr`, `AqlEhrIdPredicate` |
+| WHERE | `AqlAnd`, `AqlOr` (n-ary), `AqlNot`, `AqlExists`, `AqlComparison`, `AqlFunctionComparison`, `AqlLike`, `AqlMatches`, `AqlMatchesUri`, `AqlMatchesTerminology` |
 | Paths | `AqlIdentifiedPath` (`Variable`, `Predicate`, `Path`), `AqlPath`, `AqlPathSegment`, `AqlPredicate` (`ArchetypeNodeId`, `NameValue`, `Comparisons`), `AqlPredicateComparison` |
-| Operands | `AqlParameter`, `AqlNodeId`, `AqlStringLiteral` (with `Temporal`), `AqlIntegerLiteral`, `AqlRealLiteral` (`decimal`), `AqlBooleanLiteral` |
-| Query | `AqlQuery` (`From` is always a single `AqlClassExpression`), `ORDER BY` as `AqlOrderBy` |
+| Operands | `AqlParameter`, `AqlNodeId`, `AqlStringLiteral` (with `Temporal`), `AqlIntegerLiteral`, `AqlRealLiteral` (`decimal`), `AqlBooleanLiteral`, `AqlNullLiteral`, `AqlFunctionCall` |
+| Query | `AqlQuery` (`From` is always a single `AqlClassExpression`), `ORDER BY` as `AqlOrderBy`, `Features` |
+
+The API change is additive at the signature level: no public type, constructor signature, property type or existing enum value was removed or changed, and `AqlAggregateFunction` gains `Sum` and `Avg` after `Max`. Behaviour seen by an existing consumer is not fully compatible:
+
+- **Dispatch on node types alone is not safe.** A consumer written against the older AST can see new constructs on nodes it already handles and silently ignore them, or match them with an existing case:
+  - Existing nodes have new members: `AqlSelect.Top`, and `AqlClassExpression.StandardPredicate` and `VersionSelector`.
+  - `AqlNullLiteral` derives from `AqlLiteral`. `AqlFunctionCall` is an `AqlOperand`, so it can appear wherever an operand can, such as the right side of a comparison.
+  - `AqlLiteral` now implements `IAqlColumnExpression`.
+  - An existing `switch` over `AqlAggregateFunction` can route `Sum` or `Avg` into a default arm.
+- **The older `AqlClassExpression` constructor is narrower.** It now rejects an archetype id on `VERSION`. The parser has always rejected that form, and such a node rendered as text that did not parse back to it.
+
+A consumer that must not mis-execute queries should check `Features` against a positive allowlist before translating (see below).
+
+### Feature detection
+
+`AqlQuery.Features` is an `ImmutableHashSet<AqlFeature>` of the constructs the query actually uses. It is computed structurally from the AST (lazily, once per instance), so it reflects `WithFrom` and programmatically built queries, not the original text. The walk is iterative and has no depth limit, so ASTs built deeper than the parser allows are still scanned. It visits each node instance once, so a programmatic AST that shares one subtree under several parents is scanned in time linear in its distinct nodes. The set is the supported way to decide whether a translator can handle a query. Treat it as a positive allowlist: reject the query unless every feature in the set is one you have explicitly allowed. Never use a denylist of features you know to be unsupported, because new `AqlFeature` members will be added as the grammar grows.
+
+| Area | Features |
+| --- | --- |
+| SELECT | `SelectDistinct`, `ColumnAlias`, `PathColumn`, `CountStar`, `CountPath`, `CountDistinct`, `Min`, `Max`, `Sum`, `Avg`, `FunctionColumn`, `LiteralColumn`, `Top` |
+| FROM | `Contains`, `ContainmentAnd`, `ContainmentOr`, `ArchetypePredicate`, `EhrIdPredicate`, `ClassPredicate` (a standard predicate on a non-VERSION class, such as `c[uid/value=$u]`), `VersionPredicate` (the same on VERSION), `Version`, `VersionedObject`, `LatestVersion`, `AllVersions` |
+| WHERE | `WhereAnd`, `WhereOr`, `WhereNot`, `Exists`, `Comparison`, `PathComparison` (a path on the right), `FunctionComparison`, `Like`, `MatchesValues`, `MatchesUri`, `MatchesTerminology`, `NullLiteral` |
+| Functions | `StringFunction`, `NumericFunction`, `TemporalFunction`, `TerminologyFunction`, counted wherever a call appears, nested calls included |
+| Other | `OrderBy`, `Limit`, `Offset`, `EhrIdPath` (exactly `e/ehr_id/value` on an EHR variable), `EhrMetadataPath` (any other path on an EHR variable, in any clause) |
+
+`COUNT(e)` on a bare EHR variable is `CountPath` only, not an EHR path. Composition metadata paths (`c/uid/value`, `c/context/start_time/value`) are ordinary `PathColumn`/`Comparison` uses. A literal inside a function or `MATCHES` list is not a `LiteralColumn`; `NullLiteral` marks a `NULL` anywhere.
 
 ### EHR id binding
 
@@ -64,20 +89,34 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 ## Supported subset
 
 - **SELECT**
-  - `[DISTINCT]`
+  - `[DISTINCT] [TOP n [FORWARD|BACKWARD]]`
   - Identified paths with optional `AS alias`
-  - `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)`
+  - `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)`, `SUM(path)`, `AVG(path)`; `DISTINCT` inside an aggregate is accepted only in `COUNT`
+  - Built-in function calls, nested to any depth within the nesting limit
+  - Literals, `NULL` included
+- **Functions** (names are case-insensitive; the parser checks the name and arity)
+  - String: `LENGTH(s)`, `CONTAINS(s, sub)`, `POSITION(sub, s)`, `SUBSTRING(s, start[, length])`, `CONCAT(s, ...)` (1 or more), `CONCAT_WS(sep, s, ...)` (2 or more)
+  - Numeric: `ABS(x)`, `MOD(x, y)`, `CEIL(x)`, `FLOOR(x)`, `ROUND(x[, digits])`
+  - Temporal, no arguments: `CURRENT_DATE()`, `CURRENT_TIME()`, `CURRENT_DATE_TIME()`, `NOW()`, `CURRENT_TIMEZONE()`
+  - `TERMINOLOGY(operation, service_api, params)`: exactly three strings or parameters
+  - Arguments are literals, parameters, identified paths or nested calls. Each call counts one level towards `MaxNestingDepth`, shared with parentheses and `NOT`.
 - **FROM**
   - A single root class with an optional variable.
   - The root's predicate depends on its type:
     - EHR: only `[ehr_id/value = 'id' | $p]`
-    - Other classes: an archetype id or `$p`, either as the shorthand `[openEHR-EHR-COMPOSITION.triage.v1]` or as exactly `[archetype_node_id = openEHR-EHR-COMPOSITION.triage.v1 | 'openEHR-EHR-COMPOSITION.triage.v1' | $p]`. The standard form is normalised to the shorthand, positioned at its value.
+    - VERSION: `[LATEST_VERSION]`, `[ALL_VERSIONS]`, or a standard predicate on its own attributes (`[commit_audit/time_committed/value > $t]`)
+    - Other classes: an archetype id or `$p`, either as the shorthand `[openEHR-EHR-COMPOSITION.triage.v1]` or as exactly `[archetype_node_id = openEHR-EHR-COMPOSITION.triage.v1 | 'openEHR-EHR-COMPOSITION.triage.v1' | $p]`. The standard form is normalised to the shorthand, positioned at its value. Alternatively, a standard predicate of comparisons that never names `archetype_node_id`, such as `[uid/value = $uid]`.
   - Below the root: `CONTAINS` with `AND`, `OR` and parentheses.
+  - `VERSION` and `VERSIONED_OBJECT` anywhere in the containment tree.
+  - `AqlClassExpression` enforces the same rules when built: each class carries at most one predicate form, and only one its type allows, so every class it accepts renders back to an equivalent parse.
 - **WHERE**
   - `AND`, `OR`, `NOT`, parentheses, `EXISTS path`
-  - Comparisons `= != < <= > >=`, with a literal, parameter or path on the right
+  - Comparisons `= != < <= > >=`, with a literal (`NULL` included), parameter, path or function call on the right
+  - A function call on the left of a comparison (`LENGTH(c/name/value) > 3`)
   - `LIKE 'pattern' | $p`
   - `MATCHES {literal | $p, ...}`
+  - `MATCHES {uri}`: a single absolute URI such as `{terminology://snomed-ct/hierarchy?rootConceptId=50043002}`, kept verbatim; a `%` must start a valid escape
+  - `MATCHES TERMINOLOGY(...)`, or a `MATCHES {...}` list holding one or more `TERMINOLOGY(...)` calls among literals and parameters
 - **Path predicates**
   - `[at0001]`, `[id3.1]`, an archetype id or `[$p]`
   - The standard form `archetype_node_id = at0001`, with an unquoted node id or archetype id, is normalised to the shorthand and positioned at its value, whichever `and` conjunct it appears in; the node id then renders first. A predicate constrains the archetype node id at most once, in either order: the shorthand and every plain-path `archetype_node_id = value` equality each count as one, whether the value is an unquoted node id, a quoted string, a `$parameter`, a number or a boolean, so a second one is rejected as unsupported rather than dropped or kept, positioned at its value (`[archetype_node_id='x' and archetype_node_id=at0001]`, `[archetype_node_id=5 and archetype_node_id=6]`, `[at0001 and archetype_node_id=true]`, `[at0001 and archetype_node_id=$p]`). A lone numeric or boolean equality (`[archetype_node_id=5]`) is accepted and renders unchanged, as an ordinary comparison. Another operator (`archetype_node_id!='x'`, `archetype_node_id>5`) and a longer path (`name/archetype_node_id='x'`) are not node id constraints, so they are accepted beside a node id and repeatable. A bare name is reported as an unquoted value. `AqlPredicate` enforces the same single constraint when built.
@@ -89,7 +128,7 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - Integers (`long`), decimals (`decimal`, held exactly) and booleans
   - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes without changing the literal text. Dates and date-time date parts must be valid Gregorian calendar dates. Time and date-time shapes allow leap-second `:60`, but not `:61` or `24:00:00`.
 - **ORDER BY** `path [ASC|ASCENDING|DESC|DESCENDING]`
-- **LIMIT** `n [OFFSET m]`
+- **LIMIT** `n [OFFSET m]`. `TOP` and `LIMIT` cannot be combined; the query is rejected at `LIMIT`.
 - **Other syntax**
   - Keywords and RM types are case-insensitive. RM types are normalised to upper case.
   - Variables keep their case and resolve case-insensitively.
@@ -103,26 +142,43 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - ORDER BY takes paths over FROM variables. SELECT aliases are not accepted there.
 - Explicit SELECT aliases must be unique. This is our reading of the specification prose only, not of its grammar. Comparison is case-sensitive, so `AS a` and `AS A` coexist, unlike FROM variables; each repeat is a `Semantic` issue at the repeated alias name. Columns without `AS` are not aliases and are never compared.
 - Attribute names in paths may be reserved words.
+- `TOP` is deprecated in AQL 1.1 in favour of `LIMIT`, so the parser accepts either but not both. `FORWARD`/`BACKWARD` after `TOP n` is a direction unless it is followed by `/`, `[`, `,`, `AS` or `FROM`; in those cases it is the first column's variable. `DISTINCT` comes before `TOP`.
+- The `[LATEST_VERSION]` and `[ALL_VERSIONS]` VERSION selectors follow the specification's examples; its prose does not define them as grammar. Neither word is reserved.
+- `CONCAT_WS` requires a separator and at least one value. `TERMINOLOGY` arguments must be strings or parameters, because the specification defines them as service parameters rather than data.
+- A `MATCHES` URI is recognised only as the sole item in the braces, and extends to the next whitespace or `}`, so a comma written directly after it becomes part of the URI. In that position, if the first raw run (up to whitespace, `}`, a comma, a quote or a parenthesis) holds `:` or `/` and the text is not a valid URI, the issue is a fixed syntax message at its start that does not repeat the text. This covers relative references, bad schemes and bad percent escapes. Other messages in later list items can still name the offending token.
+
+### CNF conformance corpus
+
+- The tests parse every `*.json` fixture under `vendor/openehr-cnf-robot/robot/_resources/test_data_sets/query/aql_queries_valid`. Today there is one, `get_time_from_ehr.json`.
+- Separately, they parse the 22 inline queries in `vendor/openehr-cnf-robot/robot/_resources/keywords/aql_query_keywords.robot`, after substituting robot variables. These include TOP, composition `uid/value` class predicates and EHR metadata paths.
+- One inline query is deliberately excluded: it uses `TIMEWINDOW`, which AQL 1.1 removed, so it is reported as a syntax error.
 
 ### Unsupported (reported as `Unsupported` with `Construct`)
 
-- `TOP`
-- Functions other than `COUNT`/`MIN`/`MAX`, including `TERMINOLOGY()` after `MATCHES`, with or without braces
-- Non-path columns
-- `VERSION` containment
+- Parameters as SELECT columns
+- Functions in `ORDER BY`, `EXISTS` or aggregate arguments; aggregates in WHERE or inside function arguments; functions other than the built-ins listed above
+- A function on the left of `LIKE` or `MATCHES`
 - `NOT CONTAINS`
 - Multiple FROM roots
 - EHR below the FROM root
 - EHR predicates other than `ehr_id/value`
-- Class predicates other than an archetype id, shorthand or standard: other operators, extra `and` comparisons, or non-archetype-id values
+- An archetype id predicate on `VERSION`, and `[LATEST_VERSION]`/`[ALL_VERSIONS]` on any class other than `VERSION`
+- Class predicates that mention `archetype_node_id` but are not exactly one archetype id equality: other operators, extra `and` comparisons, longer paths, or non-archetype-id values
 - `OR` in predicates
 - More than one archetype node id constraint in a predicate
 - Coded-term name predicates
 - Paths or unquoted values inside predicates
-- The `NULL` literal (use `NOT EXISTS`)
-- URIs in `MATCHES`
 - Real literals a `decimal` cannot hold without rounding: more than 28 significant fractional digits, or a significand of 2^96 or more. These are rejected rather than silently rounded; trailing fractional zeros do not count.
 - Exponent notation (`1e5`, `2.5E-3`, `-1e+5`) in any number, including `LIMIT` and `OFFSET`; the issue is positioned at the start of the literal, its minus sign included. An `e` with no digits after its optional sign is not an exponent and stays an ordinary syntax error. The literal is judged before the parser reads the token after it, so this issue (and the over-precise real literal issue) is reported even when an illegal token such as `+` or `~` follows.
+
+### Rejected as syntax errors
+
+- `TOP` combined with `LIMIT`
+- A function used as a bare boolean condition (`WHERE TERMINOLOGY(...)`), which needs a comparison operator
+- `TERMINOLOGY` arguments that are not strings or parameters; a function with the wrong number of arguments
+- `NULL` as a `LIKE` pattern
+- Arithmetic operators (`+ - * /`) in expressions
+- `TIMEWINDOW`, which AQL 1.1 removed
 
 ## Limits
 
@@ -131,11 +187,14 @@ The parser is LL(1) recursive descent with no backtracking, so parse time is lin
 | Limit | Value | Applies to |
 | --- | --- | --- |
 | `AqlParser.MaxQueryLength` | 65,536 UTF-16 code units | The whole query text |
-| `AqlParser.MaxNestingDepth` | 32 levels | Parentheses, `NOT` and `CONTAINS` combined |
+| `AqlParser.MaxNestingDepth` | 32 levels | Parentheses, `NOT`, `CONTAINS` and function calls combined |
 | `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths (counted separately) |
 
 - Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
 - `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
+- `ToString()` normalises spacing (`c/a=1` renders as `c/a = 1`), so the rendering of a query at exactly `MaxQueryLength` can be longer than the limit. Parsing that rendering back returns `LimitExceeded`. A rendering is not guaranteed to reparse when it is near the limit.
+- A `MATCHES` URI must be absolute: a scheme, `:`, then at least one character that is not whitespace or `}`. Every `%` must start a two-digit hex escape (`%41`). A relative reference or a bad escape is not accepted: the parser reports one fixed syntax issue at the start of the URI and the `AqlMatchesUri` constructor throws a fixed `ArgumentException`. Neither message repeats the rejected text.
+- `VERSION v[archetype_node_id='…']` and `VERSION v[data/archetype_node_id='…']` stay `Unsupported` (`VERSION archetype predicate`). The grammar is not widened to accept them.
 
 ## Provenance and licence
 

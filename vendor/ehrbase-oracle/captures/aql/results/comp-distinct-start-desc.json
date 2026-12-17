@@ -1,0 +1,72 @@
+{
+  "id": "comp-distinct-start-desc",
+  "title": "DISTINCT start_time descending",
+  "features": [
+    "distinct",
+    "order-by",
+    "temporal-compare"
+  ],
+  "q": "SELECT DISTINCT c/context/start_time/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/context/start_time/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC",
+      "resultsize": 14
+    },
+    "columns": [
+      {
+        "path": "c/context/start_time/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "2021-10-16T18:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T16:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T14:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T13:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T12:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T11:16:16.166-03:00"
+      ],
+      [
+        "2021-10-16T10:16:16.166-03:00"
+      ],
+      [
+        "2021-10-12T20:29:59.258-03:00"
+      ],
+      [
+        "2021-09-22T22:06:22.23-03:00"
+      ],
+      [
+        "2021-09-22T22:05:30.719-03:00"
+      ],
+      [
+        "2021-09-22T21:52:42.006-03:00"
+      ],
+      [
+        "2021-09-21T21:52:31.927-03:00"
+      ]
+    ]
+  }
+}

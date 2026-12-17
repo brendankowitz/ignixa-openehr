@@ -1,0 +1,92 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "current_activity": [
+          {
+            "duration": [
+              "PT30M"
+            ],
+            "timing": [
+              {
+                "|value": "P1D",
+                "|formalism": "ISO8601"
+              }
+            ],
+            "action_archetype_id": [
+              "openEHR-EHR-ACTION\\.minimal\\.v1"
+            ]
+          }
+        ],
+        "narrative": [
+          "SkSWiEQCpCFLrVKpnv.PPbgCjVpDCCcpa,F gwhjDRxPb, HViXmNuVSLjwzzzkDzFlbx.psKOqglDvA ZpkYv wYnobIoX,MuIlRcFJLmsBfNPkEKLNiXKbUiO,RPhnpZz.dFBM,ypJxriu.XPNyNZQcPYcgrFOkiTNWqJBUu.ETLpZyreAHaCoaz fXGwMrCKFoMdQABSHkHWwbSBzCLcSkMMdttHNqWfYCFILenzPiGzBLHDRxbJdpajNFeN"
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2019-05-02T15:46:09.542Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "9",
+            "|value": "father"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Charles Connor",
+        "|function": "legal guardian consent author"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. House",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "638e55da-32db-42fa-8bb3-dafb685ad8a3"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

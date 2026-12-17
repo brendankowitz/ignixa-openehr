@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fromMarkdown } from 'mdast-util-from-markdown';
-import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources, REFERENCE_READMES, refreshUrl, routeFor, srcsetUrls, syncDocs, transformMarkdown } from './sync-docs.mjs';
+import { buildAdrIndex, buildReferenceIndex, distPageFor, listSyncedSources as listSources, REFERENCE_READMES, refreshUrl, routeFor, srcsetUrls, syncDocs, transformMarkdown } from './sync-docs.mjs';
+
+// The listSyncedSources tests are about docs and README discovery; their repositories hold no roadmap page, so they
+// list none. syncDocs tests use fixture(), which holds the real one.
+const listSyncedSources = (repoRoot, references) => listSources(repoRoot, references, []);
 
 const REPO = 'https://github.com/brendankowitz/ignixa-openehr';
 const synced = new Map(
@@ -347,6 +351,72 @@ describe('listSyncedSources', () => {
       }
     });
   }
+
+  const roadmapRepo = () => trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'docs/roadmap/r.md']);
+
+  for (const [label, route, pattern] of [
+    ['a route outside roadmap/', 'guides/r', /docs\/roadmap\/r\.md.*"guides\/r".*roadmap\//s],
+    ['a route in reference/', 'reference/r', /docs\/roadmap\/r\.md.*"reference\/r"/s],
+    ['a non-canonical route name', 'roadmap/R.b', /docs\/roadmap\/r\.md.*"roadmap\/R\.b"/s],
+    ['a nested route', 'roadmap/a/b', /docs\/roadmap\/r\.md.*"roadmap\/a\/b"/s],
+  ]) {
+    it(`rejects ${label} in the roadmap page list`, async () => {
+      const repoRoot = await roadmapRepo();
+      try {
+        await assert.rejects(listSources(repoRoot, [], [{ source: 'docs/roadmap/r.md', route }]), pattern);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('rejects the same roadmap page listed twice, naming it', async () => {
+    const repoRoot = await roadmapRepo();
+    try {
+      await assert.rejects(
+        listSources(repoRoot, [], [{ source: 'docs/roadmap/r.md', route: 'roadmap/a' }, { source: 'docs/roadmap/r.md', route: 'roadmap/b' }]),
+        /docs\/roadmap\/r\.md.*more than once/s,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  // The path is used verbatim as the route map key and in the edit URL, so it must be the one canonical spelling.
+  for (const [label, source] of [
+    ['a ".." segment', 'docs/roadmap/../roadmap/r.md'],
+    ['a "." segment', 'docs/roadmap/./r.md'],
+    ['a leading "./"', './docs/roadmap/r.md'],
+    ['a leading "/"', '/docs/roadmap/r.md'],
+    ['backslashes', 'docs\\roadmap\\r.md'],
+    ['a subdirectory', 'docs/roadmap/sub/r.md'],
+    ['a file outside docs/roadmap/', 'docs/guides/y.md'],
+    ['docs/roadmap/ in another case', 'docs/Roadmap/r.md'],
+    ['a file that is not markdown', 'docs/roadmap/r.txt'],
+    ['no file name', 'docs/roadmap/.md'],
+  ]) {
+    it(`rejects a roadmap page path with ${label} (${source}) in the roadmap page list`, async () => {
+      const repoRoot = await roadmapRepo();
+      try {
+        await assert.rejects(
+          listSources(repoRoot, [], [{ source, route: 'roadmap/r' }]),
+          (error) => error.message.startsWith(`${source}: `) && /not a canonical repository path/.test(error.message),
+        );
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('accepts a dotted roadmap file name, which is why the page is listed with a fixed route', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'docs/roadmap/v0.1-follow-ups.md']);
+    try {
+      const sources = await listSources(repoRoot, [], [{ source: 'docs/roadmap/v0.1-follow-ups.md', route: 'roadmap/v0-1-follow-ups' }]);
+      assert.deepEqual(sources.at(-1).route, '/ignixa-openehr/roadmap/v0-1-follow-ups/');
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('REFERENCE_READMES', () => {
@@ -1673,8 +1743,8 @@ describe('buildAdrIndex', () => {
 
 describe('syncDocs', () => {
   /**
-   * A temporary git repository with two ADRs, a guide and every listed project README: the files are written, then
-   * `git add`ed, so every one of them is tracked.
+   * A temporary git repository with two ADRs, a guide, the roadmap page and every listed project README: the files
+   * are written, then `git add`ed, so every one of them is tracked.
    */
   const fixture = async () => {
     const repoRoot = await mkdtemp(path.join(tmpdir(), 'sync-docs-'));
@@ -1682,6 +1752,7 @@ describe('syncDocs', () => {
     await write(repoRoot, 'docs/adr/a.md', '# First\n\nbody\n');
     await write(repoRoot, 'docs/guides/.gitkeep', '');
     await write(repoRoot, 'docs/guides/sub/g.md', '# Guide\n\n[adr](../../adr/a.md) [src](../../../src/x.cs)\n');
+    await write(repoRoot, 'docs/roadmap/v0.1-follow-ups.md', '# Follow-ups\n\nbody\n');
     await write(repoRoot, 'src/x.cs', '');
     for (const { source } of REFERENCE_READMES) {
       await write(repoRoot, source, `# ${path.posix.basename(path.posix.dirname(source))}\n\nAbout it.\n`);
@@ -1710,7 +1781,7 @@ describe('syncDocs', () => {
       const index = await readFile(path.join(out, 'adr', 'index.md'), 'utf8');
       assert.match(index, /\[First\]\(\/ignixa-openehr\/adr\/a\/\)/);
       assert.ok(!index.includes('Guide'));
-      assert.equal(result.length, 3 + REFERENCE_READMES.length);
+      assert.equal(result.length, 4 + REFERENCE_READMES.length);
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
@@ -1757,6 +1828,49 @@ describe('syncDocs', () => {
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('roadmap page', () => {
+    const ROADMAP = 'docs/roadmap/v0.1-follow-ups.md';
+
+    // Astro's slugger drops the dot of `v0.1`, so the page is generated under a dot-free name and linked by that route.
+    it('publishes docs/roadmap/v0.1-follow-ups.md at roadmap/v0-1-follow-ups, links to and from it by site route, and clears stale output', async () => {
+      const repoRoot = await fixture();
+      const siteRoot = path.join(repoRoot, 'docs', 'site');
+      const out = path.join(siteRoot, 'src', 'content', 'docs');
+      await writeTracked(repoRoot, ROADMAP, '# v0.1 follow-ups\n\n[adr](../adr/a.md) [src](../../src/x.cs)\n');
+      await writeTracked(repoRoot, 'docs/adr/a.md', '# First\n\n[plan](../roadmap/v0.1-follow-ups.md#m3)\n');
+      await write(out, 'roadmap/stale.md', 'stale');
+      try {
+        const result = await syncDocs({ repoRoot, siteRoot });
+        assert.deepEqual(await readdir(path.join(out, 'roadmap')), ['v0-1-follow-ups.md']);
+        assert.equal(
+          await readFile(path.join(out, 'roadmap', 'v0-1-follow-ups.md'), 'utf8'),
+          `---\ntitle: "v0.1 follow-ups"\neditUrl: "${REPO}/edit/main/${ROADMAP}"\n---\n\n[adr](/ignixa-openehr/adr/a/) [src](${REPO}/blob/main/src/x.cs)\n`,
+        );
+        assert.match(await readFile(path.join(out, 'adr', 'a.md'), 'utf8'), /\[plan\]\(\/ignixa-openehr\/roadmap\/v0-1-follow-ups\/#m3\)/);
+        assert.deepEqual(
+          result.find((s) => s.repoRelativePath === ROADMAP),
+          { repoRelativePath: ROADMAP, title: 'v0.1 follow-ups', route: '/ignixa-openehr/roadmap/v0-1-follow-ups/' },
+        );
+        assert.ok(!(await readFile(path.join(out, 'adr', 'index.md'), 'utf8')).includes('follow-ups'));
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('fails naming the roadmap page when git does not track it, rather than publishing a site without it', async () => {
+      const repoRoot = await fixture();
+      git(repoRoot, 'rm', '-q', '--cached', '--', ROADMAP);
+      try {
+        await assert.rejects(
+          syncDocs({ repoRoot, siteRoot: path.join(repoRoot, 'docs', 'site') }),
+          (error) => error.message.startsWith(`${ROADMAP}: `) && /not tracked by git/.test(error.message),
+        );
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('project READMEs', () => {

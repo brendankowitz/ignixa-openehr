@@ -1,0 +1,55 @@
+{
+  "persistent_minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|code": "431",
+        "|value": "persistent"
+      }
+    ],
+    "minimal": [
+      {
+        "text": [
+          "vZ,spNqXNMSKVWcJwKJB.BHBWFmRGwvjZUiYMGXgHXgqOaEmS,bLIWNfjXlKvWTdsrGYTtGfzbsAGrStRcLpUpJbYqQU WLhVSkiE SsP.ZqsngRsRfLdqhgzmHMqSURAlJbeQIcLpBbHwogN UrRGeyGSlPPxUXJLjMMXgGclVTWbdmGqZMigGhCkUiMoGIFqvxuya rBpDKtTUNRKIFqpQuWwHLFTlqfXirAHBrAO.ZrhjYpVDOOAkn,JcCiC"
+        ],
+        "time": [
+          "2019-04-16T21:08:11.384Z"
+        ],
+        "language": [
+          {
+            "|terminology": "ISO_639-1",
+            "|code": "en"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|code": "en",
+        "|terminology": "ISO_639-1"
+      }
+    ],
+    "territory": [
+      {
+        "|code": "UY",
+        "|terminology": "ISO_3166-1"
+      }
+    ],
+    "composer": [
+      {
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "a3dce0d4-fa51-4ff2-9cce-93dd60437842",
+        "|name": "Dr. Yamamoto"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

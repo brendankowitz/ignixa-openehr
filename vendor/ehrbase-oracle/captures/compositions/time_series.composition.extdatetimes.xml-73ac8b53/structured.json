@@ -1,0 +1,108 @@
+{
+  "event_series": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "time_series": [
+      {
+        "any_event": [
+          {
+            "quantity": [
+              {
+                "|magnitude": 1.1,
+                "|unit": "mm3"
+              }
+            ],
+            "time": [
+              "2019-07-26T02:51:58.396Z"
+            ]
+          },
+          {
+            "quantity": [
+              {
+                "|magnitude": 2.2,
+                "|unit": "mm3"
+              }
+            ],
+            "time": [
+              "2019-07-26T02:51:58.396Z"
+            ]
+          },
+          {
+            "quantity": [
+              {
+                "|magnitude": 3.3,
+                "|unit": "mm3"
+              }
+            ],
+            "time": [
+              "2019-07-26T02:51:58.396Z"
+            ]
+          }
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|terminology": "IANA_character-sets",
+            "|code": "UTF-8"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|code": "en",
+        "|terminology": "ISO_639-1"
+      }
+    ],
+    "start_time": [
+      "2019-07-26T02:51:58.352Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|value": "bother",
+            "|code": "23"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Daniel Duncan",
+        "|function": "companion"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|id": "4eaf816d-2c57-47c2-a024-723fc9c0ea4f",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|name": "Dr. Yamamoto"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "matches-template-ids",
+  "title": "MATCHES on template ids",
+  "features": [
+    "matches",
+    "count"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/archetype_details/template_id/value MATCHES {'minimal_evaluation.en.v1', 'minimal_observation.en.v1'}",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(c/uid/value) FROM COMPOSITION c[archetype_details/template_id/value={'minimal_evaluation.en.v1' | 'minimal_observation.en.v1'}]",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        18
+      ]
+    ]
+  }
+}

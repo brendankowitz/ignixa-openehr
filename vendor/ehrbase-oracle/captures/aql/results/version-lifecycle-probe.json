@@ -1,0 +1,16 @@
+{
+  "id": "version-lifecycle-probe",
+  "title": "VERSION lifecycle_state (probe)",
+  "features": [
+    "version",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/lifecycle_state/value FROM VERSION v CONTAINS COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SELECT: VERSION path v/lifecycle_state/value is not supported"
+  }
+}

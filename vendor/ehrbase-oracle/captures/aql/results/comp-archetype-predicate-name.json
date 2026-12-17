@@ -1,0 +1,106 @@
+{
+  "id": "comp-archetype-predicate-name",
+  "title": "Archetype predicate with a name value",
+  "features": [
+    "predicate",
+    "contains",
+    "order-by"
+  ],
+  "q": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1, 'Minimal'] ORDER BY c/archetype_details/template_id/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1, 'Minimal'] ORDER BY c/archetype_details/template_id/value ASC",
+      "resultsize": 18
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "Minimal",
+        "minimal_action_2"
+      ],
+      [
+        "Minimal",
+        "minimal_action_2"
+      ],
+      [
+        "Minimal",
+        "minimal_action_2"
+      ],
+      [
+        "Minimal",
+        "minimal_admin.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_admin.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_admin.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_evaluation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_instruction.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_instruction.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_instruction.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_instruction.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ],
+      [
+        "Minimal",
+        "minimal_observation.en.v1"
+      ]
+    ]
+  }
+}

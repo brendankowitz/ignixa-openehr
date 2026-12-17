@@ -32,4 +32,7 @@ internal enum TokenKind
     LessOrEqual,
     Greater,
     GreaterOrEqual,
+
+    /// <summary>A terminology URI in MATCHES braces, read only on request; see <see cref="AqlLexer.TryReadUri"/>, which reports a malformed one as <see cref="Invalid"/>.</summary>
+    Uri,
 }

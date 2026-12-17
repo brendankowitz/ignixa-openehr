@@ -1,0 +1,626 @@
+# ADR 2613: From v0.1 to a competitive openEHR CDR with a comprehensive FHIR bridge
+
+**Status**: Accepted (revision 1)
+**Date**: 2026-12-17
+**Deciders**: @brendankowitz (objective); coordinator (engineering decisions within it)
+**Extends**: [ADR 2612](adr-2612-ignixa-openehr-architecture.md) (v0.1). ADR 2612's decisions stand unless this ADR revises them.
+
+## Intent
+
+The human set a new baseline objective on 2026-12-17: Ignixa openEHR must become a *competitive*
+openEHR server with a *comprehensive* FHIR bridge.
+
+- **Competitive** means a buyer comparing it with EHRbase (open source) or Better Platform
+  (commercial) finds no table-stakes gap for building clinical apps on it.
+- **Comprehensive** means it goes beyond blood pressure and lab, and beyond one-way polling from
+  one server type. It covers a recognised clinical data set in both directions, works with any
+  conformant FHIR R4 server, and can answer FHIR queries over openEHR data.
+
+**Who it is for.** Two audiences:
+
+- Teams building openEHR clinical apps and forms. They use web templates and FLAT/STRUCTURED, and
+  they lean heavily on AQL.
+- Integration teams who must keep FHIR and openEHR consistent without hand-written glue.
+
+**Why now.** v0.1 (main `efc4633d`) proved the architecture. The ADR 2612 Appendix B criteria
+pass, CNF CORE shows 0 failures, and the live compose E2E passes. Its deferred list is now the
+gap list.
+
+## Where v0.1 stands
+
+v0.1 already provides the following.
+
+**openEHR**
+- ITS-REST CORE endpoints, canonical JSON only:
+  - definition: ADL 1.4 upload and get;
+  - EHR, EHR_STATUS, COMPOSITION, CONTRIBUTION;
+  - versioned objects.
+- An AQL subset on SQL Server:
+  - parameters, multi-level CONTAINS, ORDER BY and LIMIT;
+  - unsupported constructs answer 400.
+- Multi-tenancy.
+- The InMemory and SQL Server stores, with SQL schema v4.
+
+**FHIR integration**
+- FHIR Connect v1.0.0 in both directions, through `$toopenehr`, `$tofhir` and `$commit`.
+- Patient→EHR subject linkage.
+- A hosted one-way polling sync from an Ignixa FHIR server, for blood pressure and lab only.
+  - It has fail-closed receipts and a failed-receipts admin endpoint.
+
+**Gaps**
+
+The CNF CORE run has 125 of its 265 tests under 19 distinct named exceptions (137 pass, 3 are
+skipped, 0 fail; see the [conformance report](../conformance-report.md)). The registry's 21 entries
+also include NE-011, which is harness configuration with no tests, and NE-012, which records the 3
+skips. The server-side ones are:
+- canonical XML and the non-canonical formats (NE-003, NE-014, NE-015);
+- template re-upload (NE-010, NE-013);
+- DIRECTORY (NE-023);
+- the ehr_id status code on versioned EHR_STATUS reads (NE-008): a malformed `ehr_id` answers 400
+  where the test expects 404.
+
+NE-011 is harness configuration (the runner enables a compatibility setting so the CNF
+`create new EHR` keyword works). It is not a server-side exception, and no test is under it.
+
+The rest are upstream placeholders, EHRbase-specific assertions and fixture defects.
+
+## Competitive baseline (research 2026-12-17; sources are listed at the end of this ADR)
+
+- **openEHR ITS-REST 1.1.0** was released on 2026-07-19. Better CDR 5.0 claims to follow it,
+  including item tags, the Admin API and the simplified formats. EHRbase documents 1.0.2.
+- **EHRbase** (open source, PostgreSQL) has:
+  - canonical JSON, FLAT/STRUCTURED and web templates. A third-party report says its FLAT
+    behaviour and its docs disagree, so being spec-exact is a differentiator;
+  - DIRECTORY, stored queries, experimental tags, an Admin API and the `OPTIONS` conformance
+    statement;
+  - AQL with DISTINCT, aggregates, functions, OR in CONTAINS, and AND/OR/NOT, LIKE and MATCHES in
+    WHERE. It has **no NOT in CONTAINS**;
+  - ATNA audit, multi-tenancy (Keycloak-bound) and ABAC as enterprise plugins;
+  - no FHIR bridge: it was archived in 2024.
+- **Better Platform** splits an openEHR CDR from a FHIR operational repository. It adds Studio
+  (form and AQL builders), ABAC, hybrid semantic search and an MCP server.
+- **openFHIR** is a stateless FHIR Connect engine, not a data repository.
+  - It supports FHIR STU3, R4, R4B and R5.
+  - It translates FHIR search to AQL and serves FHIR only through a HAPI or Firely plugin.
+  - It ships an IPS/EHDS demo.
+  - Kafka queue integration, terminology, mapping insights and RBAC are enterprise-only.
+- **IPS v2.0.1 (R4):**
+  - Required sections: problems, allergies, medication summary.
+  - Recommended sections: immunizations, results, procedures.
+  - Supporting resources: Organization, Practitioner, PractitionerRole, DocumentReference.
+
+**Where Ignixa can win:**
+- One product with the CDR, the FHIR facade, the mappings and two-way sync, with no plugin
+  servers and no enterprise gating.
+- SQL Server and .NET.
+- Tenancy without Keycloak.
+- Published, reproducible SQL Server benchmarks with the workload, hardware and data sizes
+  documented. EHRbase already publishes [load-test results](https://ehrbase.github.io/ehrbase-load-test/).
+- Spec-exact ITS-REST 1.1.0 formats.
+
+## Goals
+
+The objective is divided into four milestones. Each milestone is a set of product PRs to `main`,
+and each closes with integrated acceptance at the main head.
+
+### M1 (v0.2): developer adoption, so apps and forms can be built on it
+
+1. **Simplified Data Templates (SDT).**
+   - Web template generation from an OPT: `GET /definition/template/adl1.4/{id}` with
+     `Accept: application/openehr.wt+json`.
+   - The FLAT and STRUCTURED composition formats, for both reading and writing, on the composition
+     and contribution endpoints. They follow the openEHR SDT specification and ITS-REST media
+     types and `format` handling.
+2. **Canonical XML** for every RM type the API accepts or returns. The XSDs come from the openEHR
+   ITS-XML release. RAW_XML and TDD are not part of M1.
+3. **Template lifecycle.**
+   - Re-upload behaviour as CNF expects.
+   - An admin path to replace or delete a template that no data references.
+   - ADL 1.4 template listing with metadata.
+4. **ITS-REST 1.1.0 completeness.**
+   - DIRECTORY (FOLDER) as a versioned object, with `If-Match` and RM validation.
+   - Stored queries, under `definition/query`: store, list, get, and execute by qualified name and
+     version.
+   - Item tags (ITEM_TAG, new in EHR API 1.1.0).
+   - The Admin API, including physical delete of an EHR and its history or of a composition, for
+     GDPR. Physical delete is distinct from logical deletion and is always audited.
+   - The System API `OPTIONS` conformance statement.
+   - Template `/example` data generation.
+   - AQL guardrails: a default and a maximum `LIMIT`/fetch, applied to both ad-hoc and stored
+     queries.
+5. **AQL breadth**, to AQL 1.1 as far as is practical:
+   - CONTAINS with AND and OR. NOT is optional, because EHRbase lacks it too;
+   - NULL and literals in SELECT;
+   - WHERE with AND, OR, NOT, EXISTS, LIKE and MATCHES;
+   - aggregates (COUNT, MIN, MAX, AVG and SUM) and DISTINCT;
+   - string, temporal and arithmetic functions;
+   - TOP/LIMIT/OFFSET;
+   - VERSION and VERSIONED_OBJECT queries, including all versions;
+   - EHR and composition metadata paths.
+
+   This runs on SQL Server with indexes good enough for population queries (see M3 for numbers).
+   Unsupported constructs keep answering 400 with a named reason.
+6. **Conformance.** CNF server-side named exceptions go to zero, except those kept with a
+   primary-spec citation, and the CNF suites beyond CORE
+   that cover what M1 adds are added (STANDARD profile: AQL, DIRECTORY, simplified formats) where
+   upstream provides them.
+
+### M2 (v0.3): a comprehensive FHIR bridge
+
+1. **Generic FHIR source and target.** Sync works with any FHIR R4 server that supports
+   `_history`, such as Ignixa, HAPI FHIR and Azure Health Data Services. It is not limited to
+   Ignixa. The E2E suite runs against at least Ignixa and HAPI.
+2. **Reverse sync (openEHR → FHIR).**
+   - Committed compositions in a configured template set are mapped with `$tofhir` semantics and
+     written to the configured FHIR server.
+   - The write goes through a transactional outbox: the outbox row is written in the commit
+     transaction, so nothing is lost. Delivery is at-least-once, not exactly-once. Target writes
+     are idempotent (conditional create or update keyed by stable ids, version-aware), so a
+     redelivery produces no duplicate resources.
+   - Updates and deletes propagate.
+   - It is loop-safe with forward sync: FEEDER_AUDIT and FHIR `meta.source` provenance stop an
+     echo.
+3. **Event-driven forward sync** where the source supports R4B/R5 topic-based Subscriptions (via
+   the R4 backport IG), with `_history` polling as the fallback. Ignixa has no Subscriptions
+   (ADR 2612), so for Ignixa polling stays the mechanism.
+   - Both directions get a queue abstraction with a dead-letter area and bounded retries, which
+     generalises v0.1's receipts.
+   - The first transport is in-process plus SQL. A broker adapter (Azure Service Bus or Kafka) is
+     a follow-up.
+   - Operations return partial-success OperationOutcome responses, as openFHIR does.
+4. **Clinical coverage: the International Patient Summary (IPS) set** of FHIR Connect mappings
+   and OPTs, in both directions:
+   - AllergyIntolerance, Condition, MedicationStatement and MedicationRequest, Immunization,
+     Procedure, Observation (the vital-signs panel, labs, social history), DiagnosticReport,
+     Encounter;
+   - the Patient demographics needed for linkage.
+
+   Archetypes come from CKM. The licence obligations are below.
+5. **FHIR Connect parity.**
+   - The constructs v0.1 rejects are implemented where the spec defines them.
+   - Every mapping in the vendored mapping-lib corpus loads, or is rejected for a reason the
+     specification gives.
+6. **A FHIR read and search facade over openEHR data.**
+   - `GET /fhir/{Type}/{id}` and a defined search-parameter subset for the IPS resource types.
+   - Each request is answered by translating to AQL and mapping the results with `$tofhir`, with
+     no copy of the data.
+   - Results are read-only and paged.
+   - It also serves IPS `Patient/$summary`.
+   - FHIR R4 is required. R4B and R5 are M4.
+7. **Terminology.** A terminology port (C-TERM) that the mappings use for code translation and
+   validation. It is a small interface in Core that FhirConnect depends on. Application or
+   infrastructure code implements it.
+   - It is backed by a configured FHIR terminology server (`$translate`, `$validate-code`,
+     ConceptMap).
+   - A local ConceptMap file is the offline fallback.
+8. **Bulk.**
+   - FHIR `$export` (bulk NDJSON) of openEHR data mapped to FHIR.
+   - A bulk import of FHIR NDJSON into openEHR, through the same receipts and fail-closed rules as
+     sync.
+
+### M3 (v0.4): production readiness
+
+1. **Authorization.**
+   - OAuth2/OIDC with SMART on FHIR v2 scopes, mapped onto the openEHR resources
+     (`patient/`, `user/`, `system/`).
+   - A policy hook for attribute-based access control: tenant, EHR, template and composer.
+   - Consent checks for the FHIR facade and export.
+2. **Audit.**
+   - Every read, write, query and admin action records an audit event as FHIR AuditEvent,
+     following IHE BALP.
+   - Audit events can be queried by administrators.
+   - Audit records never contain clinical payloads or secrets.
+3. **Performance.**
+   - A repeatable benchmark harness in the repo.
+   - Published numbers for commit throughput, AQL p50/p95 on representative population queries,
+     and FHIR facade latency, at 1M and 10M compositions on SQL Server.
+   - Fixes for the hot spots it finds.
+4. **Operations.**
+   - A Helm chart.
+   - Documented high availability: a stateless web tier, SQL Server HA, and the single sync runner
+     per tenant enforced by a SQL lease, which replaces F171's operator rule.
+   - Backup and restore.
+   - Zero-downtime schema migrations.
+5. **Security.**
+   - Close the v0.1 hardening follow-ups that the follow-up list marks M3 (F231 build context and
+     F189 among them).
+   - A `deep` threat audit, which needs the human's yes.
+   - An external penetration test. Only the human can commission it, so it is recorded as a human
+     action.
+
+### M4 (v1.0): breadth
+
+1. ADL2/OPT2 templates, through the Templates library and the API.
+2. Demographics. The decision recorded here: FHIR Patient/Person/Practitioner is the demographic
+   master, with an openEHR demographic API facade over it, so there are not two demographic
+   stores. This gets its own design addendum before work starts.
+3. A PostgreSQL storage provider, alongside SQL Server, behind the same store contract.
+4. FHIR R5 for the bridge and the facade. R6 follows when it is published.
+5. Tooling differentiators:
+   - an AQL console and a mapping tester in the docs site or an admin UI;
+   - mapping-state export/import with versioning;
+   - an MCP server over the CDR and the facade, gated by the M3 authorization.
+
+   Each gets an addendum.
+
+## Non-goals and anti-goals
+
+**Non-goals**
+- Deployment to any hosted environment.
+- Changes to the ignixa-fhir repository. A Subscriptions engine for Ignixa would be a separate
+  proposal there.
+- An archetype or template authoring tool, or a form builder.
+- HL7 v2 or CDA ingestion.
+
+**Anti-goals.** Any of these would make the work a failure even if every feature exists:
+- dropping or altering clinical data silently, in any direction (AGENTS.md);
+- a competitive number reached by weakening a v0.1 guarantee: fail-closed receipts, subject-link
+  identity, tenant isolation, or redaction;
+- a runtime dependency on EHRbase, openFHIR or Better.
+
+## Constraints
+
+- .NET 10, the Ignixa NuGet packages, SQL Server first, and the existing project layout and
+  ownership areas.
+- **Licences.**
+  - CKM archetypes are CC-BY-SA 3.0. Vendored OPTs and archetypes keep their attribution and
+    licence file, and templates we derive from them are shared alike.
+  - The AQL ANTLR grammar stays out of the codebase (ADR 2612).
+  - No GPL code.
+- **Test oracle (new decision).** EHRbase (Apache-2.0) may be run locally, in docker, as a
+  *differential oracle* for web templates, FLAT/STRUCTURED and AQL results.
+  - Its outputs are committed as fixtures with their provenance.
+  - It is never a runtime or CI dependency.
+
+## Approaches considered
+
+1. **Milestone waves in adoption order: M1 formats and REST first, then the bridge, then
+   production.** *Chosen.*
+   - Formats and AQL are what decide whether a developer adopts an openEHR server at all.
+   - They also unblock the largest CNF gap.
+   - The bridge work then builds on a complete server.
+2. **Bridge first.** This leads with the differentiator. It was rejected because without
+   web templates, FLAT and AQL breadth, nobody builds apps on the CDR, and the bridge has nothing
+   to bridge. Bridge workstreams that don't depend on M1, such as the generic FHIR source and the
+   IPS mapping authoring, may start in M1's later waves when capacity allows.
+3. **Clinical vertical slices,** delivering each IPS area end to end across formats, AQL and the
+   bridge. Rejected: it spreads every owner across every slice, and serialises the shared
+   foundations (SDT, AQL engine, outbox) behind the first slice.
+
+## Architecture additions
+
+- **`src/Core/Ignixa.OpenEhr.Sdt`** (new project). Web template generation from
+  `OperationalTemplate`, and FLAT/STRUCTURED (de)serialization to and from typed RM, which
+  reuses the composition builder in `Paths`. It is pure, depends on no Domain code, and has the
+  same budgeted parsing discipline as Templates.
+- **`Serialization`** gains canonical XML (`RmXml`) beside `RmJson`, with the same
+  semantic-equality and byte-exact temporal rules.
+- **`Aql`** gains the grammar and AST for the M1 features. The **SQL compiler and executor** in
+  `DataLayer.SqlServer` gain the matching translation, the indexes, and query-plan budgets.
+- **Domain/Application** gain ports and handlers for:
+  - folders (DIRECTORY), stored queries, template lifecycle and physical delete (M1);
+  - the outbox, the reverse-sync job and the FHIR facade (M2);
+  - the authorization policy and audit sink (M3).
+
+  InMemory implements every port. SQL Server implements them through migrations 0005 onward.
+- **Api/Web** gain:
+  - the media types and `format` negotiation;
+  - the definition/query, directory and admin routes;
+  - the FHIR facade routes under `/tenant/{id}/fhir/`;
+  - SMART/OIDC authentication and the audit middleware.
+- **FhirConnect** gains the remaining constructs, the IPS mapping set, and terminology calls
+  through the C-TERM port. The interface lives in Core; Application or infrastructure code
+  implements it.
+- **Client SDK** gains the new endpoints and formats.
+- **deploy/** gains HAPI FHIR as a second source in compose and, in M3, a Helm chart.
+
+## Contracts
+
+Named now. The owning author refines member names, and a semantic change needs a new revision from
+the coordinator.
+
+**C-SDT@1**
+- `WebTemplate WebTemplateGenerator.Generate(OperationalTemplate, WebTemplateOptions)`.
+- `IFlatFormat` / `IStructuredFormat`, each with:
+  - `Read(JsonElement, WebTemplate, …) → Composition` plus issues;
+  - `Write(Composition, WebTemplate, …) → JSON`.
+- Issues use the Templates diagnostic shape: a path, a code and a fixed message.
+- Unknown keys are refused, never dropped.
+
+**C-XML@1**
+- `RmXml.Read`/`Write` for the RM types `RmJson` covers.
+- Canonical namespaces and xsi:type, budgeted parsing (`DepthLimitedXmlReader`), and no DTDs or
+  external entities.
+
+**C-AQL@2**
+- AST additions for the M1 features.
+- An `AqlFeature` enumeration that the compiler declares support against, so the parser and the
+  compiler can ship independently and unsupported features still answer 400.
+
+**C-DOMAIN@3** (additive to @2)
+- `IFolderStore` (versioned DIRECTORY), `IStoredQueryStore`, and `ITemplateLifecycle`
+  (replace/delete only when the template is unreferenced).
+- `IPhysicalDelete`: audited, tenant-scoped, and refused while a subject-link association is
+  pending.
+- Each store declares its capability with a marker, as `IEnforces*` does in v0.1, so an
+  unimplemented store answers 501 and never a partial behaviour.
+
+**C-API@2**
+- Media types: `application/openehr.wt+json`, `application/openehr.wt.flat+json` and
+  `application/openehr.wt.structured+json`, plus `application/xml` for canonical XML. The exact
+  strings come from ITS-REST and are verified at implementation.
+- The `format` query parameter, which the spec gives precedence over the Content-Type.
+
+**M2 and M3 contracts** (C-BRIDGE@1 for the outbox and reverse sync, C-FACADE@1, C-TERM@1,
+C-AUTHZ@1, C-AUDIT@1) are designed in a short addendum before their wave, once M1's shapes have
+settled. C-TERM is a Core interface that FhirConnect depends on; Application or infrastructure
+supplies its implementations.
+
+## Acceptance
+
+Every check is observed at the integrated main head of its milestone.
+
+### M1
+1. **Web templates.** Every CNF `valid_templates` OPT produces a web template. Generator output
+   matches the EHRbase-oracle fixtures for a committed sample of at least 10 templates, using
+   semantic JSON equality on the specified fields. Differences are documented per field.
+2. **FLAT and STRUCTURED.**
+   - Every CNF valid canonical composition converts canonical → FLAT → canonical and
+     canonical → STRUCTURED → canonical with semantic equality.
+   - The oracle FLAT/STRUCTURED fixtures parse to the same canonical composition.
+   - A FLAT/STRUCTURED POST, GET and PUT works end to end through the API.
+3. **Canonical XML.**
+   - Every CNF XML fixture parses and validates against the ITS-XML XSDs.
+   - JSON ↔ XML round-trips are semantically equal.
+   - XML is accepted and returned on every endpoint that serves RM.
+4. **CNF.**
+   - Resolve NE-003, NE-008, NE-010, NE-013, NE-014 and NE-023, plus the FLAT, STRUCTURED and
+     canonical XML parts of NE-015. NE-015's RAW_XML, TDD and EHRbase ECIS cases remain cited
+     exceptions; RAW_XML and TDD are out of M1 scope. Any other exception may be kept only with a
+     primary-spec citation and is then recorded as an upstream CNF issue. NE-011 is tracked
+     separately as harness configuration. The API author (m1-10a) owns NE-008.
+   - The re-run shows 0 failures, with pass counts going up by the resolved tests.
+   - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
+     that are upstream or fixture defects only.
+5. **AQL.**
+   - The M1 feature list passes on SQL Server.
+   - A differential AQL corpus (at least 100 queries over the CNF data) matches the EHRbase-oracle
+     result sets.
+   - The AQL README lists the remaining unsupported constructs.
+6. **REST completeness.**
+   - Implemented, with Api, Client SDK, InMemory and SQL tests:
+     - stored queries;
+     - DIRECTORY;
+     - item tags;
+     - the Admin API;
+     - the `OPTIONS` conformance statement;
+     - template `/example`;
+     - template lifecycle;
+     - AQL guardrails.
+   - Physical delete is shown to remove the data and to write an audit record.
+7. **Docs.** The site and getting-started guide cover web templates, FLAT and AQL. There are no
+   agent names in published pages (the F211 guard, extended to the new names).
+8. **Ignixa alignment**, added by [Amendment 1](#amendment-1-ignixa-alignment). Alignment items A1
+   to A4 are merged, each with the existing test suites passing unchanged.
+
+### M2
+1. Forward and reverse sync E2E against both Ignixa and HAPI, in compose:
+   - create, update and delete propagate both ways;
+   - there are no echo loops;
+   - a re-run is idempotent;
+   - an outbox crash test shows no loss, and redelivery after the crash leaves no duplicate target
+     resources, because target writes are idempotent. Delivery is at-least-once, and the test does
+     not claim exactly-once.
+2. The IPS mapping set round-trips each resource type on committed fixtures, in both directions.
+   Fidelity and issues are reported, with no silent drops.
+3. FHIR Connect: every mapping in the vendored corpus loads, or is rejected with a reason the
+   specification gives.
+4. The FHIR facade serves read, the documented search subset for the IPS types, and
+   `Patient/$summary` producing a valid IPS Bundle. This is covered by E2E tests and paging, and
+   the Bundle validates with the Ignixa validator against the IPS profiles.
+5. Terminology translation is exercised by at least one mapping E2E with a configured terminology
+   server, plus the offline ConceptMap fallback.
+6. Bulk `$export` and bulk import run E2E.
+
+### M3
+1. SMART on FHIR v2 scopes and ABAC policy: per-scope tests, cross-tenant and cross-patient
+   denial tests, and consent tests on the facade and export.
+2. AuditEvent records for every action class, queryable, with no clinical payload or secret in
+   them (tested).
+3. The benchmark harness runs in the repo, and the published numbers sit in the docs with their
+   hardware and data shape.
+4. The Helm chart installs on kind in CI or E2E. The SQL-lease single runner is tested.
+5. The threat audit (standard, or deep if the human says yes) has 0 confirmed findings open. The
+   external penetration test is listed as a human action.
+
+### M4
+Each item gets its acceptance criteria in its design addendum.
+
+## Decisions on open questions (coordinator calls, revision 1; the human may overrule)
+
+1. **One writer per record in two-way sync.**
+   - Data is owned where it originated:
+     - A FHIR-originated composition is never published back to FHIR.
+     - An openEHR-originated composition is published to FHIR. A FHIR-side edit to such a
+       resource is not ingested; it becomes a visible conflict receipt. It is never merged
+       silently.
+   - F179 becomes enforced: an openEHR API edit to a FHIR-synced composition answers 409, unless
+     the tenant sets an explicit override that records provenance.
+   - Topology: by default one FHIR endpoint per tenant serves as both source and target. Distinct
+     endpoints are allowed. FHIR-originated data is never relayed on to a different target.
+2. **Platform and performance targets.**
+   - Supported databases: SQL Server 2022 and Azure SQL at compatibility level 160. The level-130
+     floor is lifted in M1. SQL Server 2025 native JSON indexes are an optional optimisation.
+   - Initial targets, on a documented 8-core dev box:
+     - commit of one composition: p95 < 200 ms;
+     - EHR-scoped AQL: p95 < 200 ms;
+     - a population AQL query with one archetype-path predicate over 1M compositions:
+       p95 < 2 s.
+   - The 10M run is best-effort on the same box, published with its hardware.
+   - M1's SQL Server AQL work runs a 1M benchmark and builds the path-index side table only if
+     JSON_VALUE misses the target.
+3. **GDPR physical delete.**
+   - It removes every version of the EHR or composition, its contributions' references, its
+     associations, and any receipt data derived from it.
+   - It leaves a tombstone holding only the tenant, the deleted id, the time, the actor and a
+     reason code. The tombstone has no clinical content and no raw source identifiers. It also
+     holds HMAC'd source keys, so a later sync re-ingest is refused visibly instead of
+     resurrecting the data.
+   - "Pending" in C-DOMAIN@3 means a receipt in the Pending state for that EHR. The delete is
+     refused until that receipt settles.
+   - In M2, physical delete propagates through the outbox only to FHIR resources that originated
+     in openEHR. FHIR-originated data on the FHIR server stays the source's responsibility, and
+     this is documented.
+4. **EHRs without a FHIR Patient subject.**
+   - Reverse sync skips them, with a visible "no FHIR subject" receipt.
+   - The facade serves only EHRs linked to a FHIR Patient.
+   - Creating the Patient on the target is a follow-up option.
+5. **IPS profile conformance.**
+   - The output targets IPS 2.0.1 (R4) profiles and is validated with the Ignixa validator.
+   - Must-support coverage is tracked per resource type, with documented gaps.
+6. **Scopes and consent** (settled in the M3 addendum).
+   - Scopes:
+     - openEHR endpoints use the SMART on openEHR scope syntax where the spec defines it;
+     - the FHIR facade uses SMART v2.
+   - Consent comes from FHIR Consent resources on the linked FHIR server, read through the policy
+     hook. A local override store is optional.
+7. **The v0.1 follow-up list** is committed with this ADR as
+   [`docs/roadmap/v0.1-follow-ups.md`](../roadmap/v0.1-follow-ups.md). M3's security scope is that
+   list's hardening items marked M3 plus the audit results.
+
+## Amendment 1: Ignixa alignment
+
+Decided by @brendankowitz on 2026-12-17. The accepted revision above stays in force, and its
+revision-1 baseline decisions are retained except as amended here. This amendment adds standing
+rules for parsers and visitors, four swaps (A1 to A4) that M1 must finish, and M1 acceptance
+criterion 8.
+
+> our Ignixa Fhirpath was also efficient because of our Immutable Context and Visitor pattern exeuction design too. Yes I think you should reuse the existing Ignixa libraries where the functionality existed there, and move these libraries towards these stable patterns
+
+### Context
+
+[ADR 2612](adr-2612-ignixa-openehr-architecture.md) weighed the official AQL ANTLR grammar
+(CC BY-SA) against hand-written parsing. It did not weigh
+[Superpower](https://github.com/datalust/superpower), the Apache-2.0 tokenizer and parser-combinator
+library that Ignixa.FhirPath uses. Superpower lets us write new grammars from the specification
+prose, so the ANTLR grammar stays out of the codebase.
+
+The survey below reads the main snapshot `4b91d1ac`. Sizes are approximate and are not acceptance
+thresholds.
+
+### Standing rules
+
+- **Reuse published Ignixa capabilities.** Whenever Ignixa already provides a capability, reuse it
+  from the published NuGet packages (0.6.108 was the latest when this was decided), and do not
+  rebuild it. Make no change to ignixa-fhir; if something needs a change there, wait for an
+  upstream release.
+- **Superpower for parsers we own.** Write tokenizer and combinator grammars from the
+  specification prose, not from any upstream grammar or source.
+- **Immutable ASTs and a public visitor.** Each parser's AST is immutable. Each AST has a public
+  `I<X>ExpressionVisitor<TContext,TOutput>` and a default base visitor, for scanning, evaluation and
+  compilation or lowering. They follow `IFhirPathExpressionVisitor` and
+  `DefaultFhirPathExpressionVisitor` in Ignixa.FhirPath.
+- **Immutable per-operation context.** A context record is threaded through the visitor. Its
+  `With...` methods return a new context, as `EvaluationContext` does. A visitor keeps no mutable
+  fields for per-operation state.
+- **Guarantees for untrusted-input parsers.**
+  - Parse time is linear: no unbounded backtracking, and `Try` only with bounded lookahead.
+  - An explicit guard on recursion and nesting depth.
+  - The current length and size budgets stay in force.
+  - Error messages are fixed and never echo the input.
+  - A swap preserves behaviour: the existing test suites pass unchanged.
+- **Not duplicates.** The Templates library (the openEHR constraint model) and Serialization
+  (openEHR RM canonical JSON and XML) do not repeat the FHIR-specific Ignixa.Serialization,
+  Validation and Specification packages. They stay.
+- **`CultureNeutral.cs` stays** until the published Ignixa parses invariantly.
+
+### Swaps
+
+All four swaps are M1 work, each behind its frozen contract, so work in flight is not disrupted.
+The ADL2 and ODIN grammars in M4 follow these rules from the start.
+
+| Item | Today (about) | Change | When |
+|---|---|---|---|
+| A1: AQL parser | [`AqlLexer`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Parsing/AqlLexer.cs) 260 lines, LL(1) [`AqlQueryParser`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Parsing/AqlQueryParser.cs) 1,100, [`AqlFeatureScanner`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Aql/Ast/AqlFeatureScanner.cs) 320 | Superpower behind the frozen AST. C-AQL@3 is additive to C-AQL@2: the public `IAqlExpressionVisitor<TContext,TOutput>` and a default base visitor ship with A1, over the frozen AST. `AqlFeatureScanner` is reimplemented as a visitor. | After the in-flight AQL grammar and AST work (q6b) |
+| A2: SQL Server AQL compiler | [`AqlSqlCompiler`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/DataLayer/Ignixa.OpenEhr.DataLayer.SqlServer/AqlSqlCompiler.cs), over 1,200 lines with its partial files, with a mutable `_variables` | A visitor over the AST and an immutable compilation context. | After the SQL compiler and guardrails baseline (m1-07) |
+| A3: FhirConnect write-side path parser | [`Writing/FhirPathParser.cs`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.FhirConnect/Writing/FhirPathParser.cs) 330 lines | Reuse the public Ignixa.FhirPath parser and AST. A visitor validates the subset the write side supports. The read side already uses Ignixa.FhirPath. | When staffed |
+| A4: archetype path parser | [`ArchetypePathParser`](https://github.com/brendankowitz/ignixa-openehr/blob/4b91d1ac/src/Core/Ignixa.OpenEhr.Paths/ArchetypePathParser.cs) 480 lines | Superpower. | When staffed |
+
+### Consequences
+
+- The parsers share one approach, so there is less to maintain.
+- The solution gains one new dependency, Superpower, managed centrally. Its version matches the
+  Superpower dependency declared by the published Ignixa.FhirPath 0.6.108. The implementing author
+  verifies that version from the published package's nuspec, not from the shared cache, which holds
+  a local build.
+- Combinators can hide backtracking or recursion costs. The guarantees above are the mitigation.
+
+## What is left to the builder
+
+- Internal algorithms, member names and test design.
+- How each format maps edge cases, provided the result is fail-closed and refused cases are
+  named.
+- Which STANDARD CNF suites exist upstream, and which apply.
+- Exact ITS-REST media-type strings and status codes, verified against the spec at the pinned
+  release.
+
+## Risks
+
+- **Specification ambiguity.** The SDT, FLAT and web-template details are partly defined by
+  EHRbase and Better behaviour. The oracle fixtures reduce this risk, and each divergence is
+  documented.
+- **AQL performance on SQL Server's JSON storage.** M3 measures it. If generic JSON indexing is
+  not enough, the fix is a path-index side table, designed in M1's AQL work.
+- **Scope size.** Milestones are gated: M2 starts its dependent waves only after M1's acceptance
+  passes, and the same applies to M3 after M2.
+
+## Sources
+
+The competitive baseline above rests on these pages, as read on 2026-12-17.
+
+**openEHR specifications**
+- [ITS-REST Release 1.1.0](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0)
+- [EHR API](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html)
+- [Definition API](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/definition.html)
+- [Query API](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/query.html)
+- [Admin API](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/admin.html)
+- [System API](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/system.html)
+- [Simplified formats](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/simplified_formats.html)
+- [AQL](https://specifications.openehr.org/releases/QUERY/latest/AQL.html)
+- [CNF](https://specifications.openehr.org/releases/CNF/development)
+
+**EHRbase**
+- [README](https://raw.githubusercontent.com/ehrbase/ehrbase/develop/README.md)
+- [CHANGELOG](https://raw.githubusercontent.com/ehrbase/ehrbase/develop/CHANGELOG.md)
+- [Releases](https://github.com/ehrbase/ehrbase/releases)
+- [openEHR REST](https://docs.ehrbase.org/docs/EHRbase/Explore/openEHR-REST)
+- [Simplified data template](https://docs.ehrbase.org/docs/EHRbase/Explore/Simplified-data-template/WebTemplate)
+- [Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
+- AQL: [configuration](https://docs.ehrbase.org/docs/EHRbase/Explore/AQL/Configuration),
+  [SELECT](https://docs.ehrbase.org/docs/EHRbase/Explore/AQL/Select),
+  [CONTAINS](https://docs.ehrbase.org/docs/EHRbase/Explore/AQL/Contains),
+  [WHERE](https://docs.ehrbase.org/docs/EHRbase/Explore/AQL/Where)
+- Enterprise features: [ATNA](https://docs.ehrbase.org/docs/EHRbase/Enterprise-Features/ATNA),
+  [multi-tenancy](https://docs.ehrbase.org/docs/EHRbase/Enterprise-Features/Multi-Tenancy)
+- [ABAC plugin, in the project documentation](https://ehrbase.readthedocs.io/_/downloads/en/latest/pdf/)
+- [Archived FHIR Bridge](https://github.com/ehrbase/fhir-bridge)
+- [Third-party report on FLAT format documentation](https://github.com/platzhersh/oehrpy/blob/main/docs/ehrbase-issues/001-flat-format-documentation-gap.md)
+
+**Better**
+- [Better Platform CDR, ODR and MCP preview](https://www.better.care/blog-en/better-platform-cdr-odr-mcp-preview/)
+- [Better Platform](https://www.better.care/better-platform/)
+- Studio: [AQL builder](https://docs.better.care/studio/connect-in-studio/aql-builder-overview/),
+  [understanding data](https://docs.better.care/studio/connect-in-studio/understanding-data/)
+
+**openFHIR**
+- [Repository](https://github.com/openFHIR/openfhir)
+- [Enterprise and open source editions](https://open-fhir.com/documentation/latest/enterprise.html)
+- [AQL](https://open-fhir.com/documentation/latest/aql.html)
+- [Messaging](https://open-fhir.com/documentation/latest/messaging.html)
+- [Releases](https://open-fhir.com/documentation/latest/releases.html)
+- [IPS and EHDS demo](https://open-fhir.com/ehds)
+- [FHIR Connect mapping library](https://github.com/SevKohler/FHIRconnect-mapping-lib)
+
+**International Patient Summary**
+- [IPS 2.0.1](https://hl7.org/fhir/uv/ips/)
+- [Structure of the IPS](https://build.fhir.org/ig/HL7/fhir-ips/en/Structure-of-the-International-Patient-Summary.html)

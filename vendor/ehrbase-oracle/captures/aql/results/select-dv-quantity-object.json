@@ -1,0 +1,105 @@
+{
+  "id": "select-dv-quantity-object",
+  "title": "DV_QUANTITY objects",
+  "features": [
+    "object-select",
+    "order-by"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude DESC",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude DESC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/magnitude",
+        "name": "#0"
+      },
+      {
+        "path": "ev/data[at0001]/items[at0002]/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        82.4,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 82.4
+        }
+      ],
+      [
+        82.4,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 82.4
+        }
+      ],
+      [
+        80.7,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 80.7
+        }
+      ],
+      [
+        80.7,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 80.7
+        }
+      ],
+      [
+        79.3,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 79.3
+        }
+      ],
+      [
+        79.3,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 79.3
+        }
+      ],
+      [
+        78.5,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 78.5
+        }
+      ],
+      [
+        78.5,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 78.5
+        }
+      ],
+      [
+        78.5,
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 78.5
+        }
+      ]
+    ]
+  }
+}

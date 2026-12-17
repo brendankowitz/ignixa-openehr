@@ -1,0 +1,16 @@
+{
+  "id": "fn-concat",
+  "title": "CONCAT in SELECT",
+  "features": [
+    "function-string",
+    "boundary-probe"
+  ],
+  "q": "SELECT CONCAT(c/name/value, '-', c/archetype_details/template_id/value) FROM COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

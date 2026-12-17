@@ -1,0 +1,28 @@
+{
+  "id": "comp-unknown-archetype",
+  "title": "Archetype predicate with no data",
+  "features": [
+    "predicate",
+    "empty"
+  ],
+  "q": "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.test_all_types.v1]",
+  "ordered": true,
+  "status": 200,
+  "outcome": "empty",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.test_all_types.v1]",
+      "resultsize": 0
+    },
+    "columns": [
+      {
+        "path": "c",
+        "name": "#0"
+      }
+    ],
+    "rows": []
+  }
+}

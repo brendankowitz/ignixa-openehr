@@ -1,0 +1,44 @@
+{
+  "id": "limit-aggregate-grouped",
+  "title": "LIMIT over a grouped aggregate",
+  "features": [
+    "limit",
+    "count",
+    "grouping",
+    "order-by"
+  ],
+  "q": "SELECT c/archetype_details/template_id/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value DESC LIMIT 2",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/archetype_details/template_id/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value DESC LIMIT 2",
+      "fetch": 2,
+      "offset": 0,
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "c/archetype_details/template_id/value",
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "minimal_observation.en.v1",
+        9
+      ],
+      [
+        "minimal_instruction.en.v1",
+        9
+      ]
+    ]
+  }
+}

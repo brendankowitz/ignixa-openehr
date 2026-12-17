@@ -1,0 +1,17 @@
+{
+  "id": "where-not-exists-probe",
+  "title": "NOT EXISTS (probe)",
+  "features": [
+    "where-exists",
+    "where-not",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE NOT EXISTS c/context/participations",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: WHERE: EXISTS operator is not supported"
+  }
+}

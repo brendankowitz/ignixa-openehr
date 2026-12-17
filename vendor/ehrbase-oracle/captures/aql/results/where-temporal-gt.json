@@ -1,0 +1,154 @@
+{
+  "id": "where-temporal-gt",
+  "title": "Date-time greater than (offset-aware)",
+  "features": [
+    "temporal-compare",
+    "where-compare",
+    "order-by"
+  ],
+  "q": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value > '2021-10-01T00:00:00Z' ORDER BY c/context/start_time/value, c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value > '2021-10-01T00:00:00Z' ORDER BY c/context/start_time/value ASC, c/name/value ASC",
+      "resultsize": 30
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/context/start_time/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "Minimal",
+        "2021-10-12T20:29:59.258-03:00"
+      ],
+      [
+        "Minimal",
+        "2021-10-12T20:29:59.258-03:00"
+      ],
+      [
+        "Minimal",
+        "2021-10-12T20:29:59.258-03:00"
+      ],
+      [
+        "A_Minimal",
+        "2021-10-16T10:16:16.166-03:00"
+      ],
+      [
+        "A_Minimal",
+        "2021-10-16T10:16:16.166-03:00"
+      ],
+      [
+        "A_Minimal",
+        "2021-10-16T10:16:16.166-03:00"
+      ],
+      [
+        "B_Minimal",
+        "2021-10-16T11:16:16.166-03:00"
+      ],
+      [
+        "B_Minimal",
+        "2021-10-16T11:16:16.166-03:00"
+      ],
+      [
+        "B_Minimal",
+        "2021-10-16T11:16:16.166-03:00"
+      ],
+      [
+        "C_Minimal",
+        "2021-10-16T12:16:16.166-03:00"
+      ],
+      [
+        "C_Minimal",
+        "2021-10-16T12:16:16.166-03:00"
+      ],
+      [
+        "C_Minimal",
+        "2021-10-16T12:16:16.166-03:00"
+      ],
+      [
+        "D_Minimal",
+        "2021-10-16T13:16:16.166-03:00"
+      ],
+      [
+        "D_Minimal",
+        "2021-10-16T13:16:16.166-03:00"
+      ],
+      [
+        "E_Minimal",
+        "2021-10-16T14:16:16.166-03:00"
+      ],
+      [
+        "E_Minimal",
+        "2021-10-16T14:16:16.166-03:00"
+      ],
+      [
+        "E_Minimal",
+        "2021-10-16T14:16:16.166-03:00"
+      ],
+      [
+        "F_Minimal",
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "F_Minimal",
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "G_Minimal",
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "G_Minimal",
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "G_Minimal",
+        "2021-10-16T15:16:16.166-03:00"
+      ],
+      [
+        "H_Minimal",
+        "2021-10-16T16:16:16.166-03:00"
+      ],
+      [
+        "H_Minimal",
+        "2021-10-16T16:16:16.166-03:00"
+      ],
+      [
+        "I_Minimal",
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "I_Minimal",
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "I_Minimal",
+        "2021-10-16T17:16:16.166-03:00"
+      ],
+      [
+        "J_Minimal",
+        "2021-10-16T18:16:16.166-03:00"
+      ],
+      [
+        "J_Minimal",
+        "2021-10-16T18:16:16.166-03:00"
+      ],
+      [
+        "J_Minimal",
+        "2021-10-16T18:16:16.166-03:00"
+      ]
+    ]
+  }
+}

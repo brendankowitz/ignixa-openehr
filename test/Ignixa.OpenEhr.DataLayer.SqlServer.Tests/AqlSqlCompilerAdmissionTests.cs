@@ -11,6 +11,53 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 public sealed class AqlSqlCompilerAdmissionTests
 {
+    [Theory]
+    [InlineData("SELECT SUM(c/name/value) FROM COMPOSITION c", "SUM")]
+    [InlineData("SELECT AVG(c/name/value) FROM COMPOSITION c", "AVG")]
+    [InlineData("SELECT TOP 1 c/name/value FROM COMPOSITION c", "TOP")]
+    [InlineData("SELECT LENGTH(c/name/value) FROM COMPOSITION c", nameof(AqlFeature.StringFunction))]
+    [InlineData("SELECT ABS(-1) FROM COMPOSITION c", nameof(AqlFeature.NumericFunction))]
+    [InlineData("SELECT CURRENT_DATE() FROM COMPOSITION c", nameof(AqlFeature.TemporalFunction))]
+    [InlineData("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c", nameof(AqlFeature.TerminologyFunction))]
+    [InlineData("SELECT MOD(3, 2) FROM COMPOSITION c", nameof(AqlFeature.FunctionColumn))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE LENGTH(c/name/value) = 1", nameof(AqlFeature.FunctionComparison))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = CURRENT_DATE()", nameof(AqlFeature.FunctionComparison))]
+    [InlineData("SELECT 'sample' FROM COMPOSITION c", nameof(AqlFeature.LiteralColumn))]
+    [InlineData("SELECT NULL FROM COMPOSITION c", nameof(AqlFeature.NullLiteral))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {1, NULL}", nameof(AqlFeature.NullLiteral))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {terminology://local/codes}", nameof(AqlFeature.MatchesUri))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES TERMINOLOGY('expand', 'local', 'set=x')", nameof(AqlFeature.MatchesTerminology))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'x', TERMINOLOGY('expand', 'local', 'set=x')}", nameof(AqlFeature.MatchesTerminology))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c[uid/value=$uid]", nameof(AqlFeature.ClassPredicate))]
+    [InlineData("SELECT v/uid/value FROM VERSION v[commit_audit/time_committed/value > $t]", nameof(AqlFeature.VersionPredicate))]
+    [InlineData("SELECT v/uid/value FROM VERSION v", nameof(AqlFeature.Version))]
+    [InlineData("SELECT v/uid/value FROM VERSIONED_OBJECT v", nameof(AqlFeature.VersionedObject))]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[LATEST_VERSION]", nameof(AqlFeature.LatestVersion))]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]", nameof(AqlFeature.AllVersions))]
+    [InlineData("SELECT e/time_created/value FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = c/language/code_string", nameof(AqlFeature.PathComparison))]
+    public void GivenAnUnsupportedFeature_WhenCompiling_ThenItIsRefusedByName(string statement, string feature)
+    {
+        AqlQuery query = Parse(statement);
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Message.ShouldContain(feature, Case.Insensitive);
+    }
+
+    [Fact]
+    public void GivenUnsupportedTopAndOverBudgetAst_WhenCompiling_ThenTheFeatureIsRefusedFirst()
+    {
+        AqlQuery query = Parse("SELECT TOP 1 c/name/value, c/uid/value FROM COMPOSITION c");
+        var options = new SqlServerAqlOptions { MaxProjectedPaths = 1 };
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100, options));
+
+        error.Message.ShouldContain("Top", Case.Insensitive);
+    }
+
     [Fact]
     public void GivenCancelledTokenAndOverBudgetAst_WhenPreflighting_ThenCancellationWins()
     {
@@ -24,11 +71,11 @@ public sealed class AqlSqlCompilerAdmissionTests
     }
 
     [Theory]
-    [InlineData("SELECT e/ehr_id/value FROM EHR e")]
-    [InlineData("SELECT COUNT(e) FROM EHR e")]
-    [InlineData("SELECT DISTINCT e/ehr_id/value FROM EHR e ORDER BY e/ehr_id/value")]
-    [InlineData("SELECT DISTINCT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value")]
-    public void GivenAnUnsupportedVariableRootPredicate_WhenCompiling_ThenItIsRejectedByAdmission(string statement)
+    [InlineData("SELECT e/ehr_id/value FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
+    [InlineData("SELECT COUNT(e) FROM EHR e", nameof(AqlFeature.EhrMetadataPath))]
+    [InlineData("SELECT DISTINCT e/ehr_id/value FROM EHR e ORDER BY e/ehr_id/value", nameof(AqlFeature.EhrMetadataPath))]
+    [InlineData("SELECT DISTINCT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value", "predicate on the variable")]
+    public void GivenAnUnsupportedVariableRootPredicate_WhenCompiling_ThenItIsRejectedByAdmission(string statement, string reason)
     {
         AqlQuery clean = Parse(statement);
         AqlPosition position = AqlPosition.None;
@@ -55,7 +102,7 @@ public sealed class AqlSqlCompilerAdmissionTests
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
             () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 1));
 
-        error.Message.ShouldContain("predicate on the variable");
+        error.Message.ShouldContain(reason);
     }
 
     [Fact]

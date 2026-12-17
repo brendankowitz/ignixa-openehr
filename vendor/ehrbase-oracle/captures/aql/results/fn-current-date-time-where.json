@@ -1,0 +1,16 @@
+{
+  "id": "fn-current-date-time-where",
+  "title": "CURRENT_DATE_TIME in WHERE",
+  "features": [
+    "function-temporal",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/context/start_time/value < CURRENT_DATE_TIME()",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only primitive operands are supported"
+  }
+}

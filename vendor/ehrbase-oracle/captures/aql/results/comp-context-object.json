@@ -1,0 +1,203 @@
+{
+  "id": "comp-context-object",
+  "title": "Whole EVENT_CONTEXT",
+  "features": [
+    "composition-metadata",
+    "object-select"
+  ],
+  "q": "SELECT c/context FROM COMPOSITION c WHERE c/name/value = 'E_Minimal'",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/context FROM COMPOSITION c WHERE c/name/value = 'E_Minimal'",
+      "resultsize": 3
+    },
+    "columns": [
+      {
+        "path": "c/context",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "_type": "EVENT_CONTEXT",
+          "participations": [
+            {
+              "_type": "PARTICIPATION",
+              "function": {
+                "_type": "DV_TEXT",
+                "value": "companion"
+              },
+              "mode": {
+                "_type": "DV_CODED_TEXT",
+                "value": "not specified",
+                "defining_code": {
+                  "_type": "CODE_PHRASE",
+                  "code_string": "193",
+                  "terminology_id": {
+                    "_type": "TERMINOLOGY_ID",
+                    "value": "openehr"
+                  }
+                }
+              },
+              "performer": {
+                "_type": "PARTY_RELATED",
+                "name": "Betty Bix",
+                "relationship": {
+                  "_type": "DV_CODED_TEXT",
+                  "value": "sister",
+                  "defining_code": {
+                    "_type": "CODE_PHRASE",
+                    "code_string": "24",
+                    "terminology_id": {
+                      "_type": "TERMINOLOGY_ID",
+                      "value": "openehr"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "setting": {
+            "_type": "DV_CODED_TEXT",
+            "value": "emergency care",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "code_string": "227",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "openehr"
+              }
+            }
+          },
+          "start_time": {
+            "_type": "DV_DATE_TIME",
+            "value": "2021-10-16T14:16:16.166-03:00"
+          }
+        }
+      ],
+      [
+        {
+          "_type": "EVENT_CONTEXT",
+          "participations": [
+            {
+              "_type": "PARTICIPATION",
+              "function": {
+                "_type": "DV_TEXT",
+                "value": "companion"
+              },
+              "mode": {
+                "_type": "DV_CODED_TEXT",
+                "value": "not specified",
+                "defining_code": {
+                  "_type": "CODE_PHRASE",
+                  "code_string": "193",
+                  "terminology_id": {
+                    "_type": "TERMINOLOGY_ID",
+                    "value": "openehr"
+                  }
+                }
+              },
+              "performer": {
+                "_type": "PARTY_RELATED",
+                "name": "Betty Bix",
+                "relationship": {
+                  "_type": "DV_CODED_TEXT",
+                  "value": "sister",
+                  "defining_code": {
+                    "_type": "CODE_PHRASE",
+                    "code_string": "24",
+                    "terminology_id": {
+                      "_type": "TERMINOLOGY_ID",
+                      "value": "openehr"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "setting": {
+            "_type": "DV_CODED_TEXT",
+            "value": "emergency care",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "code_string": "227",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "openehr"
+              }
+            }
+          },
+          "start_time": {
+            "_type": "DV_DATE_TIME",
+            "value": "2021-10-16T14:16:16.166-03:00"
+          }
+        }
+      ],
+      [
+        {
+          "_type": "EVENT_CONTEXT",
+          "participations": [
+            {
+              "_type": "PARTICIPATION",
+              "function": {
+                "_type": "DV_TEXT",
+                "value": "companion"
+              },
+              "mode": {
+                "_type": "DV_CODED_TEXT",
+                "value": "not specified",
+                "defining_code": {
+                  "_type": "CODE_PHRASE",
+                  "code_string": "193",
+                  "terminology_id": {
+                    "_type": "TERMINOLOGY_ID",
+                    "value": "openehr"
+                  }
+                }
+              },
+              "performer": {
+                "_type": "PARTY_RELATED",
+                "name": "Betty Bix",
+                "relationship": {
+                  "_type": "DV_CODED_TEXT",
+                  "value": "sister",
+                  "defining_code": {
+                    "_type": "CODE_PHRASE",
+                    "code_string": "24",
+                    "terminology_id": {
+                      "_type": "TERMINOLOGY_ID",
+                      "value": "openehr"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "setting": {
+            "_type": "DV_CODED_TEXT",
+            "value": "emergency care",
+            "defining_code": {
+              "_type": "CODE_PHRASE",
+              "code_string": "227",
+              "terminology_id": {
+                "_type": "TERMINOLOGY_ID",
+                "value": "openehr"
+              }
+            }
+          },
+          "start_time": {
+            "_type": "DV_DATE_TIME",
+            "value": "2021-10-16T14:16:16.166-03:00"
+          }
+        }
+      ]
+    ]
+  }
+}

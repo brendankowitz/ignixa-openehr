@@ -1,0 +1,67 @@
+{
+  "id": "ehr-status-fields",
+  "title": "EHR_STATUS fields for one subject",
+  "features": [
+    "ehr-status",
+    "ehr-metadata"
+  ],
+  "q": "SELECT s/uid/value, s/name/value, s/archetype_node_id, s/is_modifiable, s/is_queryable, s/subject/external_ref/namespace, s/subject/external_ref/type, s/subject/external_ref/id/scheme FROM EHR e CONTAINS EHR_STATUS s WHERE s/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/uid/value, s/name/value, s/archetype_node_id, s/is_modifiable, s/is_queryable, s/subject/external_ref/namespace, s/subject/external_ref/type, s/subject/external_ref/id/scheme FROM EHR_STATUS s WHERE s/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "s/uid/value",
+        "name": "#0"
+      },
+      {
+        "path": "s/name/value",
+        "name": "#1"
+      },
+      {
+        "path": "s/archetype_node_id",
+        "name": "#2"
+      },
+      {
+        "path": "s/is_modifiable",
+        "name": "#3"
+      },
+      {
+        "path": "s/is_queryable",
+        "name": "#4"
+      },
+      {
+        "path": "s/subject/external_ref/namespace",
+        "name": "#5"
+      },
+      {
+        "path": "s/subject/external_ref/type",
+        "name": "#6"
+      },
+      {
+        "path": "s/subject/external_ref/id/scheme",
+        "name": "#7"
+      }
+    ],
+    "rows": [
+      [
+        "{{EHR_STATUS:EHR02}}::{{SYSTEM_ID}}::1",
+        "EHR Status",
+        "openEHR-EHR-EHR_STATUS.generic.v1",
+        true,
+        true,
+        "patients",
+        "PERSON",
+        "local"
+      ]
+    ]
+  }
+}

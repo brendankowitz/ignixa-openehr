@@ -1,0 +1,476 @@
+{
+  "stack": "A (format captures)",
+  "description": "Diagnostic only, never an expectation. Per canonical field: values absent from the FLAT and STRUCTURED emitter output, and the lossy FLAT re-ingest outcome. See emitter_field_report in tools/generate_oracle.py for the exact method and its limits.",
+  "cases": 46,
+  "cases_with_lossy_readback": 46,
+  "fields": [
+    {
+      "field": "activities/description/archetype_node_id",
+      "leaves": 9,
+      "cases": 9,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/description/archetype_node_id",
+        "canonical_value": "openEHR-EHR-ITEM_TREE.nested.v1"
+      },
+      "absent_from_flat": 9,
+      "absent_from_structured": 9,
+      "flat_omitted_restored": 9
+    },
+    {
+      "field": "activities/name/value",
+      "leaves": 9,
+      "cases": 9,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/name/value",
+        "canonical_value": "Current Activity"
+      },
+      "absent_from_flat": 9,
+      "absent_from_structured": 9,
+      "flat_omitted_restored": 9
+    },
+    {
+      "field": "archetype_details/archetype_id/value",
+      "leaves": 103,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/archetype_details/archetype_id/value",
+        "canonical_value": "openEHR-EHR-COMPOSITION.nesting.v1"
+      },
+      "absent_from_flat": 103,
+      "absent_from_structured": 103,
+      "flat_omitted_restored": 99,
+      "flat_omitted_lost": 4
+    },
+    {
+      "field": "archetype_details/rm_version",
+      "leaves": 46,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 46,
+      "absent_from_structured": 46,
+      "flat_omitted_lost": 46
+    },
+    {
+      "field": "archetype_details/template_id/value",
+      "leaves": 103,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/archetype_details/template_id/value",
+        "canonical_value": "nested.en.v1"
+      },
+      "absent_from_flat": 103,
+      "absent_from_structured": 103,
+      "flat_omitted_restored": 46,
+      "flat_omitted_lost": 57
+    },
+    {
+      "field": "archetype_node_id",
+      "leaves": 46,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/archetype_node_id",
+        "canonical_value": "openEHR-EHR-COMPOSITION.nesting.v1"
+      },
+      "absent_from_flat": 46,
+      "absent_from_structured": 46,
+      "flat_omitted_restored": 46
+    },
+    {
+      "field": "composer/external_ref/namespace",
+      "leaves": 46,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/composer/external_ref/namespace",
+        "canonical_value": "DEMOGRAPHIC"
+      },
+      "diagnostic_dropped_lost": 46
+    },
+    {
+      "field": "composer/external_ref/type",
+      "leaves": 46,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/composer/external_ref/type",
+        "canonical_value": "PERSON"
+      },
+      "absent_from_flat": 46,
+      "absent_from_structured": 46,
+      "flat_omitted_lost": 46
+    },
+    {
+      "field": "content/activities/archetype_node_id",
+      "leaves": 7,
+      "cases": 7,
+      "example": {
+        "case": "minimal_instruction_1.composition.json-57c65135",
+        "path": "/content/0/activities/0/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_restored": 7
+    },
+    {
+      "field": "content/archetype_details/rm_version",
+      "leaves": 49,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 49,
+      "absent_from_structured": 49,
+      "flat_omitted_lost": 49
+    },
+    {
+      "field": "content/archetype_node_id",
+      "leaves": 49,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/archetype_node_id",
+        "canonical_value": "openEHR-EHR-SECTION.nested.v1"
+      },
+      "absent_from_flat": 49,
+      "absent_from_structured": 49,
+      "flat_omitted_restored": 49
+    },
+    {
+      "field": "content/data/archetype_node_id",
+      "leaves": 31,
+      "cases": 30,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 31,
+      "absent_from_structured": 31,
+      "flat_omitted_restored": 31
+    },
+    {
+      "field": "content/description/archetype_node_id",
+      "leaves": 9,
+      "cases": 9,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/description/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 9,
+      "absent_from_structured": 9,
+      "flat_omitted_restored": 9
+    },
+    {
+      "field": "content/items/archetype_node_id",
+      "leaves": 2,
+      "cases": 2,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/archetype_node_id",
+        "canonical_value": "openEHR-EHR-INSTRUCTION.nested.v1"
+      },
+      "absent_from_flat": 2,
+      "absent_from_structured": 2,
+      "flat_omitted_restored": 2
+    },
+    {
+      "field": "content/name/value",
+      "leaves": 49,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/name/value",
+        "canonical_value": "Nested"
+      },
+      "absent_from_flat": 49,
+      "absent_from_structured": 49,
+      "flat_omitted_restored": 49
+    },
+    {
+      "field": "data/events/archetype_node_id",
+      "leaves": 22,
+      "cases": 18,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/events/0/archetype_node_id",
+        "canonical_value": "at0002"
+      },
+      "absent_from_flat": 22,
+      "absent_from_structured": 22,
+      "flat_omitted_restored": 22
+    },
+    {
+      "field": "data/items/archetype_node_id",
+      "leaves": 35,
+      "cases": 30,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/events/0/data/items/0/archetype_node_id",
+        "canonical_value": "at0004"
+      },
+      "absent_from_flat": 35,
+      "absent_from_structured": 35,
+      "flat_omitted_restored": 35
+    },
+    {
+      "field": "data/name/value",
+      "leaves": 53,
+      "cases": 30,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/name/value",
+        "canonical_value": "Event Series"
+      },
+      "absent_from_flat": 53,
+      "absent_from_structured": 53,
+      "flat_omitted_restored": 53
+    },
+    {
+      "field": "data/origin/value",
+      "leaves": 17,
+      "cases": 17,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/origin/value",
+        "canonical_value": "2021-09-21T21:11:27.466-03:00"
+      },
+      "absent_from_flat": 17,
+      "absent_from_structured": 17,
+      "flat_omitted_lost": 17
+    },
+    {
+      "field": "defining_code/terminology_id/value",
+      "leaves": 44,
+      "cases": 39,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/context/participations/0/performer/relationship/defining_code/terminology_id/value",
+        "canonical_value": "openehr"
+      },
+      "diagnostic_dropped_lost": 37,
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_lost": 2,
+      "flat_omitted_restored": 5
+    },
+    {
+      "field": "description/archetype_details/rm_version",
+      "leaves": 2,
+      "cases": 2,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/description/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 2,
+      "absent_from_structured": 2,
+      "flat_omitted_lost": 2
+    },
+    {
+      "field": "description/items/archetype_node_id",
+      "leaves": 20,
+      "cases": 18,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/description/items/0/archetype_node_id",
+        "canonical_value": "at0002"
+      },
+      "absent_from_flat": 20,
+      "absent_from_structured": 20,
+      "flat_omitted_restored": 20
+    },
+    {
+      "field": "description/name/value",
+      "leaves": 18,
+      "cases": 18,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/description/name/value",
+        "canonical_value": "Nested"
+      },
+      "absent_from_flat": 18,
+      "absent_from_structured": 18,
+      "flat_omitted_restored": 18
+    },
+    {
+      "field": "events/data/archetype_node_id",
+      "leaves": 22,
+      "cases": 18,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/events/0/data/archetype_node_id",
+        "canonical_value": "at0003"
+      },
+      "absent_from_flat": 22,
+      "absent_from_structured": 22,
+      "flat_omitted_restored": 22
+    },
+    {
+      "field": "events/name/value",
+      "leaves": 22,
+      "cases": 18,
+      "example": {
+        "case": "persistent_minimal.en.v1__full.json-98adea28",
+        "path": "/content/0/data/events/0/name/value",
+        "canonical_value": "Cualquier evento"
+      },
+      "absent_from_flat": 22,
+      "absent_from_structured": 22,
+      "flat_omitted_restored": 22
+    },
+    {
+      "field": "external_ref/id/value",
+      "leaves": 46,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/composer/external_ref/id/value",
+        "canonical_value": "9f59fd99-6cb9-4f95-844f-0aa43bcc9b2b"
+      },
+      "diagnostic_dropped_lost": 46
+    },
+    {
+      "field": "items/activities/archetype_node_id",
+      "leaves": 2,
+      "cases": 2,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 2,
+      "absent_from_structured": 2,
+      "flat_omitted_restored": 2
+    },
+    {
+      "field": "items/archetype_details/rm_version",
+      "leaves": 6,
+      "cases": 2,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 6,
+      "absent_from_structured": 6,
+      "flat_omitted_lost": 6
+    },
+    {
+      "field": "items/items/archetype_node_id",
+      "leaves": 10,
+      "cases": 2,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/activities/0/description/items/1/items/0/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 10,
+      "absent_from_structured": 10,
+      "flat_omitted_restored": 10
+    },
+    {
+      "field": "items/name/value",
+      "leaves": 67,
+      "cases": 46,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/content/0/items/0/name/value",
+        "canonical_value": "Nested"
+      },
+      "absent_from_flat": 67,
+      "absent_from_structured": 67,
+      "flat_omitted_restored": 67
+    },
+    {
+      "field": "media_type/terminology_id/value",
+      "leaves": 2,
+      "cases": 2,
+      "example": {
+        "case": "minimal_action.composition.extdatetimes.-97ee92ae",
+        "path": "/content/0/description/items/0/value/media_type/terminology_id/value",
+        "canonical_value": "IANA_media-types"
+      },
+      "absent_from_flat": 2,
+      "absent_from_structured": 2,
+      "flat_omitted_restored": 2
+    },
+    {
+      "field": "mode/defining_code/code_string",
+      "leaves": 37,
+      "cases": 37,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/context/participations/0/mode/defining_code/code_string",
+        "canonical_value": "193"
+      },
+      "absent_from_flat": 37,
+      "absent_from_structured": 37,
+      "flat_omitted_restored": 37
+    },
+    {
+      "field": "name/value",
+      "leaves": 35,
+      "cases": 35,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/name/value",
+        "canonical_value": "Nesting"
+      },
+      "absent_from_flat": 35,
+      "absent_from_structured": 35,
+      "flat_omitted_restored": 35
+    },
+    {
+      "field": "performer/relationship/value",
+      "leaves": 37,
+      "cases": 37,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/context/participations/0/performer/relationship/value",
+        "canonical_value": "sister"
+      },
+      "diagnostic_dropped_lost": 37
+    },
+    {
+      "field": "relationship/defining_code/code_string",
+      "leaves": 37,
+      "cases": 37,
+      "example": {
+        "case": "nested.en.v1__full.json-a6271859",
+        "path": "/context/participations/0/performer/relationship/defining_code/code_string",
+        "canonical_value": "24"
+      },
+      "diagnostic_dropped_lost": 37
+    }
+  ],
+  "lossy_readback_added": [
+    {
+      "path": "/content/#/items/#/other_participations",
+      "count": 2,
+      "example_case": "nested.en.v1__full.json-a6271859"
+    },
+    {
+      "path": "/content/#/other_participations",
+      "count": 35,
+      "example_case": "minimal_evaluation_1.composition.json-e5370821"
+    },
+    {
+      "path": "/context",
+      "count": 3,
+      "example_case": "persistent_minimal.en.v1__full.json-98adea28"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "ehrbase_version": "2.39.0",
+  "openehr_sdk_version": "2.36.0",
+  "archie_version": "3.13.0",
+  "jvm_version": "Eclipse Adoptium 25.0.5.1+2-LTS",
+  "os_version": "{{HOST_OS}}",
+  "postgres_version": "PostgreSQL 16.2 on x86_64-pc-linux-musl, compiled by gcc (Alpine 13.2.1_git20231014) 13.2.1 20231014, 64-bit"
+}

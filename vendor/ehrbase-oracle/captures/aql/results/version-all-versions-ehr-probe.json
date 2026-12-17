@@ -1,0 +1,17 @@
+{
+  "id": "version-all-versions-ehr-probe",
+  "title": "ALL_VERSIONS of the updated record (probe)",
+  "features": [
+    "version",
+    "all-versions",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/uid/value FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1] CONTAINS EVALUATION ev",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only VERSION queries without predicate or on LATEST_VERSION supported"
+  }
+}

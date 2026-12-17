@@ -1,0 +1,16 @@
+{
+  "id": "fn-current-time-timezone",
+  "title": "CURRENT_TIME and CURRENT_TIMEZONE in SELECT",
+  "features": [
+    "function-temporal",
+    "boundary-probe"
+  ],
+  "q": "SELECT CURRENT_TIME(), CURRENT_TIMEZONE() FROM EHR e",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

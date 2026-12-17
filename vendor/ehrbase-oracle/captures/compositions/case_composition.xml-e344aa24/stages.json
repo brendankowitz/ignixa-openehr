@@ -1,0 +1,17 @@
+{
+  "case": "case_composition.xml-e344aa24",
+  "source": "openehr-cnf-templates/valid_templates/cache/case_composition.xml",
+  "sha256": "1c7227b6bcf75a1dac893b7f9843103d62be1ccce3499f73aac232959757b1a2",
+  "template_id": "Case",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": ": RmObject with type:AdminEntry, nodeId:openEHR-EHR-ADMIN_ENTRY.minimal.v1,name:Minimal; not in template"
+      }
+    }
+  }
+}

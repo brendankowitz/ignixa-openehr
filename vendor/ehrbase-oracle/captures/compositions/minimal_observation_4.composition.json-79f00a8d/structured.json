@@ -1,0 +1,79 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "text": [
+          "fourth value"
+        ],
+        "time": [
+          "2021-09-22T22:06:22.359-03:00"
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2021-09-22T22:06:22.23-03:00"
+    ],
+    "setting": [
+      {
+        "|code": "225",
+        "|value": "home",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "23",
+            "|value": "bother"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Daniel Duncan",
+        "|function": "companion"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. House",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "623a8e91-b25d-46f7-91a3-344962a4e782"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

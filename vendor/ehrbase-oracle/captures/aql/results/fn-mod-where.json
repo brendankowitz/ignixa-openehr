@@ -1,0 +1,16 @@
+{
+  "id": "fn-mod-where",
+  "title": "MOD in WHERE",
+  "features": [
+    "function-arithmetic",
+    "boundary-probe"
+  ],
+  "q": "SELECT ad/data[at0001]/items[at0002]/value/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE MOD(ad/data[at0001]/items[at0002]/value/value, 2) = 1",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Functions are not supported in WHERE"
+  }
+}

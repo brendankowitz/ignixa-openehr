@@ -1,0 +1,16 @@
+{
+  "id": "version-committer-probe",
+  "title": "VERSION committer path (probe)",
+  "features": [
+    "version",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/commit_audit/committer/name FROM VERSION v CONTAINS COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SELECT: VERSION path v/commit_audit/committer/name is not supported"
+  }
+}

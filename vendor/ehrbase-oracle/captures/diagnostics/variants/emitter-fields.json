@@ -1,0 +1,295 @@
+{
+  "stack": "C (variant OPTs as sole template holders)",
+  "description": "Diagnostic only, never an expectation. Per canonical field: values absent from the FLAT and STRUCTURED emitter output, and the lossy FLAT re-ingest outcome. See emitter_field_report in tools/generate_oracle.py for the exact method and its limits.",
+  "cases": 12,
+  "cases_with_lossy_readback": 12,
+  "fields": [
+    {
+      "field": "archetype_details/archetype_id/value",
+      "leaves": 24,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/archetype_details/archetype_id/value",
+        "canonical_value": "openEHR-EHR-COMPOSITION.minimal.v1"
+      },
+      "absent_from_flat": 24,
+      "absent_from_structured": 24,
+      "flat_omitted_restored": 24
+    },
+    {
+      "field": "archetype_details/rm_version",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_lost": 12
+    },
+    {
+      "field": "archetype_details/template_id/value",
+      "leaves": 24,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/archetype_details/template_id/value",
+        "canonical_value": "minimal_action_2"
+      },
+      "absent_from_flat": 24,
+      "absent_from_structured": 24,
+      "flat_omitted_restored": 12,
+      "flat_omitted_lost": 12
+    },
+    {
+      "field": "archetype_node_id",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/archetype_node_id",
+        "canonical_value": "openEHR-EHR-COMPOSITION.minimal.v1"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_restored": 12
+    },
+    {
+      "field": "composer/external_ref/namespace",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/composer/external_ref/namespace",
+        "canonical_value": "DEMOGRAPHIC"
+      },
+      "diagnostic_dropped_lost": 12
+    },
+    {
+      "field": "composer/external_ref/type",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/composer/external_ref/type",
+        "canonical_value": "PERSON"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_lost": 12
+    },
+    {
+      "field": "content/archetype_details/rm_version",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/archetype_details/rm_version",
+        "canonical_value": "1.0.2"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_lost": 12
+    },
+    {
+      "field": "content/archetype_node_id",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/archetype_node_id",
+        "canonical_value": "openEHR-EHR-ACTION.minimal_2.v1"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_restored": 12
+    },
+    {
+      "field": "content/data/archetype_node_id",
+      "leaves": 5,
+      "cases": 5,
+      "example": {
+        "case": "minimal_admin_1.composition.json-4b836e9f",
+        "path": "/content/0/data/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 5,
+      "absent_from_structured": 5,
+      "flat_omitted_restored": 5
+    },
+    {
+      "field": "content/description/archetype_node_id",
+      "leaves": 7,
+      "cases": 7,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/description/archetype_node_id",
+        "canonical_value": "at0001"
+      },
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_restored": 7
+    },
+    {
+      "field": "content/name/value",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/name/value",
+        "canonical_value": "Minimal 2"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_restored": 12
+    },
+    {
+      "field": "data/items/archetype_node_id",
+      "leaves": 5,
+      "cases": 5,
+      "example": {
+        "case": "minimal_admin_1.composition.json-4b836e9f",
+        "path": "/content/0/data/items/0/archetype_node_id",
+        "canonical_value": "at0002"
+      },
+      "absent_from_flat": 5,
+      "absent_from_structured": 5,
+      "flat_omitted_restored": 5
+    },
+    {
+      "field": "data/name/value",
+      "leaves": 5,
+      "cases": 5,
+      "example": {
+        "case": "minimal_admin_1.composition.json-4b836e9f",
+        "path": "/content/0/data/name/value",
+        "canonical_value": "Arbol"
+      },
+      "absent_from_flat": 5,
+      "absent_from_structured": 5,
+      "flat_omitted_restored": 5
+    },
+    {
+      "field": "defining_code/terminology_id/value",
+      "leaves": 15,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/context/participations/0/performer/relationship/defining_code/terminology_id/value",
+        "canonical_value": "openehr"
+      },
+      "diagnostic_dropped_lost": 11,
+      "absent_from_flat": 4,
+      "absent_from_structured": 4,
+      "flat_omitted_restored": 4
+    },
+    {
+      "field": "description/items/archetype_node_id",
+      "leaves": 7,
+      "cases": 7,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/description/items/0/archetype_node_id",
+        "canonical_value": "at0002"
+      },
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_restored": 7
+    },
+    {
+      "field": "description/name/value",
+      "leaves": 7,
+      "cases": 7,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/description/name/value",
+        "canonical_value": "Tree"
+      },
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_restored": 7
+    },
+    {
+      "field": "external_ref/id/value",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/composer/external_ref/id/value",
+        "canonical_value": "2461ccd2-e50b-4d01-9cd6-3432924c7900"
+      },
+      "diagnostic_dropped_lost": 12
+    },
+    {
+      "field": "items/name/value",
+      "leaves": 12,
+      "cases": 12,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/content/0/description/items/0/name/value",
+        "canonical_value": "Proportion"
+      },
+      "absent_from_flat": 12,
+      "absent_from_structured": 12,
+      "flat_omitted_restored": 12
+    },
+    {
+      "field": "mode/defining_code/code_string",
+      "leaves": 11,
+      "cases": 11,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/context/participations/0/mode/defining_code/code_string",
+        "canonical_value": "193"
+      },
+      "absent_from_flat": 11,
+      "absent_from_structured": 11,
+      "flat_omitted_restored": 11
+    },
+    {
+      "field": "name/value",
+      "leaves": 7,
+      "cases": 7,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/name/value",
+        "canonical_value": "Minimal"
+      },
+      "absent_from_flat": 7,
+      "absent_from_structured": 7,
+      "flat_omitted_restored": 7
+    },
+    {
+      "field": "performer/relationship/value",
+      "leaves": 11,
+      "cases": 11,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/context/participations/0/performer/relationship/value",
+        "canonical_value": "mother"
+      },
+      "diagnostic_dropped_lost": 11
+    },
+    {
+      "field": "relationship/defining_code/code_string",
+      "leaves": 11,
+      "cases": 11,
+      "example": {
+        "case": "minimal_action2_1.composition.json-5b8382ff",
+        "path": "/context/participations/0/performer/relationship/defining_code/code_string",
+        "canonical_value": "10"
+      },
+      "diagnostic_dropped_lost": 11
+    }
+  ],
+  "lossy_readback_added": [
+    {
+      "path": "/content/#/other_participations",
+      "count": 11,
+      "example_case": "minimal_action2_1.composition.json-5b8382ff"
+    }
+  ]
+}

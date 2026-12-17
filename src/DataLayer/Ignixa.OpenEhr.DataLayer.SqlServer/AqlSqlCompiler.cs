@@ -93,11 +93,29 @@ internal sealed partial class AqlSqlCompiler
         AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
         SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        AqlFeature[] unsupported = [.. query.Features.Where(feature => !Supports(feature)).Order()];
+        cancellationToken.ThrowIfCancellationRequested();
+        if (unsupported.Length > 0)
+        {
+            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.");
+        }
+
         new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
         CompiledAqlQuery compiled = new AqlSqlCompiler(query, arguments, cancellationToken).Build(tenantId, skip, take);
         cancellationToken.ThrowIfCancellationRequested();
         return compiled;
     }
+
+    // This is a capability allowlist, not a promise that every combination passes SQL admission.
+    private static bool Supports(AqlFeature feature) => feature is
+        AqlFeature.SelectDistinct or AqlFeature.ColumnAlias or AqlFeature.PathColumn
+        or AqlFeature.CountStar or AqlFeature.CountPath or AqlFeature.CountDistinct or AqlFeature.Min or AqlFeature.Max
+        or AqlFeature.Contains or AqlFeature.ContainmentAnd or AqlFeature.ContainmentOr
+        or AqlFeature.ArchetypePredicate or AqlFeature.EhrIdPredicate or AqlFeature.EhrIdPath
+        or AqlFeature.WhereAnd or AqlFeature.WhereOr or AqlFeature.WhereNot or AqlFeature.Exists
+        or AqlFeature.Comparison or AqlFeature.Like or AqlFeature.MatchesValues
+        or AqlFeature.OrderBy or AqlFeature.Limit or AqlFeature.Offset;
 
     private static string Symbol(AqlComparisonOperator op) => op switch
     {
@@ -1064,7 +1082,12 @@ internal sealed partial class AqlSqlCompiler
             return new AqlProjection(AqlProjectionKind.Count, "COUNT");
         }
 
-        string name = function.Function == AqlAggregateFunction.Min ? "MIN" : "MAX";
+        string name = function.Function switch
+        {
+            AqlAggregateFunction.Min => "MIN",
+            AqlAggregateFunction.Max => "MAX",
+            _ => throw new AqlNotSupportedException("Unsupported SQL Server AQL aggregate function."),
+        };
         AqlIdentifiedPath argument = function.Argument!;
         ValueRef target = Resolve(argument);
         if (target.Shape != ValueShape.Scalar)

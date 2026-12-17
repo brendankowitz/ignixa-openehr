@@ -1,0 +1,69 @@
+{
+  "id": "contains-eval",
+  "title": "EVALUATION quantities",
+  "features": [
+    "contains",
+    "order-by"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value/units FROM EHR e CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value/units FROM COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude ASC",
+      "resultsize": 9
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/magnitude",
+        "name": "#0"
+      },
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/units",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        78.5,
+        "kg"
+      ],
+      [
+        78.5,
+        "kg"
+      ],
+      [
+        78.5,
+        "kg"
+      ],
+      [
+        79.3,
+        "kg"
+      ],
+      [
+        79.3,
+        "kg"
+      ],
+      [
+        80.7,
+        "kg"
+      ],
+      [
+        80.7,
+        "kg"
+      ],
+      [
+        82.4,
+        "kg"
+      ],
+      [
+        82.4,
+        "kg"
+      ]
+    ]
+  }
+}
