@@ -12,7 +12,7 @@ namespace Ignixa.OpenEhr.Sdt;
 /// the web template collapses (history, item structures, a collapsed event or element).
 /// </summary>
 /// <param name="Attribute">The RM attribute name.</param>
-/// <param name="Constraint">The template's constraint on the attribute, or <see langword="null"/> for a synthetic attribute.</param>
+/// <param name="Constraint">The template's constraint on the attribute, or <see langword="null"/> when the template does not name it.</param>
 /// <param name="UseSite">The constraint object where the template uses the node, or <see langword="null"/> for a synthetic attribute.</param>
 /// <param name="Effective">The constraint object after internal references are resolved, or <see langword="null"/> for a synthetic attribute.</param>
 /// <param name="OwningRoot">The archetype root whose terms and bindings apply, or <see langword="null"/> when none does.</param>

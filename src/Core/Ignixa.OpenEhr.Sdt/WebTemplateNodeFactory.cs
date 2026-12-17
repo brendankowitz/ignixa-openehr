@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt;
@@ -85,16 +86,26 @@ internal sealed class WebTemplateNodeFactory(
     public IEnumerable<WebTemplateDraft> SyntheticAttributes(string rmType, CObject? constraint, CArchetypeRoot owner, WebTemplatePath path, int depth) =>
         WebTemplateRmTypes.Find(rmType) is { } type
             ? [.. WebTemplateSyntheticAttributes.Missing(type, constraint)
-                .Select(attribute => Synthetic(rmType, attribute.Name, attribute.RmTypeName, attribute.IsMandatory, attribute.IsContainer, owner, path, depth))]
+                .Select(missing => Synthetic(rmType, missing.Attribute, missing.Constraint, owner, path, depth))]
             : [];
 
     /// <summary>
     /// Returns a synthetic node for RM attribute <paramref name="attribute"/> of a <paramref name="parentRmType"/> node:
-    /// named after the attribute, occurring as the RM declares, with the inputs of <paramref name="declaredType"/> and,
-    /// for a pathable type, its own synthetic attributes.
+    /// named after the attribute, with the inputs of <paramref name="declaredType"/> and, for a pathable type, its own
+    /// synthetic attributes. It occurs at most once (any number of times for a container); at least once when the RM
+    /// makes it mandatory or <paramref name="constraint"/>, the template's object-less constraint on it, requires it
+    /// (a template only narrows the RM, so its existence never makes a mandatory attribute optional).
     /// </summary>
     public WebTemplateDraft Synthetic(
-        string parentRmType, string attribute, string declaredType, bool mandatory, bool container, CArchetypeRoot owner, WebTemplatePath parentPath, int depth)
+        string parentRmType,
+        string attribute,
+        string declaredType,
+        bool mandatory,
+        bool container,
+        CAttribute? constraint,
+        CArchetypeRoot owner,
+        WebTemplatePath parentPath,
+        int depth)
     {
         var path = WebTemplatePaths.Child(parentPath, attribute, predicate: null, name: null, context);
         Enter(depth, path.Text);
@@ -102,16 +113,20 @@ internal sealed class WebTemplateNodeFactory(
         var content = WebTemplateRmTypes.IsPathable(rmType)
             ? new WebTemplateValueContent([], [], SyntheticChildren(rmType, owner, path, depth + 1))
             : Value(rmType, value: null, owner, path, depth);
-        return new WebTemplateDraft(NextSerial(), WebTemplateIds.FromName(attribute), rmType, path.Text, mandatory ? 1 : 0, container ? -1 : 1, WebTemplateNodeKind.SyntheticAttribute)
+        var min = Math.Max(mandatory ? 1 : 0, constraint?.Existence.Lower ?? 0);
+        return new WebTemplateDraft(NextSerial(), WebTemplateIds.FromName(attribute), rmType, path.Text, min, container ? -1 : 1, WebTemplateNodeKind.SyntheticAttribute)
         {
             Name = context.ChargeText(Capitalized(attribute), path.Text),
             Inputs = content.Inputs,
             ProportionTypes = content.ProportionTypes,
             Children = content.Children,
             InContext = WebTemplateSyntheticAttributes.IsInContext(parentRmType, attribute),
-            Route = [new WebTemplateRouteStep(attribute, Constraint: null, UseSite: null, Effective: null, owner, Predicate: null)],
+            Route = [new WebTemplateRouteStep(attribute, constraint, UseSite: null, Effective: null, owner, Predicate: null)],
         };
     }
+
+    private WebTemplateDraft Synthetic(string parentRmType, RmAttributeInfo attribute, CAttribute? constraint, CArchetypeRoot owner, WebTemplatePath parentPath, int depth) =>
+        Synthetic(parentRmType, attribute.Name, attribute.RmTypeName, attribute.IsMandatory, attribute.IsContainer, constraint, owner, parentPath, depth);
 
     private IReadOnlyList<WebTemplateNode> SyntheticChildren(string rmType, CArchetypeRoot owner, WebTemplatePath path, int depth)
     {
@@ -122,7 +137,8 @@ internal sealed class WebTemplateNodeFactory(
 
     /// <summary>
     /// Returns the <c>lower</c> and <c>upper</c> nodes of an interval (design C.6): one per bound object the template gives,
-    /// else a synthetic one of the bound type. Other constrained interval attributes are not represented.
+    /// else a synthetic one of the bound type unless the template prohibits the bound. Other constrained interval
+    /// attributes are not represented.
     /// </summary>
     private IReadOnlyList<WebTemplateNode> Bounds(string rmType, TemplateNode? interval, CArchetypeRoot owner, WebTemplatePath path, int depth)
     {
@@ -133,16 +149,7 @@ internal sealed class WebTemplateNodeFactory(
         var drafts = new WebTemplateDrafts();
         foreach (var (bound, objects) in bounds)
         {
-            if (objects.Count == 0)
-            {
-                drafts.Nodes.Add(Synthetic(rmType, bound, boundType, mandatory: false, container: false, owner, path, depth));
-                continue;
-            }
-
-            foreach (var (attribute, node) in objects)
-            {
-                drafts.Nodes.Add(Bound(bound, attribute, node, path, depth));
-            }
+            drafts.Nodes.AddRange(BoundNodes(rmType, interval, bound, objects, boundType, owner, path, depth));
         }
 
         foreach (var attribute in interval?.Effective.Children.Where(attribute => !IntervalBounds.Contains(attribute.RmAttributeName)) ?? [])
@@ -151,6 +158,28 @@ internal sealed class WebTemplateNodeFactory(
         }
 
         return WebTemplateSiblings.Finalize(rmType, drafts, context, path.Text).Nodes;
+    }
+
+    /// <summary>Returns the nodes of one bound: one per object, else a synthetic one taking the bound's object-less constraint, none when that prohibits it.</summary>
+    private WebTemplateDraft[] BoundNodes(
+        string rmType,
+        TemplateNode? interval,
+        string bound,
+        IReadOnlyList<(CAttribute Attribute, TemplateNode Node)> objects,
+        string boundType,
+        CArchetypeRoot owner,
+        WebTemplatePath path,
+        int depth)
+    {
+        if (objects.Count > 0)
+        {
+            return [.. objects.Select(alternative => Bound(bound, alternative.Attribute, alternative.Node, path, depth))];
+        }
+
+        var constraint = interval?.Effective.FindAttributes(bound) is [var declared, ..] ? declared : null;
+        return constraint?.Existence.Upper == 0
+            ? []
+            : [Synthetic(rmType, bound, boundType, mandatory: false, container: false, constraint, owner, path, depth)];
     }
 
     private WebTemplateDraft Bound(string bound, CAttribute attribute, TemplateNode node, WebTemplatePath intervalPath, int depth)

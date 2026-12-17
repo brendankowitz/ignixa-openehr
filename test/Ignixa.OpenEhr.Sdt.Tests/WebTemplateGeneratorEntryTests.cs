@@ -121,4 +121,32 @@ public class WebTemplateGeneratorEntryTests
         timing.InContext.ShouldBeTrue();
         timing.Inputs.Select(input => input.Suffix).ShouldBe(["value", "formalism"]);
     }
+
+    [Fact]
+    public void GivenCompositionContextRequiredWithoutObjects_WhenGenerated_ThenTheSyntheticContextTakesTheTemplateExistence()
+    {
+        var parsed = OptFixtures.Parse(OptXml.Template(string.Empty, compositionAttributes: OptXml.Single("context", string.Empty, lower: 1, upper: 1)));
+
+        var context = WebTemplateGenerator.Generate(parsed).Tree.At("context");
+
+        context.Kind.ShouldBe(WebTemplateNodeKind.SyntheticAttribute);
+        (context.Min, context.Max).ShouldBe((1, 1));
+        context.Route.ShouldHaveSingleItem().Constraint.ShouldBeSameAs(parsed.Definition.Children.Single(attribute => attribute.RmAttributeName == "context"));
+    }
+
+    [Fact]
+    public void GivenIntervalBoundsConstrainedWithoutObjects_WhenGenerated_ThenARequiredBoundTakesTheExistenceAndAProhibitedOneIsLeftOut()
+    {
+        const string interval = "DV_INTERVAL&lt;DV_COUNT&gt;";
+        var bounds = OptXml.Single("lower", string.Empty, lower: 1, upper: 1) + OptXml.Single("upper", string.Empty, lower: 0, upper: 0);
+        var element = OptXml.Complex("ELEMENT", "at0001", OptXml.Single("value", OptXml.Complex(interval, string.Empty, bounds, lower: 1)));
+        var parsed = OptFixtures.Parse(OptXml.Template(element, OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Span")));
+
+        var range = WebTemplateGenerator.Generate(parsed).ByPath(OptXml.Cluster + "/items[at0001]/value");
+
+        range.ChildIds().ShouldBe(["lower"]);
+        var lower = range.At("lower");
+        (lower.Min, lower.Max).ShouldBe((1, 1));
+        lower.Route.ShouldHaveSingleItem().Constraint.ShouldNotBeNull().RmAttributeName.ShouldBe("lower");
+    }
 }

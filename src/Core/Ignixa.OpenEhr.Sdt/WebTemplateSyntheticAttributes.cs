@@ -38,14 +38,19 @@ internal static class WebTemplateSyntheticAttributes
     ];
 
     /// <summary>
-    /// Returns the attributes of <paramref name="type"/> that get a synthetic node: mandatory or forced, not given an
-    /// object (or prohibited) by <paramref name="constraint"/>, not locatable-valued and not one the generator handles
-    /// otherwise (<c>name</c>, <c>archetype_node_id</c>, <c>HISTORY.origin</c>, <c>ELEMENT.value</c>, <c>ACTION.ism_transition</c>).
+    /// Returns the attributes of <paramref name="type"/> that get a synthetic node, each with the template's constraint on
+    /// it when the template names the attribute without giving it an object: mandatory or forced, not given an object
+    /// (or prohibited) by <paramref name="constraint"/>, not locatable-valued and not one the generator handles otherwise
+    /// (<c>name</c>, <c>archetype_node_id</c>, <c>HISTORY.origin</c>, <c>ELEMENT.value</c>, <c>ACTION.ism_transition</c>).
     /// </summary>
-    public static IEnumerable<RmAttributeInfo> Missing(RmTypeInfo type, CObject? constraint)
+    public static IEnumerable<(RmAttributeInfo Attribute, CAttribute? Constraint)> Missing(RmTypeInfo type, CObject? constraint)
     {
-        var missing = type.Attributes.Where(attribute => IsCandidate(type, attribute) && !IsConstrained(constraint, attribute.Name));
-        return type.Conforms("COMPOSITION") ? missing.OrderBy(attribute => CompositionPosition(attribute.Name)) : missing;
+        var missing = type.Attributes
+            .Where(attribute => IsCandidate(type, attribute))
+            .Select(attribute => (Attribute: attribute, Constraints: constraint?.FindAttributes(attribute.Name) ?? []))
+            .Where(candidate => !candidate.Constraints.Any(IsGivenOrProhibited))
+            .Select(candidate => (candidate.Attribute, candidate.Constraints is [var first, ..] ? first : null));
+        return type.Conforms("COMPOSITION") ? missing.OrderBy(candidate => CompositionPosition(candidate.Attribute.Name)) : missing;
     }
 
     /// <summary>Whether a direct child through <paramref name="attribute"/> of a <paramref name="parentRmType"/> node is context.</summary>
@@ -61,8 +66,7 @@ internal static class WebTemplateSyntheticAttributes
         && !WebTemplateRmTypes.IsLocatable(attribute.RmTypeName)
         && (attribute.IsMandatory || Forced.Any(forced => forced.Attribute == attribute.Name && owner.Conforms(forced.Owner)));
 
-    private static bool IsConstrained(CObject? constraint, string attribute) =>
-        constraint?.FindAttributes(attribute).Any(constrained => constrained.Children.Count > 0 || constrained.Existence.Upper == 0) == true;
+    private static bool IsGivenOrProhibited(CAttribute constrained) => constrained.Children.Count > 0 || constrained.Existence.Upper == 0;
 
     private static int CompositionPosition(string attribute) => Array.IndexOf(CompositionOrder, attribute) is var position and >= 0 ? position : int.MaxValue;
 }
