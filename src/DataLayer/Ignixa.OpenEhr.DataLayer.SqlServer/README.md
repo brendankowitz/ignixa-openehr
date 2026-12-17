@@ -61,6 +61,37 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 
 The executor acquires capacity before compiling a query and holds it through SQL execution and cleanup. An admission timeout returns `Busy` without compiling or resolving a connection; caller cancellation propagates. Callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
 
+### Latency benchmark (ADR 2613 Decision 2)
+
+`SqlServerAqlBenchmarkTests` measures the ADR targets through `SqlServerAqlExecutor` over one million compositions. It is opt-in and in the `Benchmark` category, so neither the standard run nor the `Integration` run loads the dataset. Run it alone, because it needs the server to itself:
+
+```powershell
+$env:IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION = '<connection string of a scratch SQL Server 2022>'
+$env:IGNIXA_OPENEHR_SQLSERVER_BENCHMARK = '1'                  # opt in; without it the test is skipped
+$env:IGNIXA_OPENEHR_BENCHMARK_OUTPUT = "$PWD\benchmark.txt"    # optional: also write the full report to this file
+dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests --filter "Category=Benchmark" --logger "console;verbosity=detailed"
+```
+
+The load takes about 40 minutes and the whole run about an hour. xUnit prints the report at the end of the run.
+
+- **Targets.** EHR-scoped query p95 under 200 ms (10 warm-ups, then 300 samples, each on a different EHR); population query with one archetype-path predicate p95 under 2 s (5 warm-ups, then 20 samples). p95 is the nearest-rank value. A latency is one `ExecuteAsync` call, including SQL compilation and result materialization, with the AQL already parsed.
+- **Workload.** Scoped: `SELECT o/.../time/value, o/.../magnitude FROM EHR e[ehr_id/value = $ehrId] CONTAINS COMPOSITION c CONTAINS OBSERVATION o[blood-pressure] ORDER BY time`, about 20 rows. Population: `SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[blood-pressure] WHERE o/.../magnitude >= 140`. Every result is checked against the data the fixture was built from: the scoped rows for the sampled EHR, and the population count against 714,285 compositions (901,098 of the 2,000,000 events have systolic >= 140).
+- **Fixture.** 100,000 queryable EHRs with 10 live compositions each: 1,000,000 compositions and 11,000,000 `Node` rows (11 per composition). One real composition is committed through `SqlServerOpenEhrStore` and its derived rows are copied set-based, so the node derivation is the production one. Statistics are updated and the cache is warm. There is no path index. The fixture check compares the C# formulas, the relational counts and the AQL visibility count (`SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c` must be 1,000,000).
+- **Limits.** The benchmark sets `SqlServerAqlOptions.CommandTimeout` to 5 minutes (the default is 30 seconds) so slow queries are measured rather than cancelled; the other options keep their defaults. A series stops early, with the reason recorded, when a warm-up takes over ten times its target or when the p95 target can no longer be met. A command timeout is reported as `TIMEOUT` and is never counted as a latency. For a missed series the report adds the compiled SQL and the plan SQL Server cached for it.
+- **Environment.** Host AMD EPYC 9V74 80-Core (8 cores, 16 logical), 64 GiB. Docker Desktop VM with 16 logical CPUs and 31.3 GiB. SQL Server 2022 Developer RTM-CU28-GDR 16.0.4335.5 on Ubuntu 22.04 in a container, database compatibility level 160, 16 logical CPUs and 25,675 MB visible memory, max server memory left at the default, recovery model SIMPLE, 33.7 GB of data files. Other containers were running on the host during the measurement (a SQL Server and a FHIR control plane, each using part of a CPU), so treat the figures as indicative of an order of magnitude, not as precise.
+
+**Result: both targets missed** (run of 2026-12-18; the earlier attempt on the same fixture also timed out on the first scoped warm-up at 5 minutes). The numbers below are every measurement taken. The fixture loaded in 40 min 47 s and was verified: 100,000 EHRs, 1,000,000 live compositions, 11,000,000 `Node` rows, and the formula counts above matched the relational counts.
+
+| Series | Target | Warm-ups (ms) | Samples (ms) | p95 | Result |
+| --- | --- | --- | --- | --- | --- |
+| EHR-scoped | p95 < 200 ms | none completed | none | not measurable | **TIMEOUT**: the first warm-up hit the 5-minute command timeout after 305,241 ms |
+| Population one-path predicate | p95 < 2,000 ms | 188,298.8 | none (stopped early) | not measurable; the single warm-up was 94 times the target | **FAIL** |
+| AQL visibility count (not a target) | none | n/a | 128,102 | n/a | correct count, 1,000,000 |
+
+The timeout is reported separately: it is a query that did not finish in 5 minutes, not a measured latency, so no p95 exists for the scoped series.
+
+Plans (both cached with sampled parameters, no hint or path index): at 10,000 compositions the scoped plan is nested-loop seeks with an estimated cost of about 2, and it ran in 0.5 s on its first execution. At 1,000,000 SQL Server chose for the scoped query a parallel hash-and-merge join plan with an estimated cost of 307,386 that reads all 11,000,000 `Node` rows twice (`PK_Node`), and for the population query a parallel nested-loop plan of cost 315 with a lazy spool that took 188 s. The `Node` joins compare `ArchetypePath` with a computed value (`CASE WHEN ... THEN '' ELSE n.ArchetypePath END + @step`), which cannot be an index seek key; whether that, the estimates, or something else explains the plan choice was not isolated. This only describes the evidence; whether to add a path index or change the compiled shape is an open decision for ADR 2613.
+
 ## Migration notes
 
 - **Ingestion receipt paging (`0004`).** Deploy before using the receipt query port. This migration adds `IX_IngestionReceipt_StateEndpoint` and a UTF-16 ordinal sort-key function without rewriting receipt rows. The index selects the tenant/state and, when supplied, endpoint hash; SQL Server does the exact keyset comparison and sort because the unbounded keys cannot be indexed directly. Only the requested page crosses the connection. Schedule the index build in a quiet window because it can block writes. A least-privilege runtime principal needs `EXECUTE` on the scalar function in addition to its table permissions. After deploying, run `GRANT EXECUTE ON OBJECT::dbo.ReceiptOrdinalKey TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
