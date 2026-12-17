@@ -52,7 +52,8 @@ internal sealed partial class AqlGrammar
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The grammar failed softly, which only a defect in this grammar can cause. It is not reported as a
-    /// syntax issue about the user's text, and it is not converted into a result.
+    /// syntax issue about the user's text, and it is not converted into a result. Its message is fixed and
+    /// repeats nothing from the text.
     /// </exception>
     public static AqlParseResult Parse(string text)
     {
@@ -65,8 +66,8 @@ internal sealed partial class AqlGrammar
             TokenListParserResult<K, AqlQuery> result = grammar.Query()(tokens);
             if (!result.HasValue)
             {
-                throw new InvalidOperationException(
-                    $"The AQL grammar failed without an AQL issue at {grammar.At(Current(result.Remainder))}: {result.FormatErrorMessageFragment()}");
+                // Fixed text: a defect report must not carry query text (tokens or the parser's expectation fragment).
+                throw new InvalidOperationException("The AQL grammar failed without an AQL issue.");
             }
 
             if (!result.Remainder.IsAtEnd)
