@@ -218,13 +218,6 @@ internal static class WebTemplateInputBuilder
         var denominator = value.Primitive<CReal>("denominator");
         var type = value.Primitive<CInteger>("type");
         value.ReportUnread();
-        foreach (var (attribute, real) in new[] { ("numerator", numerator), ("denominator", denominator) })
-        {
-            if (real is { List.Count: > 0 })
-            {
-                value.Unrepresented(attribute);
-            }
-        }
 
         // A type outside 0..4 or a type range names no proportion kind the web template can list.
         var kinds = new List<string>();
@@ -252,16 +245,28 @@ internal static class WebTemplateInputBuilder
             kinds.AddRange(ProportionKinds);
         }
 
-        var denominatorRange = kinds switch
+        // Exactly one of unitary or percent fixes the denominator, replacing a different OPT denominator range.
+        var templateDenominator = WebTemplateIntervals.Real(denominator?.Range);
+        var fixedDenominator = kinds switch
         {
             ["unitary"] => WebTemplateIntervals.Fixed(1.0),
             ["percent"] => WebTemplateIntervals.Fixed(100.0),
-            _ => WebTemplateIntervals.Real(denominator?.Range),
+            _ => null,
         };
+        if (numerator is { List.Count: > 0 })
+        {
+            value.Unrepresented("numerator");
+        }
+
+        if (denominator is { List.Count: > 0 } || (fixedDenominator is not null && templateDenominator is not null && templateDenominator != fixedDenominator))
+        {
+            value.Unrepresented("denominator");
+        }
+
         return new WebTemplateValueInputs(
             [
                 RealPart("numerator", numerator, WebTemplateIntervals.Real(numerator?.Range)),
-                RealPart("denominator", denominator, denominatorRange),
+                RealPart("denominator", denominator, fixedDenominator ?? templateDenominator),
             ],
             kinds);
     }

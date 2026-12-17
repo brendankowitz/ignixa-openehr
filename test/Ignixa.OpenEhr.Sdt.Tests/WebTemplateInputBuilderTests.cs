@@ -88,6 +88,7 @@ public class WebTemplateInputBuilderTests
             "[{\"suffix\":\"numerator\",\"type\":\"DECIMAL\",\"validation\":{\"range\":{\"minOp\":\">=\",\"min\":0.0,\"maxOp\":\"<=\",\"max\":100.0}}},"
             + "{\"suffix\":\"denominator\",\"type\":\"DECIMAL\",\"validation\":{\"range\":{\"minOp\":\">=\",\"min\":100.0,\"maxOp\":\"<=\",\"max\":100.0}}}]");
         probe.Result.ProportionTypes.ShouldBe(["percent"]);
+        probe.Issues.ShouldBeEmpty();
     }
 
     [Fact]
@@ -129,6 +130,22 @@ public class WebTemplateInputBuilderTests
 
         probe.Result.ProportionTypes.ShouldBe(["ratio", "unitary", "percent", "fraction", "integer_fraction"]);
         probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/type", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+    }
+
+    [Fact]
+    public void GivenPercentProportionWithAnotherDenominatorRange_WhenInputsBuilt_ThenTheFixedDenominatorWinsWithWarning()
+    {
+        var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0020]/value");
+
+        probe.Json.ShouldBe(
+            "[{\"suffix\":\"numerator\",\"type\":\"DECIMAL\"},"
+            + "{\"suffix\":\"denominator\",\"type\":\"DECIMAL\",\"validation\":{\"range\":{\"minOp\":\">=\",\"min\":100.0,\"maxOp\":\"<=\",\"max\":100.0}}}]");
+        probe.Result.ProportionTypes.ShouldBe(["percent"]);
+        probe.Issues.ShouldBe(
+        [
+            new WebTemplateIssue(probe.Path + "/type", "unrepresented-constraint", "A template constraint is not represented in the web template."),
+            new WebTemplateIssue(probe.Path + "/denominator", "unrepresented-constraint", "A template constraint is not represented in the web template."),
+        ]);
     }
 
     [Fact]
