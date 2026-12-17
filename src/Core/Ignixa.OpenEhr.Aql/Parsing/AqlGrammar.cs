@@ -5,6 +5,7 @@
 
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Ignixa.OpenEhr.Aql.Ast;
 using Superpower;
 using Superpower.Model;
@@ -125,6 +126,18 @@ internal sealed partial class AqlGrammar
         {
             throw new ParseAbortedException(new AqlIssue(AqlIssueKind.LimitExceeded,
                 $"Nesting exceeds the maximum depth of {AqlParser.MaxNestingDepth}.", At(start)));
+        }
+
+        // The numeric cap bounds the grammar's own recursion, not the caller's stack: a parse that starts on an
+        // already deep stack can run out of room before reaching it. Fixed text, as nothing here is query-derived.
+        try
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            throw new ParseAbortedException(new AqlIssue(AqlIssueKind.LimitExceeded,
+                "Nesting exceeds the available stack.", At(start)));
         }
 
         return depth + 1;
