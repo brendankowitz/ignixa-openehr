@@ -4,10 +4,10 @@
 // -------------------------------------------------------------------------------------------------
 using System.Diagnostics.CodeAnalysis;
 
-namespace Ignixa.OpenEhr.Application;
+namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
-/// What an upload of a template id the tenant already has does (<see cref="Templates.TemplateUploadOptions.Reupload"/>).
+/// What an upload of a template id the tenant already has does (<see cref="TemplateUploadOptions.Reupload"/>).
 /// Whatever the policy, an upload of a taken id never answers 501, and never replaces a template a stored composition uses.
 /// </summary>
 [SuppressMessage(
