@@ -289,16 +289,6 @@ on the injected instances, so a decorator keeps the capability only by implement
 is evicted (a replacement, as an upload, then installs its own parse and revision), so a composition committed after the
 answer is validated against the new text, or refused as naming an unknown template.
 
-**Catalog publication order.** Handlers can return in another order than the store applied their changes (a replacement
-may pause after the store applied it while a newer deletion or replacement completes), so the catalog must not let a
-late handler cache its older text. Every change of the store begins with `TemplateCatalog.BeginChange()`, before the store
-is called; `TemplateCatalog.Warm` then always evicts the key, and installs the change's parse only when no eviction (of
-any key: the count is global, so a rare spurious skip costs one store read) came after the change began, since that
-eviction may be a newer change's. A newer change that evicts after an older publication removes it, so no entry outlives a
-newer change. A load that read the store before an eviction or publication is not held when it completes (its entry is no
-longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
-holds always come from one text (`CatalogTemplate.Parse`).
-
 | Outcome (in this order) | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Replaced or deleted | (none) | the route's success status | the new, or the deleted, template's metadata |
@@ -310,6 +300,26 @@ holds always come from one text (`CatalogTemplate.Parse`).
 | Replace: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
 | Delete: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
 
+**Catalog publication order.** Handlers can return in another order than the store applied their changes (a replacement
+may pause after the store applied it while a newer deletion or replacement completes), so the catalog must not let a
+late handler cache its older text. Every change of the store begins with `TemplateCatalog.BeginChange()`, before the store
+is called; `TemplateCatalog.Warm` then always evicts the key, and installs the change's parse only when no eviction (of
+any key: the count is global, so a rare spurious skip costs one store read) came after the change began, since that
+eviction may be a newer change's. A newer change that evicts after an older publication removes it, so no entry outlives a
+newer change. A load that read the store before an eviction or publication is not held when it completes (its entry is no
+longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
+holds always come from one text (`CatalogTemplate.Parse`).
+
+**Known limit (bootstrapped FHIR Connect templates).** Replacing or deleting a template the tenant's installed FHIR
+Connect engine was built over (one the FHIR integration's bootstrap provisioned) does not rebuild that engine, which
+keeps the old parse: `$commit` and the sync job compose against the old structure (a COMPOSITION the new text refuses is
+422, and after a deletion the template is not known), and `$tofhir` maps the old structure. Every later reload of the
+tenant then fails as "differs", since the bootstrap OPT file no longer matches the stored text (after a deletion a
+reload adds the file's text again, unless another upload took the id). Once a stored composition uses the new text,
+restoring the original is refused (referenced), so the reload stays failing until the bootstrap files change. Remedy:
+update the tenant's bootstrap OPT file to the new text and reload, or do not replace or delete bootstrapped templates.
+A follow-up is recorded: refuse replacing or deleting a template the installed engine uses, or reload the engine on
+such a change. Nothing enforces this today.
 **Revision precondition.** A writer validates a COMPOSITION against its template outside the store's transaction, so a
 replacement or deletion between the check and the commit would otherwise store a composition against text it was never
 validated with. Each template's `TemplateRevision` is the lower-case hex SHA-256 of its stored text as strict UTF-8 (no
@@ -472,7 +482,9 @@ upload route's re-upload policy: bootstrap never replaces a template); one it ha
 unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
 one stored with other text then is the "differs" failure. One deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
-tenant, the result of the one that started last wins.
+tenant, the result of the one that started last wins. A template the bootstrap provisioned and an administrator later replaced or deleted leaves
+the installed engine on the old parse and makes every later reload fail as "differs" until the tenant's OPT file is
+updated to the new text (see the known limit under [Template lifecycle](#template-lifecycle)).
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any

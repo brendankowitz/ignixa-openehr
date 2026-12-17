@@ -62,6 +62,18 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <see cref="FhirConnectEngineRegistry"/> for how overlapping bootstraps are ordered).
 /// </para>
 /// <para>
+/// Known limit: the engine holds the parses it was built over, and nothing ties it to later template changes. A
+/// bootstrapped template an administrator replaces or deletes (<see cref="ReplaceTemplateCommand"/>,
+/// <see cref="DeleteTemplateCommand"/>) leaves the installed engine on the old parse, so <c>$commit</c> and the sync job
+/// compose against the old structure (refused as 422 by the new text, or naming a template no longer known) and
+/// <c>$tofhir</c> maps the old structure; and every later reload fails as "differs", since the OPT file no longer matches
+/// the stored text (after a deletion a reload adds the file's text again, unless another upload took the id). Once a
+/// stored composition uses the new text the original cannot be restored (it is referenced), so the reload keeps failing
+/// until the tenant's OPT file is updated to the new text. The operator's remedy is that update followed by a reload, or
+/// not replacing or deleting bootstrapped templates. A follow-up is recorded: refuse replacing or deleting a template the
+/// installed engine uses, or reload the engine on such a change.
+/// </para>
+/// <para>
 /// Any failure is <see cref="OpenEhrProblem.Invalid"/>, listing every failure found by the step that failed (at most
 /// <see cref="MaxMappingFailures"/> mapping failures), and installs nothing, so the engine in place is kept. Each failure
 /// is a fixed sentence naming a file relative to the tenant folder and, for an OPT that does not parse or a rejected
