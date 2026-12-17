@@ -367,10 +367,9 @@ Every check is observed at the integrated main head of its milestone.
    - XML is accepted and returned on every endpoint that serves RM.
 4. **CNF.**
    - NE-003, NE-008, NE-010, NE-013, NE-014, NE-015 (except the EHRbase ECIS route) and NE-023
-     are resolved.
-   - NE-008 is owned by the API author (m1-10a). It is resolved, or kept only if a primary-spec
-     citation shows the CNF expectation is wrong. In that case it is recorded as an upstream CNF
-     issue, not as a server exception.
+     are resolved. An exception may be kept only with a primary-spec citation, and is then
+     recorded as an upstream CNF issue. NE-011 is harness configuration and is tracked
+     separately. The API author (m1-10a) owns NE-008.
    - The re-run shows 0 failures, with pass counts going up by the resolved tests.
    - STANDARD-profile suites that cover M1 features are added and pass, or carry named exceptions
      that are upstream or fixture defects only.
