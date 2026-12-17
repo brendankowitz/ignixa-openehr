@@ -8,9 +8,33 @@ using Ignixa.OpenEhr.Paths;
 
 namespace Ignixa.OpenEhr.Sdt;
 
-/// <summary>Builds web template aqlPaths (design C.4): canonical RM paths, collapsed levels included.</summary>
+/// <summary>
+/// Builds every path the generator stages from template text (design C.4): web template aqlPaths, canonical RM paths
+/// with removed levels included, and the paths issues are reported at. Each path is sized from its parts (parent path,
+/// RM attribute, node id or archetype id, and escaped name) before any of it is built, and the form a site uses depends
+/// on what the path is for:
+/// <list type="bullet">
+/// <item><see cref="Child"/>, a node's aqlPath: past <see cref="ArchetypePath.MaxLength"/> it is refused with <c>path-limit</c>.</item>
+/// <item>
+/// <see cref="Prefix"/>, an aqlPath's start staged before the node itself (its identity path): every aqlPath built on it is
+/// at least as long, so past the limit it is refused with <c>path-limit</c> the same way, at the first step that stages it.
+/// </item>
+/// <item><see cref="Key"/>, a path matched against aqlPaths (a template default's): past the limit it can match no aqlPath, so it is not built.</item>
+/// <item>
+/// <see cref="Location"/>, a path that only locates an issue (a warning, or a refusal below a node): never refused, and built
+/// only as far as <see cref="WebTemplateIssue"/> keeps it, one character past <see cref="WebTemplateIssue.MaxPathLength"/>,
+/// which the issue clips exactly as it would the whole path.
+/// </item>
+/// </list>
+/// A refusal builds only the location part of its path. So no path past <see cref="ArchetypePath.MaxLength"/> is ever built,
+/// and no location past <see cref="LocationLength"/>. Template text reaches a path through no other concatenation; a path of
+/// constants alone (<c>/name</c>) needs none of this.
+/// </summary>
 internal static class WebTemplatePaths
 {
+    /// <summary>The longest location built: one character past what an issue keeps, so that a longer path is still clipped.</summary>
+    private const int LocationLength = WebTemplateIssue.MaxPathLength + 1;
+
     /// <summary>
     /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> and, when given, the predicate
     /// <c>[predicate]</c> or <c>[predicate,'name']</c> (<c>'</c> and <c>\</c> escaped), with its name-free form. A path
@@ -24,29 +48,64 @@ internal static class WebTemplatePaths
         var length = Length(parent.Text, attribute, predicate, name);
         if (length > ArchetypePath.MaxLength)
         {
-            // Only the part of the path an issue keeps is built, one character past it so that it is clipped.
-            throw WebTemplateGenerationContext.Refusal(
-                Build(parent.Text, attribute, predicate, name, WebTemplateIssue.MaxPathLength + 1), WebTemplateIssueCodes.PathLimit, WebTemplateIssueCodes.PathLimitMessage);
+            throw PathLimit(parent.Text, attribute, predicate, name);
         }
 
         if (predicate is not null && !IsWritable(predicate))
         {
-            throw WebTemplateGenerationContext.Refusal(parent.Text + "/" + attribute, WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
+            throw WebTemplateGenerationContext.Refusal(Location(parent.Text, attribute), WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
         }
 
         var path = Build(parent.Text, attribute, predicate, name, (int)length);
         context.ChargeText(path, path);
         var nameFree = name is null && !parent.HasNames
             ? path
-            : string.Concat(parent.NameFree, "/", attribute, predicate is null ? string.Empty : "[" + predicate + "]");
+            : Build(parent.NameFree, attribute, predicate, name: null, (int)Length(parent.NameFree, attribute, predicate, name: null));
         return new WebTemplatePath(path, nameFree);
     }
+
+    /// <summary>
+    /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> and, when given, <c>[predicate]</c>: the
+    /// start of the aqlPath of a node not yet built. Past <see cref="ArchetypePath.MaxLength"/> it is refused with
+    /// <c>path-limit</c> before anything is built, as <see cref="Child"/> would refuse every path built on it. It is not
+    /// charged as text: only what <see cref="Child"/> builds is generated.
+    /// </summary>
+    public static string Prefix(string parent, string attribute, string? predicate)
+    {
+        var length = Length(parent, attribute, predicate, name: null);
+        return length > ArchetypePath.MaxLength
+            ? throw PathLimit(parent, attribute, predicate, name: null)
+            : Build(parent, attribute, predicate, name: null, (int)length);
+    }
+
+    /// <summary>
+    /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/>, a path to match against aqlPaths, or
+    /// <see langword="null"/> without building it when it is longer than <see cref="ArchetypePath.MaxLength"/>, as no aqlPath is.
+    /// </summary>
+    public static string? Key(ReadOnlySpan<char> parent, string attribute)
+    {
+        var length = Length(parent, attribute, predicate: null, name: null);
+        return length > ArchetypePath.MaxLength ? null : Build(parent, attribute, predicate: null, name: null, (int)length);
+    }
+
+    /// <summary>
+    /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> as an issue locates it: never refused, and
+    /// built to at most <see cref="LocationLength"/> characters, which <see cref="WebTemplateIssue"/> clips to the same path
+    /// as the whole one. Use it only where the path locates an issue. A location extended again with this method locates
+    /// the same issue as the whole path extended would, as both begin with the same <see cref="LocationLength"/> characters.
+    /// </summary>
+    public static string Location(ReadOnlySpan<char> parent, string attribute) =>
+        Build(parent, attribute, predicate: null, name: null, (int)Math.Min(Length(parent, attribute, predicate: null, name: null), LocationLength));
+
+    /// <summary>Creates the <c>path-limit</c> refusal of the child path, building only its location part.</summary>
+    private static WebTemplateGenerationException PathLimit(ReadOnlySpan<char> parent, string attribute, string? predicate, string? name) =>
+        WebTemplateGenerationContext.Refusal(Build(parent, attribute, predicate, name, LocationLength), WebTemplateIssueCodes.PathLimit, WebTemplateIssueCodes.PathLimitMessage);
 
     /// <summary>
     /// Returns the length of the child path, escapes included, without building it; once the count passes
     /// <see cref="ArchetypePath.MaxLength"/> the rest of the name is not read and the count returned is past the limit.
     /// </summary>
-    private static long Length(string parent, string attribute, string? predicate, string? name)
+    private static long Length(ReadOnlySpan<char> parent, string attribute, string? predicate, string? name)
     {
         var length = parent.Length + 1L + attribute.Length;
         if (predicate is null)
@@ -75,7 +134,7 @@ internal static class WebTemplatePaths
     }
 
     /// <summary>Builds the child path, or its first <paramref name="limit"/> characters (one more when the limit splits an escape).</summary>
-    private static string Build(string parent, string attribute, string? predicate, string? name, int limit)
+    private static string Build(ReadOnlySpan<char> parent, string attribute, string? predicate, string? name, int limit)
     {
         var builder = new StringBuilder(limit + 1);
         Append(builder, parent, limit);
@@ -98,8 +157,8 @@ internal static class WebTemplatePaths
         return builder.ToString();
     }
 
-    private static void Append(StringBuilder builder, string text, int limit) =>
-        builder.Append(text.AsSpan(0, Math.Clamp(limit - builder.Length, 0, text.Length)));
+    private static void Append(StringBuilder builder, ReadOnlySpan<char> text, int limit) =>
+        builder.Append(text[..Math.Clamp(limit - builder.Length, 0, text.Length)]);
 
     private static void AppendEscaped(StringBuilder builder, string name, int limit)
     {

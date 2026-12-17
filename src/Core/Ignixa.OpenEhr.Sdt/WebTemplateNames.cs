@@ -44,6 +44,11 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
     }
 
     /// <summary>Identifies <paramref name="node"/>, reached through <paramref name="attribute"/> of the node at <paramref name="parentPath"/>.</summary>
+    /// <remarks>
+    /// A named node's identity path (parent path, attribute and predicate) is staged with <see cref="WebTemplatePaths.Prefix"/>,
+    /// so one past <see cref="Ignixa.OpenEhr.Paths.ArchetypePath.MaxLength"/> is refused with <c>path-limit</c> here, before
+    /// it is built or any term of the node is looked up.
+    /// </remarks>
     /// <param name="node">The constraint object.</param>
     /// <param name="parentPath">The parent's path.</param>
     /// <param name="attribute">The RM attribute name.</param>
@@ -61,7 +66,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
             return WebTemplateIdentity.Unnamed(predicate);
         }
 
-        var path = string.Concat(parentPath, "/", attribute, predicate is null ? string.Empty : "[" + predicate + "]");
+        var path = WebTemplatePaths.Prefix(parentPath, attribute, predicate);
         var code = node.UseSite is CArchetypeRoot root ? root.NodeId : node.NodeId;
         var term = code is null ? null : context.Localize(node.Archetype, code, path);
         var names = Explicit(node, path) ?? [Default(term, code ?? attribute, path)];
@@ -73,10 +78,23 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         };
     }
 
-    private static string BindingValue(CodePhrase value) =>
-        value.CodeString is ['[', .., ']'] bracketed && bracketed.Contains("::", StringComparison.Ordinal)
-            ? bracketed
-            : $"[{value.TerminologyId}::{value.CodeString}]";
+    /// <summary>The work of hashing <paramref name="key"/> beyond the unit its operation already costs: one unit per whole KiB.</summary>
+    private static int KeyWork(string key) => key.Length / 1024;
+
+    /// <summary>
+    /// Returns the text of a binding's value, its length charged before it is built: the code string itself when it is
+    /// already a bracketed <c>[terminology::code]</c>, else <c>[terminology::code]</c> written from the code phrase.
+    /// </summary>
+    private string BindingValue(CodePhrase value, string path)
+    {
+        if (value.CodeString is ['[', .., ']'] bracketed && bracketed.Contains("::", StringComparison.Ordinal))
+        {
+            return context.ChargeText(bracketed, path);
+        }
+
+        context.ChargeTextLength(value.TerminologyId.Length + value.CodeString.Length + "[::]".Length, path);
+        return $"[{value.TerminologyId}::{value.CodeString}]";
+    }
 
     private WebTemplateName Default(WebTemplateLocalizedTerm? term, string fallback, string path)
     {
@@ -110,7 +128,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
             return null;
         }
 
-        var namePath = path + "/" + NameAttribute;
+        var namePath = WebTemplatePaths.Location(path, NameAttribute);
         var names = new List<WebTemplateName?>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, nameNode) in references.Alternatives(node, NameAttribute, namePath))
@@ -161,7 +179,10 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
 
     /// <summary>
     /// Returns the bindings of <paramref name="code"/> in <paramref name="owner"/> by terminology, in document order; a
-    /// second binding in one terminology is reported as <c>duplicate-term-binding</c> and left out.
+    /// second binding in one terminology is reported as <c>duplicate-term-binding</c> and left out. Keys are hashed only
+    /// after they are charged: indexing the owner's bindings by code costs one unit per binding plus one per KiB of its
+    /// code, looking <paramref name="code"/> up one per KiB of it, and reading each binding one unit plus one per KiB of its
+    /// terminology.
     /// </summary>
     private WebTemplateOrderedMap<WebTemplateTermBinding> Bindings(CArchetypeRoot owner, string code, string path)
     {
@@ -172,22 +193,23 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
 
         if (!_bindings.TryGetValue(owner, out var byCode))
         {
-            context.ChargeWork(owner.TermBindings.Count, path);
+            context.ChargeWork((int)Math.Min(owner.TermBindings.Sum(binding => 1L + KeyWork(binding.Code)), int.MaxValue), path);
             _bindings[owner] = byCode = owner.TermBindings.ToLookup(binding => binding.Code, StringComparer.Ordinal);
         }
 
+        context.ChargeWork(KeyWork(code), path);
         var bindings = new List<KeyValuePair<string, WebTemplateTermBinding>>();
         var terminologies = new HashSet<string>(StringComparer.Ordinal);
         foreach (var binding in byCode[code])
         {
-            context.ChargeWork(1, path);
+            context.ChargeWork(1 + KeyWork(binding.Terminology), path);
             if (!terminologies.Add(binding.Terminology))
             {
                 context.Warn(path, WebTemplateIssueCodes.DuplicateTermBinding, WebTemplateIssueCodes.DuplicateTermBindingMessage);
                 continue;
             }
 
-            var value = new WebTemplateTermBinding(context.ChargeText(BindingValue(binding.Value), path), context.ChargeText(binding.Terminology, path));
+            var value = new WebTemplateTermBinding(BindingValue(binding.Value, path), context.ChargeText(binding.Terminology, path));
             bindings.Add(new(context.ChargeText(binding.Terminology, path), value));
         }
 

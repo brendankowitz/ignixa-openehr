@@ -98,7 +98,7 @@ internal sealed class WebTemplateNodeFactory(
 
         foreach (var attribute in WebTemplateSyntheticAttributes.Unrepresented(type, constraint))
         {
-            context.Warn(path.Text + "/" + attribute, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            context.Warn(WebTemplatePaths.Location(path.Text, attribute), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
 
         return [.. WebTemplateSyntheticAttributes.Missing(type, constraint).Select(missing => Synthetic(rmType, missing.Attribute, missing.Constraint, owner, path, depth))];
@@ -157,7 +157,7 @@ internal sealed class WebTemplateNodeFactory(
     /// </summary>
     private IReadOnlyList<WebTemplateNode> Bounds(string rmType, TemplateNode? interval, CArchetypeRoot owner, WebTemplatePath path, int depth)
     {
-        var bounds = IntervalBounds.Select(bound => (Name: bound, Objects: interval is null ? [] : references.Alternatives(interval, bound, path.Text + "/" + bound))).ToArray();
+        var bounds = IntervalBounds.Select(bound => (Name: bound, Objects: interval is null ? [] : references.Alternatives(interval, bound, WebTemplatePaths.Location(path.Text, bound)))).ToArray();
         var boundType = WebTemplateRmTypes.IntervalArgument(rmType)
             ?? bounds.SelectMany(bound => bound.Objects).Select(alternative => alternative.Node.Effective.RmTypeName).FirstOrDefault()
             ?? OrderedValue;
@@ -169,7 +169,7 @@ internal sealed class WebTemplateNodeFactory(
 
         foreach (var attribute in interval?.Effective.Children.Where(attribute => !IntervalBounds.Contains(attribute.RmAttributeName)) ?? [])
         {
-            context.Warn(path.Text + "/" + attribute.RmAttributeName, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            context.Warn(WebTemplatePaths.Location(path.Text, attribute.RmAttributeName), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
 
         return WebTemplateSiblings.Finalize(rmType, drafts, context, path.Text).Nodes;

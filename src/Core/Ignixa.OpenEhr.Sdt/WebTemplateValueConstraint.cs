@@ -77,7 +77,7 @@ internal sealed class WebTemplateValueConstraint
 
     /// <summary>Reports a constraint on <paramref name="attribute"/> that the inputs do not express.</summary>
     public void Unrepresented(string attribute) =>
-        _context.Warn(_path + "/" + attribute, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+        _context.Warn(WebTemplatePaths.Location(_path, attribute), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
 
     /// <summary>Reports every constrained attribute that was not read, once per attribute name.</summary>
     public void ReportUnread()

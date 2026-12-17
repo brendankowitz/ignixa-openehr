@@ -190,7 +190,7 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
             context.ChargeWork(1, path);
             if (attribute.RmAttributeName is not (CareflowStep or CurrentState or Transition) && reported.Add(attribute.RmAttributeName))
             {
-                context.Warn(path + "/" + attribute.RmAttributeName, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+                context.Warn(WebTemplatePaths.Location(path, attribute.RmAttributeName), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
             }
         }
     }

@@ -30,7 +30,7 @@ internal static class WebTemplateCodedInputs
             value.Unrepresented("value");
         }
 
-        var (code, freeText) = Code(definingCode, owner, path, path + "/" + DefiningCode, context);
+        var (code, freeText) = Code(definingCode, owner, path, WebTemplatePaths.Location(path, DefiningCode), context);
         if ((openList || text?.ListOpen == true) && code.List.Count > 0)
         {
             code = code.With(listOpen: true);

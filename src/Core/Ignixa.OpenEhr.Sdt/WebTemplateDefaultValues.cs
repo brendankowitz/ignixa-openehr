@@ -45,18 +45,14 @@ internal static class WebTemplateDefaultValues
 
     /// <summary>
     /// Returns the canonical aqlPath of the value <paramref name="value"/> presets: its differential path without the
-    /// leading root archetype predicate (<c>[openEHR-EHR-COMPOSITION.encounter.v1]</c>), then <c>/</c> and the RM attribute.
+    /// leading root archetype predicate (<c>[openEHR-EHR-COMPOSITION.encounter.v1]</c>), then <c>/</c> and the RM attribute;
+    /// or <see langword="null"/>, without building it, when it is longer than any node's aqlPath may be
+    /// (<see cref="WebTemplatePaths.Key"/>), so it presets no node.
     /// </summary>
-    public static string CanonicalPath(TemplateDefaultValue value)
-    {
-        var path = value.DifferentialPath;
-        if (path.StartsWith('[') && path.IndexOf(']', StringComparison.Ordinal) is var close and >= 0)
-        {
-            path = path[(close + 1)..];
-        }
+    public static string? CanonicalPath(TemplateDefaultValue value) => WebTemplatePaths.Key(Relative(value), value.RmAttributeName);
 
-        return path.TrimEnd('/') + "/" + value.RmAttributeName;
-    }
+    /// <summary>Returns the canonical path of <paramref name="value"/> as an issue locates it (<see cref="WebTemplatePaths.Location"/>).</summary>
+    public static string CanonicalLocation(TemplateDefaultValue value) => WebTemplatePaths.Location(Relative(value), value.RmAttributeName);
 
     /// <summary>
     /// Returns <paramref name="inputs"/> with the parts of a default they can carry preset, and reports
@@ -156,6 +152,18 @@ internal static class WebTemplateDefaultValues
         }
 
         return result;
+    }
+
+    /// <summary>The differential path of <paramref name="value"/> without its leading root archetype predicate and trailing <c>/</c>, not copied.</summary>
+    private static ReadOnlySpan<char> Relative(TemplateDefaultValue value)
+    {
+        var path = value.DifferentialPath.AsSpan();
+        if (path.StartsWith('[') && path.IndexOf(']') is var close and >= 0)
+        {
+            path = path[(close + 1)..];
+        }
+
+        return path.TrimEnd('/');
     }
 
     private static bool Accepts(WebTemplateInputType type, WebTemplateScalarKind kind) => kind switch

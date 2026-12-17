@@ -101,7 +101,7 @@ internal sealed class WebTemplateWalker
     private WebTemplateDrafts Attribute(TemplateNode parent, string parentRmType, CAttribute attribute, WebTemplatePath parentPath, int depth)
     {
         var name = attribute.RmAttributeName;
-        var objects = _references.Children(parent, attribute, parentPath.Text + "/" + name);
+        var objects = _references.Children(parent, attribute, WebTemplatePaths.Location(parentPath.Text, name));
         var events = objects.Count(node => WebTemplateRmTypes.Conforms(node.Effective.RmTypeName, "EVENT"));
         var walks = new List<(TemplateNode Node, bool Collapses, WebTemplateIdentity Identity)>(objects.Count);
         foreach (var node in objects.Where(node => node.Effective is not ArchetypeSlot))

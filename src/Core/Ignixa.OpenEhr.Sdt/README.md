@@ -287,13 +287,20 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
   and one per current state given to each step, so a long step list times a long state list is refused rather
   than built.
+- Term binding keys are hashed only once charged: besides its unit, a binding costs one more per KiB of its code
+  when its archetype's bindings are indexed by code, and per KiB of its terminology when it is read, and looking a
+  code up costs one per KiB of the code. Keys shorter than 1 KiB add nothing.
 - Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` codes.
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
   refuses the generation instead. This includes the template resolver's own work (see Internal references).
-- A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`. Its length,
-  escapes included, is counted before the path is built, and counting stops once it is past the limit, so a long
-  name predicate is refused without the path being built or the name escaped; only the part an issue path keeps is
-  built for the refusal.
+- A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`. Every path is
+  sized from its parts (the parent's path, the RM attribute, the node id or archetype id, and the escaped name)
+  before any of it is built, and counting stops once it is past the limit. The refusal comes at the first step that
+  stages part of a node's path: its parent's path, attribute and node id or archetype id, before the node's terms,
+  names and bindings are looked up, or else its whole path with the name predicate. So no path longer than the limit
+  is built and no name of one is escaped; only the part an issue path keeps is built for the refusal. A path that only locates an issue, such as a warning at an attribute the web template does not
+  represent, is never refused for its length and is built only that far; so is the path of a template default
+  longer than the limit, which can match no node.
 - Internal references are bounded by the template resolver's fixed hop limit (32), not by an option; a reference
   that follows more is refused with `reference-limit` (see Internal references).
 - `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is

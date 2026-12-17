@@ -164,7 +164,29 @@ public class WebTemplateGeneratorBudgetTests
         allocated.ShouldBeLessThan(length);
     }
 
+    [Fact]
+    public void GivenTermBindingsWithLongKeys_WhenGenerated_ThenHashingEachKeyIsChargedOneUnitPerKiB()
+    {
+        const int kib = 4;
+        var shortKeys = Bound("SNOMED-CT", "at9999");
+        var longKeys = Bound(new string('S', kib * 1024), new string('a', kib * 1024));
+
+        var need = Work(longKeys);
+
+        // The unmatched code is hashed when the cluster's bindings are indexed, the terminology when the element's binding is read.
+        (need - Work(shortKeys)).ShouldBe(kib + kib);
+        AssertWorkBoundary(longKeys, need);
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The inline cluster with one element, whose code and the unmatched code <paramref name="unmatched"/> are bound in <paramref name="terminology"/>.</summary>
+    private static OperationalTemplate Bound(string terminology, string unmatched) =>
+        OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+            "CLUSTER",
+            OptXml.ClusterId,
+            OptXml.Multiple("items", OptXml.Element("at0001")),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text") + OptXml.TermBindings(terminology, ("at0001", "1"), (unmatched, "2")))));
 
     /// <summary>An element of the inline cluster whose name is constrained to <paramref name="name"/> or <c>o</c>, so its path carries the name.</summary>
     private static OperationalTemplate NamedTwice(string name) =>

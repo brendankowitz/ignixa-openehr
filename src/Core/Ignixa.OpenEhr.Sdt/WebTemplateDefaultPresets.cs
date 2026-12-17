@@ -20,8 +20,9 @@ internal sealed class WebTemplateDefaultPresets
     private readonly WebTemplateGenerationContext _context;
     private readonly Dictionary<string, List<TemplateDefaultValue>> _byPath = new(StringComparer.Ordinal);
 
-    // Every default with its canonical path, in template order, so reporting does not build the path again.
-    private readonly List<(TemplateDefaultValue Value, string Path)> _paths = [];
+    // Every default with its canonical path (null past the path limit, as it matches no node), in template order, so
+    // reporting does not build the path again.
+    private readonly List<(TemplateDefaultValue Value, string? Path)> _paths = [];
 
     // The mapping of every default some node took (null when it could not be mapped). A matching node has the default's
     // own RM type, the only one Map accepts, so the default alone identifies its mapping.
@@ -38,12 +39,16 @@ internal sealed class WebTemplateDefaultPresets
         {
             context.ChargeWork(IndexingWork(value), string.Empty);
             var path = WebTemplateDefaultValues.CanonicalPath(value);
-            if (!_byPath.TryGetValue(path, out var values))
+            if (path is not null)
             {
-                _byPath[path] = values = [];
+                if (!_byPath.TryGetValue(path, out var values))
+                {
+                    _byPath[path] = values = [];
+                }
+
+                values.Add(value);
             }
 
-            values.Add(value);
             _paths.Add((value, path));
         }
     }
@@ -72,12 +77,12 @@ internal sealed class WebTemplateDefaultPresets
         return inputs;
     }
 
-    /// <summary>Reports every default no value node took, at its canonical path.</summary>
+    /// <summary>Reports every default no value node took, at its canonical path (clipped as an issue keeps it when past the path limit).</summary>
     public void ReportUnapplied()
     {
         foreach (var (value, path) in _paths.Where(entry => !_mappings.ContainsKey(entry.Value)))
         {
-            _context.Warn(path, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            _context.Warn(path ?? WebTemplateDefaultValues.CanonicalLocation(value), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
     }
 

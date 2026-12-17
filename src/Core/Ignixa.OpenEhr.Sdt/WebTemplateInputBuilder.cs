@@ -186,7 +186,7 @@ internal static class WebTemplateInputBuilder
         // Unit rows already constrain the measured dimension, so only a property with no rows is unrepresented.
         if (quantity.Property is not null && quantity.List.Count == 0)
         {
-            context.Warn(path + "/property", WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            context.Warn(WebTemplatePaths.Location(path, "property"), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
 
         var units = new List<WebTemplateInputValue>(quantity.List.Count);

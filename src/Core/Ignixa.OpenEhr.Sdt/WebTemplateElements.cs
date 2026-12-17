@@ -37,7 +37,7 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         TemplateNode element, WebTemplateIdentity identity, WebTemplateName? name, WebTemplateRouteStep step, WebTemplatePath path, int depth, bool inContext)
     {
         ReportOtherAttributes(element, path.Text);
-        var values = references.Alternatives(element, Value, path.Text + "/" + Value);
+        var values = references.Alternatives(element, Value, WebTemplatePaths.Location(path.Text, Value));
         var prohibited = values.Count == 0 && element.Effective.FindAttributes(Value) is { Count: > 0 } declared
             && declared.All(attribute => WebTemplateBounds.Of(attribute.Existence).Max == 0);
         var draft = values switch
@@ -146,7 +146,7 @@ internal sealed class WebTemplateElements(WebTemplateGenerationContext context, 
         foreach (var attribute in element.Effective.Children.Where(attribute => attribute.RmAttributeName is not ("name" or Value)))
         {
             context.ChargeWork(1, path);
-            context.Warn(path + "/" + attribute.RmAttributeName, WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
+            context.Warn(WebTemplatePaths.Location(path, attribute.RmAttributeName), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
     }
 }

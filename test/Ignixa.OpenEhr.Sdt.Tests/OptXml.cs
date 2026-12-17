@@ -115,6 +115,13 @@ internal static class OptXml
 
     public static string Term(string code, string text) => $"""<term_definitions code="{code}"><items id="text">{Escaped(text)}</items></term_definitions>""";
 
+    /// <summary>Term bindings in <paramref name="terminology"/>: each local code bound to a code string of that terminology (see <see cref="Root"/>'s terms).</summary>
+    public static string TermBindings(string terminology, params (string Code, string Target)[] bindings) =>
+        $"""<term_bindings terminology="{Escaped(terminology)}">"""
+        + string.Concat(bindings.Select(binding => $"""<items code="{Escaped(binding.Code)}"><value><terminology_id><value>{Escaped(terminology)}</value></terminology_id>"""
+            + $"<code_string>{Escaped(binding.Target)}</code_string></value></items>"))
+        + "</term_bindings>";
+
     private static string Bool(bool value) => value ? "true" : "false";
 
     private static string Escaped(string text) => System.Security.SecurityElement.Escape(text);
