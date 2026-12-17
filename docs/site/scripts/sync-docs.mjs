@@ -795,6 +795,9 @@ export function distPageFor(route) {
 
 const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
+const ROADMAP_ROUTE = /^roadmap\/[a-z0-9][a-z0-9_-]*$/; // ROADMAP_DIR plus one CANONICAL_SEGMENT
+// A direct child of docs/roadmap. Its name may hold dots (v0.1-follow-ups.md), which is why it is listed, not discovered.
+const ROADMAP_SOURCE = /^docs\/roadmap\/[^/\\]+\.md$/;
 // A README under src/, or exactly deploy/README.md (the reference deployment's README).
 const README_SOURCE = /^(?:src\/[^/\\]+(?:\/[^/\\]+)*|deploy)\/README\.md$/;
 
@@ -813,6 +816,26 @@ function assertReferenceList(references) {
     }
     if (seen.has(source)) {
       throw new Error(`${source} is listed more than once in the README list; list each README once`);
+    }
+    seen.add(source);
+  }
+}
+
+/**
+ * A roadmap page entry must be a canonical repo-relative POSIX path to a direct child `docs/roadmap/<name>.md` (it is
+ * used verbatim as the route map key and in the edit URL), name a fixed, slug-safe route under roadmap/, and appear once.
+ */
+function assertRoadmapList(roadmapPages) {
+  const seen = new Set();
+  for (const { source, route } of roadmapPages) {
+    if (!ROADMAP_SOURCE.test(source) || source.split('/').some((segment) => segment === '.' || segment === '..')) {
+      throw new Error(`${source}: roadmap page path is not a canonical repository path; it must be repo-relative, use "/" separators, have no "." or ".." segments and match ${ROADMAP_SOURCE}`);
+    }
+    if (!ROADMAP_ROUTE.test(route)) {
+      throw new Error(`${source}: roadmap page route "${route}" is not allowed; it must be "${ROADMAP_DIR}/<name>" with <name> matching ${CANONICAL_SEGMENT}`);
+    }
+    if (seen.has(source)) {
+      throw new Error(`${source} is listed more than once in the roadmap page list; list each roadmap page once`);
     }
     seen.add(source);
   }
@@ -867,9 +890,8 @@ async function workingTreeFile(repoRoot, repoRelativePath, role) {
  * @returns {Promise<{ repoRelativePath: string, file: string, kind: 'doc' | 'reference' | 'roadmap', output: string, route: string }[]>}
  *   posix repo-relative path, absolute file path, kind, generated path under the content root and site route
  * @throws {Error} naming the source root if docs/adr or docs/guides is missing, not a directory or has no tracked
- *   file; naming the README if the list is malformed; naming a listed README or roadmap page that git does not
- *   track (exact case); naming
- *   the source if a tracked source is missing from the working tree or is not a file; naming the source and the
+ *   file; naming a README or roadmap page if its list entry is malformed or its file is not tracked (exact case);
+ *   naming the source if it is missing from the working tree or is not a file; naming the source and the
  *   linked component if any component of its path below the repository root is a symbolic link or junction; naming
  *   the source if it still resolves outside the repository; or if git cannot list the tracked files
  */
@@ -880,6 +902,7 @@ export async function listSyncedSources(repoRoot, references = REFERENCE_READMES
 /** listSyncedSources, given the tracked paths, so syncDocs can share one `git ls-files` with its link checks. */
 async function collectSources(repoRoot, references, roadmapPages, tracked) {
   assertReferenceList(references);
+  assertRoadmapList(roadmapPages);
   for (const dir of SOURCE_DIRS) {
     await assertSourceRoot(repoRoot, dir, tracked);
   }

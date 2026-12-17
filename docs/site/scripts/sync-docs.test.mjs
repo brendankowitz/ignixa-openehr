@@ -351,6 +351,72 @@ describe('listSyncedSources', () => {
       }
     });
   }
+
+  const roadmapRepo = () => trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'docs/roadmap/r.md']);
+
+  for (const [label, route, pattern] of [
+    ['a route outside roadmap/', 'guides/r', /docs\/roadmap\/r\.md.*"guides\/r".*roadmap\//s],
+    ['a route in reference/', 'reference/r', /docs\/roadmap\/r\.md.*"reference\/r"/s],
+    ['a non-canonical route name', 'roadmap/R.b', /docs\/roadmap\/r\.md.*"roadmap\/R\.b"/s],
+    ['a nested route', 'roadmap/a/b', /docs\/roadmap\/r\.md.*"roadmap\/a\/b"/s],
+  ]) {
+    it(`rejects ${label} in the roadmap page list`, async () => {
+      const repoRoot = await roadmapRepo();
+      try {
+        await assert.rejects(listSources(repoRoot, [], [{ source: 'docs/roadmap/r.md', route }]), pattern);
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('rejects the same roadmap page listed twice, naming it', async () => {
+    const repoRoot = await roadmapRepo();
+    try {
+      await assert.rejects(
+        listSources(repoRoot, [], [{ source: 'docs/roadmap/r.md', route: 'roadmap/a' }, { source: 'docs/roadmap/r.md', route: 'roadmap/b' }]),
+        /docs\/roadmap\/r\.md.*more than once/s,
+      );
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  // The path is used verbatim as the route map key and in the edit URL, so it must be the one canonical spelling.
+  for (const [label, source] of [
+    ['a ".." segment', 'docs/roadmap/../roadmap/r.md'],
+    ['a "." segment', 'docs/roadmap/./r.md'],
+    ['a leading "./"', './docs/roadmap/r.md'],
+    ['a leading "/"', '/docs/roadmap/r.md'],
+    ['backslashes', 'docs\\roadmap\\r.md'],
+    ['a subdirectory', 'docs/roadmap/sub/r.md'],
+    ['a file outside docs/roadmap/', 'docs/guides/y.md'],
+    ['docs/roadmap/ in another case', 'docs/Roadmap/r.md'],
+    ['a file that is not markdown', 'docs/roadmap/r.txt'],
+    ['no file name', 'docs/roadmap/.md'],
+  ]) {
+    it(`rejects a roadmap page path with ${label} (${source}) in the roadmap page list`, async () => {
+      const repoRoot = await roadmapRepo();
+      try {
+        await assert.rejects(
+          listSources(repoRoot, [], [{ source, route: 'roadmap/r' }]),
+          (error) => error.message.startsWith(`${source}: `) && /not a canonical repository path/.test(error.message),
+        );
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('accepts a dotted roadmap file name, which is why the page is listed with a fixed route', async () => {
+    const repoRoot = await trackedRepo(['docs/adr/x.md', 'docs/guides/y.md', 'docs/roadmap/v0.1-follow-ups.md']);
+    try {
+      const sources = await listSources(repoRoot, [], [{ source: 'docs/roadmap/v0.1-follow-ups.md', route: 'roadmap/v0-1-follow-ups' }]);
+      assert.deepEqual(sources.at(-1).route, '/ignixa-openehr/roadmap/v0-1-follow-ups/');
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('REFERENCE_READMES', () => {
