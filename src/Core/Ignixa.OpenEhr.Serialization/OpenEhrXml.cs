@@ -49,8 +49,9 @@ namespace Ignixa.OpenEhr.Serialization;
 /// </para>
 /// <para>
 /// <b>Reading</b> is strict and treats the document as untrusted. DTDs are refused (so no entity is declared or expanded),
-/// nothing is resolved, and documents are budgeted (<see cref="OpenEhrXmlReaderOptions"/>: size and element count; nesting
-/// is fixed at 256 elements). The root may be in either namespace, and every RM element must be in the root's. Element order
+/// nothing is resolved, and documents are budgeted (<see cref="OpenEhrXmlReaderOptions"/>: size, elements, XML attributes and
+/// text nodes; nesting is fixed at 256 elements and attributes at 64 per element). The root may be in either namespace, and every
+/// RM element must be in the root's. Element order
 /// is not enforced; unknown elements and XML attributes, a repeated single-valued element, text inside an RM object, child
 /// elements inside a primitive, <c>xsi:nil</c>, wrong lexical forms, out-of-range numbers, non-finite Reals and unknown
 /// enumeration values are errors. <c>xsi:type</c> is a QName resolved against the element's in-scope namespaces; without it, an
