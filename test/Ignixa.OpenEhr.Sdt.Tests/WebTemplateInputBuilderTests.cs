@@ -29,8 +29,7 @@ public class WebTemplateInputBuilderTests
             "[{\"suffix\":\"magnitude\",\"type\":\"DECIMAL\"," + MmHgValidation + "},"
             + "{\"suffix\":\"unit\",\"type\":\"CODED_TEXT\",\"list\":[{\"value\":\"mm[Hg]\",\"label\":\"mm[Hg]\",\"localizedLabels\":{\"en\":\"mmHg\"}," + MmHgValidation + "}]}]");
 
-        // The measured property (openehr::125, pressure) has no input to carry it.
-        probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/property", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
+        probe.Issues.ShouldBeEmpty();
     }
 
     [Fact]
@@ -48,9 +47,17 @@ public class WebTemplateInputBuilderTests
     }
 
     [Fact]
-    public void GivenQuantityWithProperty_WhenInputsBuilt_ThenThePropertyIsReportedAsUnrepresented()
+    public void GivenQuantityWithPropertyAndUnits_WhenInputsBuilt_ThenThePropertyIsRepresentedByTheUnitRows()
     {
         var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0016]/value");
+
+        probe.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenQuantityWithPropertyButNoUnits_WhenInputsBuilt_ThenThePropertyIsReportedAsUnrepresented()
+    {
+        var probe = InputProbe.Of(OptFixtures.InputConstraints, Cluster, "/items[at0026]/value");
 
         probe.Issues.ShouldBe([new WebTemplateIssue(probe.Path + "/property", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
     }

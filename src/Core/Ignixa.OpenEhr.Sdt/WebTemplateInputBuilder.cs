@@ -182,9 +182,9 @@ internal static class WebTemplateInputBuilder
             ];
         }
 
-        // UnitsSystem, UnitsDisplayName and the assumed value's precision have no place in the web template input shape
-        // and are left out by design; the measured property is a constraint the inputs cannot express.
-        if (quantity.Property is not null)
+        // UnitsSystem, UnitsDisplayName and the assumed value's precision have no place in the web template input shape.
+        // Unit rows already constrain the measured dimension, so only a property with no rows is unrepresented.
+        if (quantity.Property is not null && quantity.List.Count == 0)
         {
             context.Warn(path + "/property", WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);
         }
