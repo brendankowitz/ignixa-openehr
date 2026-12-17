@@ -311,6 +311,40 @@ internal sealed class TenantState
         }
     }
 
+    // Every record is decided against the state before any is applied, then all are applied, so the call is one atomic step.
+    // The records' revisions were taken before the lock (StoredTemplate); a record without one (unpaired surrogate) matches
+    // nothing stored.
+    public TemplateProvisionResult ProvisionTemplates(string owner, IReadOnlyList<StoredTemplate> templates)
+    {
+        lock (_gate)
+        {
+            TemplateProvisionOutcome[] outcomes = [.. templates.Select(ProvisionOutcome)];
+            HashSet<string> reserved = _protections.TryGetValue(owner, out IReadOnlySet<string>? current)
+                ? new(current, StringComparer.Ordinal)
+                : new(StringComparer.Ordinal);
+            for (int i = 0; i < templates.Count; i++)
+            {
+                string templateId = templates[i].Record.TemplateId;
+                if (outcomes[i] == TemplateProvisionOutcome.Added)
+                {
+                    _templates.Add(templateId, templates[i]);
+                }
+
+                if (outcomes[i] != TemplateProvisionOutcome.Differs)
+                {
+                    reserved.Add(templateId);
+                }
+            }
+
+            if (reserved.Count > 0)
+            {
+                _protections[owner] = reserved;
+            }
+
+            return new TemplateProvisionResult(outcomes);
+        }
+    }
+
     public bool AddStoredQuery(StoredQueryRecord query)
     {
         lock (_gate)
@@ -548,6 +582,11 @@ internal sealed class TenantState
     // Referenced by a stored COMPOSITION version, or in some owner's protected set; either refuses a change alike.
     private bool IsReferencedOrProtected(string templateId) =>
         _templateReferences.ContainsKey(templateId) || _protections.Values.Any(protectedIds => protectedIds.Contains(templateId));
+
+    private TemplateProvisionOutcome ProvisionOutcome(StoredTemplate template) =>
+        !_templates.TryGetValue(template.Record.TemplateId, out StoredTemplate? stored) ? TemplateProvisionOutcome.Added
+        : stored.Revision is { } revision && revision == template.Revision ? TemplateProvisionOutcome.Existing
+        : TemplateProvisionOutcome.Differs;
 
     // The EHR first, then the target: a versioned object of the target's kind in the EHR and, for a version target, that version.
     private ItemTagResult? CheckItemTagTarget(Guid ehrId, ItemTagTarget target)

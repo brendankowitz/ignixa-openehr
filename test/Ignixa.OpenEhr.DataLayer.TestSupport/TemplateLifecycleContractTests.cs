@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// <see cref="ITemplateStore"/>: a template is replaced or deleted only while no COMPOSITION version stored in the tenant
 /// (in any EHR, at any point of its history) names it and no owner protects it (<see cref="ITemplateLifecycle.ProtectAsync"/>:
 /// an atomic, idempotent replacement of the owner's protected set, refused as a whole when a template is missing or of
-/// another revision), and a replacement by the stored text itself writes nothing
+/// another revision; <see cref="ITemplateLifecycle.ProvisionAsync"/>: an atomic add-and-reserve that only grows the set and
+/// never claims a template of another revision), and a replacement by the stored text itself writes nothing
 /// (<see cref="TemplateChangeResult.Unchanged"/>, referenced or not). A DataLayer subscribes (subclasses this suite) once its store
 /// implements the port, and every test then fails if it does not. A DataLayer whose store lacks the port does not subclass
 /// it, so it runs none of these tests rather than passing them vacuously (xUnit 2 has no runtime skip); the application
@@ -557,6 +558,252 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         }
     }
 
+    [Fact]
+    public async Task GivenAnAbsentTemplate_WhenProvisioned_ThenItIsAddedStoredAsGivenAndProtectedAtOnce()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord vitals = Template(Vitals, "<vitals/>", minutes: 3);
+
+        TemplateProvisionResult result = await Lifecycle(stores).ProvisionAsync(Tenant1, Owner, [vitals], CancellationToken.None);
+
+        result.Outcomes.ShouldBe([TemplateProvisionOutcome.Added]);
+        (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(vitals);
+        await AssertReferencedAsync(stores, Tenant1, vitals);
+    }
+
+    [Fact]
+    public async Task GivenATemplateWithTheSameText_WhenProvisioned_ThenItIsExistingItsStoredRecordIsKeptAndItIsProtected()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord stored = Template(Vitals, "<vitals/>", minutes: 1);
+        await AddAsync(stores, Tenant1, stored);
+
+        // The same text with other metadata and timestamp: the revision alone decides, and the stored record is kept whole.
+        TemplateProvisionResult result = await Lifecycle(stores).ProvisionAsync(
+            Tenant1, Owner, [new TemplateRecord(Vitals, "<vitals/>", "Other concept", null, TestRm.At(7))], CancellationToken.None);
+
+        result.Outcomes.ShouldBe([TemplateProvisionOutcome.Existing]);
+        await AssertReferencedAsync(stores, Tenant1, stored);
+    }
+
+    [Theory]
+    [InlineData("<vitals version=\"2\"/>")]
+    [InlineData("<vitals/> ")]
+    [InlineData("\uFEFF<vitals/>")]
+    public async Task GivenATemplateWithOtherText_WhenProvisioned_ThenItDiffersAndIsNeitherChangedNorClaimed(string text)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord stored = Template(Vitals, "<vitals/>", minutes: 1);
+        await AddAsync(stores, Tenant1, stored);
+
+        TemplateProvisionResult result = await Lifecycle(stores).ProvisionAsync(Tenant1, Owner, [Template(Vitals, text, minutes: 5)], CancellationToken.None);
+
+        result.Outcomes.ShouldBe([TemplateProvisionOutcome.Differs]);
+        (await stores.Templates.GetAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(stored);
+        (await Lifecycle(stores).DeleteAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(stored));
+    }
+
+    [Fact]
+    public async Task GivenAMixedList_WhenProvisioned_ThenEachOutcomeIsAnsweredInOrderAndTheOthersApplyWhateverOneDiffers()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord same = Template(Other, "<other/>");
+        TemplateRecord different = Template("labs", "<labs/>");
+        await AddAsync(stores, Tenant1, same);
+        await AddAsync(stores, Tenant1, different);
+        TemplateRecord added = Template(Vitals, "<vitals/>", minutes: 2);
+
+        TemplateProvisionResult result = await Lifecycle(stores).ProvisionAsync(
+            Tenant1, Owner, [Template("labs", "<labs version=\"2\"/>"), added, same], CancellationToken.None);
+
+        result.Outcomes.ShouldBe([TemplateProvisionOutcome.Differs, TemplateProvisionOutcome.Added, TemplateProvisionOutcome.Existing]);
+        await AssertReferencedAsync(stores, Tenant1, added);
+        await AssertReferencedAsync(stores, Tenant1, same);
+        (await Lifecycle(stores).DeleteAsync(Tenant1, "labs", CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(different));
+    }
+
+    [Fact]
+    public async Task GivenAnOwnersProtectedSet_WhenTheOwnerProvisions_ThenTheSetGrowsAndAReleaseFreesEveryTemplate()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord other = Template(Other, "<other/>");
+        await AddAsync(stores, Tenant1, other);
+        await ProtectAsync(stores, Tenant1, Owner, other);
+        TemplateRecord vitals = Template(Vitals, "<vitals/>");
+
+        (await Lifecycle(stores).ProvisionAsync(Tenant1, Owner, [vitals], CancellationToken.None)).Outcomes.ShouldBe([TemplateProvisionOutcome.Added]);
+
+        await AssertReferencedAsync(stores, Tenant1, other);
+        await AssertReferencedAsync(stores, Tenant1, vitals);
+        await ProtectAsync(stores, Tenant1, Owner);
+        (await Lifecycle(stores).DeleteAsync(Tenant1, Other, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(other));
+        (await Lifecycle(stores).DeleteAsync(Tenant1, Vitals, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(vitals));
+    }
+
+    [Fact]
+    public async Task GivenTwoOwners_WhenOneProvisionsATemplateTheOtherProtects_ThenReleasingEitherKeepsItProtected()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord vitals = Template(Vitals, "<vitals/>");
+        await AddAsync(stores, Tenant1, vitals);
+        await ProtectAsync(stores, Tenant1, Owner, vitals);
+
+        (await Lifecycle(stores).ProvisionAsync(Tenant1, SecondOwner, [vitals], CancellationToken.None)).Outcomes.ShouldBe([TemplateProvisionOutcome.Existing]);
+        await ProtectAsync(stores, Tenant1, SecondOwner);
+
+        await AssertReferencedAsync(stores, Tenant1, vitals);
+    }
+
+    [Fact]
+    public async Task GivenOneTemplateIdTwiceInTheList_WhenProvisioned_ThenItThrowsArgumentExceptionAndNothingIsStored()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord[] templates = [Template(Other, "<other/>"), Template(Vitals, "<vitals/>"), Template(Vitals, "<vitals version=\"2\"/>")];
+
+        var thrown = await Should.ThrowAsync<ArgumentException>(() => Lifecycle(stores).ProvisionAsync(Tenant1, Owner, templates, CancellationToken.None));
+
+        thrown.ShouldNotBeOfType<ArgumentNullException>();
+        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("vitals ")]
+    [InlineData("Vitals")]
+    public async Task GivenIdsThatDifferOrdinally_WhenProvisionedTogether_ThenEachIsItsOwnTemplate(string other)
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord vitals = Template(Vitals, "<vitals/>");
+        TemplateRecord differing = Template(other, "<vitals version=\"2\"/>");
+
+        (await Lifecycle(stores).ProvisionAsync(Tenant1, Owner, [vitals, differing], CancellationToken.None)).Outcomes
+            .ShouldBe([TemplateProvisionOutcome.Added, TemplateProvisionOutcome.Added]);
+
+        await AssertReferencedAsync(stores, Tenant1, vitals);
+        await AssertReferencedAsync(stores, Tenant1, differing);
+    }
+
+    [Fact]
+    public async Task GivenTheSameTemplateIdInTwoTenants_WhenEachProvisions_ThenEachTenantDecidesAgainstItsOwnTemplate()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        TemplateRecord second = Template(Vitals, "<second/>");
+        await AddAsync(stores, Tenant2, second);
+        TemplateRecord first = Template(Vitals, "<first/>");
+
+        (await Lifecycle(stores).ProvisionAsync(Tenant1, Owner, [first], CancellationToken.None)).Outcomes.ShouldBe([TemplateProvisionOutcome.Added]);
+        (await Lifecycle(stores).ProvisionAsync(Tenant2, Owner, [first], CancellationToken.None)).Outcomes.ShouldBe([TemplateProvisionOutcome.Differs]);
+
+        await AssertReferencedAsync(stores, Tenant1, first);
+        (await stores.Templates.GetAsync(Tenant2, Vitals, CancellationToken.None)).ShouldBe(second);
+        (await Lifecycle(stores).DeleteAsync(Tenant2, Vitals, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(second));
+    }
+
+    [Fact]
+    public async Task GivenInvalidArguments_WhenProvisioning_ThenItThrowsAndNothingIsStored()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        ITemplateLifecycle lifecycle = Lifecycle(stores);
+        TemplateRecord vitals = Template(Vitals, "<vitals/>");
+
+        await Should.ThrowAsync<ArgumentException>(() => lifecycle.ProvisionAsync(default, Owner, [vitals], CancellationToken.None));
+        await Should.ThrowAsync<ArgumentNullException>(() => lifecycle.ProvisionAsync(Tenant1, null!, [vitals], CancellationToken.None));
+        await Should.ThrowAsync<ArgumentNullException>(() => lifecycle.ProvisionAsync(Tenant1, Owner, null!, CancellationToken.None));
+        await Should.ThrowAsync<ArgumentNullException>(() => lifecycle.ProvisionAsync(Tenant1, Owner, [vitals, null!], CancellationToken.None));
+        var empty = await Should.ThrowAsync<ArgumentException>(() => lifecycle.ProvisionAsync(Tenant1, string.Empty, [vitals], CancellationToken.None));
+        empty.ShouldNotBeOfType<ArgumentNullException>();
+
+        (await stores.Templates.ListAsync(Tenant1, CancellationToken.None)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAProvisionAndAReplacementOfItsTemplateStartedTogether_WhenBothComplete_ThenExactlyOneWinsAndTheStateMatchesIt()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string templateId = $"race-provision-replace-{iteration}";
+            TemplateRecord original = Template(templateId, "<original/>");
+            TemplateRecord replacement = Template(templateId, "<replacement/>", minutes: 1);
+            await AddAsync(stores, Tenant1, original);
+
+            (TemplateProvisionResult provision, TemplateChangeResult changed) = await RaceAsync(
+                iteration,
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, $"race-{iteration}", [original], CancellationToken.None),
+                () => Lifecycle(stores).ReplaceAsync(Tenant1, replacement, CancellationToken.None));
+
+            if (provision.Outcomes[0] == TemplateProvisionOutcome.Existing)
+            {
+                changed.ShouldBe(new TemplateChangeResult.Referenced(), $"iteration {iteration}: the provision won, so the replacement must see it");
+                await AssertReferencedAsync(stores, Tenant1, original);
+            }
+            else
+            {
+                provision.Outcomes.ShouldBe([TemplateProvisionOutcome.Differs], $"iteration {iteration}");
+                changed.ShouldBe(new TemplateChangeResult.Replaced(original), $"iteration {iteration}: the provision lost, so the replacement must have applied");
+                (await Lifecycle(stores).DeleteAsync(Tenant1, templateId, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(replacement));
+            }
+        }
+    }
+
+    // One owner, two calls at once: a protection of one template and a provision of another. Either serial order leaves the
+    // protected template protected and the provisioned one added; a store that rewrites the owner's set from a stale read
+    // loses the protection.
+    [Fact]
+    public async Task GivenAProtectionAndAProvisionForOneOwnerStartedTogether_WhenBothComplete_ThenTheStateMatchesOneSerialOrder()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string owner = $"race-owner-{iteration}";
+            TemplateRecord protectedOne = Template($"race-protected-{iteration}", "<protected/>");
+            TemplateRecord provisioned = Template($"race-provisioned-{iteration}", "<provisioned/>");
+            await AddAsync(stores, Tenant1, protectedOne);
+
+            (TemplateProtectionResult protection, TemplateProvisionResult provision) = await RaceAsync(
+                iteration,
+                () => Lifecycle(stores).ProtectAsync(Tenant1, owner, Revisions(protectedOne), CancellationToken.None),
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, owner, [provisioned], CancellationToken.None));
+
+            protection.IsSuccess.ShouldBeTrue($"iteration {iteration}");
+            provision.Outcomes.ShouldBe([TemplateProvisionOutcome.Added], $"iteration {iteration}");
+            await AssertReferencedAsync(stores, Tenant1, protectedOne);
+
+            // Protection first leaves both protected; the provision first is replaced by the protection, freeing it.
+            TemplateChangeResult deleted = await Lifecycle(stores).DeleteAsync(Tenant1, provisioned.TemplateId, CancellationToken.None);
+            if (deleted is TemplateChangeResult.Referenced)
+            {
+                (await stores.Templates.GetAsync(Tenant1, provisioned.TemplateId, CancellationToken.None)).ShouldBe(provisioned);
+            }
+            else
+            {
+                deleted.ShouldBe(new TemplateChangeResult.Deleted(provisioned), $"iteration {iteration}");
+            }
+        }
+    }
+
+    // One owner, two provisions of different templates at once: the set only grows, so in either order both are protected.
+    [Fact]
+    public async Task GivenTwoProvisionsForOneOwnerStartedTogether_WhenBothComplete_ThenBothTemplatesAreProtected()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string owner = $"race-owner-{iteration}";
+            TemplateRecord first = Template($"race-first-{iteration}", "<first/>");
+            TemplateRecord second = Template($"race-second-{iteration}", "<second/>");
+
+            (TemplateProvisionResult one, TemplateProvisionResult two) = await RaceAsync(
+                iteration,
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, owner, [first], CancellationToken.None),
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, owner, [second], CancellationToken.None));
+
+            one.Outcomes.ShouldBe([TemplateProvisionOutcome.Added], $"iteration {iteration}");
+            two.Outcomes.ShouldBe([TemplateProvisionOutcome.Added], $"iteration {iteration}");
+            await AssertReferencedAsync(stores, Tenant1, first);
+            await AssertReferencedAsync(stores, Tenant1, second);
+        }
+    }
+
     private static ITemplateLifecycle Lifecycle(OpenEhrStoreSet stores) => stores.TemplateLifecycle.ShouldNotBeNull();
 
     private static TemplateRecord Template(string templateId, string optXml, int minutes = 0) =>
@@ -572,14 +819,14 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
         result.MismatchedTemplateIds.ShouldBeEmpty();
     }
 
-    // Starts the protection and the change on two thread-pool threads released together by one barrier, one side spinning
-    // for an offset that grows with the iteration, the side alternating, so the races sweep the start of each operation
-    // across the other's (as TemplateRevisionPreconditionContractTests' races do).
-    private static async Task<(TemplateProtectionResult Protection, TemplateChangeResult Changed)> RaceAsync(
-        int iteration, Func<Task<TemplateProtectionResult>> protect, Func<Task<TemplateChangeResult>> change)
+    // Starts two operations on two thread-pool threads released together by one barrier, one side spinning for an offset
+    // that grows with the iteration, the side alternating, so the races sweep the start of each operation across the
+    // other's (as TemplateRevisionPreconditionContractTests' races do).
+    private static async Task<(TFirst First, TSecond Second)> RaceAsync<TFirst, TSecond>(
+        int iteration, Func<Task<TFirst>> first, Func<Task<TSecond>> second)
     {
         int offset = (iteration / 2) * RaceOffsetStep;
-        bool changeWaits = iteration % 2 == 0;
+        bool secondWaits = iteration % 2 == 0;
         using var barrier = new Barrier(participantCount: 2);
         Task<T> Gated<T>(Func<Task<T>> operation, int spins)
         {
@@ -589,10 +836,10 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
             return operation();
         }
 
-        Task<TemplateProtectionResult> protection = Task.Run(() => Gated(protect, changeWaits ? 0 : offset));
-        Task<TemplateChangeResult> changed = Task.Run(() => Gated(change, changeWaits ? offset : 0));
-        await Task.WhenAll(protection, changed);
-        return (await protection, await changed);
+        Task<TFirst> firstTask = Task.Run(() => Gated(first, secondWaits ? 0 : offset));
+        Task<TSecond> secondTask = Task.Run(() => Gated(second, secondWaits ? offset : 0));
+        await Task.WhenAll(firstTask, secondTask);
+        return (await firstTask, await secondTask);
     }
 
     private static async Task AddAsync(OpenEhrStoreSet stores, TenantId tenantId, TemplateRecord template) =>

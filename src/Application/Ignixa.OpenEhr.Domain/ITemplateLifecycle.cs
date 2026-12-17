@@ -30,13 +30,16 @@ namespace Ignixa.OpenEhr.Domain;
 /// so a commit that stores a composition naming the template is either seen by the check or sees the change.
 /// </para>
 /// <para>
-/// A template is also <em>protected</em> while some owner's protected set names it (<see cref="ProtectAsync"/>): the FHIR
-/// integration's bootstrap protects every template the tenant's FHIR Connect engine was built over, so that nothing the
-/// engine depends on is replaced or deleted under it. A protected template is refused exactly as a referenced one
-/// (<see cref="TemplateChangeResult.Referenced"/>), checked in the same lock or transaction. Protected sets are kept apart
+/// A template is also <em>protected</em> while some owner's protected set names it (<see cref="ProtectAsync"/>,
+/// <see cref="ProvisionAsync"/>): the FHIR integration's bootstrap protects every template the tenant's FHIR Connect
+/// engine was built over, so that nothing the engine depends on is replaced or deleted under it, and reserves the templates
+/// a reload provisions for that reload from the moment they are stored. A protected template is refused exactly as a
+/// referenced one: <see cref="TemplateChangeResult.Referenced"/> covers both, composition references and an owner's
+/// protection, checked in the same lock or transaction. Protected sets are kept apart
 /// from the references: releasing a protection never frees a template a stored composition names. A persistent store keeps
 /// them across restarts, so its host must reconcile them at start: an owner whose dependency is gone (for the FHIR
-/// integration, a served tenant without it) is released by the host, since nothing else releases it.
+/// integration, a served tenant without it, and any reload's pending owner a crash left) is released by the host, since
+/// nothing else releases it.
 /// </para>
 /// <para>
 /// It is not in the <c>Ignixa.OpenEhr.Domain.Storage</c> namespace, whose interfaces every storage provider registers: a
@@ -102,4 +105,33 @@ public interface ITemplateLifecycle
     /// </exception>
     Task<TemplateProtectionResult> ProtectAsync(
         TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores and reserves for <paramref name="owner"/>, in one atomic step, the templates an owner depends on and may have
+    /// to add, so that none of them can be changed between its insertion and its use: for each record, in the lock or
+    /// transaction <see cref="ReplaceAsync"/>, <see cref="DeleteAsync"/> and <see cref="ProtectAsync"/> take, a template
+    /// the tenant does not have is stored (as <see cref="ITemplateStore.AddAsync"/> stores it) and its id added to the
+    /// owner's protected set (<see cref="TemplateProvisionOutcome.Added"/>); one the tenant has with the revision of the
+    /// record's text (<see cref="TemplateRevision.Of"/>) is added to the set, its stored record kept
+    /// (<see cref="TemplateProvisionOutcome.Existing"/>); one the tenant has with another revision changes nothing
+    /// (<see cref="TemplateProvisionOutcome.Differs"/>), so a template the tenant had before is never claimed unless it is
+    /// the same text. The other records of the call apply whatever one of them answers: the caller that cannot use a
+    /// partial result releases the owner (<see cref="ProtectAsync"/> with an empty map), and the templates it added stay
+    /// stored, unprotected. The owner's set only grows here; <see cref="ProtectAsync"/> replaces or releases it, and the
+    /// serialisation <see cref="ProtectAsync"/> requires per tenant and owner applies here too.
+    /// </summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="owner">The owner of the protected set; not empty.</param>
+    /// <param name="templates">The templates (ids ordinal, each once); read once.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>One outcome per record, in the order of <paramref name="templates"/>.</returns>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tenantId"/> is the default value, <paramref name="owner"/> is empty, or two records of
+    /// <paramref name="templates"/> have one template id; nothing changed.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="owner"/> or <paramref name="templates"/> is null, or a record of <paramref name="templates"/> is.
+    /// </exception>
+    Task<TemplateProvisionResult> ProvisionAsync(
+        TenantId tenantId, string owner, IReadOnlyList<TemplateRecord> templates, CancellationToken cancellationToken);
 }

@@ -191,6 +191,32 @@ public sealed class InMemoryOpenEhrStore :
             cancellationToken);
 
     /// <inheritdoc />
+    public Task<TemplateProvisionResult> ProvisionAsync(
+        TenantId tenantId, string owner, IReadOnlyList<TemplateRecord> templates, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentException.ThrowIfNullOrEmpty(owner);
+                ArgumentNullException.ThrowIfNull(templates);
+
+                // The caller's list is read once, into a copy checked here; the revisions are taken before the tenant lock.
+                TemplateRecord[] copy = [.. templates];
+                if (copy.Any(template => template is null))
+                {
+                    throw new ArgumentNullException(nameof(templates), "A template to provision must not be null.");
+                }
+
+                if (copy.DistinctBy(template => template.TemplateId, StringComparer.Ordinal).Count() != copy.Length)
+                {
+                    throw new ArgumentException("A template id must not be provisioned twice in one call.", nameof(templates));
+                }
+
+                return state.ProvisionTemplates(owner, [.. copy.Select(StoredTemplate.Of)]);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
     public Task<bool> AddAsync(TenantId tenantId, StoredQueryRecord query, CancellationToken cancellationToken) =>
         Write(
             tenantId,

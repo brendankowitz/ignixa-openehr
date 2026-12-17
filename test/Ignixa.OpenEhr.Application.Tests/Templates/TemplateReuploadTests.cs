@@ -302,6 +302,10 @@ public sealed class TemplateReuploadTests
         public Task<TemplateChangeResult> DeleteAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
             ((ITemplateLifecycle)inner).DeleteAsync(tenantId, templateId, cancellationToken);
 
+        public Task<TemplateProvisionResult> ProvisionAsync(
+            TenantId tenantId, string owner, IReadOnlyList<TemplateRecord> templates, CancellationToken cancellationToken) =>
+            ((ITemplateLifecycle)inner).ProvisionAsync(tenantId, owner, templates, cancellationToken);
+
         public Task<TemplateProtectionResult> ProtectAsync(
             TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken) =>
             ((ITemplateLifecycle)inner).ProtectAsync(tenantId, owner, templates, cancellationToken);

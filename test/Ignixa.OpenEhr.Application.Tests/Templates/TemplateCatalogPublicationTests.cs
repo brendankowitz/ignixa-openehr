@@ -145,6 +145,10 @@ public sealed class TemplateCatalogPublicationTests
         public Task<TemplateChangeResult> DeleteAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
             inner.DeleteAsync(tenantId, templateId, cancellationToken);
 
+        public Task<TemplateProvisionResult> ProvisionAsync(
+            TenantId tenantId, string owner, IReadOnlyList<TemplateRecord> templates, CancellationToken cancellationToken) =>
+            inner.ProvisionAsync(tenantId, owner, templates, cancellationToken);
+
         public Task<TemplateProtectionResult> ProtectAsync(
             TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken) =>
             inner.ProtectAsync(tenantId, owner, templates, cancellationToken);

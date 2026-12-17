@@ -85,6 +85,8 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
             calls["TemplateLifecycle.DeleteAsync"] = () => lifecycle.DeleteAsync(none, "t", token);
             calls["TemplateLifecycle.ProtectAsync"] = () => lifecycle.ProtectAsync(
                 none, "fhir-connect", new Dictionary<string, TemplateRevision> { ["t"] = TemplateRevision.Of("<t/>") }, token);
+            calls["TemplateLifecycle.ProvisionAsync"] = () => lifecycle.ProvisionAsync(
+                none, "fhir-connect", [new TemplateRecord("t", "<t/>", "c", null, TestRm.At(1))], token);
         }
 
         foreach ((string name, Func<Task> call) in calls)
