@@ -113,7 +113,36 @@ public class WebTemplateGeneratorBudgetTests
             .ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
     }
 
+    [Fact]
+    public void GivenReferenceWhoseTargetPathPassesManySiblings_WhenGenerated_ThenTheResolverWorkOfTheHopReplayIsCharged()
+    {
+        const int siblings = 200;
+        var single = ReferenceWork(siblings);
+        var doubled = ReferenceWork(2 * siblings);
+
+        // Per sibling on the target path: the resolver passes it once resolving the reference; the hop replay examines it
+        // once more and, since the replay descends the whole attribute, resolves the reference itself once more.
+        (doubled - single).ShouldBe(3 * siblings);
+        var template = ReferenceThroughSiblings(siblings, withReference: true);
+        AssertWorkBoundary(template, Work(template));
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The work a reference whose target path passes <paramref name="siblings"/> elements adds to a template without it.</summary>
+    private static int ReferenceWork(int siblings) =>
+        Work(ReferenceThroughSiblings(siblings, withReference: true)) - Work(ReferenceThroughSiblings(siblings, withReference: false));
+
+    private static OperationalTemplate ReferenceThroughSiblings(int siblings, bool withReference)
+    {
+        var fillers = string.Concat(Enumerable.Range(0, siblings).Select(index => OptXml.Element($"at1{index:D3}")));
+        var items = fillers
+            + OptXml.Complex("CLUSTER", "at0001", OptXml.Multiple("items", OptXml.Element("at0002")))
+            + (withReference ? OptXml.Reference("ELEMENT", "at0003", "/items[at0001]/items[at0002]") : string.Empty);
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Holder") + OptXml.Term("at0002", "Leaf") + OptXml.Term("at0003", "Leaf copy")
+            + string.Concat(Enumerable.Range(0, siblings).Select(index => OptXml.Term($"at1{index:D3}", "Filler " + index)));
+        return OptFixtures.Parse(OptXml.Template(items, terms));
+    }
 
     private static int Work(OperationalTemplate template) => WebTemplateGenerator.Generate(template).Usage.WorkUnits;
 

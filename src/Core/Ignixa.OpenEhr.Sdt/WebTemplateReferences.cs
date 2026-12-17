@@ -23,7 +23,7 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
     /// <param name="path">The attribute's path, where a refusal is reported.</param>
     public IReadOnlyList<TemplateNode> Children(TemplateNode parent, CAttribute attribute, string path)
     {
-        var descent = TemplateConstraintResolver.Children(parent, attribute, units => context.ChargeWork((int)Math.Min(units, int.MaxValue), path));
+        var descent = TemplateConstraintResolver.Children(parent, attribute, SpendWork(path));
         if (descent.Issue is { } issue)
         {
             throw issue.Kind == TemplateReferenceIssueKind.HopLimitExceeded
@@ -47,9 +47,9 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
     /// Counts the references the resolver followed to resolve <paramref name="node"/>: its own reference plus, recursively,
     /// every reference its target path selects. The resolver does not report the count, so its walk of the target path is
     /// replayed, once per reference and archetype instance (the count depends on nothing else) and then cached. Each lookup
-    /// and each replayed step is charged as work. The resolver's own work inside a replayed step is not reported by its
-    /// descent without a work callback; the cache keeps that work bounded by the template's size rather than by how often
-    /// the reference is expanded.
+    /// and each replayed step is charged as work, and so is the resolver's own work inside a replayed step: a step
+    /// descends each attribute of the step's name with the work callback, which resolves every reference in the
+    /// attribute, and then keeps the objects whose node id is the step's.
     /// </summary>
     private int Hops(TemplateNode node, string path)
     {
@@ -75,14 +75,13 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
         foreach (var (name, predicate, _) in segments)
         {
             context.ChargeWork(1, path);
-            var step = TemplateConstraintResolver.Children(current, name, predicate);
-            if (step.Issue is not null || step.Nodes.Count != 1)
+            if (Step(current, name, predicate, path) is not { } next)
             {
                 // The resolver already accepted this reference; a replay that cannot follow it counts no further.
                 break;
             }
 
-            current = step.Nodes[0];
+            current = next;
             if (current.UseSite is ArchetypeInternalRef)
             {
                 hops += Hops(current, path);
@@ -91,4 +90,33 @@ internal sealed class WebTemplateReferences(WebTemplateGenerationContext context
 
         return hops;
     }
+
+    /// <summary>
+    /// Returns the single object of <paramref name="parent"/>'s attributes named <paramref name="attribute"/> whose node id
+    /// is <paramref name="nodeId"/> (any when null), as the resolver's name-based descent selects it, or <see langword="null"/>
+    /// when a descent fails or other than one object matches. The resolver's work is charged.
+    /// </summary>
+    private TemplateNode? Step(TemplateNode parent, string attribute, string? nodeId, string path)
+    {
+        TemplateNode? match = null;
+        var matches = 0;
+        foreach (var constraint in parent.Effective.FindAttributes(attribute))
+        {
+            var descent = TemplateConstraintResolver.Children(parent, constraint, SpendWork(path));
+            if (descent.Issue is not null)
+            {
+                return null;
+            }
+
+            foreach (var node in descent.Nodes.Where(node => nodeId is null || string.Equals(node.NodeId, nodeId, StringComparison.Ordinal)))
+            {
+                match = node;
+                matches++;
+            }
+        }
+
+        return matches == 1 ? match : null;
+    }
+
+    private Action<long> SpendWork(string path) => units => context.ChargeWork((int)Math.Min(units, int.MaxValue), path);
 }

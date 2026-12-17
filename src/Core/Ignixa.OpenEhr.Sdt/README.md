@@ -192,7 +192,9 @@ the use site's occurrences and path. The resolution is the one of `Ignixa.OpenEh
 (`TemplateConstraintResolver`). A reference that cannot be resolved is refused (`unresolved-reference`), and
 so is one that follows more than `MaxReferenceHops` references (`reference-limit`). The hop count of a reference
 is found by replaying its target path once per reference and archetype instance and is cached; the resolver does
-not report it, so the replay is charged as work but the resolver's own work inside a replayed step is not.
+not report it. The replay is charged as work, including the resolver's own work inside each replayed step: a step
+descends every attribute of the step's name through the resolver (resolving each reference in it) and keeps the
+object with the step's node id.
 
 ### Template default values
 
@@ -280,8 +282,8 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   than built.
 - Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` codes.
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
-  refuses the generation instead. The template resolver's own work inside a replayed internal reference step is
-  not counted (see Internal references).
+  refuses the generation instead. This includes the template resolver's own work, also inside a replayed internal
+  reference step (see Internal references).
 - A generated `aqlPath` longer than `ArchetypePath.MaxLength` (4096) is refused with `path-limit`.
 - `MaxReferenceHops` cannot exceed the hop limit of the template resolver (32), which would never be reached.
 - `WebTemplateJsonOptions.MaxOutputBytes` (default 64 MiB) is enforced while writing; a larger document is
