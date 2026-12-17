@@ -6,6 +6,7 @@
 using System.Collections.Concurrent;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
@@ -27,6 +28,7 @@ public sealed class InMemoryOpenEhrStore :
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
+    IStoredQueryStore,
     IIngestionStore,
     IIngestionCheckpointStore,
     IIngestionReceiptQuery
@@ -139,6 +141,34 @@ public sealed class InMemoryOpenEhrStore :
     /// <inheritdoc />
     public Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken) =>
         ReadList(tenantId, state => state.ListTemplateSummaries(), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> AddAsync(TenantId tenantId, StoredQueryRecord query, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(query);
+                return state.AddStoredQuery(query);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<StoredQueryRecord?> GetAsync(
+        TenantId tenantId, QualifiedQueryName name, QueryVersionPattern version, CancellationToken cancellationToken) =>
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(name);
+                return state.GetStoredQuery(name, version);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<StoredQueryRecord>> ListAsync(
+        TenantId tenantId, string? namePattern, CancellationToken cancellationToken) =>
+        ReadList(tenantId, state => state.ListStoredQueries(namePattern), cancellationToken);
 
     /// <inheritdoc />
     public Task<SourceReceipt?> GetReceiptAsync(

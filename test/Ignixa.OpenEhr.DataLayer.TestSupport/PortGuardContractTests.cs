@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
@@ -53,6 +54,16 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
         if (stores.TemplateSummaries is { } summaries)
         {
             calls["TemplateSummaries.ListSummariesAsync"] = () => summaries.ListSummariesAsync(none, token);
+        }
+
+        // Likewise for the stored query port (StoredQueryStoreContractTests requires it).
+        if (stores.StoredQueries is { } storedQueries)
+        {
+            var queryName = QualifiedQueryName.Parse("q");
+            calls["StoredQueries.AddAsync"] = () => storedQueries.AddAsync(
+                none, new StoredQueryRecord(queryName, default, "AQL", "SELECT 1", TestRm.At(1)), token);
+            calls["StoredQueries.GetAsync"] = () => storedQueries.GetAsync(none, queryName, QueryVersionPattern.Any, token);
+            calls["StoredQueries.ListAsync"] = () => storedQueries.ListAsync(none, null, token);
         }
 
         foreach ((string name, Func<Task> call) in calls)

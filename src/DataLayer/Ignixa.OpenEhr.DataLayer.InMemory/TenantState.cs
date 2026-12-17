@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
@@ -32,6 +33,9 @@ internal sealed class TenantState
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
     private readonly Dictionary<string, TemplateRecord> _templates = new(StringComparer.Ordinal);
+
+    // Keyed by the qualified name's text (string tuple members compare ordinally) and the numeric version.
+    private readonly Dictionary<(string Name, QueryVersion Version), StoredQueryRecord> _storedQueries = [];
     private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
     private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
     private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
@@ -214,6 +218,58 @@ internal sealed class TenantState
         {
             return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
         }
+    }
+
+    public bool AddStoredQuery(StoredQueryRecord query)
+    {
+        lock (_gate)
+        {
+            return _storedQueries.TryAdd((query.Name.Value, query.Version), query);
+        }
+    }
+
+    public StoredQueryRecord? GetStoredQuery(QualifiedQueryName name, QueryVersionPattern version)
+    {
+        lock (_gate)
+        {
+            StoredQueryRecord? latest = null;
+            foreach (StoredQueryRecord query in _storedQueries.Values)
+            {
+                if (query.Name.Equals(name)
+                    && version.Matches(query.Version)
+                    && (latest is null || query.Version > latest.Version))
+                {
+                    latest = query;
+                }
+            }
+
+            return latest;
+        }
+    }
+
+    // A pattern with "::" names one query; any other pattern is a prefix of the qualified text. Both compare ordinally.
+    public IReadOnlyList<StoredQueryRecord> ListStoredQueries(string? namePattern)
+    {
+        lock (_gate)
+        {
+            return _storedQueries.Values
+                .Where(query => MatchesNamePattern(query.Name, namePattern))
+                .OrderBy(query => query.Name.Value, StringComparer.Ordinal)
+                .ThenBy(query => query.Version)
+                .ToArray();
+        }
+    }
+
+    private static bool MatchesNamePattern(QualifiedQueryName name, string? namePattern)
+    {
+        if (string.IsNullOrEmpty(namePattern))
+        {
+            return true;
+        }
+
+        return namePattern.Contains("::", StringComparison.Ordinal)
+            ? string.Equals(name.Value, namePattern, StringComparison.Ordinal)
+            : name.Value.StartsWith(namePattern, StringComparison.Ordinal);
     }
 
     public SourceReceipt? GetReceipt(SourceVersionKey key)

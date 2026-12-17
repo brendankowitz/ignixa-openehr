@@ -39,6 +39,12 @@ public sealed record OpenEhrStoreSet(
     public IIngestionCheckpointStore? Checkpoints => Ingestion as IIngestionCheckpointStore;
 
     /// <summary>
+    /// Gets <see cref="Templates"/> as an <see cref="IStoredQueryStore"/>, or null when the store does not implement that
+    /// optional port. Derived from <see cref="Templates"/>, as the application finds it, so it is always the same store.
+    /// </summary>
+    public IStoredQueryStore? StoredQueries => Templates as IStoredQueryStore;
+
+    /// <summary>
     /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
     /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
     /// </summary>
