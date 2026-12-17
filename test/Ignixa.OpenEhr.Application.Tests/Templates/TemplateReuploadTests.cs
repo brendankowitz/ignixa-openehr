@@ -57,6 +57,8 @@ public sealed class TemplateReuploadTests
 
         replaced.ShouldBe(first with { CreatedTimestamp = first.CreatedTimestamp.AddMinutes(5) });
         (await StoredAsync()).OptXml.ShouldBe(Different);
+
+        // The handler itself refreshed the catalog's entry with the stored text's revision.
         (await _app.Templates.GetWithRevisionAsync(Tenant, TemplateId, CancellationToken.None))!.Revision.ShouldBe(TemplateRevision.Of(Different));
     }
 

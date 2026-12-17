@@ -65,8 +65,8 @@ public sealed class UploadTemplateHandler(
     private readonly OpenEhrApplicationOptions _options = options ?? throw new ArgumentNullException(nameof(options));
 
     // Replacing is safe only when commits state and the store enforces the revisions they validated against.
-    private readonly ITemplateLifecycle? _lifecycle =
-        (unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork))) is IEnforcesTemplateRevisions ? templates as ITemplateLifecycle : null;
+    private readonly ITemplateLifecycle? _lifecycle = TemplateLifecycleCapability.Find(
+        templates, unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork)));
 
     public async Task<OpenEhrResult<TemplateView>> HandleAsync(UploadTemplateCommand request, CancellationToken cancellationToken)
     {
