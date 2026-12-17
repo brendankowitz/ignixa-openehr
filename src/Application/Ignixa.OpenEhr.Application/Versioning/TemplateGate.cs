@@ -125,8 +125,10 @@ internal sealed partial class TemplateGate
     }
 
     /// <summary>
-    /// Returns the content errors of <paramref name="plans"/>' COMPOSITIONs, the plans of one command, in their order;
-    /// empty when every COMPOSITION conforms. Given <paramref name="label"/>, each finding of the plan at index <c>i</c>
+    /// Returns the content errors of <paramref name="plans"/>' COMPOSITIONs, the plans of one command, in their order
+    /// (<see cref="TemplateCheck.Findings"/>, empty when every COMPOSITION conforms), and the revision of each template
+    /// the check looked up and the tenant has (<see cref="TemplateCheck.Revisions"/>), from the same catalog entry as the
+    /// parse it validated against. Given <paramref name="label"/>, each finding of the plan at index <c>i</c>
     /// is reported as <c>{label(i)}: {finding}</c>. The plans share one work budget, spent in their order. Each
     /// COMPOSITION is validated as it will be stored: its uid is first set to the version uid the commit assigns
     /// (<see cref="VersionPlan.VersionUid"/> with <paramref name="systemId"/>, the tenant's system id read once for the
@@ -147,7 +149,7 @@ internal sealed partial class TemplateGate
     /// <exception cref="StoredTemplateUnparseableException">
     /// The stored text of a template looked up does not parse: a server fault, never a finding.
     /// </exception>
-    public async Task<IReadOnlyList<string>> CheckAsync(
+    public async Task<TemplateCheck> CheckAsync(
         TenantId tenantId,
         string systemId,
         IReadOnlyList<VersionPlan> plans,
@@ -162,7 +164,7 @@ internal sealed partial class TemplateGate
 
         // Each distinct template id the command names is looked up once, known or not: the catalog caches only known
         // templates, so an unknown one named again would be read from the store again.
-        Dictionary<string, OperationalTemplate?> templates = new(StringComparer.Ordinal);
+        Dictionary<string, CatalogTemplate?> templates = new(StringComparer.Ordinal);
         List<string> reported = [];
         int characters = 0;
         for (int i = 0; i < plans.Count; i++)
@@ -181,15 +183,15 @@ internal sealed partial class TemplateGate
             }
             else
             {
-                if (!templates.TryGetValue(templateId, out OperationalTemplate? template))
+                if (!templates.TryGetValue(templateId, out CatalogTemplate? template))
                 {
                     if (templates.Count == _maxTemplatesPerCommand)
                     {
                         reported.Add(TemplatesLimit);
-                        return reported;
+                        return Result(reported, templates);
                     }
 
-                    template = await _templates.GetAsync(tenantId, templateId, cancellationToken);
+                    template = await _templates.GetWithRevisionAsync(tenantId, templateId, cancellationToken);
                     templates.Add(templateId, template);
                 }
 
@@ -199,7 +201,7 @@ internal sealed partial class TemplateGate
                 }
                 else
                 {
-                    (findings, workLimit) = Validate(composition, template, validation, commandBudget, cancellationToken);
+                    (findings, workLimit) = Validate(composition, template.Template, validation, commandBudget, cancellationToken);
                 }
             }
 
@@ -209,7 +211,7 @@ internal sealed partial class TemplateGate
                 if (reported.Count == _maxFindingsPerCommand || text.Length > _maxFindingCharactersPerCommand - characters)
                 {
                     reported.Add(FindingsLimit);
-                    return reported;
+                    return Result(reported, templates);
                 }
 
                 reported.Add(text);
@@ -218,12 +220,19 @@ internal sealed partial class TemplateGate
 
             if (workLimit)
             {
-                return reported;
+                return Result(reported, templates);
             }
         }
 
-        return reported;
+        return Result(reported, templates);
     }
+
+    private static TemplateCheck Result(List<string> findings, Dictionary<string, CatalogTemplate?> templates) =>
+        new(
+            findings,
+            templates
+                .Where(entry => entry.Value is not null)
+                .ToDictionary(entry => entry.Key, entry => entry.Value!.Revision, StringComparer.Ordinal));
 
     // The plan's COMPOSITION, with the uid the commit assigns, or null when it has none to check. It is the plan's own
     // copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid judges the stored uid.

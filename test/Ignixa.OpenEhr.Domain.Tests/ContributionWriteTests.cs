@@ -5,6 +5,7 @@
 
 using System.Collections;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Domain.Tests;
@@ -136,6 +137,65 @@ public sealed class ContributionWriteTests
         compositionOnly.RequiresModifiableEhr.ShouldBeTrue();
         withStatus.RequiresModifiableEhr.ShouldBeTrue();
         withNewEhr.RequiresModifiableEhr.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenAWriteWithoutExpectedTemplates_WhenRead_ThenTheyAreNotStated()
+    {
+        Contribution([CompositionCreate(Guid.NewGuid())]).ExpectedTemplates.ShouldBeNull();
+        (Contribution([CompositionCreate(Guid.NewGuid())]) with { ExpectedTemplates = null }).ExpectedTemplates.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenExpectedTemplates_WhenTheCallersMapChangesAfterInit_ThenTheWriteKeepsWhatWasGiven()
+    {
+        TemplateRevision vitals = TemplateRevision.Of("<vitals/>");
+        Dictionary<string, TemplateRevision> source = new(StringComparer.Ordinal) { ["vitals"] = vitals };
+        ContributionWrite write = Contribution([CompositionCreate(Guid.NewGuid())]) with { ExpectedTemplates = source };
+
+        source["vitals"] = TemplateRevision.Of("<changed/>");
+        source["other"] = TemplateRevision.Of("<other/>");
+
+        write.ExpectedTemplates.ShouldNotBeNull().ShouldBe([new KeyValuePair<string, TemplateRevision>("vitals", vitals)]);
+    }
+
+    [Fact]
+    public void GivenExpectedTemplates_WhenCastToAMutableDictionaryAndChanged_ThenTheChangeIsRejected()
+    {
+        TemplateRevision vitals = TemplateRevision.Of("<vitals/>");
+        ContributionWrite write = Contribution([CompositionCreate(Guid.NewGuid())]) with
+        {
+            ExpectedTemplates = new Dictionary<string, TemplateRevision> { ["vitals"] = vitals },
+        };
+        var exposed = (IDictionary<string, TemplateRevision>)write.ExpectedTemplates!;
+
+        Should.Throw<NotSupportedException>(() => exposed["vitals"] = TemplateRevision.Of("<changed/>"));
+        Should.Throw<NotSupportedException>(() => exposed.Add("other", vitals));
+
+        write.ExpectedTemplates!["vitals"].ShouldBe(vitals);
+        write.ExpectedTemplates.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void GivenExpectedTemplatesKeyedCaseInsensitively_WhenCopied_ThenTheCopyComparesTemplateIdsOrdinally()
+    {
+        TemplateRevision vitals = TemplateRevision.Of("<vitals/>");
+        ContributionWrite write = Contribution([CompositionCreate(Guid.NewGuid())]) with
+        {
+            ExpectedTemplates = new Dictionary<string, TemplateRevision>(StringComparer.OrdinalIgnoreCase) { ["Vitals"] = vitals },
+        };
+
+        write.ExpectedTemplates!.ContainsKey("Vitals").ShouldBeTrue();
+        write.ExpectedTemplates.ContainsKey("vitals").ShouldBeFalse();
+        write.ExpectedTemplates.ContainsKey("Vitals ").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenExpectedTemplatesWithANullRevision_WhenInitialised_ThenItThrowsArgumentException()
+    {
+        ContributionWrite write = Contribution([CompositionCreate(Guid.NewGuid())]);
+
+        Should.Throw<ArgumentException>(() => write with { ExpectedTemplates = new Dictionary<string, TemplateRevision> { ["vitals"] = null! } });
     }
 
     private static ContributionWrite Contribution(IReadOnlyList<VersionWrite> versions, NewEhrWrite? newEhr = null) =>

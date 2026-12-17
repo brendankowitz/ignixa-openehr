@@ -6,6 +6,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Versioning;
@@ -25,6 +26,12 @@ internal sealed class ContributionCommitter
     /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for a contribution uid already used in the tenant.</summary>
     public const string ContributionUidInUse = "The contribution uid is already used in the tenant.";
 
+    /// <summary>
+    /// The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for <see cref="CommitResult.TemplateChanged"/>: a template
+    /// the request's COMPOSITIONs were validated against was replaced or deleted before the commit, again after the retry.
+    /// </summary>
+    public const string TemplateChangedMessage = "The composition's template changed while it was being committed; retry the request.";
+
     private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
 
     private const string AlreadyDeletedMessage = "The composition is already deleted.";
@@ -34,6 +41,7 @@ internal sealed class ContributionCommitter
     private readonly VersionedObjectReader _reader;
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
+    private readonly bool _statesTemplateRevisions;
     private readonly TimeProvider _timeProvider;
     private readonly string _defaultCommitterName;
 
@@ -53,6 +61,7 @@ internal sealed class ContributionCommitter
         _reader = new VersionedObjectReader(ehrs, versionedObjects);
         _versionedObjects = versionedObjects;
         _unitOfWork = unitOfWork;
+        _statesTemplateRevisions = unitOfWork is IEnforcesTemplateRevisions;
         _timeProvider = timeProvider;
         _defaultCommitterName = options.DefaultCommitterName;
     }
@@ -77,8 +86,9 @@ internal sealed class ContributionCommitter
     }
 
     /// <summary>
-    /// Commits one planned version as a contribution whose audit is the version's own (a direct write).
-    /// <paramref name="systemId"/> is the tenant's, read once for the command.
+    /// Commits one planned version as a contribution whose audit is the version's own (a direct write without COMPOSITION
+    /// content: an EHR_STATUS update or a composition delete; a template-checked write goes through
+    /// <see cref="AttemptAsync"/>). <paramref name="systemId"/> is the tenant's, read once for the command.
     /// </summary>
     public async Task<OpenEhrResult<VersionView>> CommitVersionAsync(
         TenantId tenantId, string systemId, Guid ehrId, OpenEhrResult<VersionPlan> plan, CancellationToken cancellationToken)
@@ -88,26 +98,39 @@ internal sealed class ContributionCommitter
             return plan.Problem;
         }
 
-        OpenEhrResult<CommittedContribution> committed =
-            await CommitAsync(tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
-        return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
+        OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
+            tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
+        if (!contribution.IsSuccess)
+        {
+            return contribution.Problem;
+        }
+
+        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution.Value, cancellationToken);
+        return committed.Map(record => VersionView.From(contribution.Value.Versions[0], record.Uid));
     }
 
     /// <summary>
-    /// Commits <paramref name="plans"/> to an existing EHR as one contribution with <paramref name="contributionAudit"/>
-    /// and <paramref name="contributionUid"/> (a new uid when null). The first failing precondition rejects the whole
-    /// contribution. <paramref name="systemId"/> is the tenant's, read once for the command: the one the template check
-    /// derived the version uids from.
+    /// Plans <paramref name="plans"/> as one contribution to an existing EHR with <paramref name="contributionAudit"/> and
+    /// <paramref name="contributionUid"/> (a new uid when null) and submits it once. The first failing check of planning
+    /// rejects the whole contribution, as a problem; otherwise the store's answer is returned unmapped
+    /// (<see cref="ContributionAttempt"/>; <see cref="Map"/> maps it), so a caller can tell
+    /// <see cref="CommitResult.TemplateChanged"/> apart and validate again. <paramref name="expectedTemplates"/> are the
+    /// revisions the template check validated the COMPOSITIONs against: they are stated as
+    /// <see cref="ContributionWrite.ExpectedTemplates"/> when the unit of work declares
+    /// <see cref="IEnforcesTemplateRevisions"/>, and not otherwise (the store would ignore them). <paramref name="systemId"/>
+    /// is the tenant's, read once for the command: the one the template check derived the version uids from.
     /// </summary>
-    public async Task<OpenEhrResult<CommittedContribution>> CommitAsync(
+    public async Task<OpenEhrResult<ContributionAttempt>> AttemptAsync(
         TenantId tenantId,
         string systemId,
         Guid ehrId,
         Guid? contributionUid,
         ResolvedAudit contributionAudit,
         IReadOnlyList<VersionPlan> plans,
+        IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(expectedTemplates);
         OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
             tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, cancellationToken);
         if (!contribution.IsSuccess)
@@ -115,8 +138,9 @@ internal sealed class ContributionCommitter
             return contribution.Problem;
         }
 
-        OpenEhrResult<ContributionRecord> committed = await CommitAsync(tenantId, contribution.Value, cancellationToken);
-        return committed.Map(record => new CommittedContribution(record, contribution.Value.Versions));
+        ContributionWrite write = WithExpectedTemplates(contribution.Value, expectedTemplates);
+        CommitResult result = await _unitOfWork.CommitAsync(tenantId, write, null, cancellationToken);
+        return new ContributionAttempt(result, write.Versions);
     }
 
     /// <summary>
@@ -129,10 +153,11 @@ internal sealed class ContributionCommitter
     /// <paramref name="ehrId"/> is created with that status in the same contribution, so a refused commit creates no EHR
     /// either; the composition must then be a create, and the EHR, its status and the composition share one commit time
     /// and the status's audit as the contribution audit. Otherwise the EHR must exist, and the preconditions are checked
-    /// as for <see cref="CommitAsync(TenantId, string, Guid, Guid?, ResolvedAudit, IReadOnlyList{VersionPlan}, CancellationToken)"/>,
-    /// whose problems a failing check returns. The store's answer is returned unmapped
+    /// as for <see cref="AttemptAsync"/>, whose problems a failing check returns. <paramref name="expectedTemplates"/> are
+    /// stated as for <see cref="AttemptAsync"/> (null, for a write without COMPOSITION content, states none). The store's
+    /// answer is returned unmapped
     /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict,
-    /// a subject link mismatch or a stale version means; <see cref="Map"/> maps the rest.
+    /// a subject link mismatch, a changed template or a stale version means; <see cref="Map"/> maps the rest.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="newEhrStatus"/> is given with a composition that is not a create.</exception>
     public async Task<OpenEhrResult<ContributionAttempt>> CommitIngestionAsync(
@@ -143,6 +168,7 @@ internal sealed class ContributionCommitter
         VersionPlan? newEhrStatus,
         VersionPlan composition,
         IngestionWrite? ingestion,
+        IReadOnlyDictionary<string, TemplateRevision>? expectedTemplates,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expectedLink);
@@ -156,9 +182,19 @@ internal sealed class ContributionCommitter
         }
 
         ContributionWrite write = contribution.Value with { ExpectedSubject = expectedLink.Key, ExpectedSubjectLink = expectedLink };
+        if (expectedTemplates is not null)
+        {
+            write = WithExpectedTemplates(write, expectedTemplates);
+        }
+
         CommitResult result = await _unitOfWork.CommitAsync(tenantId, write, ingestion, cancellationToken);
         return new ContributionAttempt(result, write.Versions);
     }
+
+    // States the revisions only to a unit of work that enforces them: one that does not would ignore them, and its commits
+    // keep the behaviour that predates the precondition.
+    private ContributionWrite WithExpectedTemplates(ContributionWrite write, IReadOnlyDictionary<string, TemplateRevision> expectedTemplates) =>
+        _statesTemplateRevisions ? write with { ExpectedTemplates = expectedTemplates } : write;
 
     private async Task<OpenEhrResult<ContributionWrite>> PlanContributionAsync(
         TenantId tenantId,
@@ -257,6 +293,9 @@ internal sealed class ContributionCommitter
     /// Maps a store result to the committed contribution or its problem. <see cref="CommitResult.ReceiptAlreadyCommitted"/>,
     /// <see cref="CommitResult.AssociationConflict"/> and <see cref="CommitResult.SubjectLinkMismatch"/>, which only an
     /// ingestion write or a stated subject precondition can meet, are their writer's to handle and throw here.
+    /// <see cref="CommitResult.TemplateChanged"/> is the writer's to retry (see <see cref="TemplateCheckedCommit"/>); mapped,
+    /// it is the answer once the retries are spent: <see cref="OpenEhrProblem.AlreadyExists"/> with
+    /// <see cref="TemplateChangedMessage"/>, which does not name the template (the request named it).
     /// </summary>
     internal static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
     {
@@ -277,6 +316,7 @@ internal sealed class ContributionCommitter
         CommitResult.ReceiptAlreadyCommitted receipt => throw new InvalidOperationException(
             $"The store reported ingestion receipt '{receipt.Key}' already committed, but no ingestion write was given."),
         CommitResult.ContributionAlreadyExists => new OpenEhrProblem.AlreadyExists(ContributionUidInUse),
+        CommitResult.TemplateChanged => new OpenEhrProblem.AlreadyExists(TemplateChangedMessage),
         _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
     };
 

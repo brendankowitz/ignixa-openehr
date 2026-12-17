@@ -1,0 +1,37 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Domain.Storage;
+
+namespace Ignixa.OpenEhr.Domain.Tests;
+
+public sealed class CommitResultTests
+{
+    [Fact]
+    public void GivenTheResultHierarchy_WhenItsKindsAreListed_ThenTheyAreExactlyTheCommittedCaseAndTheFailedPreconditions()
+    {
+        // Pins the closed hierarchy so adding a kind is a deliberate contract change that every switch over it must handle
+        // (ContributionCommitter.Map and the FHIR committer's).
+        Type[] kinds = typeof(CommitResult)
+            .GetNestedTypes()
+            .Where(type => typeof(CommitResult).IsAssignableFrom(type))
+            .ToArray();
+
+        kinds.Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal).ShouldBe(
+        [
+            "AlreadyDeleted", "AssociationConflict", "Committed", "ContributionAlreadyExists", "EhrAlreadyExists", "EhrNotFound",
+            "EhrNotModifiable", "KindMismatch", "NotLatest", "ReceiptAlreadyCommitted", "SubjectAlreadyLinked", "SubjectLinkMismatch",
+            "TemplateChanged", "VersionConflict", "VersionedObjectAlreadyExists", "VersionedObjectNotFound",
+        ]);
+        kinds.ShouldAllBe(type => type.IsSealed);
+    }
+
+    [Fact]
+    public void GivenTwoTemplateChangedResults_WhenCompared_ThenTheyAreEqualExactlyWhenTheTemplateIdsAreOrdinallyEqual()
+    {
+        new CommitResult.TemplateChanged("vitals").ShouldBe(new CommitResult.TemplateChanged("vitals"));
+        new CommitResult.TemplateChanged("vitals").ShouldNotBe(new CommitResult.TemplateChanged("Vitals"));
+    }
+}

@@ -6,6 +6,7 @@ using Autofac;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
@@ -36,8 +37,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(25);
-        HandlerInterfaces().Count.ShouldBe(25);
+        requests.Length.ShouldBe(35);
+        HandlerInterfaces().Count.ShouldBe(35);
     }
 
     [Theory]
@@ -55,6 +56,34 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve<TemplateCatalog>().ShouldBeSameAs(container.Resolve<TemplateCatalog>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheGuardrailAndUploadOptions_ThenOneInstanceOfEachWithItsDefaultsIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        AqlGuardrailOptions guardrails = container.Resolve<AqlGuardrailOptions>();
+        TemplateUploadOptions upload = container.Resolve<TemplateUploadOptions>();
+
+        guardrails.ShouldBeSameAs(container.Resolve<AqlGuardrailOptions>());
+        upload.ShouldBeSameAs(container.Resolve<TemplateUploadOptions>());
+        (guardrails.DefaultFetch, guardrails.MaxFetch, guardrails.MaxLimit).ShouldBe((null, null, null));
+        upload.Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+    }
+
+    [Fact]
+    public async Task GivenTheHostsOwnUploadOptions_WhenATakenTemplateIdIsUploadedAgain_ThenTheHostsPolicyApplies()
+    {
+        using IContainer container = BuilderWith(new TemplateUploadOptions { Reupload = TemplateReuploadPolicy.Reject }).Build();
+        IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload =
+            container.Resolve<IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>>();
+        string opt = DataLayer.TestSupport.OpenEhrTestRm.TemplateOptXml();
+        (await upload.HandleAsync(new UploadTemplateCommand(new TenantId(1), opt), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        OpenEhrResult<TemplateView> again = await upload.HandleAsync(new UploadTemplateCommand(new TenantId(1), opt), CancellationToken.None);
+
+        again.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."));
     }
 
     [Fact]
@@ -241,7 +270,42 @@ public sealed class OpenEhrApplicationModuleTests
         container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
     }
 
-    private static ContainerBuilder BuilderWith(OpenEhrApplicationOptions options)
+    [Fact]
+    public void GivenADefaultFetchAboveTheMaximumFetch_WhenBuildingTheContainer_ThenBuildThrowsNamingBothOptions()
+    {
+        // The setters validate each value on its own; only the pair is checked when the container is built.
+        ContainerBuilder builder = BuilderWith(new AqlGuardrailOptions { DefaultFetch = 11, MaxFetch = 10 });
+
+        InvalidOperationException invalid = Innermost<InvalidOperationException>(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain(nameof(AqlGuardrailOptions.DefaultFetch));
+        invalid.Message.ShouldContain(nameof(AqlGuardrailOptions.MaxFetch));
+    }
+
+    [Fact]
+    public async Task GivenGuardrailOptions_WhenResolvingTheAdHocHandler_ThenTheGuardrailsApply()
+    {
+        using IContainer container = BuilderWith(new AqlGuardrailOptions { MaxFetch = 10 }).Build();
+
+        OpenEhrResult<AqlResultSet> result = await container.Resolve<IRequestHandler<ExecuteAqlQuery, OpenEhrResult<AqlResultSet>>>()
+            .HandleAsync(
+                new ExecuteAqlQuery(new TenantId(1), "SELECT e/ehr_id/value FROM EHR e", new Dictionary<string, object?>(), null, 11, null),
+                CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["fetch exceeds this server's maximum of 10."]);
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheGuardrails_ThenOneInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        container.Resolve<AqlGuardrails>().ShouldBeSameAs(container.Resolve<AqlGuardrails>());
+    }
+
+    // Registers the host's own options instance (of any options type the module registers only if the host did not).
+    private static ContainerBuilder BuilderWith<TOptions>(TOptions options)
+        where TOptions : class
     {
         var builder = new ContainerBuilder();
         builder.RegisterInstance(options);

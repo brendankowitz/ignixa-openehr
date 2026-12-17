@@ -61,11 +61,11 @@ public sealed class ApplicationHarness
         GetVersion = new GetVersionHandler(Store, Store);
         CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
         GetContribution = new GetContributionHandler(Store, Store);
-        UploadTemplate = new UploadTemplateHandler(Store, Time, Templates, Options);
+        UploadTemplate = new UploadTemplateHandler(Store, UnitOfWork, Time, Templates, Options, UploadOptions);
         ListTemplates = new ListTemplatesHandler(Store);
         GetTemplate = new GetTemplateHandler(Store);
         Aql = new InMemoryAqlExecutor();
-        ExecuteAqlQuery = new ExecuteAqlQueryHandler(Aql, Store, Time);
+        ExecuteAqlQuery = new ExecuteAqlQueryHandler(Aql, Store, Time, new AqlGuardrails(AqlOptions));
 
         // Every test COMPOSITION (OpenEhrTestRm.Composition) conforms to this template, so both tenants provision it. The
         // in-memory store completes synchronously, so waiting here does not block.
@@ -79,6 +79,12 @@ public sealed class ApplicationHarness
     }
 
     public OpenEhrApplicationOptions Options { get; }
+
+    /// <summary>Gets the upload options of <see cref="UploadTemplate"/>: the default policy unless a test changes it.</summary>
+    public TemplateUploadOptions UploadOptions { get; } = new();
+
+    /// <summary>Gets the AQL guardrail options of <see cref="ExecuteAqlQuery"/>: all off.</summary>
+    public AqlGuardrailOptions AqlOptions { get; } = new();
 
     public ConfiguredSystemIdProvider SystemIds { get; }
 

@@ -21,7 +21,8 @@ public static class OpenEhrTestWrites
     /// <summary>The default FHIR source endpoint of <see cref="SourceVersion"/>.</summary>
     public const string SourceEndpoint = "https://fhir.example/r4";
 
-    public static VersionWrite CreateCompositionVersion(Guid compositionUid, DateTimeOffset time, string name = "Test composition")
+    public static VersionWrite CreateCompositionVersion(
+        Guid compositionUid, DateTimeOffset time, string name = "Test composition", string templateId = OpenEhrTestRm.TemplateId)
     {
         ObjectVersionId uid = OpenEhrTestRm.VersionId(compositionUid, 1);
         return new VersionWrite(
@@ -33,7 +34,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.Composition(name), uid));
+            WithUid(OpenEhrTestRm.Composition(name, templateId), uid));
     }
 
     public static VersionWrite UpdateCompositionVersion(
@@ -41,7 +42,8 @@ public static class OpenEhrTestWrites
         int trunk,
         DateTimeOffset time,
         string name = "Test composition",
-        ObjectVersionId? expectedPreceding = null)
+        ObjectVersionId? expectedPreceding = null,
+        string templateId = OpenEhrTestRm.TemplateId)
     {
         ObjectVersionId uid = OpenEhrTestRm.VersionId(compositionUid, trunk);
         return new VersionWrite(
@@ -53,7 +55,7 @@ public static class OpenEhrTestWrites
             OpenEhrTestRm.Audit(time, OpenEhrTerms.Modification, OpenEhrTerms.ModificationRubric),
             OpenEhrTerms.Complete,
             time,
-            WithUid(OpenEhrTestRm.Composition(name), uid));
+            WithUid(OpenEhrTestRm.Composition(name, templateId), uid));
     }
 
     public static VersionWrite DeleteCompositionVersion(
@@ -135,12 +137,21 @@ public static class OpenEhrTestWrites
             new NewEhrWrite(ehrId, OpenEhrTestRm.SystemId, time));
 
     public static ContributionWrite CreateComposition(
-        Guid ehrId, Guid compositionUid, DateTimeOffset time, string name = "Test composition") =>
-        Contribution(ehrId, time, [CreateCompositionVersion(compositionUid, time, name)]);
+        Guid ehrId,
+        Guid compositionUid,
+        DateTimeOffset time,
+        string name = "Test composition",
+        string templateId = OpenEhrTestRm.TemplateId) =>
+        Contribution(ehrId, time, [CreateCompositionVersion(compositionUid, time, name, templateId)]);
 
     public static ContributionWrite UpdateComposition(
-        Guid ehrId, Guid compositionUid, int trunk, DateTimeOffset time, string name = "Test composition") =>
-        Contribution(ehrId, time, [UpdateCompositionVersion(compositionUid, trunk, time, name)]);
+        Guid ehrId,
+        Guid compositionUid,
+        int trunk,
+        DateTimeOffset time,
+        string name = "Test composition",
+        string templateId = OpenEhrTestRm.TemplateId) =>
+        Contribution(ehrId, time, [UpdateCompositionVersion(compositionUid, trunk, time, name, templateId: templateId)]);
 
     public static ContributionWrite DeleteComposition(Guid ehrId, Guid compositionUid, int trunk, DateTimeOffset time) =>
         Contribution(ehrId, time, [DeleteCompositionVersion(compositionUid, trunk, time)]);
