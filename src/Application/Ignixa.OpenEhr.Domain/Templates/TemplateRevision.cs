@@ -14,7 +14,7 @@ namespace Ignixa.OpenEhr.Domain.Templates;
 /// no normalisation of any kind). Two texts have one revision exactly when they are ordinal-equal, so a template replaced
 /// by different text has a new revision, and one deleted and added again with the same text has its old one. The
 /// application and every store take revisions only through <see cref="Of"/>, so they agree on which text has which
-/// revision.
+/// revision (see <see cref="Storage.ContributionWrite.ExpectedTemplates"/>).
 /// </summary>
 public sealed record TemplateRevision
 {

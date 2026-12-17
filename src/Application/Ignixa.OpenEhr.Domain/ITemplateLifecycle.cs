@@ -13,7 +13,7 @@ namespace Ignixa.OpenEhr.Domain;
 /// implements <see cref="ITemplateStore"/>: the application finds it on that store instance
 /// (<c>templates as ITemplateLifecycle</c>), and refuses to replace or delete templates (and keeps refusing a re-upload of
 /// a taken template id with different text) unless the store has it and its unit of work declares
-/// <c>IEnforcesTemplateRevisions</c>. Implementations are singletons and must be thread-safe (see
+/// <see cref="IEnforcesTemplateRevisions"/>. Implementations are singletons and must be thread-safe (see
 /// <see cref="ITemplateStore"/>); data is tenant-scoped, so nothing one tenant stores blocks or changes another's
 /// template. Template ids compare ordinally, trailing whitespace included, as for <see cref="ITemplateStore"/>.
 /// </summary>
@@ -26,7 +26,7 @@ namespace Ignixa.OpenEhr.Domain;
 /// never from the writer's objects. Versions are never removed today, so a referenced template stays referenced: only a
 /// physical delete of the compositions (a later capability) frees it. Referenced is checked in the same lock or
 /// transaction as the replacement or deletion, and that lock or transaction must also be serialised with
-/// <see cref="IOpenEhrUnitOfWork.CommitAsync"/> for the tenant and template (see <c>IEnforcesTemplateRevisions</c>),
+/// <see cref="IOpenEhrUnitOfWork.CommitAsync"/> for the tenant and template (see <see cref="IEnforcesTemplateRevisions"/>),
 /// so a commit that stores a composition naming the template is either seen by the check or sees the change.
 /// </para>
 /// <para>
