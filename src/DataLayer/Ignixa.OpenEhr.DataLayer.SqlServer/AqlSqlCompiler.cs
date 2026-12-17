@@ -61,6 +61,7 @@ internal sealed partial class AqlSqlCompiler
     private const int MaxLikePatternCodeUnits = 8000 / sizeof(char); // SQL LIKE has an 8,000-byte pattern limit.
     private const string NumberText = "decimal(38, 18)";
     private const string NoOwnerType = "CAST(NULL AS nvarchar(50))";
+    private const string EhrIdSupport = "ehr_id/value only supports = and != against a string or a GUID.";
 
     private readonly AqlQuery _query;
     private readonly IReadOnlyDictionary<string, object?> _arguments;
@@ -80,6 +81,12 @@ internal sealed partial class AqlSqlCompiler
     private OperandTrace? _trace;
     private int _aliasCounter;
     private string _ehr = string.Empty;
+
+    /// <summary>
+    /// The parameter a root <c>EHR[ehr_id/value = ...]</c> bound its id to, or null when the query does not name one
+    /// EHR by a GUID. See <see cref="InScope"/>.
+    /// </summary>
+    private string? _ehrIdParameter;
 
     private AqlSqlCompiler(AqlQuery query, IReadOnlyDictionary<string, object?> arguments, CancellationToken cancellationToken)
     {
@@ -385,7 +392,7 @@ internal sealed partial class AqlSqlCompiler
         }
         else
         {
-            on.Add($"{alias}.TenantId = @tenantId AND {alias}.EhrId = {_ehr}.EhrId");
+            on.Add($"{InScope(alias)} AND {alias}.EhrId = {_ehr}.EhrId");
         }
 
         if (chain.Count == 0)
@@ -433,7 +440,7 @@ internal sealed partial class AqlSqlCompiler
     /// </summary>
     private string VersionRow(AqlClassExpression x, string alias, string? owner)
     {
-        List<string> parts = [$"{alias}.TenantId = @tenantId"];
+        List<string> parts = [InScope(alias)];
         VariableKind kind;
         if (x.RmType == "VERSION")
         {
@@ -537,7 +544,7 @@ internal sealed partial class AqlSqlCompiler
         {
             string version = NewAlias("v");
             from += $" INNER JOIN dbo.ObjectVersion AS {version} ON {LatestLive(version, alias)}";
-            parts.Add($"{alias}.TenantId = @tenantId AND {alias}.EhrId = {_ehr}.EhrId");
+            parts.Add($"{InScope(alias)} AND {alias}.EhrId = {_ehr}.EhrId");
         }
 
         if (x.Contains is { } contained)
@@ -580,14 +587,25 @@ internal sealed partial class AqlSqlCompiler
         return text;
     }
 
-    private static string SameVersionAs(string alias, string other) =>
-        $"{alias}.TenantId = @tenantId AND {alias}.EhrId = {other}.EhrId AND {alias}.ObjectUid = {other}.ObjectUid AND {alias}.TrunkVersion = {other}.TrunkVersion";
+    private string SameVersionAs(string alias, string other) =>
+        $"{InScope(alias)} AND {alias}.EhrId = {other}.EhrId AND {alias}.ObjectUid = {other}.ObjectUid AND {alias}.TrunkVersion = {other}.TrunkVersion";
 
     private static string ContainedIn(string alias, string ancestor) =>
         $"{alias}.AncestorPath LIKE {ancestor}.AncestorPath + '%' AND {alias}.Ordinal <> {ancestor}.Ordinal";
 
-    private static string LatestLive(string version, string node) =>
-        $"{version}.TenantId = @tenantId AND {version}.EhrId = {node}.EhrId AND {version}.ObjectUid = {node}.ObjectUid AND {version}.TrunkVersion = {node}.TrunkVersion AND {version}.IsLatest = 1 AND {version}.DataJson IS NOT NULL";
+    private string LatestLive(string version, string node) =>
+        $"{InScope(version)} AND {version}.EhrId = {node}.EhrId AND {version}.ObjectUid = {node}.ObjectUid AND {version}.TrunkVersion = {node}.TrunkVersion AND {version}.IsLatest = 1 AND {version}.DataJson IS NOT NULL";
+
+    /// <summary>
+    /// The tenant of a joined Node, ObjectVersion or VersionedObject row and, when the root names one EHR by a GUID,
+    /// that EHR's id as the bound parameter itself. The parameter restates what the row's chain of EhrId equalities
+    /// already implies, so it never changes which rows match; it gives every source a (TenantId, EhrId) seek on its
+    /// clustered or parent index, which SQL Server does not reliably derive through an outer join or a correlated
+    /// EXISTS. Leaving it out when there is no such root keeps other statements, and their cached plans, unchanged.
+    /// </summary>
+    private string InScope(string alias) => _ehrIdParameter is null
+        ? $"{alias}.TenantId = @tenantId"
+        : $"{alias}.TenantId = @tenantId AND {alias}.EhrId = {_ehrIdParameter}";
 
     private string NodeId(AqlOperand operand, string what)
     {
@@ -610,7 +628,8 @@ internal sealed partial class AqlSqlCompiler
     private string EhrIdPredicate(AqlEhrIdPredicate predicate)
     {
         EnsureEhrIdPath(predicate.Path.Segments.Select(s => (s.Attribute, s.Predicate)).ToList());
-        return EhrIdComparison(Operand(predicate.Value), AqlComparisonOperator.Equal);
+        _ehrIdParameter = EhrIdParameter(Operand(predicate.Value));
+        return _ehrIdParameter is null ? "1 = 0" : $"{_ehr}.EhrId = {_ehrIdParameter}";
     }
 
     private static void EnsureEhrIdPath(IReadOnlyList<(string Attribute, AqlPredicate? Predicate)> segments)
@@ -624,20 +643,31 @@ internal sealed partial class AqlSqlCompiler
 
     private string EhrIdComparison(AqlScalar scalar, AqlComparisonOperator op)
     {
-        if (op is not (AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual) || scalar is not AqlScalar.TextValue text)
+        if (op is not (AqlComparisonOperator.Equal or AqlComparisonOperator.NotEqual))
         {
-            throw new AqlNotSupportedException("ehr_id/value only supports = and != against a string or a GUID.");
+            throw new AqlNotSupportedException(EhrIdSupport);
         }
 
         bool equal = op == AqlComparisonOperator.Equal;
-        if (!Guid.TryParseExact(text.Value, "D", out Guid guid))
+        return EhrIdParameter(scalar) is { } name
+            ? $"{_ehr}.EhrId {(equal ? "=" : "<>")} {name}"
+            : equal ? "1 = 0" : "1 = 1";
+    }
+
+    /// <summary>
+    /// Binds an EHR id as a uniqueidentifier, or returns null for an id that is not a GUID and so names no EHR: = then
+    /// matches nothing and != every EHR.
+    /// </summary>
+    private string? EhrIdParameter(AqlScalar scalar)
+    {
+        if (scalar is not AqlScalar.TextValue text)
         {
-            // An id that is not a GUID names no EHR: = matches nothing and != matches every EHR.
-            return equal ? "1 = 0" : "1 = 1";
+            throw new AqlNotSupportedException(EhrIdSupport);
         }
 
-        string name = AddParameter(n => SqlParameters.UniqueIdentifier(n, guid));
-        return $"{_ehr}.EhrId {(equal ? "=" : "<>")} {name}";
+        return Guid.TryParseExact(text.Value, "D", out Guid guid)
+            ? AddParameter(n => SqlParameters.UniqueIdentifier(n, guid))
+            : null;
     }
 
     /// <summary>True for exactly <c>e/ehr_id/value</c>, which compares as a GUID rather than as text.</summary>
@@ -1312,7 +1342,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         // Built last: resolving ORDER BY paths below can still add joins.
-        string FromClause() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {status} ON {status}.TenantId = @tenantId "
+        string FromClause() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {status} ON {InScope(status)} "
             + $"AND {status}.EhrId = {_ehr}.EhrId AND {status}.ObjectUid = {_ehr}.EhrStatusUid AND {status}.IsLatest = 1 "
             + $"AND JSON_VALUE({status}.DataJson, '$.is_queryable') = 'true'"
             + string.Concat(_joins.Select(j => " " + j));
