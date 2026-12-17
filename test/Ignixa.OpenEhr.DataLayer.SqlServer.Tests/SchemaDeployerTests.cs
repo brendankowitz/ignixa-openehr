@@ -239,16 +239,15 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
-    public async Task GivenDatabaseBelowCompatibilityLevel130_WhenDeploying_ThenItThrowsNamingTheLevelAndAppliesNothing()
+    public async Task GivenDatabaseBelowCompatibilityLevel160_WhenDeploying_ThenItThrowsNamingTheLevelAndAppliesNothing()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SetCompatibilityLevelAsync(database, 120);
+        await SetCompatibilityLevelAsync(database, 150);
 
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
 
-        ex.Message.ShouldContain("compatibility level 120");
-        ex.Message.ShouldContain("130");
+        ex.Message.ShouldBe("The database is below the required compatibility level 160; schema deployment requires compatibility level 160 or higher. No schema was applied.");
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBeEmpty();
     }
 
@@ -291,10 +290,10 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     [SqlServerFact]
-    public async Task GivenDatabaseAtCompatibilityLevel130_WhenDeploying_ThenItDeploysEveryMigration()
+    public async Task GivenDatabaseAtCompatibilityLevel160_WhenDeploying_ThenItDeploysEveryMigration()
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await SetCompatibilityLevelAsync(database, 130);
+        await SetCompatibilityLevelAsync(database, 160);
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
