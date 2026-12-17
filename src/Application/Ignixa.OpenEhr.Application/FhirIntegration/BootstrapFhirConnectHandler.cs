@@ -48,8 +48,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// the rules upload applies before it stores a template (<see cref="TemplateUploadRules"/>: it parses, its template id
 /// can be a get-route path segment within the configured length, its concept is not blank); two files with one template
 /// id must have identical text; and <c>mappings/**</c> is loaded with the default load options, a fatal load issue
-/// rejecting it. So a predictable refusal stores nothing. The tenant's templates are never changed or removed: a template
-/// the tenant already has must have identical text (ordinal; otherwise the "differs" failure), and provisioning only adds.
+/// rejecting it. So a refusal by these checks (before provisioning) stores nothing. The tenant's templates are never
+/// changed or removed: a template the tenant already has must have identical text (ordinal; otherwise the "differs"
+/// failure, a refusal by provisioning, which may already have stored the reload's other templates; see below), and
+/// provisioning only adds.
 /// </para>
 /// <para>
 /// Provisioning, with a template store that implements <see cref="ITemplateLifecycle"/>: one
@@ -57,9 +59,11 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// (<see cref="PendingOwnerPrefix"/> and a fresh GUID), stores every template the tenant does not have and reserves it and
 /// every one it has with identical text, atomically, so none of them can be replaced or deleted from the moment it is
 /// stored until the reload has settled the engine's own protection (below); one it has with other text is the "differs"
-/// failure, and the others of the call still apply (templates it added stay stored, unprotected once released). The
-/// pending owner is released whatever happens next (refusal, supersession, an exception, cancellation), after the
-/// engine's own protection step, never touching that protection. Without the lifecycle the store cannot change a template
+/// failure, and the others of the call still apply: templates it added stay stored after the refusal. The pending owner
+/// is released whatever happens next (refusal, supersession, an exception, cancellation), after the engine's own
+/// protection step; the release removes only this reload's reservation, so a template it added or reserved stays
+/// protected if the installed engine's owner, another reload's pending owner or a stored composition still holds it, and
+/// the release never touches the installed engine's protection. Without the lifecycle the store cannot change a template
 /// once stored, so nothing needs reserving: the stored text is compared, then each template the tenant does not have is
 /// added through <see cref="UploadTemplateCommand"/> (<see cref="UploadTemplateCommand.AddOnly"/>, whatever the upload
 /// route's re-upload policy), and a template another request stores under an absent template id between the comparison

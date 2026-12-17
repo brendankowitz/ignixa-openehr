@@ -503,16 +503,21 @@ files and 64 MiB together, strict UTF-8 after one leading UTF-8 byte order mark 
 links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
 Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
 (`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
-concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing.
+concept is not blank) and the mappings are loaded before anything is stored, so a refusal by these checks (before
+provisioning: an OPT the upload rules refuse, two files with one template id and different text, a rejected mapping file)
+stores nothing. A refusal by provisioning itself (an OPT that differs from the stored template) can come after other
+templates of the reload were stored; they stay stored.
 Bootstrap never replaces a template: one the tenant has with identical text (ordinal) is unchanged, and one it has with
 other text is the "differs" failure. With a template store that implements `ITemplateLifecycle` (the in-memory store),
 provisioning is one atomic `ITemplateLifecycle.ProvisionAsync` call for a pending owner of the reload's own
 (`BootstrapFhirConnectHandler.PendingOwnerPrefix`, `fhir-connect:pending:`, then a fresh GUID): every OPT the tenant does
 not have is stored and reserved for the reload at once, and every identical one reserved, so no upload, replacement or
 deletion can change it before the reload protects its engine's templates (below); templates it added beside an OPT that
-differs stay stored, released. The reload releases its pending owner whatever happens next (installed, refused,
-superseded, canceled or failed), after the engine's own protection step, and never touches that protection when it does
-not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+differs stay stored. The reload releases its pending owner whatever happens next (installed, refused, superseded,
+canceled or failed), after the engine's own protection step. The release removes only this reload's reservation: a
+template it added or reserved stays protected while the installed engine's owner (`fhir-connect`), another reload's
+pending owner or a stored composition still holds it, and the reload never touches the `fhir-connect` protection when it
+does not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
 does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
 policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
 one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template

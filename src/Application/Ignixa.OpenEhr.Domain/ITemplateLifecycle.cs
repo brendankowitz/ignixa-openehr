@@ -116,8 +116,9 @@ public interface ITemplateLifecycle
     /// (<see cref="TemplateProvisionOutcome.Existing"/>); one the tenant has with another revision changes nothing
     /// (<see cref="TemplateProvisionOutcome.Differs"/>), so a template the tenant had before is never claimed unless it is
     /// the same text. The other records of the call apply whatever one of them answers: the caller that cannot use a
-    /// partial result releases the owner (<see cref="ProtectAsync"/> with an empty map), and the templates it added stay
-    /// stored, unprotected. The owner's set only grows here; <see cref="ProtectAsync"/> replaces or releases it, and the
+    /// partial result releases the owner (<see cref="ProtectAsync"/> with an empty map), which removes only that owner's
+    /// reservation; the templates it added stay stored, protected afterwards only if another owner's set names them or a
+    /// stored composition references them. The owner's set only grows here; <see cref="ProtectAsync"/> replaces or releases it, and the
     /// serialisation <see cref="ProtectAsync"/> requires per tenant and owner applies here too.
     /// </summary>
     /// <param name="tenantId">The tenant.</param>
