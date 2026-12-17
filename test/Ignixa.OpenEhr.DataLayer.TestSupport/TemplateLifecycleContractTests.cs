@@ -806,6 +806,47 @@ public abstract class TemplateLifecycleContractTests : OpenEhrStoreContractTestB
 
     private static ITemplateLifecycle Lifecycle(OpenEhrStoreSet stores) => stores.TemplateLifecycle.ShouldNotBeNull();
 
+    // Two provisions at once proposing different texts for the same two absent ids, each for its own owner: one whole batch
+    // wins. The winner is all Added and its owner protects both; the loser is all Differs and protects neither; both stored
+    // rows are the winner's. A store that decides or applies the records of one call one at a time can split them.
+    [Fact]
+    public async Task GivenTwoProvisionsOfOtherTextsForTheSameIdsStartedTogether_WhenBothComplete_ThenOneWholeBatchWins()
+    {
+        OpenEhrStoreSet stores = await CreateStoresAsync();
+        for (int iteration = 0; iteration < RaceIterations; iteration++)
+        {
+            string first = $"race-batch-a-{iteration}";
+            string second = $"race-batch-b-{iteration}";
+            TemplateRecord[] left = [Template(first, "<left/>"), Template(second, "<left/>")];
+            TemplateRecord[] right = [Template(first, "<right/>", minutes: 1), Template(second, "<right/>", minutes: 1)];
+            string leftOwner = $"race-left-{iteration}";
+            string rightOwner = $"race-right-{iteration}";
+
+            (TemplateProvisionResult leftResult, TemplateProvisionResult rightResult) = await RaceAsync(
+                iteration,
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, leftOwner, left, CancellationToken.None),
+                () => Lifecycle(stores).ProvisionAsync(Tenant1, rightOwner, right, CancellationToken.None));
+
+            TemplateProvisionOutcome[] added = [TemplateProvisionOutcome.Added, TemplateProvisionOutcome.Added];
+            TemplateProvisionOutcome[] differs = [TemplateProvisionOutcome.Differs, TemplateProvisionOutcome.Differs];
+            bool leftWon = leftResult.Outcomes.SequenceEqual(added);
+            (TemplateRecord[] winner, string winnerOwner, TemplateProvisionResult loserResult, string loserOwner) = leftWon
+                ? (left, leftOwner, rightResult, rightOwner)
+                : (right, rightOwner, leftResult, leftOwner);
+            (leftWon ? leftResult : rightResult).Outcomes.ShouldBe(added, $"iteration {iteration}: the winner adds both");
+            loserResult.Outcomes.ShouldBe(differs, $"iteration {iteration}: the loser adds neither");
+            (await stores.Templates.GetAsync(Tenant1, first, CancellationToken.None)).ShouldBe(winner[0], $"iteration {iteration}");
+            (await stores.Templates.GetAsync(Tenant1, second, CancellationToken.None)).ShouldBe(winner[1], $"iteration {iteration}");
+
+            // The loser's owner protects nothing: once the winner's owner is released both rows can be deleted.
+            await AssertReferencedAsync(stores, Tenant1, winner[0]);
+            await AssertReferencedAsync(stores, Tenant1, winner[1]);
+            await ProtectAsync(stores, Tenant1, winnerOwner);
+            (await Lifecycle(stores).DeleteAsync(Tenant1, first, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(winner[0]), $"iteration {iteration}: {loserOwner}");
+            (await Lifecycle(stores).DeleteAsync(Tenant1, second, CancellationToken.None)).ShouldBe(new TemplateChangeResult.Deleted(winner[1]), $"iteration {iteration}: {loserOwner}");
+        }
+    }
+
     private static TemplateRecord Template(string templateId, string optXml, int minutes = 0) =>
         new(templateId, optXml, "Vitals", "openEHR-EHR-COMPOSITION.vitals.v1", TestRm.At(minutes));
 
