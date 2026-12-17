@@ -314,9 +314,10 @@ use), whichever failure, a changed template included, its own commit met.
 
 **Listing.** `ListTemplatesQuery` keeps its positional `TenantId` and gains init properties: `TemplateIdPattern` and
 `ConceptPattern` (ITS-REST `template_id` and `concept`: `*` matches any run of characters, none included, every other
-character itself, ordinally, against the whole value; null or empty selects all; a template without a concept never
-matches a concept pattern), `Offset` (default 0) and `Fetch` (null: all). The order stays ordinal by template id, and the
-page is taken after filtering. A negative `offset` or `fetch` is `Invalid` (400) `offset and fetch must not be negative.`,
+character itself, ordinally, against the whole value; only a null (omitted) pattern selects all, and an empty one
+matches only an empty value; a template without a concept never matches a concept pattern), `Offset` (default 0) and
+`Fetch` (null: all). The order stays ordinal by template id, and the page is taken after filtering. A negative
+`offset` or `fetch` is `Invalid` (400) `offset and fetch must not be negative.`,
 before anything is read.
 
 **Known limit (multi-instance tier).** The precondition makes a *positive* stale validation safe on every instance: a

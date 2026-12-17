@@ -70,15 +70,32 @@ public sealed class ListTemplatesFilterTests
         listed.Select(view => view.TemplateId).ShouldBe(["blood_pressure.v1", "blood_pressure.v2"]);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public async Task GivenNoPatterns_WhenListing_ThenEveryTemplateIsListedWithItsMetadata(string? pattern)
+    [Fact]
+    public async Task GivenNoPatterns_WhenListing_ThenEveryTemplateIsListedWithItsMetadata()
     {
         IReadOnlyList<TemplateView> listed = (await ListAsync(
-            new ListTemplatesQuery(Tenant) { TemplateIdPattern = pattern, ConceptPattern = pattern })).Value;
+            new ListTemplatesQuery(Tenant) { TemplateIdPattern = null, ConceptPattern = null })).Value;
 
         listed.ShouldBe(Templates.Select(t => new TemplateView(t.TemplateId, t.Concept, t.ArchetypeId, t.CreatedTimestamp)));
+    }
+
+    [Fact]
+    public async Task GivenAnEmptyTemplateIdPattern_WhenListing_ThenNothingIsListedAsNoTemplateIdIsEmpty()
+    {
+        IReadOnlyList<TemplateView> listed = (await ListAsync(new ListTemplatesQuery(Tenant) { TemplateIdPattern = string.Empty })).Value;
+
+        listed.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAnEmptyConceptPattern_WhenListing_ThenOnlyATemplateWithAnEmptyConceptIsListed()
+    {
+        TemplateSummary[] templates = [Summary("empty", string.Empty), Summary("missing", null), Summary("named", "Named")];
+
+        OpenEhrResult<IReadOnlyList<TemplateView>> result = await new ListTemplatesHandler(new SummaryListingTemplateStore(templates))
+            .HandleAsync(new ListTemplatesQuery(Tenant) { ConceptPattern = string.Empty }, CancellationToken.None);
+
+        result.Value.Select(view => view.TemplateId).ShouldBe(["empty"]);
     }
 
     [Theory]

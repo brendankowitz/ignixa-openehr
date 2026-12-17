@@ -13,7 +13,7 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// Handles <see cref="ListTemplatesQuery"/>: the tenant's templates in the store's ordinal template id order, those the
 /// query's patterns select (<see cref="ListTemplatesQuery.TemplateIdPattern"/> and
 /// <see cref="ListTemplatesQuery.ConceptPattern"/>: <c>*</c> wildcards, the whole value, ordinal; a template without a
-/// concept never matches a concept pattern; null or empty selects all), then the page of them
+/// concept never matches a concept pattern; a null pattern selects all, and an empty one only an empty value), then the page of them
 /// <see cref="ListTemplatesQuery.Offset"/> and <see cref="ListTemplatesQuery.Fetch"/> name. A negative offset or fetch is
 /// <see cref="OpenEhrProblem.Invalid"/>, before the store is read. When the
 /// template store also implements <see cref="ITemplateSummaryStore"/>, the list is read from it and no OPT body is read;
@@ -51,7 +51,7 @@ public sealed class ListTemplatesHandler(ITemplateStore templates)
     }
 
     private static bool Selects(string? pattern, string? value) =>
-        string.IsNullOrEmpty(pattern) || (value is not null && TemplatePattern.Matches(pattern, value));
+        pattern is null || (value is not null && TemplatePattern.Matches(pattern, value));
 
     private async Task<IReadOnlyList<TemplateSummary>> ListSummariesAsync(TenantId tenantId, CancellationToken cancellationToken)
     {

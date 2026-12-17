@@ -15,13 +15,13 @@ public sealed record ListTemplatesQuery(TenantId TenantId) : IRequest<OpenEhrRes
 {
     /// <summary>
     /// Gets the ITS-REST <c>template_id</c> filter: a pattern where <c>*</c> matches any run of characters (none included),
-    /// matched against the whole template id, ordinally; null or empty for none.
+    /// matched against the whole template id, ordinally; null for none (an empty pattern matches only an empty value, so no template id).
     /// </summary>
     public string? TemplateIdPattern { get; init; }
 
     /// <summary>
     /// Gets the ITS-REST <c>concept</c> filter, a pattern as <see cref="TemplateIdPattern"/> matched against the whole
-    /// concept; a template without a concept never matches it. Null or empty for none.
+    /// concept; a template without a concept never matches it. Null for none (an empty pattern matches only an empty concept).
     /// </summary>
     public string? ConceptPattern { get; init; }
 
