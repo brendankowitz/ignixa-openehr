@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>A standard predicate comparison <c>path op value</c>; the value is a literal or parameter.</summary>
@@ -38,6 +40,9 @@ public sealed class AqlPredicateComparison : AqlNode
     internal bool ConstrainsArchetypeNodeId =>
         Operator == AqlComparisonOperator.Equal
         && Path.IsPlainPath("archetype_node_id");
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitPredicateComparison(this, context);
 
     public override string ToString() => $"{Path}{AqlSyntax.Symbol(Operator)}{Value}";
 }

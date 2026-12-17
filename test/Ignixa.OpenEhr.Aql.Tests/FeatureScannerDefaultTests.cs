@@ -149,6 +149,19 @@ public class FeatureScannerDefaultTests
         Should.Throw<InvalidOperationException>(() => query.Features);
     }
 
+    [Fact]
+    public void GivenContainmentNodeOutsideFrom_WhenFeaturesRead_ThenScanFailsInsteadOfIgnoringIt()
+    {
+        // Containment is FROM-only: reached from an operand position it would be classified out of context.
+        AqlClassExpression stray = new AqlClassExpression("EHR", "x", null, null, null, At);
+        AqlOperand[] operands = Unsafe.As<AqlOperand[]>(new AqlNode[] { stray });
+        AqlFunctionCall call = Call(AqlFunction.Abs);
+        SetProperty(call, nameof(AqlFunctionCall.Arguments), ImmutableCollectionsMarshal.AsImmutableArray(operands));
+        AqlQuery query = Query(Select(call));
+
+        Should.Throw<InvalidOperationException>(() => query.Features);
+    }
+
     private static AqlQuery Query(AqlSelect select) =>
         new AqlQuery(select, new AqlClassExpression("COMPOSITION", "c", null, null, null, At), null, [], null, null, At);
 

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Globalization;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -20,6 +21,9 @@ public sealed class AqlRealLiteral : AqlLiteral
     }
 
     public decimal Value { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitRealLiteral(this, context);
 
     /// <summary>
     /// Renders the value with a decimal point, appending <c>.0</c> to an integral value of scale zero, so the text

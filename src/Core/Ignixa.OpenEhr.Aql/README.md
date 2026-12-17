@@ -64,6 +64,12 @@ A consumer that must not mis-execute queries should check `Features` against a p
 
 `COUNT(e)` on a bare EHR variable is `CountPath` only, not an EHR path. Composition metadata paths (`c/uid/value`, `c/context/start_time/value`) are ordinary `PathColumn`/`Comparison` uses. A literal inside a function or `MATCHES` list is not a `LiteralColumn`; `NullLiteral` marks a `NULL` anywhere.
 
+### Visitors
+
+Every concrete AST node implements `Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput>, TContext)`, which calls the node's own method (`VisitQuery`, `VisitComparison`, ...) and returns its result. Derive from `DefaultAqlExpressionVisitor<TContext, TOutput>` to walk the whole tree: each method visits the node's children in rendering order with the same context and returns `default`, so override only the nodes you need and call the base method to keep descending. `AqlQuery.Features` is itself built this way.
+
+The default walk is recursive. It is safe on anything `AqlParser` accepts, because parsed nesting is bounded by `MaxNestingDepth` (see Limits), but an AST built in code can be arbitrarily deeper and is not guaranteed stack-safe: do not run the default walk on untrusted programmatic trees, and keep a visitor that must handle them iterative, as the feature scan does. A node shared under several parents is visited once per parent.
+
 ### EHR id binding
 
 `EHR e[ehr_id/value = $ehrId]` is parsed into an `AqlEhrIdPredicate`, a node separate from the archetype predicates. It holds the `ehr_id/value` path and a string literal or parameter value. A caller that scopes a query to one EHR can bind an implicit predicate:

@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -51,6 +53,9 @@ public sealed class AqlEhrIdPredicate : AqlNode
             AqlPosition.None);
         return new AqlEhrIdPredicate(path, value, isImplicit: true, AqlPosition.None);
     }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitEhrIdPredicate(this, context);
 
     public override string ToString() => $"[{Path}={Value}]";
 }

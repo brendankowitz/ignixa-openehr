@@ -112,10 +112,33 @@ public class FeatureTests
     {
         AqlQuery query = Aql.Parse("SELECT c FROM EHR e CONTAINS COMPOSITION c");
 
+        // Read before WithFrom: once the original's cached set exists, a WithFrom that copied it would leak the old set.
+        ImmutableHashSet<AqlFeature> original = query.Features;
         AqlQuery bound = query.WithFrom(query.From.WithEhrId(AqlEhrIdPredicate.Implicit(new AqlParameter("ehrId", AqlPosition.None))));
 
-        query.Features.ShouldNotContain(EhrIdPredicate);
+        original.ShouldNotContain(EhrIdPredicate);
         bound.Features.ShouldContain(EhrIdPredicate);
+        query.Features.ShouldNotContain(EhrIdPredicate);
+    }
+
+    /// <summary>
+    /// <c>COUNT(e)</c> on an EHR variable counts rows and reads no EHR metadata, so the scan skips its argument. A node
+    /// shared with a real path elsewhere must still be classified there: skipping it must not mark it scanned.
+    /// </summary>
+    [Theory]
+    [InlineData("where")]
+    [InlineData("order-by")]
+    public void GivenEhrVariableSharedBetweenCountAndAnOrdinaryPath_WhenFeaturesRead_ThenTheOrdinaryUseIsStillClassified(string clause)
+    {
+        AqlIdentifiedPath ehr = new AqlIdentifiedPath("e", null, null, At);
+        AqlSelect select = new AqlSelect(false, [new AqlColumn(new AqlAggregate(AqlAggregateFunction.Count, ehr, false, At), null, At)], At);
+        AqlClassExpression from = new AqlClassExpression("EHR", "e", null, null, null, At);
+        AqlQuery query = clause == "where"
+            ? new AqlQuery(select, from, new AqlExists(ehr, At), [], null, null, At)
+            : new AqlQuery(select, from, null, [new AqlOrderBy(ehr, AqlSortDirection.Ascending, At)], null, null, At);
+
+        query.Features.OrderBy(f => f).ShouldBe(
+            (clause == "where" ? new[] { CountPath, Exists, EhrMetadataPath } : new[] { CountPath, OrderBy, EhrMetadataPath }).OrderBy(f => f));
     }
 
     [Fact]

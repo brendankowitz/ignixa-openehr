@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -33,6 +34,9 @@ public sealed class AqlSelect : AqlNode
     public AqlTop? Top { get; }
 
     public ImmutableArray<AqlColumn> Columns { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitSelect(this, context);
 
     public override string ToString() =>
         "SELECT " + (Distinct ? "DISTINCT " : string.Empty) + (Top is null ? string.Empty : Top + " ") + string.Join(", ", Columns);
