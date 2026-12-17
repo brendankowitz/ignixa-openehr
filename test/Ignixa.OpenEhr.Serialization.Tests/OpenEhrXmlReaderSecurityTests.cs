@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Xml;
+using System.Xml.Linq;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Serialization.Tests;
@@ -20,35 +21,77 @@ public class OpenEhrXmlReaderSecurityTests
     private const string Namespaces = "xmlns=\"http://schemas.openehr.org/v2\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
     private const string Malformed = "The XML is not well-formed, or uses a DTD or entity reference, which is not allowed";
 
-    public static TheoryData<string, string, string> ForbiddenMarkup() => new()
+    public static TheoryData<string, string, string> ForbiddenMarkup()
     {
-        { "DOCTYPE with an internal subset", $"<!DOCTYPE dv_text [<!ELEMENT dv_text ANY>]><dv_text {Namespaces}><value>x</value></dv_text>", "ELEMENT" },
-        { "external entity", $"<!DOCTYPE dv_text [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><dv_text {Namespaces}><value>&xxe;</value></dv_text>", "passwd" },
+        var undeclaredEntity = $"<dv_text {Namespaces}><value>&secretEntity;</value></dv_text>";
+        var mismatchedEndTag = $"<dv_text {Namespaces}><value>secretValue</valu></dv_text>";
+
+        // DTD errors carry no location from XmlReader; parser errors carry the 1-based position of the offending name.
+        return new()
         {
-            "billion laughs",
-            "<!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;\">"
-            + "<!ENTITY lol3 \"&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;\">]>"
-            + $"<dv_text {Namespaces}><value>&lol3;</value></dv_text>",
-            "lol"
-        },
-        { "undeclared entity reference", $"<dv_text {Namespaces}><value>&secretEntity;</value></dv_text>", "secretEntity" },
-        { "malformed markup", $"<dv_text {Namespaces}><value>secretValue</valu></dv_text>", "secretValue" },
-        { "no root element", string.Empty, "Root" },
-    };
+            { "DOCTYPE with an internal subset", $"<!DOCTYPE dv_text [<!ELEMENT dv_text ANY>]><dv_text {Namespaces}><value>x</value></dv_text>", $"{Malformed} at /." },
+            {
+                // Refused because it is a DTD; that no resolver is configured either is pinned separately below.
+                "external entity",
+                $"<!DOCTYPE dv_text [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><dv_text {Namespaces}><value>&xxe;</value></dv_text>",
+                $"{Malformed} at /."
+            },
+            {
+                "billion laughs",
+                "<!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;\">"
+                + "<!ENTITY lol3 \"&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;\">]>"
+                + $"<dv_text {Namespaces}><value>&lol3;</value></dv_text>",
+                $"{Malformed} at /."
+            },
+            {
+                "undeclared entity reference", undeclaredEntity,
+                $"{Malformed} at /. Line 1, position {undeclaredEntity.IndexOf("secretEntity", StringComparison.Ordinal) + 1}."
+            },
+            {
+                "mismatched end tag", mismatchedEndTag,
+                $"{Malformed} at /. Line 1, position {mismatchedEndTag.IndexOf("</valu>", StringComparison.Ordinal) + 3}."
+            },
+            { "no root element", string.Empty, $"{Malformed} at /." },
+        };
+    }
 
     [Theory]
     [MemberData(nameof(ForbiddenMarkup))]
-    public void GivenForbiddenOrMalformedMarkup_WhenRead_ThenOneFixedErrorReportsItWithoutQuotingTheInput(string caseName, string xml, string secret)
+    public void GivenForbiddenOrMalformedMarkup_WhenRead_ThenTheCompleteMessageIsTheFixedReasonAndLocation(string caseName, string xml, string message)
     {
         var error = Should.Throw<OpenEhrXmlException>(() => OpenEhrXml.Deserialize<DvText>(xml), caseName);
 
+        error.Message.ShouldBe(message, caseName);
         error.Reason.ShouldBe(Malformed, caseName);
         error.XmlPath.ShouldBe("/", caseName);
         error.InnerException.ShouldBeNull(caseName);
-        error.Message.ShouldNotContain(secret, Case.Sensitive, caseName);
-        error.Message.ShouldStartWith($"{Malformed} at /.", Case.Sensitive, caseName);
     }
 
+    [Fact]
+    public void GivenTheParserSettingsWithDtdProcessingForcedOn_WhenAnExternalEntityIsReferenced_ThenNoResolverFetchesIt()
+    {
+        // Pins XmlResolver = null independently of DtdProcessing.Prohibit: with the DTD let through, only the missing resolver
+        // keeps the entity's file unread. The control shows that a resolver would read it, so the check is not vacuous.
+        var secretFile = Path.Combine(Path.GetTempPath(), $"openehr-xxe-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(secretFile, "resolver-secret-5c9b");
+        try
+        {
+            var xml = $"<!DOCTYPE v [<!ENTITY xxe SYSTEM \"{new Uri(secretFile).AbsoluteUri}\">]><v>&xxe;</v>";
+            var settings = OpenEhrXml.CreateReaderSettings(OpenEhrXmlReaderOptions.Default);
+            settings.DtdProcessing = DtdProcessing.Parse;
+
+            var withoutResolver = LoadText(xml, settings);
+            settings.XmlResolver = new XmlUrlResolver();
+            var withResolver = LoadText(xml, settings);
+
+            withoutResolver.ShouldNotContain("resolver-secret-5c9b");
+            withResolver.ShouldContain("resolver-secret-5c9b");
+        }
+        finally
+        {
+            File.Delete(secretFile);
+        }
+    }
     [Fact]
     public void GivenAnUndeclaredEntityOnTheSecondLineOfAStream_WhenRead_ThenTheMalformedErrorCarriesItsLinePosition()
     {
@@ -376,6 +419,19 @@ public class OpenEhrXmlReaderSecurityTests
         return stopwatch.Elapsed;
     }
 
+    /// <summary>The text a parser with <paramref name="settings"/> reads from <paramref name="xml"/>, or the empty string when it refuses it.</summary>
+    private static string LoadText(string xml, XmlReaderSettings settings)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(xml), settings);
+            return XDocument.Load(reader).Root!.Value;
+        }
+        catch (XmlException)
+        {
+            return string.Empty;
+        }
+    }
     /// <summary>A DV_TEXT document whose root carries <paramref name="declarations"/> namespace declarations besides its own two.</summary>
     private static string ElementWithDeclarations(int declarations) =>
         $"<dv_text {Namespaces}"
