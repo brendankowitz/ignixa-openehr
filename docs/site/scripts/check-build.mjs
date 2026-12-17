@@ -168,7 +168,7 @@ export function userinfoProblems(page, html) {
 // F211: the agents that worked on this repository, by name. Published pages describe the product, not who built it.
 // Whole capitalised words only: `\b` keeps a name inside a word (`KiteProbe`, `Ternary`) and a plural (`Bisons`,
 // `Kites`, ordinary words) out, and case keeps out the lowercase word (`kite`) and a legacy anchor id (`...-bison-...`).
-const AGENT_NAME = /\b(?:Anvil|Auk|Bison|Cormorant|Falcon|Gannet|Heron|Ibis|Kite|Merlin|Petrel|Rook|Tern|Wren)\b/g;
+const AGENT_NAME = /\b(?:Anvil|Auk|Bison|Cormorant|Falcon|Gannet|Heron|Ibis|Kite|Merlin|Petrel|Rook|Tern|Wren|Osprey|Plover|Shrike|Bunting|Curlew|Egret|Dunlin|Harrier|Godwit|Finch|Siskin|Linnet)\b/g;
 // A <script>'s or <style>'s text is code, not shown. A <template>'s content is in `content`, not `childNodes`.
 const UNSHOWN_TEXT = new Set(['script', 'style']);
 
