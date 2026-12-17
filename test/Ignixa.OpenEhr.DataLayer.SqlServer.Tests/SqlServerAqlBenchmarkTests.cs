@@ -24,7 +24,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Benchmark")]
 public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
-    private const int ScopedWarmups = 10;
+    private const int ScopedWarmups = 100;
     private const int ScopedSamples = 300;
     private const double ScopedTargetMilliseconds = 200;
 
