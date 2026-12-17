@@ -17,6 +17,7 @@ internal sealed class WebTemplateGenerationContext
 {
     private const string FallbackLanguage = "en";
     private const string DescriptionItem = "description";
+    private const string CommentItem = "comment";
 
     // Terms of the template and component ontologies by (archetype id, language). Ontologies that repeat an
     // archetype id are merged, first definition winning, so a lookup costs one probe however the OPT is shaped.
@@ -166,6 +167,7 @@ internal sealed class WebTemplateGenerationContext
     public WebTemplateLocalizedTerm Localize(CArchetypeRoot owner, string code, string path)
     {
         string? defaultText = null;
+        string? comment = null;
         var texts = new List<KeyValuePair<string, string>>();
         var descriptions = new List<KeyValuePair<string, string>>();
         foreach (var language in Languages)
@@ -184,9 +186,14 @@ internal sealed class WebTemplateGenerationContext
             {
                 descriptions.Add(Entry(language, description, path));
             }
+
+            if (language == DefaultLanguage)
+            {
+                comment = term?.Items.GetValueOrDefault(CommentItem);
+            }
         }
 
-        return new WebTemplateLocalizedTerm(defaultText, texts.ToReadOnlyMap(), descriptions.ToReadOnlyMap());
+        return new WebTemplateLocalizedTerm(defaultText, texts.ToReadOnlyMap(), descriptions.ToReadOnlyMap(), comment);
     }
 
     /// <summary>Looks <paramref name="code"/> up in every language and charges the texts found as a localized map.</summary>

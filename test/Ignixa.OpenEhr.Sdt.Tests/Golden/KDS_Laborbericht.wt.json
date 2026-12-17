@@ -250,6 +250,9 @@
                   "de": "Name der Laboruntersuchung, die an der/den Probe(n) durchgeführt wurde.",
                   "nb": "Navn på laboratorieundersøkelsen som er utført på prøvematerialet."
                 },
+                "annotations": {
+                  "comment": "A test result may be for a single analyte, or a group of items, including panel tests. It is strongly recommended that 'Test name' be coded with a terminology, for example LOINC or SNOMED CT. For example: 'Glucose', 'Urea and Electrolytes', 'Swab', 'Cortisol (am)', 'Potassium in perspiration' or 'Melanoma histopathology'. The name may sometimes include specimen type and patient state, for example 'Fasting blood glucose' or include other information, as 'Potassium (PNA blood gas)'."
+                },
                 "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0005]/value",
                 "inputs": [
                   {
@@ -278,6 +281,9 @@
                   "de": "Eine physikalische Probe zur Prüfung, Untersuchung oder Analyse, die von einer Person entnommen wurde oder die sich auf die Person bezieht.",
                   "nb": "Et fysisk prøvemateriale tatt fra eller relatert til et individ, for undersøkelse eller analyse."
                 },
+                "annotations": {
+                  "comment": "For example: Tissue or body fluid."
+                },
                 "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]",
                 "children": [
                   {
@@ -297,6 +303,9 @@
                       "en": "The type of specimen.",
                       "de": "Die Art der Probe.",
                       "nb": "Type prøvemateriale."
+                    },
+                    "annotations": {
+                      "comment": "For example: Venous blood, bacterial culture, cytology, or tissue sample. Coding of the specimen type with a terminology is preferred, where possible."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0029]/value",
                     "inputs": [
@@ -330,6 +339,9 @@
                       "de": "Beschreibung der untersuchten Probe.",
                       "nb": "Fritekstbeskrivelse av prøvematerialet som blir undersøkt."
                     },
+                    "annotations": {
+                      "comment": "For example: the color and viscosity of a liquid; the shape of a solid tissue; or a description of tissue fragments."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0097]/value",
                     "inputs": [
                       {
@@ -361,6 +373,9 @@
                       "en": "A unique identifier of the specimen, normally assigned by the laboratory.",
                       "de": "Eine eindeutige Kennung der Probe, die normalerweise vom Labor vergeben wird.",
                       "nb": "En unik identifikator av prøvematerialet, som regel tilordnet av laboratoriet."
+                    },
+                    "annotations": {
+                      "comment": "Sometimes called the Accession Identifier. Specimen containers, for example vacuum vials or tissue cassettes, have their own identitiers which may be recorded in the 'Container identifier' element in the 'Specimen container' archetype."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0001]/value",
                     "inputs": [
@@ -400,6 +415,9 @@
                       "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
                       "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
                     },
+                    "annotations": {
+                      "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]",
                     "children": [
                       {
@@ -419,6 +437,9 @@
                           "en": "A unique identifier of the specimen, assigned by a party external to the laboratory.",
                           "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
                           "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
+                        },
+                        "annotations": {
+                          "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]/value",
                         "inputs": [
@@ -457,6 +478,9 @@
                           "en": "A unique identifier of the specimen, assigned by a party external to the laboratory.",
                           "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
                           "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
+                        },
+                        "annotations": {
+                          "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]/value",
                         "inputs": [
@@ -510,6 +534,9 @@
                       "de": "Der Kontext, in dem die Probe entnommen wird.",
                       "nb": "Forhold under prøvetaking."
                     },
+                    "annotations": {
+                      "comment": "For example: 'fasting'; 'full bladder'; 'sterile field'; or special instructions on the handling or immediate processing of the sample, such as 'centrifuge on receipt'. This data element also be used to document any known deviations from collection or handling instructions, for example that the patient had not fasted, even when this had been originally requested.\u00A0Coding of the 'Sampling context' with a terminology is preferred, where possible.\r\n\r\nIf this archetype is used within an INSTRUCTION archetype, the context will reflect the intended or desired conditions at sample collection. If this archetype is used for representing an ACTION archetype pathway step which correlates with the collection being performed or completed, the context will be reflecting the conditions that existed at sample collection and this may also be copied to the 'Confounding factors' element of the OBSERVATION.laboratory_test_result archetype."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0008]/value",
                     "inputs": [
                       {
@@ -542,6 +569,9 @@
                       "de": "Die Methode der Probenentnahme, die angewendet wird oder wurde.",
                       "nb": "Prøvetakingsmetoden som er brukt."
                     },
+                    "annotations": {
+                      "comment": "For example: venepuncture, biopsy, resection. Coding of the collection method with a terminology is preferred, where possible. If the collection method is included in the 'Specimen type' via precoordinated codes, this data element becomes redundant."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0007]/value",
                     "inputs": [
                       {
@@ -569,6 +599,9 @@
                       "en": "Identification of the body site or other location from where the specimen is collected.",
                       "de": "Identifizierung der Körperstelle oder einer anderen Stelle, an der die Probe entnommen wird.",
                       "nb": "Kroppssted eller annen lokalisering som prøven er tatt fra."
+                    },
+                    "annotations": {
+                      "comment": "For example: 'wound on left calf', 'IV cannula right arm', 'right kidney'.\r\nCoding of the name of the source site with a terminology is preferred, where possible. Use this data element to record precoordinated source sites. If the requirements for recording the source site are determined at run-time by the application or require more complex modelling such as relative locations then use the 'Structured source site' SLOT in this archetype. If the source site is included in the 'Specimen type' via precoordinated codes, this data element becomes redundant."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0087]/value",
                     "inputs": [
@@ -600,6 +633,9 @@
                       "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
                       "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
                     },
+                    "annotations": {
+                      "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]",
                     "children": [
                       {
@@ -619,6 +655,9 @@
                           "en": "The date and time that collection has been ordered to take place or has taken place.",
                           "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
                           "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
+                        },
+                        "annotations": {
+                          "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value",
                         "inputs": [
@@ -644,6 +683,9 @@
                           "en": "The date and time that collection has been ordered to take place or has taken place.",
                           "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
                           "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
+                        },
+                        "annotations": {
+                          "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value",
                         "children": [
@@ -695,6 +737,9 @@
                       "de": "Identifizierung der für die Entnahme der Probe verantwortliche Person oder Organisation.",
                       "nb": "Identifikator for personen eller organisasjonen som er ansvarlig for prøvetakingen."
                     },
+                    "annotations": {
+                      "comment": "This element is intended to be used where the specimen has already been collected and the actual collector is known."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0070]/value",
                     "inputs": [
                       {
@@ -733,6 +778,9 @@
                       "de": "Eindeutige Kennung der übergeordneten Probe(n), wobei die Probe in Teilproben aufgeteilt wird.",
                       "nb": "Unik identifikator for den overordnede prøven, i de tilfeller der prøven deles inn i flere del-prøver."
                     },
+                    "annotations": {
+                      "comment": "For example: A specific histology slide specimen can have a specific paraffin wax block as its parent specimen."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0003]/value",
                     "inputs": [
                       {
@@ -769,6 +817,9 @@
                       "de": "Angabe darüber, ob die Probe für die Untersuchung geeignet war.",
                       "nb": "Informasjon om hvorvidt prøvematerialet var av tilstrekkelig kvalitet for analyse."
                     },
+                    "annotations": {
+                      "comment": "This element is intended to be used to record a judgement about whether or not the specimen quality was good enough for testing, and whether or not testing has been carried out. Coding of the specimen quality issues with a terminology is preferred, where possible."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing']/value",
                     "inputs": [
                       {
@@ -798,6 +849,9 @@
                       "en": "Information about whether the specimen was adequate for testing.",
                       "de": "Angabe darüber, ob die Probe für die Untersuchung geeignet war.",
                       "nb": "Informasjon om hvorvidt prøvematerialet var av tilstrekkelig kvalitet for analyse."
+                    },
+                    "annotations": {
+                      "comment": "This element is intended to be used to record a judgement about whether or not the specimen quality was good enough for testing, and whether or not testing has been carried out. Coding of the specimen quality issues with a terminology is preferred, where possible."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing']/value",
                     "inputs": [
@@ -869,6 +923,9 @@
                       "de": "Der Name des untersuchten Analyts.",
                       "nb": "Navnet på analyseresultatet."
                     },
+                    "annotations": {
+                      "comment": "The value for this element is normally supplied in a specialisation, in a template or at run-time to reflect the actual analyte. For example: 'Serum sodium', 'Haemoglobin'. Coding with an external terminology is strongly recommended, such as LOINC, NPU, SNOMED CT, or local lab terminologies."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0024]/value",
                     "inputs": [
                       {
@@ -899,6 +956,9 @@
                       "de": "(Mess-)Wert des Analyt-Ergebnisses.",
                       "nb": "Verdien av analyseresultatet."
                     },
+                    "annotations": {
+                      "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]",
                     "children": [
                       {
@@ -916,6 +976,9 @@
                           "en": "The value of the analyte result.",
                           "de": "(Mess-)Wert des Analyt-Ergebnisses.",
                           "nb": "Verdien av analyseresultatet."
+                        },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
                         "inputs": [
@@ -945,6 +1008,9 @@
                           "de": "(Mess-)Wert des Analyt-Ergebnisses.",
                           "nb": "Verdien av analyseresultatet."
                         },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                        },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
                         "inputs": [
                           {
@@ -972,6 +1038,9 @@
                           "en": "The value of the analyte result.",
                           "de": "(Mess-)Wert des Analyt-Ergebnisses.",
                           "nb": "Verdien av analyseresultatet."
+                        },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
                         "inputs": [
@@ -1018,6 +1087,9 @@
                           "de": "Identifizierung des Medizingerätes, bevorzugt durch einen allgemein\r\ngebräuchlichen Namen, einer formellen und vollständig beschreibenden Bezeichnung oder falls notwendig anhand einer Klasse oder Kategorie des Gerätes.",
                           "nb": "Identifisering av det medisinske utstyret, fortrinnsvis ved et vanlig navn, et formelt og fullstendig navn, eller om nødvendig ved utstyrets klasse eller kategori."
                         },
+                        "annotations": {
+                          "comment": "This data element will capture the term, phrase or category used in clinical practice. For example: <brand name><machine> (XYZ Audiometer); <size> <brand name> <intravenous catheter> (14G Jelco IV catheter); or <brand name/type> <implant>. Coding with a terminology is desirable, where possible, although this may be local and depending on local supplies available.\r\n"
+                        },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0001]/value",
                         "inputs": [
                           {
@@ -1043,6 +1115,9 @@
                           "de": "Die Kategorie des Medizingeräts.",
                           "nb": "Kategori eller type medisinsk utstyr."
                         },
+                        "annotations": {
+                          "comment": "Not applicable if a category is already recorded in 'Device name'.\r\n Example: if the 'Device' is named as a 'urinary catheter'; the 'Type' may be recorded as 'indwelling' or 'condom'.Coding with a terminology is desirable, where possible. This may include use of GTIN or EAN numbers."
+                        },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0003]/value",
                         "inputs": [
                           {
@@ -1067,6 +1142,9 @@
                           "en": "A numeric or alphanumeric string that is associated with this device within a given system.",
                           "de": "Eine numerische oder alphanumerische Zeichenfolge, die diesem Gerät in einem bestimmten System zugeordnet ist.\r\n\r\n",
                           "nb": "Et globalt system for enhetlig produktgjenkjenning for medisinsk utstyr, utviklet i USA."
+                        },
+                        "annotations": {
+                          "comment": "Often fixed to the device as a barcode."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0021]/value",
                         "inputs": [
@@ -1156,6 +1234,9 @@
                           "de": "Identifizierung der im Medizingerät verwendeten Softwareversion.",
                           "nb": "Identifikasjon av utstyrets programvareversjon."
                         },
+                        "annotations": {
+                          "comment": "When the medical device is an actual software application, record the version of the software using this data element. When the medical device has multiple software applications embedded within it, record each software component in a separate CLUSTER archetype within the Components SLOT - either as a nested instance of another CLUSTER.device archetype or using a CLUSTER archetype designed specifically for recording software details (but not yet available at time of this archetype development)."
+                        },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0025]/value",
                         "inputs": [
                           {
@@ -1206,6 +1287,9 @@
                       "de": "Zusätzliche Hinweise zur Anwendbarkeit des Referenzbereichs für dieses Resultat oder (codierter) Text, ob das Ergebnis im Referenzbereich ist oder nicht.",
                       "nb": "Veileder for å finne ut om referanseverdien er relevant for dette resultatet. Kan inneholde tekst eller kodet tekstlig råd for om resultatet ligger innenfor normalområdet."
                     },
+                    "annotations": {
+                      "comment": "For example, 'within normal limits for age and sex'."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0004]/value",
                     "inputs": [
                       {
@@ -1237,6 +1321,9 @@
                       "en": "Description about the method used to perform the test on this analyte only.",
                       "de": "Die Beschreibung der Methode, mit der der Test nur für diesen Analyten durchgeführt wurde.",
                       "nb": "Beskrivelse av metoden brukt for analysering av denne analytten."
+                    },
+                    "annotations": {
+                      "comment": "If the test method applies to an entire panel, the test method can be captured using the 'Test method' data element within the OBSERVATION.laboratory_test_result"
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0028]/value",
                     "inputs": [
@@ -1272,6 +1359,9 @@
                       "de": "Datum und Uhrzeit der Validierung des Analyt-Ergebnisses im Labor durch einen Arzt.",
                       "nb": "Datoen og tidspunktet da analyseresultatet ble medisinsk validert i laboratoriet."
                     },
+                    "annotations": {
+                      "comment": "In many jurisdictions the 'Result status' is assumed to include medical validation i.e. a 'final' result will be assumed to be medically validated, but in others this will be recorded and reported separately using this data element."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0025]/value",
                     "inputs": [
                       {
@@ -1294,6 +1384,9 @@
                       "en": "The status of the analyte result value.",
                       "de": "Status des Analyt-Ergebniswertes.",
                       "nb": "Status for analyseresultatet."
+                    },
+                    "annotations": {
+                      "comment": "The values have been specifically chosen to match those in the HL7 FHIR Diagnostic report, historically derived from HL7v2 practice. Other local codes/terms can be used via the Text 'choice'.\r\n\r\nThis element allows multiple occurrences to support use cases where more than one type of status need to be implemented."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0005]/value",
                     "inputs": [
@@ -1350,6 +1443,9 @@
                       "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
                       "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
                     },
+                    "annotations": {
+                      "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
+                    },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]",
                     "children": [
                       {
@@ -1367,6 +1463,9 @@
                           "en": "Identification of the specimen used for the analyte result.",
                           "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
                           "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
+                        },
+                        "annotations": {
+                          "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]/value",
                         "inputs": [
@@ -1403,6 +1502,9 @@
                           "en": "Identification of the specimen used for the analyte result.",
                           "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
                           "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
+                        },
+                        "annotations": {
+                          "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
                         },
                         "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]/value",
                         "inputs": [
@@ -1458,6 +1560,9 @@
                   "de": "Beschreibung der wichtigsten Ergebnisse.",
                   "nb": "Fritekstbeskrivelse av de viktigste funnene."
                 },
+                "annotations": {
+                  "comment": "For example: 'Pattern suggests significant renal impairment'. The content of the conclusion will vary, depending on the investigation performed. This conclusion should be aligned with the coded 'Test diagnosis'."
+                },
                 "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0057]/value",
                 "inputs": [
                   {
@@ -1502,6 +1607,9 @@
               "de": "Details zur Testanforderung.",
               "nb": "Detaljer knyttet til rekvisisjonen."
             },
+            "annotations": {
+              "comment": "In most situations there is one test request and a single corresponding test result, however this repeating cluster allows for the situation where there may be multiple test requests reported using a single test result.\r\n\r\nAs an example: 'a clinician asks for blood glucose in one request and Urea/electrolytes in a second request, but the lab analyser does both and the lab wishes to report these together'."
+            },
             "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]",
             "children": [
               {
@@ -1520,6 +1628,9 @@
                   "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
                   "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
                 },
+                "annotations": {
+                  "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
+                },
                 "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]",
                 "children": [
                   {
@@ -1537,6 +1648,9 @@
                       "en": "The local identifier assigned to the test order by the order filler, usually by the Laboratory Information System (LIS).",
                       "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
                       "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
+                    },
+                    "annotations": {
+                      "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]/value",
                     "inputs": [
@@ -1573,6 +1687,9 @@
                       "en": "The local identifier assigned to the test order by the order filler, usually by the Laboratory Information System (LIS).",
                       "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
                       "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
+                    },
+                    "annotations": {
+                      "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
                     },
                     "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]/value",
                     "inputs": [

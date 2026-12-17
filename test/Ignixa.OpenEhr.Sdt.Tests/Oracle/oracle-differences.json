@@ -66,14 +66,6 @@
       "note": "EHRbase writes no termBindings."
     },
     {
-      "id": "annotations",
-      "divergence": "annotations",
-      "members": [ "annotations" ],
-      "changes": [ "oracle-only" ],
-      "where": "term-comment",
-      "note": "EHRbase writes annotations.comment from a term definition's comment item; this generator writes no annotations."
-    },
-    {
       "id": "name-predicate-syntax",
       "divergence": "name-predicates",
       "members": [ "aqlPath" ],

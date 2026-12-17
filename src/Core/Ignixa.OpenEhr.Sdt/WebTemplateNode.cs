@@ -62,6 +62,16 @@ public sealed class WebTemplateNode
         internal init => field = value.ToReadOnlyMap();
     } = WebTemplateCollections.EmptyMap<string>();
 
+    /// <summary>
+    /// Gets the annotations by key. The only key written is <c>comment</c>: the <c>comment</c> item of the term the node
+    /// is named from, in the default language.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Annotations
+    {
+        get;
+        internal init => field = value.ToReadOnlyMap();
+    } = WebTemplateCollections.EmptyMap<string>();
+
     /// <summary>Gets the archetype path of the node from the template root (empty for the root).</summary>
     public string AqlPath { get; }
 

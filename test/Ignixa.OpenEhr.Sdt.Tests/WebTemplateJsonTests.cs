@@ -47,6 +47,7 @@ public class WebTemplateJsonTests
             DependsOn = ["a", "b"],
             LocalizedNames = new Dictionary<string, string> { ["en"] = "Body temperature", ["de"] = "Körpertemperatur" },
             LocalizedDescriptions = new Dictionary<string, string> { ["en"] = "Records temperature" },
+            Annotations = new Dictionary<string, string> { ["comment"] = "Use the site that was measured." },
             Children = [new WebTemplateNode("child", "ELEMENT", "/content[openEHR-EHR-OBSERVATION.body_temperature.v2]/data/events/data/items[at0004]", 0, 1)],
             Inputs = [new WebTemplateInput(WebTemplateInputType.Text)],
             InContext = true,
@@ -61,6 +62,7 @@ public class WebTemplateJsonTests
             + "\"nodeId\":\"openEHR-EHR-OBSERVATION.body_temperature.v2\",\"min\":0,\"max\":-1,\"dependsOn\":[\"a\",\"b\"],"
             + "\"localizedNames\":{\"en\":\"Body temperature\",\"de\":\"Körpertemperatur\"},"
             + "\"localizedDescriptions\":{\"en\":\"Records temperature\"},"
+            + "\"annotations\":{\"comment\":\"Use the site that was measured.\"},"
             + "\"aqlPath\":\"/content[openEHR-EHR-OBSERVATION.body_temperature.v2]\","
             + "\"children\":[{\"id\":\"child\",\"rmType\":\"ELEMENT\",\"min\":0,\"max\":1,"
             + "\"aqlPath\":\"/content[openEHR-EHR-OBSERVATION.body_temperature.v2]/data/events/data/items[at0004]\"}],"

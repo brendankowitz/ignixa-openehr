@@ -51,6 +51,29 @@ public class WebTemplateGeneratorNameTests
     }
 
     [Fact]
+    public void GivenTermWithACommentItem_WhenGenerated_ThenEveryNodeNamedFromItsCodeHasTheDefaultLanguageCommentAsItsOnlyAnnotation()
+    {
+        var cluster = ShapesTemplate.Value.Tree.At("shapes_cluster");
+        var annotations = new Dictionary<string, string> { ["comment"] = "Either name may be chosen." };
+
+        cluster.At("first_name").Annotations.ShouldBe(annotations);
+        cluster.At("o_brien_co").Annotations.ShouldBe(annotations);
+        cluster.Annotations.ShouldBeEmpty();
+        cluster.At("coded_one").Annotations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenTermWithACommentItem_WhenGenerated_ThenTheAnnotationKeyAndCommentAreChargedAsTextOnce()
+    {
+        const string comment = "<items id=\"comment\">Either name may be chosen.</items>";
+        var withComment = WebTemplateTrees.Generate(OptFixtures.GeneratorShapes).Usage.TextCharacters;
+        var withoutComment = WebTemplateGenerator.Generate(
+            OptFixtures.Parse(OptFixtures.Text(OptFixtures.GeneratorShapes).Replace(comment, string.Empty, StringComparison.Ordinal))).Usage.TextCharacters;
+
+        (withComment - withoutComment).ShouldBe("comment".Length + "Either name may be chosen.".Length);
+    }
+
+    [Fact]
     public void GivenNodeWithoutNameConstraint_WhenGenerated_ThenItIsNamedByItsTermInEveryLanguage()
     {
         ShapesTemplate.Value.Languages.ShouldBe(["en", "de"]);

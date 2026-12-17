@@ -16,6 +16,9 @@ internal sealed record WebTemplateIdentity(string? Predicate, string NodeId, IRe
 {
     public WebTemplateOrderedMap<string> Descriptions { get; init; } = WebTemplateCollections.EmptyMap<string>();
 
+    /// <summary>The annotations of every node generated under a name: the term's comment, if any.</summary>
+    public WebTemplateOrderedMap<string> Annotations { get; init; } = WebTemplateCollections.EmptyMap<string>();
+
     public WebTemplateOrderedMap<WebTemplateTermBinding> TermBindings { get; init; } = WebTemplateCollections.EmptyMap<WebTemplateTermBinding>();
 
     /// <summary>A node generated once and without a name: a non-locatable node, or a level that collapses.</summary>

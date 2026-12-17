@@ -28,6 +28,8 @@ internal sealed record WebTemplateDraft(int Serial, string IdSource, string RmTy
 
     public IReadOnlyDictionary<string, string> LocalizedDescriptions { get; init; } = WebTemplateCollections.EmptyMap<string>();
 
+    public IReadOnlyDictionary<string, string> Annotations { get; init; } = WebTemplateCollections.EmptyMap<string>();
+
     public IReadOnlyList<WebTemplateNode> Children { get; init; } = WebTemplateCollections.EmptyList<WebTemplateNode>();
 
     public IReadOnlyList<WebTemplateInput> Inputs { get; init; } = WebTemplateCollections.EmptyList<WebTemplateInput>();
@@ -57,6 +59,7 @@ internal sealed record WebTemplateDraft(int Serial, string IdSource, string RmTy
             DependsOn = dependsOn,
             LocalizedNames = LocalizedNames,
             LocalizedDescriptions = LocalizedDescriptions,
+            Annotations = Annotations,
             Children = Children,
             Inputs = Inputs,
             InContext = InContext,

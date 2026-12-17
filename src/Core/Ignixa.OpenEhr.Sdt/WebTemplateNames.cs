@@ -15,6 +15,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
 {
     private const string NameAttribute = "name";
     private const string Local = "local";
+    private const string CommentAnnotation = "comment";
 
     private readonly Dictionary<CArchetypeRoot, ILookup<string, TermBinding>> _bindings = new(ReferenceEqualityComparer.Instance);
 
@@ -37,6 +38,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         return new WebTemplateIdentity(root.NodeId, root.NodeId ?? string.Empty, [name])
         {
             Descriptions = term?.Descriptions ?? WebTemplateCollections.EmptyMap<string>(),
+            Annotations = Annotations(term, path),
             TermBindings = code is null ? WebTemplateCollections.EmptyMap<WebTemplateTermBinding>() : Bindings(root.Archetype, code, path),
         };
     }
@@ -66,6 +68,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         return new WebTemplateIdentity(predicate, predicate ?? string.Empty, names)
         {
             Descriptions = term?.Descriptions ?? WebTemplateCollections.EmptyMap<string>(),
+            Annotations = Annotations(term, path),
             TermBindings = code is null ? WebTemplateCollections.EmptyMap<WebTemplateTermBinding>() : Bindings(node.Archetype, code, path),
         };
     }
@@ -85,6 +88,15 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
         context.Warn(path, WebTemplateIssueCodes.MissingTerm, WebTemplateIssueCodes.MissingTermMessage);
         return new WebTemplateName(fallback, term?.Texts ?? WebTemplateCollections.EmptyMap<string>());
     }
+
+    /// <summary>
+    /// Returns the annotations of a node named from <paramref name="term"/>, charged as text: its default-language comment
+    /// (Simplified Formats 4.1 example). Other term items are not annotations, and the OPT's own annotations are not read.
+    /// </summary>
+    private WebTemplateOrderedMap<string> Annotations(WebTemplateLocalizedTerm? term, string path) =>
+        term?.Comment is { } comment
+            ? new[] { new KeyValuePair<string, string>(context.ChargeText(CommentAnnotation, path), context.ChargeText(comment, path)) }.ToReadOnlyMap()
+            : WebTemplateCollections.EmptyMap<string>();
 
     /// <summary>
     /// Returns the names an explicit name constraint allows (a <c>DV_TEXT</c> name with a string list, or a

@@ -31,7 +31,7 @@ Top level: `templateId`, `version` (`"2.3"`), `defaultLanguage`, `languages`, `t
 default language first, then every other language of the template's term definitions in ordinal order.
 
 A node (`tree` and each element of `children`): `id`, `name`, `localizedName`, `rmType`, `nodeId`, `min`,
-`max`, `dependsOn`, `localizedNames`, `localizedDescriptions`, `aqlPath`, `children`, `inputs`,
+`max`, `dependsOn`, `localizedNames`, `localizedDescriptions`, `annotations`, `aqlPath`, `children`, `inputs`,
 `inContext`, `termBindings`, `proportionTypes`, `cardinalities`.
 
 - `min` and `max` are always written; an unbounded maximum is `-1`. `aqlPath` is always written and is
@@ -42,6 +42,9 @@ A node (`tree` and each element of `children`): `id`, `name`, `localizedName`, `
 - `name` and `localizedName` are the node's display name. Only locatable nodes and synthetic nodes have one.
 - `localizedNames` and `localizedDescriptions` map a language to text; the default language comes first,
   then the others in ordinal order.
+- `annotations` is `{ "comment": "..." }` when the term a node is named from has a `comment` item in the default
+  language, as on the specification example's blood pressure node. Other term items are not annotations, and the
+  OPT's own `<annotations>` are not read (see `opt-annotations`).
 - `inContext` is written only when it is `true`. `proportionTypes` is written for `DV_PROPORTION` nodes.
 - `termBindings` maps a terminology to `{ "value": "[SNOMED-CT(2003)::271649006]", "terminologyId": "SNOMED-CT" }`
   in the order of the template's bindings.
@@ -352,11 +355,6 @@ Differences from the specification example:
 
 - `sem-ver`: the example has a `semVer` member. This generator writes none: the OPT model does not read a template
   semantic version.
-- `annotations`: the example and EHRbase put `annotations` on nodes; the example's blood pressure node has
-  `annotations.comment`, the `comment` item of the node's term definition, and EHRbase writes the same. This
-  generator writes no `annotations`: they are not part of C-SDT@1 part 1, and the OPT model does not read OPT
-  annotations (EHRbase's other source, `annotations.other`). The term items are in the model
-  (`ArchetypeTerm.Items`), so the comment could be added later.
 - `example-context`: nodes that come from the OPT and are not locatable (`category`, `context`, an interval bound) have
   no `name` and `nodeId ""`, as `context` in the example. The example's `context` has `min` 1 because its template
   requires it; the generator takes the OPT's occurrences for a constrained `context` and writes 0 for a generated one.
@@ -393,6 +391,10 @@ captures in `vendor/ehrbase-oracle`):
   OPT ontologies, with the default language first. A language that is only in the description is not listed.
 - `term-bindings-and-depends-on`: EHRbase emits neither `termBindings` nor `dependsOn`; this generator emits both (see
   above).
+- `opt-annotations`: the OPT's own `<annotations>` section (items per path, such as `fhir_mapping` in
+  `KDS_Laborbericht.opt`) is not read: the template parser skips it, so `annotations` only ever holds the term comment.
+  EHRbase also reads OPT annotations into a node's `annotations` (`annotations.other`). None of the compared OPTs has an
+  `<annotations>` section, so the comparison does not show this.
 - `openehr-rubrics`: EHRbase bundles the openEHR terminology and labels `openehr` codes; this generator only has the
   optional port, so without it those items have only `value`.
 - `local-terminology`: a `local` terminology is never written: listed local codes are the archetype's own at-codes, as

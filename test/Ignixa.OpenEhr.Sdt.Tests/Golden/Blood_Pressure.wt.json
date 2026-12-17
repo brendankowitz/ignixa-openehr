@@ -99,6 +99,9 @@
         "localizedDescriptions": {
           "en": "The local measurement of arterial blood pressure which is a surrogate for arterial pressure in the systemic circulation."
         },
+        "annotations": {
+          "comment": "Most commonly, use of the term 'blood pressure' refers to measurement of brachial artery pressure in the upper arm."
+        },
         "aqlPath": "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]",
         "children": [
           {
@@ -1362,6 +1365,9 @@
             },
             "localizedDescriptions": {
               "en": "The size of the cuff used for blood pressure measurement."
+            },
+            "annotations": {
+              "comment": "Perloff D, Grim C, Flack J, Frohlich ED, Hill M, McDonald M, Morgenstern BZ. Human blood pressure determination by sphygmomanometry. Circulation 1993;88;2460-2470. "
             },
             "aqlPath": "/content[openEHR-EHR-OBSERVATION.blood_pressure.v2]/protocol[at0011]/items[at0013]/value",
             "inputs": [

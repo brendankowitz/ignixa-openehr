@@ -29,7 +29,6 @@ internal static partial class OraclePredicates
         ["attribute-name-on-non-locatable"] = d => d.OurNode!.NodeId is { Length: 0 } && Text(d.Oracle) == Attribute(d.OracleNode!),
         ["empty-node-id-without-name"] = d => Text(d.Ours) is { Length: 0 } && d.OurNode!.Json["name"] is null,
         ["openehr-code"] = d => Text(OurInput(d)?["terminology"]) == "openehr",
-        ["term-comment"] = d => d.Oracle is JsonObject { Count: 1 } annotations && Text(annotations["comment"]) is not null,
         ["name-predicate-syntax"] = NamePredicateSyntax,
         ["name-predicate-added"] = NamePredicateAdded,
         ["same-order-of-archetyped-children"] = SameOrderOfArchetypedChildren,

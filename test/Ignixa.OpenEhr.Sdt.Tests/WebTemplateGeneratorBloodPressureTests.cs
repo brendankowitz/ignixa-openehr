@@ -129,6 +129,10 @@ public class WebTemplateGeneratorBloodPressureTests
         observation.AqlPath.ShouldBe(Observation);
         observation.LocalizedNames.ShouldBe(new Dictionary<string, string> { ["en"] = "Blood pressure" });
         observation.LocalizedDescriptions["en"].ShouldStartWith("The local measurement of arterial blood pressure");
+        observation.Annotations.ShouldBe(new Dictionary<string, string>
+        {
+            ["comment"] = "Most commonly, use of the term 'blood pressure' refers to measurement of brachial artery pressure in the upper arm.",
+        });
         observation.TermBindings.Keys.ShouldBe(["SNOMED-CT"]);
         observation.TermBindings["SNOMED-CT"].ShouldBe(new WebTemplateTermBinding("[SNOMED-CT(2003)::364090009]", "SNOMED-CT"));
     }

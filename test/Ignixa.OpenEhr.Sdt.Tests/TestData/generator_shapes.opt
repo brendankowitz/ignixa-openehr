@@ -231,7 +231,7 @@
         </attributes>
         <archetype_id><value>openEHR-EHR-CLUSTER.sdt_shapes.v1</value></archetype_id>
         <term_definitions code="at0000"><items id="text">Shapes cluster</items><items id="description">Shapes for the generator.</items></term_definitions>
-        <term_definitions code="at0001"><items id="text">Free name</items><items id="description">An element with two allowed names.</items></term_definitions>
+        <term_definitions code="at0001"><items id="text">Free name</items><items id="description">An element with two allowed names.</items><items id="comment">Either name may be chosen.</items><items id="keywords">name, choice</items></term_definitions>
         <term_definitions code="at0002"><items id="text">Coded name</items></term_definitions>
         <term_definitions code="at0003"><items id="text">Anything</items></term_definitions>
         <term_definitions code="at0004"><items id="text">Count with default</items></term_definitions>
@@ -255,7 +255,7 @@
   </definition>
   <component_ontologies archetype_id="openEHR-EHR-CLUSTER.sdt_shapes.v1">
     <term_definitions language="de">
-      <items code="at0001"><items id="text">Freier Name</items></items>
+      <items code="at0001"><items id="text">Freier Name</items><items id="comment">Beide Namen sind erlaubt.</items></items>
       <items code="at0010"><items id="text">Kodiert eins</items></items>
     </term_definitions>
   </component_ontologies>

@@ -43,6 +43,7 @@ internal static class WebTemplateJsonWriter
         WriteStrings(writer, "dependsOn", node.DependsOn);
         WriteMap(writer, "localizedNames", node.LocalizedNames);
         WriteMap(writer, "localizedDescriptions", node.LocalizedDescriptions);
+        WriteMap(writer, "annotations", node.Annotations);
         writer.WriteString("aqlPath", node.AqlPath);
         WriteArray(writer, "children", node.Children, WriteNode);
         WriteArray(writer, "inputs", node.Inputs, WriteInput);

@@ -65,6 +65,7 @@ internal sealed class WebTemplateNodeFactory(
             NodeId = identity.NodeId,
             LocalizedNames = name?.LocalizedNames ?? WebTemplateCollections.EmptyMap<string>(),
             LocalizedDescriptions = name is null ? WebTemplateCollections.EmptyMap<string>() : identity.Descriptions,
+            Annotations = name is null ? WebTemplateCollections.EmptyMap<string>() : identity.Annotations,
             TermBindings = identity.TermBindings,
             Route = route,
         };
