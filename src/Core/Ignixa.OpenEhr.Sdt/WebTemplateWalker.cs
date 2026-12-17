@@ -114,17 +114,30 @@ internal sealed class WebTemplateWalker
         var drafts = new WebTemplateDrafts();
         foreach (var (node, collapses, identity) in walks)
         {
-            foreach (var nodeName in identity.Names)
-            {
-                var predicateName = nodeName is not null && identity.Predicate is { } predicate && shared.Contains(predicate) ? nodeName.Text : null;
-                var path = WebTemplatePaths.Child(parentPath, name, identity.Predicate, predicateName, _context);
-                drafts.Add(Node(node, attribute, identity, nodeName, path, depth, collapses, inContext));
-            }
+            var named = identity.Predicate is { } predicate && shared.Contains(predicate);
+            drafts.Add(Named(node, attribute, identity, named, parentPath, depth, collapses, inContext));
         }
 
         if (attribute.Cardinality?.Interval is { } cardinality && IsNonTrivial(cardinality, objects.Count))
         {
             drafts.Cardinalities.Add(new WebTemplatePendingCardinality(cardinality.Lower ?? 0, cardinality.Upper ?? -1, [.. drafts.Nodes.Select(draft => draft.Serial)]));
+        }
+
+        return drafts;
+    }
+
+    /// <summary>
+    /// Returns the drafts of one object: one per name it is generated under, each with its name in the path predicate
+    /// when <paramref name="named"/> (its predicate is shared with a sibling).
+    /// </summary>
+    private WebTemplateDrafts Named(
+        TemplateNode node, CAttribute attribute, WebTemplateIdentity identity, bool named, WebTemplatePath parentPath, int depth, bool collapses, bool inContext)
+    {
+        var drafts = new WebTemplateDrafts();
+        foreach (var name in identity.Names)
+        {
+            var path = WebTemplatePaths.Child(parentPath, attribute.RmAttributeName, identity.Predicate, named ? name?.Text : null, _context);
+            drafts.Add(Node(node, attribute, identity, name, path, depth, collapses, inContext));
         }
 
         return drafts;
