@@ -106,7 +106,7 @@ public class WebTemplateJsonTests
                     Ordinal = 2,
                     LocalizedLabels = new Dictionary<string, string> { ["en"] = "Axillary", ["de"] = "Axillär" },
                     LocalizedDescriptions = new Dictionary<string, string> { ["en"] = "Armpit" },
-                    CurrentStates = "245,532",
+                    CurrentStates = ["245", "532"],
                     Validation = new WebTemplateValidation(pattern: "[a-z]+"),
                 },
             ],
@@ -120,7 +120,7 @@ public class WebTemplateJsonTests
             "{\"id\":\"t\",\"rmType\":\"COMPOSITION\",\"min\":1,\"max\":1,\"aqlPath\":\"\",\"inputs\":["
             + "{\"suffix\":\"code\",\"type\":\"CODED_TEXT\",\"list\":[{\"value\":\"at0.1\",\"label\":\"Axillary\",\"ordinal\":2,"
             + "\"localizedLabels\":{\"en\":\"Axillary\",\"de\":\"Axillär\"},\"localizedDescriptions\":{\"en\":\"Armpit\"},"
-            + "\"currentStates\":\"245,532\",\"validation\":{\"pattern\":\"[a-z]+\"}}],"
+            + "\"currentStates\":[\"245\",\"532\"],\"validation\":{\"pattern\":\"[a-z]+\"}}],"
             + "\"listOpen\":true,\"validation\":{\"pattern\":\"x\"},\"terminology\":\"openehr\",\"defaultValue\":\"at0.1\"}]}"));
     }
 

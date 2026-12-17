@@ -70,8 +70,8 @@ public class WebTemplateGeneratorEntryTests
         careflowStep.AqlPath.ShouldBe(Action + "/ism_transition/careflow_step");
         careflowStep.InputsJson().ShouldBe(
             "[{\"suffix\":\"code\",\"type\":\"CODED_TEXT\",\"list\":["
-            + "{\"value\":\"at0003\",\"label\":\"Planned\",\"localizedLabels\":{\"en\":\"Planned\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":\"526\"},"
-            + "{\"value\":\"at0004\",\"label\":\"Completed\",\"localizedLabels\":{\"en\":\"Completed\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":\"532\"}]}]");
+            + "{\"value\":\"at0003\",\"label\":\"Planned\",\"localizedLabels\":{\"en\":\"Planned\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":[\"526\"]},"
+            + "{\"value\":\"at0004\",\"label\":\"Completed\",\"localizedLabels\":{\"en\":\"Completed\"},\"localizedDescriptions\":{\"en\":\"*\"},\"currentStates\":[\"532\"]}]}]");
 
         var currentState = ism.At("current_state");
         (currentState.Min, currentState.Max).ShouldBe((1, 1));
@@ -203,7 +203,7 @@ public class WebTemplateGeneratorEntryTests
 
         var careflowStep = WebTemplateGenerator.Generate(parsed).ByPath(InlineActionPath + "/ism_transition/careflow_step");
 
-        careflowStep.Inputs.ShouldHaveSingleItem().List.ShouldHaveSingleItem().CurrentStates.ShouldBe("526,532");
+        careflowStep.Inputs.ShouldHaveSingleItem().List.ShouldHaveSingleItem().CurrentStates.ShouldBe(["526", "532"]);
     }
 
     [Fact]
@@ -246,6 +246,18 @@ public class WebTemplateGeneratorEntryTests
         // 1 per code: the step x state term makes the mixed difference exactly one unit.
         work.ShouldBe([1893, 1936, 1936, 1980]);
         (work[3] - work[2] - work[1] + work[0]).ShouldBe(1);
+    }
+
+    [Fact]
+    public void GivenCareflowUnion_WhenOneStepAndOneStateAreAdded_ThenTheStepStatePairCostsTheStateCodeLengthInText()
+    {
+        var text = new[] { (40, 40), (40, 41), (41, 40), (41, 41) }
+            .Select(size => WebTemplateGenerator.Generate(CareflowUnion(size.Item1, size.Item2)).Usage.TextCharacters)
+            .ToArray();
+
+        // A step's currentStates is charged as the length of each state code it lists (all four characters here), with no
+        // separator: the step x state term of the mixed difference is one code.
+        (text[3] - text[2] - text[1] + text[0]).ShouldBe(4);
     }
 
     [Fact]

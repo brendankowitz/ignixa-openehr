@@ -87,7 +87,9 @@
                         "localizedDescriptions": {
                           "en": "*"
                         },
-                        "currentStates": "526"
+                        "currentStates": [
+                          "526"
+                        ]
                       },
                       {
                         "value": "at0004",
@@ -98,7 +100,9 @@
                         "localizedDescriptions": {
                           "en": "*"
                         },
-                        "currentStates": "532"
+                        "currentStates": [
+                          "532"
+                        ]
                       }
                     ]
                   }

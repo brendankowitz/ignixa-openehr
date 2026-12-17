@@ -35,14 +35,21 @@ public sealed class WebTemplateInputValue
         internal init => field = value.ToReadOnlyMap();
     } = WebTemplateCollections.EmptyMap<string>();
 
-    /// <summary>Gets the comma-joined current states a careflow step applies in, or <see langword="null"/>.</summary>
-    public string? CurrentStates { get; internal init; }
+    /// <summary>
+    /// Gets the current state codes a careflow step applies in, each once, in the order first seen in the template; empty
+    /// for any other item.
+    /// </summary>
+    public IReadOnlyList<string> CurrentStates
+    {
+        get;
+        internal init => field = value.ToReadOnlyList();
+    } = WebTemplateCollections.EmptyList<string>();
 
     /// <summary>Gets the constraints on this value (a unit's range and precision), or <see langword="null"/>.</summary>
     public WebTemplateValidation? Validation { get; internal init; }
 
     /// <summary>Returns a copy with <see cref="CurrentStates"/> set.</summary>
-    internal WebTemplateInputValue WithCurrentStates(string currentStates) =>
+    internal WebTemplateInputValue WithCurrentStates(IReadOnlyList<string> currentStates) =>
         new(Value)
         {
             Label = Label,

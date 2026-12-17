@@ -122,14 +122,6 @@
       "note": "A local terminology is never written; EHRbase writes terminology \"local\"."
     },
     {
-      "id": "current-states",
-      "divergence": "current-states-text",
-      "members": [ "inputs[*].list[*].currentStates" ],
-      "changes": [ "differs" ],
-      "where": "current-states-joined",
-      "note": "currentStates is a comma-joined string of distinct codes; EHRbase writes an array."
-    },
-    {
       "id": "instruction-details",
       "divergence": "instruction-details",
       "members": [ "#node" ],

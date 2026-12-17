@@ -55,8 +55,8 @@ An input (each element of `inputs`): `suffix`, `type`, `list`, `listOpen`, `vali
 `DATETIME`. `suffix` is omitted when a value has one input; `listOpen` is written only when `true`.
 
 A list item: `value`, `label`, `ordinal`, `localizedLabels`, `localizedDescriptions`, `currentStates`,
-`validation`. `value` is always written. `currentStates` is a comma-joined string of the state codes a
-careflow step applies in.
+`validation`. `value` is always written. `currentStates` is an array of the state codes a careflow step applies
+in.
 
 Validation: `range`, `precision`, `pattern`. A range or precision holds `minOp` and `min`, then `maxOp` and
 `max`; each pair is written only when that side is bounded. The operators are `">="`, `">"`, `"<="` and
@@ -170,7 +170,7 @@ An `ACTION` always has one `ism_transition` node (`ISM_TRANSITION`, `inContext`,
 the children `careflow_step` (`min` 0), `current_state` (`min` 1) and `transition` (`min` 0), all coded text
 and all `inContext`. The code lists are the union over all transitions of the OPT, in template order.
 `careflow_step` lists each step once, and each item's `currentStates` holds the current states of
-the transitions it occurs in, each code once, comma-joined. `current_state` has `terminology: "openehr"`.
+the transitions it occurs in, each code once, in the order first seen. `current_state` has `terminology: "openehr"`.
 Without transition constraints all three are unconstrained coded text.
 
 ### dependsOn
@@ -274,7 +274,7 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
   and one per current state given to each step, so a long step list times a long state list is refused rather
   than built.
-- Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` strings.
+- Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` codes.
 - Work and text are charged before the work is done or the text is built, and a charge that would pass a limit
   refuses the generation instead. The template resolver's own work inside a replayed internal reference step is
   not counted (see Internal references).
@@ -428,8 +428,6 @@ captures in `vendor/ehrbase-oracle`):
   since it is optional in the RM (EHRbase writes 1). An action always has `careflow_step`, also when the OPT does not
   constrain `ism_transition`; EHRbase then builds `ism_transition` like any RM attribute node, without
   `careflow_step`, the RM-optional attribute. A step's `code` has no `terminology` (see `local-terminology`).
-- `current-states-text`: `currentStates` is one comma-joined string (`"524,526"`), a choice of C-SDT@1 part 1; EHRbase
-  writes a JSON array of the codes (`["524","526"]`).
 - `in-context-names`: `inContext` is set by RM attribute name on direct children by parent type (see above); EHRbase
   compares against the parser's ids, so a mixed-case entry such as `healthCareFacility` never matches. This generator
   matches `health_care_facility`.

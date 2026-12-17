@@ -35,7 +35,6 @@ internal static partial class OraclePredicates
         ["in-context-below-unconstrained-node"] = InContextBelowUnconstrainedNode,
         ["careflow-step-min"] = d => d.OurNode!.AqlPath.EndsWith("/ism_transition/careflow_step", StringComparison.Ordinal) && Number(d.Ours) == 0 && Number(d.Oracle) == 1,
         ["local-terminology"] = d => Text(d.Oracle) == "local",
-        ["current-states-joined"] = CurrentStatesJoined,
         ["careflow-step-of-unconstrained-transition"] = CareflowStepOfUnconstrainedTransition,
         ["instruction-details-of-action"] = InstructionDetailsOfAction,
         ["interval-bound-min"] = IntervalBoundMin,
@@ -114,12 +113,6 @@ internal static partial class OraclePredicates
             && !IsMalformed(difference.Case)
             && (!IsConstrained(difference.Case, node.Parent!) || (node.RmType == "ISM_TRANSITION" && !IsConstrained(difference.Case, node)));
     }
-
-    private static bool CurrentStatesJoined(OracleDifference difference) =>
-        Text(difference.Ours) is { } ours
-        && difference.Oracle is JsonArray states
-        && states.All(state => Text(state) is not null)
-        && ours == string.Join(',', states.Select(state => Text(state)).Distinct(StringComparer.Ordinal));
 
     private static bool CareflowStepOfUnconstrainedTransition(OracleDifference difference) =>
         difference.OurNode is { RmType: "DV_CODED_TEXT", Parent: { RmType: "ISM_TRANSITION" } transition } step

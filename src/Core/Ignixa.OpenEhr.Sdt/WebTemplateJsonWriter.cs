@@ -92,7 +92,7 @@ internal static class WebTemplateJsonWriter
 
         WriteMap(writer, "localizedLabels", item.LocalizedLabels);
         WriteMap(writer, "localizedDescriptions", item.LocalizedDescriptions);
-        WriteOptionalString(writer, "currentStates", item.CurrentStates);
+        WriteStrings(writer, "currentStates", item.CurrentStates);
         WriteValidation(writer, item.Validation);
         writer.WriteEndObject();
     }

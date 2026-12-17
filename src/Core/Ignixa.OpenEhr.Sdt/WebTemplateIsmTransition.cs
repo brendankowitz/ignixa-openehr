@@ -106,8 +106,8 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
     /// <summary>
     /// Unites the listed codes in template order; a careflow step listed by several transitions gets all their states,
     /// each state code once, in the order first seen. Each listed item costs one work unit and each state it is given one
-    /// more, and a step's joined states are charged as text, all before they are built: a careflow step list times a
-    /// state list is quadratic in the template.
+    /// more, charged before the states are collected, and the length of each state code a step lists is charged as text: a
+    /// careflow step list times a state list is quadratic in the template.
     /// </summary>
     private WebTemplateInput Union(List<(WebTemplateInput[] Inputs, string[] States)> constrained, string path)
     {
@@ -158,8 +158,8 @@ internal sealed class WebTemplateIsmTransition(WebTemplateGenerationContext cont
             return item;
         }
 
-        context.ChargeTextLength(length + states.Count - 1, path);
-        return item.WithCurrentStates(string.Join(',', states));
+        context.ChargeTextLength(length, path);
+        return item.WithCurrentStates(states);
     }
 
     /// <summary>
