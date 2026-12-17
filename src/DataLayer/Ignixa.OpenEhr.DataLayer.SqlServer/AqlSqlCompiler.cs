@@ -1579,7 +1579,8 @@ internal sealed partial class AqlSqlCompiler
         string selectList = string.Join(", ", list);
         if (!backward)
         {
-            return Finish($"SELECT {selectList} FROM {source} ORDER BY {keys} {Paging(skip, take)}", resultColumns, projections, isAggregate: false);
+            string hint = !distinct && SerialRowSelection() ? SerialHint : string.Empty;
+            return Finish($"SELECT {selectList} FROM {source} ORDER BY {keys} {Paging(skip, take)}{hint}", resultColumns, projections, isAggregate: false);
         }
 
         // TOP n BACKWARD is the last n rows of the complete stable order, returned in that order: number the rows
@@ -1612,6 +1613,39 @@ internal sealed partial class AqlSqlCompiler
             default:
                 throw new AqlNotSupportedException($"The TOP direction {direction} is not supported.");
         }
+    }
+
+    /// <summary>The statement-local hint an eligible scoped row selection ends in; see <see cref="SerialRowSelection"/>.</summary>
+    private const string SerialHint = " OPTION (MAXDOP 1)";
+
+    /// <summary>
+    /// True when an ordinary forward row selection is confined to one EHR the root named by a valid GUID and joins at
+    /// least one stored row chain (a node or VERSION row, so not an EHR or EHR_STATUS scalar), over current versions
+    /// only. For one EHR those joins are a short run of index seeks that the optimizer otherwise spreads over parallel
+    /// operators on poor row estimates; a serial plan avoids that exchange cost. Aggregates, DISTINCT and BACKWARD are
+    /// excluded by the caller, and a population or a version history is left to the optimizer, which may do better
+    /// in parallel. The hint is a constant, so it changes neither the rows nor the plan-cache key by EHR.
+    /// </summary>
+    private bool SerialRowSelection() =>
+        _ehrIdParameter is not null && _orderNodes.Count > 0 && !SelectsAcrossVersions(_query.From.Contains);
+
+    /// <summary>
+    /// True when a VERSION in the subtree is not just the latest one: <c>ALL_VERSIONS</c>, or no selector but a
+    /// predicate on the version's own metadata, which ranges over every stored version (see <see cref="VersionRow"/>).
+    /// </summary>
+    private bool SelectsAcrossVersions(AqlContainment? containment)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        return containment switch
+        {
+            AqlClassExpression x => (x.RmType == "VERSION"
+                    && (x.VersionSelector == AqlVersionSelector.AllVersions
+                        || (x.VersionSelector is null && x.StandardPredicate is not null)))
+                || SelectsAcrossVersions(x.Contains),
+            AqlContainmentAnd and => and.Operands.Any(SelectsAcrossVersions),
+            AqlContainmentOr or => or.Operands.Any(SelectsAcrossVersions),
+            _ => false,
+        };
     }
 
     private string Paging(long skip, long take) =>

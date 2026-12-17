@@ -11,9 +11,11 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// One query shape under an EHR-scoped root, <c>FROM EHR e[ehr_id/value = $ehrId]</c>. Between them the cases reach
 /// every row source the compiler emits: named, witnessed and anonymous nodes at the root and under a node, projected
 /// and WHERE-local optional chains, OR containment, VERSION and VERSIONED_OBJECT rows, anonymous VERSION subtrees and a
-/// COMPOSITION uid test.
+/// COMPOSITION uid test. <c>Serial</c> is false for the shapes that never take the terminal <c>MAXDOP 1</c> hint:
+/// an aggregate, DISTINCT, and a VERSION chosen across history.
 /// </summary>
-internal sealed record EhrScopedAqlCase(string Name, string Select, string Contains, string? Where = null, string? OrderBy = null)
+internal sealed record EhrScopedAqlCase(
+    string Name, string Select, string Contains, string? Where = null, string? OrderBy = null, bool Serial = true)
 {
     public const string ScopedRoot = "EHR e[ehr_id/value = $ehrId]";
 
@@ -56,18 +58,25 @@ internal static class EhrScopedAqlCases
         new("WHERE-local optional chain", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, Systolic + " > 100"),
         new("NOT EXISTS optional chain", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, "NOT EXISTS " + Systolic),
         new("correlated AND", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, Systolic + " > 100 AND " + Diastolic + " > 60"),
-        new("COUNT", "SELECT COUNT(*)", "COMPOSITION c CONTAINS " + Bp, Systolic + " >= 100"),
-        new("DISTINCT", "SELECT DISTINCT c/name/value", "COMPOSITION c"),
-        new("all versions", "SELECT v/uid/value, c/name/value", "VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c"),
+        new("COUNT", "SELECT COUNT(*)", "COMPOSITION c CONTAINS " + Bp,         Systolic + " >= 100", Serial: false),
+                new("DISTINCT", "SELECT DISTINCT c/name/value", "COMPOSITION c", Serial: false),
+                new("all versions", "SELECT v/uid/value, c/name/value", "VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c", Serial: false),
         new("versioned object", "SELECT o/uid/value, v/uid/value", "VERSIONED_OBJECT o CONTAINS VERSION v CONTAINS COMPOSITION c"),
         new(
             "anonymous version and uid test",
             "SELECT c/name/value",
-            "(COMPOSITION c AND VERSION[ALL_VERSIONS] CONTAINS COMPOSITION[uid/value = $uid])"),
+            "(COMPOSITION c AND VERSION[ALL_VERSIONS] CONTAINS COMPOSITION[uid/value = $uid])",
+            Serial: false),
     ];
 
     /// <summary>Case names, so each case is its own discoverable test.</summary>
     public static TheoryData<string> Names => [.. All.Select(c => c.Name)];
+
+    /// <summary>The cases whose scoped statement ends in the serial hint.</summary>
+    public static TheoryData<string> SerialNames => [.. All.Where(c => c.Serial).Select(c => c.Name)];
+
+    /// <summary>The cases whose scoped statement never carries a query hint.</summary>
+    public static TheoryData<string> ParallelNames => [.. All.Where(c => !c.Serial).Select(c => c.Name)];
 
     public static EhrScopedAqlCase Get(string name) => All.Single(c => c.Name == name);
 }

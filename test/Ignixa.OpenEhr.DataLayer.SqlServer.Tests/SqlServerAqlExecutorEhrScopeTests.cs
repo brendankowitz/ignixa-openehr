@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
@@ -19,6 +20,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class SqlServerAqlExecutorEhrScopeTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
 {
     private const string FromBp = " CONTAINS COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]";
+    private const string BpContains = "COMPOSITION c CONTAINS OBSERVATION o[" + BloodPressure + "]";
+    private const int LargeCompositions = 45;
 
     private static readonly TenantId Tenant = new(1);
 
@@ -62,6 +65,64 @@ public sealed class SqlServerAqlExecutorEhrScopeTests(SqlServerTestDatabases dat
         RowsOf(await QueryAsync(seed.Database, "SELECT COUNT(*) " + scoped + " WHERE " + EhrScopedAqlCases.Systolic + " > 100", parameters))
             .ShouldBe([[2L]]);
     }
+
+    [SqlServerFact]
+    public async Task GivenALargerEhr_WhenPagingAnOrderedScopedSelection_ThenItReturnsTheRowsOfTheUnhintedWhereFilter()
+    {
+        // The scoped statement ends in a serial hint and the WHERE-filtered one, which names no root GUID, does not:
+        // the hint may change the plan, never the rows or their order across pages.
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        Guid target = Guid.NewGuid();
+        Guid other = Guid.NewGuid();
+        foreach (Guid ehrId in new[] { target, other })
+        {
+            await NewEhrAsync(store, Tenant, ehrId, isQueryable: true);
+            for (int i = 0; i < LargeCompositions; i++)
+            {
+                await CommitAsync(
+                    store,
+                    Tenant,
+                    ehrId,
+                    Guid.NewGuid(),
+                    Composition(
+                        "c" + i.ToString("D3", CultureInfo.InvariantCulture),
+                        BloodPressureObservation(
+                            ("2026-01-01T10:00:00Z", 100 + (i % 7), 70),
+                            ("2026-01-01T11:00:00Z", 90 + (i % 5), 60))));
+            }
+        }
+
+        Dictionary<string, object?> parameters = new() { ["ehrId"] = target.ToString("D") };
+        EhrScopedAqlCase[] queries =
+        [
+            new(
+                "events ordered by name and time",
+                "SELECT c/name/value, " + EhrScopedAqlCases.EventTime + ", " + EhrScopedAqlCases.Systolic,
+                BpContains,
+                OrderBy: "c/name/value, " + EhrScopedAqlCases.EventTime),
+            new(
+                "systolic descending",
+                "SELECT c/name/value, " + EhrScopedAqlCases.Systolic,
+                BpContains,
+                OrderBy: EhrScopedAqlCases.Systolic + " DESC, c/name/value"),
+            new("unordered", "SELECT c/name/value", "COMPOSITION c"),
+        ];
+
+        foreach (EhrScopedAqlCase query in queries)
+        {
+            foreach ((int fetch, int offset) in new[] { (10, 0), (10, 10), (7, 37), (25, 60), (100, 0) })
+            {
+                IReadOnlyList<IReadOnlyList<object?>> page = RowsOf(await ExecuteAsync(database, query.Scoped, parameters, fetch, offset));
+                IReadOnlyList<IReadOnlyList<object?>> expected = RowsOf(await ExecuteAsync(database, query.FilteredInWhere, parameters, fetch, offset));
+
+                page.ShouldBe(expected, $"{query.Name} fetch {fetch} offset {offset}");
+                page.ShouldNotBeEmpty($"{query.Name} fetch {fetch} offset {offset}");
+            }
+        }
+    }
+
+    private static Task<AqlExecutionResult> ExecuteAsync(string database, string aql, Dictionary<string, object?> parameters, int fetch, int offset) =>
+        new SqlServerAqlExecutor(_ => database).ExecuteAsync(Tenant, Parse(aql), parameters, fetch, offset, CancellationToken.None);
 
     [SqlServerFact]
     public async Task GivenAnIdThatIsNotAGuidOrNamesNoVisibleEhr_WhenScoping_ThenNothingMatches()

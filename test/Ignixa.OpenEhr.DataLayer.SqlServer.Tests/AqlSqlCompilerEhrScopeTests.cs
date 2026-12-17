@@ -54,7 +54,7 @@ public sealed partial class AqlSqlCompilerEhrScopeTests
         CompiledAqlQuery unscoped = Compile(query.Unscoped, EhrId.ToString("D"));
         string ehr = EhrParameter(scoped);
 
-        Unscope(scoped.Sql, ehr).ShouldBe(unscoped.Sql);
+        Unscope(WithoutSerialHint(scoped.Sql, query), ehr).ShouldBe(unscoped.Sql);
         Describe(scoped.Parameters.Where(p => p.ParameterName != ehr), ehr).ShouldBe(Describe(unscoped.Parameters, ehr: null));
     }
 
@@ -83,6 +83,83 @@ public sealed partial class AqlSqlCompilerEhrScopeTests
 
         Compile(scoped, OtherEhrId).Sql.ShouldBe(first);
         Compile(literal, OtherEhrId).Sql.ShouldBe(first);
+    }
+
+    [Theory]
+    [MemberData(nameof(EhrScopedAqlCases.SerialNames), MemberType = typeof(EhrScopedAqlCases))]
+    public void GivenAnOrdinaryScopedSelection_WhenCompiling_ThenTheStatementEndsInOneSerialHintWhateverTheIdOrItsForm(string name)
+    {
+        string scoped = EhrScopedAqlCases.Get(name).Scoped;
+        string literal = scoped.Replace("$ehrId", "'" + EhrId.ToString("D") + "'", StringComparison.Ordinal);
+        string upper = scoped.Replace("$ehrId", "'" + OtherEhrId.ToString("D").ToUpperInvariant() + "'", StringComparison.Ordinal);
+
+        string first = Compile(scoped, EhrId.ToString("D")).Sql;
+
+        first.ShouldEndWith(SerialHint);
+        Regex.Matches(first, "OPTION").Count.ShouldBe(1, first);
+        Compile(scoped, OtherEhrId).Sql.ShouldBe(first);
+        Compile(literal, OtherEhrId).Sql.ShouldBe(first);
+        Compile(upper, EhrId).Sql.ShouldBe(first);
+    }
+
+    [Theory]
+    [MemberData(nameof(EhrScopedAqlCases.ParallelNames), MemberType = typeof(EhrScopedAqlCases))]
+    public void GivenAnAggregateDistinctOrHistoryShape_WhenCompiling_ThenTheStatementCarriesNoHint(string name)
+    {
+        Compile(EhrScopedAqlCases.Get(name).Scoped, EhrId.ToString("D")).Sql.ShouldNotContain("OPTION");
+    }
+
+    [Theory]
+    [MemberData(nameof(EhrScopedAqlCases.SerialNames), MemberType = typeof(EhrScopedAqlCases))]
+    public void GivenAnEhrIdThatIsNotAGuid_WhenCompiling_ThenTheStatementCarriesNoHint(string name)
+    {
+        Compile(EhrScopedAqlCases.Get(name).Scoped, "not-a-guid").Sql.ShouldNotContain("OPTION");
+    }
+
+    [Theory]
+    [MemberData(nameof(EhrScopedAqlCases.SerialNames), MemberType = typeof(EhrScopedAqlCases))]
+    public void GivenThePopulationOrAWhereOnlyEhrId_WhenCompiling_ThenTheStatementCarriesNoHint(string name)
+    {
+        EhrScopedAqlCase query = EhrScopedAqlCases.Get(name);
+
+        Compile(query.Unscoped, EhrId.ToString("D")).Sql.ShouldNotContain("OPTION");
+        Compile(query.FilteredInWhere, EhrId.ToString("D")).Sql.ShouldNotContain("OPTION");
+    }
+
+    [Theory]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e[ehr_id/value = $ehrId]")]
+    [InlineData("SELECT e/ehr_id/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS EHR_STATUS s")]
+    [InlineData("SELECT s/subject/external_ref/id/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS EHR_STATUS s")]
+    public void GivenAMetadataOnlyScopedQuery_WhenCompiling_ThenTheStatementCarriesNoHint(string aql)
+    {
+        string sql = Compile(aql, EhrId.ToString("D")).Sql;
+
+        sql.ShouldContain("EhrId = @p");
+        sql.ShouldNotContain("OPTION");
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP 3 BACKWARD c/name/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS COMPOSITION c ORDER BY c/name/value")]
+    [InlineData("SELECT v/uid/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS VERSION v[ALL_VERSIONS]")]
+    [InlineData("SELECT c/name/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS VERSION v[uid/value = $uid] CONTAINS COMPOSITION c")]
+    [InlineData("SELECT c/name/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c")]
+    public void GivenABackwardOrHistoryScopedQuery_WhenCompiling_ThenTheStatementCarriesNoHint(string aql)
+    {
+        Compile(aql, EhrId.ToString("D")).Sql.ShouldNotContain("OPTION");
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP 3 c/name/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS COMPOSITION c ORDER BY c/name/value DESC")]
+    [InlineData("SELECT c/name/value FROM EHR e[ehr_id/value = $ehrId] CONTAINS VERSION v[LATEST_VERSION] CONTAINS COMPOSITION c")]
+    public void GivenAForwardOrLatestVersionScopedQuery_WhenCompiling_ThenTheStatementEndsInTheSerialHint(string aql)
+    {
+        Compile(aql, EhrId.ToString("D")).Sql.ShouldEndWith(SerialHint);
+    }
+
+    [Fact]
+    public void GivenTheScopedCorpus_WhenCompiling_ThenBothTheHintedAndUnhintedShapesAreCovered()
+    {
+        EhrScopedAqlCases.All.Select(c => c.Serial).Distinct().Order().ShouldBe([false, true]);
     }
 
     [Fact]
@@ -119,6 +196,8 @@ public sealed partial class AqlSqlCompilerEhrScopeTests
         kinds.Where(kind => !statements.Any(kind.Value.IsMatch)).Select(kind => kind.Key).ShouldBeEmpty();
     }
 
+    private const string SerialHint = " OPTION (MAXDOP 1)";
+
     private static CompiledAqlQuery Compile(string aql, object ehrId) =>
         AqlSqlCompiler.Compile(
             Parse(aql),
@@ -132,6 +211,18 @@ public sealed partial class AqlSqlCompilerEhrScopeTests
         SqlParameter parameter = compiled.Parameters.Where(p => p.SqlDbType == SqlDbType.UniqueIdentifier).ShouldHaveSingleItem();
         parameter.Value.ShouldBe(EhrId);
         return parameter.ParameterName;
+    }
+
+    /// <summary>The scoped statement without its fixed terminal serial hint, which only an eligible case carries.</summary>
+    private static string WithoutSerialHint(string sql, EhrScopedAqlCase query)
+    {
+        if (!query.Serial)
+        {
+            return sql;
+        }
+
+        sql.ShouldEndWith(SerialHint);
+        return sql[..^SerialHint.Length];
     }
 
     private static string RootAlias(string sql) => RootSource().Match(sql).Groups[1].Value;
