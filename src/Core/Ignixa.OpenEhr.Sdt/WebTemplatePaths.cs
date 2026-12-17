@@ -13,11 +13,18 @@ internal static class WebTemplatePaths
 {
     /// <summary>
     /// Returns <paramref name="parent"/> extended by <paramref name="attribute"/> and, when given, the predicate
-    /// <c>[predicate]</c> or <c>[predicate,'name']</c> (<c>'</c> and <c>\</c> escaped). A path longer than
-    /// <see cref="ArchetypePath.MaxLength"/> is refused with <c>path-limit</c>; an accepted one is charged as text.
+    /// <c>[predicate]</c> or <c>[predicate,'name']</c> (<c>'</c> and <c>\</c> escaped). A predicate that
+    /// <see cref="ArchetypePath"/> would not read back as the node id alone is refused with <c>invalid-node-id</c> at the
+    /// attribute's path. A path longer than <see cref="ArchetypePath.MaxLength"/> is refused with <c>path-limit</c>; an
+    /// accepted one is charged as text.
     /// </summary>
     public static string Child(string parent, string attribute, string? predicate, string? name, WebTemplateGenerationContext context)
     {
+        if (predicate is not null && !IsWritable(predicate))
+        {
+            throw WebTemplateGenerationContext.Refusal(parent + "/" + attribute, WebTemplateIssueCodes.InvalidNodeId, WebTemplateIssueCodes.InvalidNodeIdMessage);
+        }
+
         var builder = new StringBuilder(parent, parent.Length + attribute.Length + (predicate?.Length ?? 0) + (name?.Length ?? 0) + 8);
         builder.Append('/').Append(attribute);
         if (predicate is not null)
@@ -74,6 +81,15 @@ internal static class WebTemplatePaths
 
         return index;
     }
+
+    /// <summary>
+    /// Whether <paramref name="predicate"/> parses as a node id or archetype id and nothing more: <c>[</c>, <c>]</c>,
+    /// <c>/</c>, <c>,</c> or <c>'</c> would end the predicate or the segment early, and other text is not an id.
+    /// </summary>
+    private static bool IsWritable(string predicate) =>
+        ArchetypePath.TryParse("/a[" + predicate + "]", out var parsed)
+        && parsed.Segments is [{ Predicates: [NodeIdPredicate nodeId] }]
+        && nodeId.Value == predicate;
 
     private static void AppendEscaped(StringBuilder builder, string name)
     {

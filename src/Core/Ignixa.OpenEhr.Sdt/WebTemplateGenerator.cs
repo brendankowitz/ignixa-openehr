@@ -21,7 +21,8 @@ public static class WebTemplateGenerator
     /// <exception cref="ArgumentNullException"><paramref name="template"/> is <see langword="null"/>.</exception>
     /// <exception cref="WebTemplateGenerationException">
     /// A limit was exceeded (<c>depth-limit</c>, <c>node-limit</c>, <c>work-limit</c>, <c>text-limit</c>, <c>path-limit</c>,
-    /// <c>reference-limit</c>) or an internal reference could not be resolved (<c>unresolved-reference</c>).
+    /// <c>reference-limit</c>), an internal reference could not be resolved (<c>unresolved-reference</c>), or a node id
+    /// or archetype id cannot be written as a path predicate (<c>invalid-node-id</c>).
     /// </exception>
     public static WebTemplate Generate(OperationalTemplate template, WebTemplateOptions? options = null)
     {
