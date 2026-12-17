@@ -100,6 +100,20 @@ public class WebTemplateDefaultValuesTests
     public void GivenTemporalDefault_WhenMapped_ThenItIsTheValueText(string rmType, string value) =>
         ShouldMap(Default(rmType, "<value>" + value + "</value>"), rmType, false, new WebTemplateInputDefault(null, WebTemplateScalar.FromText(value)));
 
+    [Theory]
+    [InlineData("DV_DATE", "\n  2024-02-29 ", "2024-02-29")]
+    [InlineData("DV_TIME", " 10:30:00\t", "10:30:00")]
+    [InlineData("DV_DATE_TIME", " 2024-02-29T10:30:00Z\r\n", "2024-02-29T10:30:00Z")]
+    public void GivenTemporalDefaultWithSurroundingWhitespace_WhenMapped_ThenTheValueIsTrimmed(string rmType, string value, string expected) =>
+        ShouldMap(Default(rmType, "<value>" + value + "</value>"), rmType, false, new WebTemplateInputDefault(null, WebTemplateScalar.FromText(expected)));
+
+    [Theory]
+    [InlineData("DV_DATE", "<value></value>")]
+    [InlineData("DV_TIME", "<value> </value>")]
+    [InlineData("DV_DATE_TIME", "<value/>")]
+    public void GivenEmptyTemporalDefault_WhenMapped_ThenItIsUnmappable(string rmType, string body) =>
+        Map(Default(rmType, body), rmType).ShouldBeNull();
+
     [Fact]
     public void GivenCompleteDefault_WhenPreset_ThenTheInputsCarryItWithoutWarning()
     {

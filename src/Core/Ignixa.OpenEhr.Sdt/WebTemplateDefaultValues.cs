@@ -115,7 +115,7 @@ internal static class WebTemplateDefaultValues
                 continue;
             }
 
-            if (text is null || Parse(text, kind) is not { } scalar)
+            if (text is null || Parse(text, kind, temporal: targetRmType is "DV_DATE" or "DV_TIME" or "DV_DATE_TIME") is not { } scalar)
             {
                 return null;
             }
@@ -164,7 +164,11 @@ internal static class WebTemplateDefaultValues
             or WebTemplateInputType.Date or WebTemplateInputType.Time or WebTemplateInputType.DateTime,
     };
 
-    private static WebTemplateScalar? Parse(string text, WebTemplateScalarKind kind)
+    /// <summary>
+    /// Parses a leaf's text as <paramref name="kind"/>. Numbers, booleans and <paramref name="temporal"/> values are
+    /// trimmed (an empty temporal value is unparsable); other text is kept as written.
+    /// </summary>
+    private static WebTemplateScalar? Parse(string text, WebTemplateScalarKind kind, bool temporal)
     {
         var trimmed = text.Trim();
         return kind switch
@@ -181,6 +185,7 @@ internal static class WebTemplateDefaultValues
                 "false" or "0" => WebTemplateScalar.FromBoolean(false),
                 _ => null,
             },
+            _ when temporal => trimmed.Length == 0 ? null : WebTemplateScalar.FromText(trimmed),
             _ => WebTemplateScalar.FromText(text),
         };
     }
