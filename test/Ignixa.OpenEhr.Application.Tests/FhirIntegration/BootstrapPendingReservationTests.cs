@@ -204,6 +204,40 @@ public sealed class BootstrapPendingReservationTests : IDisposable
         await AssertNotInstalledAsync(old);
     }
 
+    // Building the engine fails, after provisioning returned and before anything is protected for the engine: the reload
+    // throws, its reservation is released (the template only it provisioned becomes replaceable), and the old engine and
+    // its protection are kept.
+    [Fact]
+    public async Task GivenAReloadWhoseEngineBuildThrows_WhenItFails_ThenItsReservationIsReleasedAndTheOldEngineAndProtectionKept()
+    {
+        _harness.CopyBloodPressure(Tenant);
+        (await _harness.BootstrapAsync(Tenant)).IsSuccess.ShouldBeTrue();
+        _harness.Registry.TryGet(Tenant, out FhirConnectTenantEngine? old).ShouldBeTrue();
+        _harness.Write(Tenant, "templates/" + CopyOptFile, CopyOptText);
+        var store = new ObservedLifecycleStore(_harness.Store, _owners);
+        var handler = new BootstrapFhirConnectHandler(
+            _harness.Settings,
+            store,
+            _harness.Upload,
+            _harness.Registry,
+            new OpenEhrApplicationOptions(),
+            _harness.Time,
+            BootstrapFhirConnectHandler.AttributesOrAbsent,
+            (_, _, templates) =>
+            {
+                // Provisioning has returned: the copy is stored and reserved for this reload alone.
+                templates.Select(template => template.TemplateId).ShouldContain(CopyTemplateId);
+                _owners.PendingOwnersHoldingAnything().ShouldHaveSingleItem();
+                throw new InvalidOperationException("Injected engine build failure.");
+            });
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => handler.HandleAsync(new BootstrapFhirConnectCommand(Tenant), CancellationToken.None)))
+            .Message.ShouldBe("Injected engine build failure.");
+
+        store.ProtectCalls(BootstrapFhirConnectHandler.ProtectionOwner).ShouldBe(0);
+        await AssertNotInstalledAsync(old);
+    }
+
     // Canceled just after the engine's templates were protected: installing and narrowing finish regardless, and the
     // reservation is released.
     [Fact]

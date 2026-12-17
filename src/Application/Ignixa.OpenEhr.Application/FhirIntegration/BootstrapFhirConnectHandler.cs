@@ -146,6 +146,7 @@ public sealed class BootstrapFhirConnectHandler
     private readonly OpenEhrApplicationOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, FileAttributes?> _attributesOrAbsent;
+    private readonly Func<TenantId, FhirConnectRepository, IReadOnlyList<OperationalTemplate>, FhirConnectTenantEngine> _buildEngine;
 
     // Null when the template store cannot replace or delete templates, so there is nothing to protect them from.
     private readonly ITemplateLifecycle? _lifecycle;
@@ -173,6 +174,10 @@ public sealed class BootstrapFhirConnectHandler
     /// when whether anything is there cannot be told. Tests replace it to make the file system change or fail at a
     /// chosen probe.
     /// </param>
+    /// <param name="buildEngine">
+    /// Builds the tenant's engine over its mappings and bootstrapped templates; null for the real build. Tests replace it to
+    /// make the build fail after provisioning.
+    /// </param>
     internal BootstrapFhirConnectHandler(
         FhirIntegrationSettings settings,
         ITemplateStore templates,
@@ -180,7 +185,8 @@ public sealed class BootstrapFhirConnectHandler
         FhirConnectEngineRegistry registry,
         OpenEhrApplicationOptions options,
         TimeProvider timeProvider,
-        Func<string, FileAttributes?> attributesOrAbsent)
+        Func<string, FileAttributes?> attributesOrAbsent,
+        Func<TenantId, FhirConnectRepository, IReadOnlyList<OperationalTemplate>, FhirConnectTenantEngine>? buildEngine = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _templates = templates ?? throw new ArgumentNullException(nameof(templates));
@@ -189,6 +195,7 @@ public sealed class BootstrapFhirConnectHandler
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _attributesOrAbsent = attributesOrAbsent ?? throw new ArgumentNullException(nameof(attributesOrAbsent));
+        _buildEngine = buildEngine ?? Build;
         _lifecycle = templates as ITemplateLifecycle;
     }
 
@@ -268,7 +275,7 @@ public sealed class BootstrapFhirConnectHandler
                 return new OpenEhrProblem.Invalid(provisionFailures);
             }
 
-            FhirConnectTenantEngine engine = Build(tenantId, mappings.Repository, parsed);
+            FhirConnectTenantEngine engine = _buildEngine(tenantId, mappings.Repository, [.. parsed.Select(opt => opt.Template)]);
             (bool installed, IReadOnlyList<string> protectionFailures) = await PublishAsync(tenantId, ticket, engine, parsed, cancellationToken).ConfigureAwait(false);
             if (protectionFailures.Count > 0)
             {
@@ -577,9 +584,8 @@ public sealed class BootstrapFhirConnectHandler
     private static string Differs(ParsedOpt opt) =>
         $"The OPT file {opt.File.Name} differs from the tenant's stored template with its template id.";
 
-    private FhirConnectTenantEngine Build(TenantId tenantId, FhirConnectRepository repository, IReadOnlyList<ParsedOpt> parsed)
+    private FhirConnectTenantEngine Build(TenantId tenantId, FhirConnectRepository repository, IReadOnlyList<OperationalTemplate> templatesOfEngine)
     {
-        OperationalTemplate[] templatesOfEngine = [.. parsed.Select(opt => opt.Template)];
         var engine = new FhirConnectEngine(
             repository,
             converter: null,
