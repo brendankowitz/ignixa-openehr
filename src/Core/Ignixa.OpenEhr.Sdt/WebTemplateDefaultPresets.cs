@@ -10,13 +10,18 @@ namespace Ignixa.OpenEhr.Sdt;
 /// <summary>
 /// Applies the template-level default values (design C.3) to the value nodes whose name-free path
 /// (<see cref="WebTemplatePath.NameFree"/>) equals the default's <see cref="WebTemplateDefaultValues.CanonicalPath"/> and whose RM type is the
-/// default's. A default that reaches no such node is reported as <c>unrepresented-constraint</c> at its path.
+/// default's. Each default is mapped (its XML parsed and charged) once, on the first such node; every further node,
+/// such as the same object under another name, reuses the mapping. A default that reaches no such node is reported as
+/// <c>unrepresented-constraint</c> at its path.
 /// </summary>
 internal sealed class WebTemplateDefaultPresets
 {
     private readonly WebTemplateGenerationContext _context;
     private readonly Dictionary<string, List<TemplateDefaultValue>> _byPath = new(StringComparer.Ordinal);
-    private readonly HashSet<TemplateDefaultValue> _applied = new(ReferenceEqualityComparer.Instance);
+
+    // The mapping of every default some node took (null when it could not be mapped). A matching node has the default's
+    // own RM type, the only one Map accepts, so the default alone identifies its mapping.
+    private readonly Dictionary<TemplateDefaultValue, WebTemplateDefaultMapping?> _mappings = new(ReferenceEqualityComparer.Instance);
 
     public WebTemplateDefaultPresets(WebTemplateGenerationContext context)
     {
@@ -43,8 +48,12 @@ internal sealed class WebTemplateDefaultPresets
 
         foreach (var value in values.Where(value => value.RmTypeName == rmType))
         {
-            inputs = WebTemplateDefaultValues.Preset(inputs, value, rmType, _context, path.Text);
-            _applied.Add(value);
+            if (!_mappings.TryGetValue(value, out var mapping))
+            {
+                _mappings[value] = mapping = WebTemplateDefaultValues.Map(value, rmType, _context, path.Text);
+            }
+
+            inputs = WebTemplateDefaultValues.Preset(inputs, mapping, _context, path.Text);
         }
 
         return inputs;
@@ -53,7 +62,7 @@ internal sealed class WebTemplateDefaultPresets
     /// <summary>Reports every default no value node took, at its canonical path.</summary>
     public void ReportUnapplied()
     {
-        foreach (var value in _context.Template.DefaultValues.Where(value => !_applied.Contains(value)))
+        foreach (var value in _context.Template.DefaultValues.Where(value => !_mappings.ContainsKey(value)))
         {
             _context.Warn(
                 WebTemplateDefaultValues.CanonicalPath(value), WebTemplateIssueCodes.UnrepresentedConstraint, WebTemplateIssueCodes.UnrepresentedConstraintMessage);

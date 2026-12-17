@@ -119,7 +119,7 @@ public class WebTemplateDefaultValuesTests
     {
         var probe = InputProbe.Unconstrained("DV_QUANTITY");
 
-        var inputs = WebTemplateDefaultValues.Preset(probe.Result.Inputs, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units>"), "DV_QUANTITY", probe.Context, probe.Path);
+        var inputs = Preset(probe, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units>"), "DV_QUANTITY");
 
         OptFixtures.Json(inputs).ShouldBe("[{\"suffix\":\"magnitude\",\"type\":\"DECIMAL\",\"defaultValue\":37.5},{\"suffix\":\"unit\",\"type\":\"TEXT\",\"defaultValue\":\"Cel\"}]");
         probe.Issues.ShouldBeEmpty();
@@ -130,8 +130,7 @@ public class WebTemplateDefaultValuesTests
     {
         var probe = InputProbe.Unconstrained("DV_QUANTITY");
 
-        var inputs = WebTemplateDefaultValues.Preset(
-            probe.Result.Inputs, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY", probe.Context, probe.Path);
+        var inputs = Preset(probe, Default("DV_QUANTITY", "<magnitude>37.5</magnitude><units>Cel</units><precision>1</precision>"), "DV_QUANTITY");
 
         OptFixtures.Json(inputs).ShouldBe("[{\"suffix\":\"magnitude\",\"type\":\"DECIMAL\",\"defaultValue\":37.5},{\"suffix\":\"unit\",\"type\":\"TEXT\",\"defaultValue\":\"Cel\"}]");
         probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
@@ -142,7 +141,7 @@ public class WebTemplateDefaultValuesTests
     {
         var probe = InputProbe.Unconstrained("DV_COUNT");
 
-        var inputs = WebTemplateDefaultValues.Preset(probe.Result.Inputs, Default("DV_COUNT", "<magnitude>three</magnitude>"), "DV_COUNT", probe.Context, probe.Path);
+        var inputs = Preset(probe, Default("DV_COUNT", "<magnitude>three</magnitude>"), "DV_COUNT");
 
         inputs.ShouldBeSameAs(probe.Result.Inputs);
         probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
@@ -153,8 +152,7 @@ public class WebTemplateDefaultValuesTests
     {
         var probe = InputProbe.Unconstrained("DV_TEXT");
 
-        var inputs = WebTemplateDefaultValues.Preset(
-            probe.Result.Inputs, Default("DV_CODED_TEXT", "<defining_code><code_string>at0011</code_string></defining_code>"), "DV_CODED_TEXT", probe.Context, probe.Path);
+        var inputs = Preset(probe, Default("DV_CODED_TEXT", "<defining_code><code_string>at0011</code_string></defining_code>"), "DV_CODED_TEXT");
 
         inputs.ShouldBeSameAs(probe.Result.Inputs);
         probe.Issues.ShouldBe([new WebTemplateIssue("/x", "unrepresented-constraint", "A template constraint is not represented in the web template.")]);
@@ -227,6 +225,52 @@ public class WebTemplateDefaultValuesTests
         context.TextUsed.ShouldBe(0);
     }
 
+    // Every leaf below an element whose name is longer than any field path is one field no input carries: its path is
+    // never built, so reading the default stays linear in its length (building each leaf's 64 Ki-character path would
+    // allocate gigabytes).
+    [Fact]
+    public void GivenDefaultWithManyLeavesBelowAVeryLongElementName_WhenMapped_ThenWhatMapsIsKeptAndTheReadStaysLinear()
+    {
+        var name = new string('n', 64 * 1024);
+        var value = Default("DV_TEXT", "<value>x</value><" + name + ">" + string.Concat(Enumerable.Repeat("<b/>", 16 * 1024)) + "</" + name + ">");
+        var context = OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure));
+
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        var mapping = WebTemplateDefaultValues.Map(value, "DV_TEXT", context, "/p").ShouldNotBeNull();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+
+        mapping.Defaults.ShouldBe([new WebTemplateInputDefault(null, WebTemplateScalar.FromText("x"))]);
+        mapping.Incomplete.ShouldBeTrue();
+        context.WorkUsed.ShouldBe(193);
+        allocated.ShouldBeLessThan(16L * 1024 * 1024);
+    }
+
+    [Theory]
+    [InlineData("<symbol><defining_code><code_string>at0015</code_string></defining_code></symbol>", false)]
+    [InlineData("<symbol><defining_code><code_string>at0015</code_string><x/></defining_code></symbol>", true)]
+    [InlineData("<symbol><defining_code><code_string>at0015</code_string><code_strings/></defining_code></symbol>", true)]
+    public void GivenOrdinalDefaultAtTheLongestFieldPath_WhenMapped_ThenItMapsAndAnyLongerLeafIsAFieldNoInputCarries(string body, bool incomplete) =>
+        ShouldMap(Default("DV_ORDINAL", body), "DV_ORDINAL", incomplete, new WebTemplateInputDefault(null, WebTemplateScalar.FromText("at0015")));
+
+    [Fact]
+    public void GivenNodeGeneratedUnderThreeNames_WhenItsDefaultIsApplied_ThenEveryNameTakesItAndItIsParsedOnce()
+    {
+        var oneWithout = Generated(withDefault: false, "only");
+        var threeWithout = Generated(withDefault: false, "first", "second", "third");
+        var one = Generated(withDefault: true, "only");
+        var three = Generated(withDefault: true, "first", "second", "third");
+
+        foreach (var name in new[] { "first", "second", "third" })
+        {
+            three.ByPath(OptXml.Cluster + "/items[at0001,'" + name + "']/value").InputsJson().ShouldBe("[{\"type\":\"INTEGER\",\"defaultValue\":7}]");
+        }
+
+        three.Warnings().ShouldBeEmpty();
+
+        // Parsing the default costs 9 units, once however many names the node has; applying it costs 1 per node it presets.
+        (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits).ShouldBe((32, 44, 32 + 9 + 1, 44 + 9 + 3));
+    }
+
     [Fact]
     public void GivenDefaultOfAnotherType_WhenMapped_ThenNothingIsParsedOrCharged()
     {
@@ -292,6 +336,27 @@ public class WebTemplateDefaultValuesTests
 
     private static WebTemplateDefaultMapping? Map(TemplateDefaultValue value, string targetRmType) =>
         WebTemplateDefaultValues.Map(value, targetRmType, OptFixtures.Context(OptFixtures.Load(OptFixtures.BloodPressure)), "/p");
+
+    private static IReadOnlyList<WebTemplateInput> Preset(InputProbe probe, TemplateDefaultValue value, string targetRmType) =>
+        WebTemplateDefaultValues.Preset(
+            probe.Result.Inputs, WebTemplateDefaultValues.Map(value, targetRmType, probe.Context, probe.Path), probe.Context, probe.Path);
+
+    /// <summary>
+    /// Generates a cluster whose count element is named by <paramref name="names"/>, with a 9,000-space-padded default of 7
+    /// on its value when <paramref name="withDefault"/>.
+    /// </summary>
+    private static WebTemplate Generated(bool withDefault, params string[] names)
+    {
+        var defaultValue =
+            "<attributes><rm_attribute_name>value</rm_attribute_name>"
+            + "<children><default_value xsi:type=\"DV_COUNT\"><magnitude>" + new string(' ', 9000) + "7</magnitude></default_value></children>"
+            + "<differential_path>[openEHR-EHR-COMPOSITION.sdt_inline.v1]/content[openEHR-EHR-CLUSTER.sdt_inline.v1]/items[at0001]</differential_path></attributes>";
+        var xml = OptXml.Template(
+            OptXml.Element("at0001", "DV_COUNT", OptXml.NameList(false, names)),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Counted"),
+            constraints: withDefault ? defaultValue : string.Empty);
+        return WebTemplateGenerator.Generate(OptFixtures.Parse(xml));
+    }
 
     private static void ShouldMap(TemplateDefaultValue value, string targetRmType, bool incomplete, params WebTemplateInputDefault[] expected)
     {
