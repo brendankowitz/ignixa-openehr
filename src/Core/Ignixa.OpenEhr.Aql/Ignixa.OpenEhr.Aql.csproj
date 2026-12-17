@@ -11,4 +11,13 @@
     <PackageTags>$(PackageTags);aql</PackageTags>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Superpower" />
+  </ItemGroup>
+
+  <!-- Temporary: the differential tests compare the Superpower parser against the legacy parser until it is retired. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Aql.Tests" />
+  </ItemGroup>
+
 </Project>
