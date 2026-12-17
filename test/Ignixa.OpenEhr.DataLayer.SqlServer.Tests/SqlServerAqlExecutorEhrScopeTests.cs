@@ -93,30 +93,40 @@ public sealed class SqlServerAqlExecutorEhrScopeTests(SqlServerTestDatabases dat
         }
 
         Dictionary<string, object?> parameters = new() { ["ehrId"] = target.ToString("D") };
-        EhrScopedAqlCase[] queries =
+        // Each composition holds one blood pressure observation with two events, so a row per event is twice a row per composition.
+        const int EventRows = LargeCompositions * 2;
+        (EhrScopedAqlCase Query, int Rows)[] queries =
         [
-            new(
-                "events ordered by name and time",
-                "SELECT c/name/value, " + EhrScopedAqlCases.EventTime + ", " + EhrScopedAqlCases.Systolic,
-                BpContains,
-                OrderBy: "c/name/value, " + EhrScopedAqlCases.EventTime),
-            new(
-                "systolic descending",
-                "SELECT c/name/value, " + EhrScopedAqlCases.Systolic,
-                BpContains,
-                OrderBy: EhrScopedAqlCases.Systolic + " DESC, c/name/value"),
-            new("unordered", "SELECT c/name/value", "COMPOSITION c"),
+            (
+                new(
+                    "events ordered by name and time",
+                    "SELECT c/name/value, " + EhrScopedAqlCases.EventTime + ", " + EhrScopedAqlCases.Systolic,
+                    BpContains,
+                    OrderBy: "c/name/value, " + EhrScopedAqlCases.EventTime),
+                EventRows),
+            (
+                new(
+                    "systolic descending",
+                    "SELECT c/name/value, " + EhrScopedAqlCases.Systolic,
+                    BpContains,
+                    OrderBy: EhrScopedAqlCases.Systolic + " DESC, c/name/value"),
+                EventRows),
+            (new("unordered", "SELECT c/name/value", "COMPOSITION c"), LargeCompositions),
         ];
 
-        foreach (EhrScopedAqlCase query in queries)
+        foreach ((EhrScopedAqlCase query, int rows) in queries)
         {
+            // Offset 60 is past the end of the 45-row query: an empty late page must match too.
             foreach ((int fetch, int offset) in new[] { (10, 0), (10, 10), (7, 37), (25, 60), (100, 0) })
             {
                 IReadOnlyList<IReadOnlyList<object?>> page = RowsOf(await ExecuteAsync(database, query.Scoped, parameters, fetch, offset));
                 IReadOnlyList<IReadOnlyList<object?>> expected = RowsOf(await ExecuteAsync(database, query.FilteredInWhere, parameters, fetch, offset));
 
-                page.ShouldBe(expected, $"{query.Name} fetch {fetch} offset {offset}");
-                page.ShouldNotBeEmpty($"{query.Name} fetch {fetch} offset {offset}");
+                int expectedCount = Math.Clamp(rows - offset, 0, fetch);
+                string label = $"{query.Name} fetch {fetch} offset {offset}";
+                page.Count.ShouldBe(expectedCount, label);
+                expected.Count.ShouldBe(expectedCount, label);
+                page.ShouldBe(expected, label);
             }
         }
     }
