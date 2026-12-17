@@ -34,5 +34,11 @@ namespace Ignixa.OpenEhr.Domain;
 /// commit taking the locks of every template its contribution states in ordinal order of template id, so two commits never
 /// wait on each other in opposite orders.
 /// </para>
+/// <para>
+/// The revision compared is taken once, when the template is stored (added or replaced), and kept with it: a store reads
+/// the stored revision under its lock or transaction rather than encoding and hashing the OPT text (which can be large) on
+/// every commit. The in-memory store keeps it beside the record, published with it; a SQL store keeps it in a column
+/// written in the same statement as the text.
+/// </para>
 /// </remarks>
 public interface IEnforcesTemplateRevisions : IOpenEhrUnitOfWork;

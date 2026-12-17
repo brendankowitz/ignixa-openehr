@@ -34,7 +34,8 @@ internal sealed class TenantState
     // Versioned object uids are unique within a tenant (a primary key), whichever EHR owns the object.
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
-    private readonly Dictionary<string, TemplateRecord> _templates = new(StringComparer.Ordinal);
+    // Each template with the revision of its text, taken when it was stored (StoredTemplate), so commits never hash text.
+    private readonly Dictionary<string, StoredTemplate> _templates = new(StringComparer.Ordinal);
 
     // The number of stored COMPOSITION versions naming each template id (ordinal), from their stored snapshots: a template
     // with a count is referenced (ITemplateLifecycle). Versions are never removed, so a count only grows.
@@ -203,9 +204,10 @@ internal sealed class TenantState
 
     public bool AddTemplate(TemplateRecord template)
     {
+        StoredTemplate stored = StoredTemplate.Of(template);
         lock (_gate)
         {
-            return _templates.TryAdd(template.TemplateId, template);
+            return _templates.TryAdd(template.TemplateId, stored);
         }
     }
 
@@ -213,7 +215,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.GetValueOrDefault(templateId);
+            return _templates.GetValueOrDefault(templateId)?.Record;
         }
     }
 
@@ -221,7 +223,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
+            return _templates.Values.Select(t => t.Record).OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
         }
     }
 
@@ -230,7 +232,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
+            return _templates.Values.Select(t => t.Record).OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
         }
     }
 
@@ -238,6 +240,7 @@ internal sealed class TenantState
     // apply between the check and the change.
     public TemplateChangeResult ReplaceTemplate(TemplateRecord replacement)
     {
+        StoredTemplate stored = StoredTemplate.Of(replacement);
         lock (_gate)
         {
             if (CheckTemplateChange(replacement.TemplateId) is { } refused)
@@ -245,8 +248,8 @@ internal sealed class TenantState
                 return refused;
             }
 
-            TemplateRecord previous = _templates[replacement.TemplateId];
-            _templates[replacement.TemplateId] = replacement;
+            TemplateRecord previous = _templates[replacement.TemplateId].Record;
+            _templates[replacement.TemplateId] = stored;
             return new TemplateChangeResult.Replaced(previous);
         }
     }
@@ -260,8 +263,8 @@ internal sealed class TenantState
                 return refused;
             }
 
-            _templates.Remove(templateId, out TemplateRecord? previous);
-            return new TemplateChangeResult.Deleted(previous!);
+            _templates.Remove(templateId, out StoredTemplate? previous);
+            return new TemplateChangeResult.Deleted(previous!.Record);
         }
     }
 
@@ -780,7 +783,7 @@ internal sealed class TenantState
 
         foreach ((string templateId, TemplateRevision revision) in expected.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
-            if (!_templates.TryGetValue(templateId, out TemplateRecord? template) || TemplateRevision.Of(template.OptXml) != revision)
+            if (!_templates.TryGetValue(templateId, out StoredTemplate? template) || template.Revision != revision)
             {
                 return new CommitResult.TemplateChanged(templateId);
             }

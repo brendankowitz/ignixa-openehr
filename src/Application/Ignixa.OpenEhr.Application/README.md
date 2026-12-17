@@ -334,7 +334,9 @@ DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit o
 store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). The referenced check needs the
 template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
 ordinally (not with `=`, which ignores trailing spaces). The revision is `TemplateRevision.Of` of the stored `nvarchar`
-text (or a stored hash written through it). A transaction under ordinary isolation does not serialise the lifecycle with
+text, taken once when the template is added or replaced and stored with it (a column written in the same statement), so
+a commit compares the stored revision under its lock instead of encoding and hashing OPT bodies on every commit (the
+in-memory store keeps it beside the record). A transaction under ordinary isolation does not serialise the lifecycle with
 commits: both must take an exclusive lock per tenant and template id for their whole transaction (for example
 `sp_getapplock` on a resource naming both), a commit taking the locks of all its stated templates in ordinal order of
 template id.
