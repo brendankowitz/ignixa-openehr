@@ -1,0 +1,196 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Sdt;
+
+/// <summary>
+/// The state shared by one web template generation: the effective languages, term lookup, the warnings and the
+/// node, work and text budgets. Every charge happens before the work or text it pays for, and a charge that would
+/// pass a limit throws <see cref="WebTemplateGenerationException"/> instead, so no partial result escapes.
+/// Not thread-safe: one generation owns one context.
+/// </summary>
+internal sealed class WebTemplateGenerationContext
+{
+    private const string FallbackLanguage = "en";
+    private const string DescriptionItem = "description";
+
+    // Terms of the template and component ontologies by (archetype id, language). Ontologies that repeat an
+    // archetype id are merged, first definition winning, so a lookup costs one probe however the OPT is shaped.
+    private readonly Dictionary<(string ArchetypeId, string Language), IReadOnlyDictionary<string, ArchetypeTerm>> _ontologyTerms = [];
+
+    /// <summary>Creates the context and records <c>no-template-language</c> when the template declares no language.</summary>
+    public WebTemplateGenerationContext(OperationalTemplate template, WebTemplateOptions options)
+    {
+        Template = template;
+        Options = options;
+
+        var ontologyLanguages = new SortedSet<string>(StringComparer.Ordinal);
+        var merged = new HashSet<(string, string)>();
+        foreach (var ontology in new[] { template.Ontology }.Concat(template.ComponentOntologies).OfType<ArchetypeOntology>())
+        {
+            foreach (var (language, terms) in ontology.TermDefinitions)
+            {
+                ontologyLanguages.Add(language);
+                AddOntologyTerms((ontology.ArchetypeId, language), terms, merged);
+            }
+        }
+
+        DefaultLanguage = template.Language?.CodeString ?? options.DefaultLanguage ?? ontologyLanguages.FirstOrDefault() ?? FallbackLanguage;
+        Languages = [DefaultLanguage, .. ontologyLanguages.Where(language => language != DefaultLanguage)];
+        if (template.Language is null)
+        {
+            Warn("/", WebTemplateIssueCodes.NoTemplateLanguage, WebTemplateIssueCodes.NoTemplateLanguageMessage);
+        }
+    }
+
+    public OperationalTemplate Template { get; }
+
+    public WebTemplateOptions Options { get; }
+
+    /// <summary>
+    /// Gets the language labels default to: the template's language, else <see cref="WebTemplateOptions.DefaultLanguage"/>,
+    /// else the ordinally first ontology language, else <c>en</c>. The archetype roots' own term definitions are in it.
+    /// </summary>
+    public string DefaultLanguage { get; }
+
+    /// <summary>Gets the default language, then every other ontology language in ordinal order.</summary>
+    public IReadOnlyList<string> Languages { get; }
+
+    public WebTemplateDiagnostics Diagnostics { get; } = new();
+
+    public int NodesUsed { get; private set; }
+
+    public int WorkUsed { get; private set; }
+
+    public long TextUsed { get; private set; }
+
+    /// <summary>Counts <paramref name="count"/> created nodes (web template nodes or input list items) against <see cref="WebTemplateOptions.MaxNodes"/>.</summary>
+    public void ChargeNodes(int count, string path)
+    {
+        if (count > Options.MaxNodes - NodesUsed)
+        {
+            throw Refusal(path, WebTemplateIssueCodes.NodeLimit, WebTemplateIssueCodes.NodeLimitMessage);
+        }
+
+        NodesUsed += count;
+    }
+
+    /// <summary>Counts <paramref name="units"/> of work against <see cref="WebTemplateOptions.MaxWorkUnits"/>; call before doing the work.</summary>
+    public void ChargeWork(int units, string path)
+    {
+        if (units > Options.MaxWorkUnits - WorkUsed)
+        {
+            throw Refusal(path, WebTemplateIssueCodes.WorkLimit, WebTemplateIssueCodes.WorkLimitMessage);
+        }
+
+        WorkUsed += units;
+    }
+
+    /// <summary>Counts the length of generated <paramref name="text"/> against <see cref="WebTemplateOptions.MaxTextCharacters"/> and returns it.</summary>
+    public string ChargeText(string text, string path)
+    {
+        if (text.Length > Options.MaxTextCharacters - TextUsed)
+        {
+            throw Refusal(path, WebTemplateIssueCodes.TextLimit, WebTemplateIssueCodes.TextLimitMessage);
+        }
+
+        TextUsed += text.Length;
+        return text;
+    }
+
+    /// <summary>Records a warning at <paramref name="path"/> (the root's empty path is reported as <c>/</c>).</summary>
+    public void Warn(string path, string code, string message) => Diagnostics.Warn(IssuePath(path), code, message);
+
+    /// <summary>
+    /// Looks up <paramref name="code"/> in the terms of <paramref name="owner"/> for <paramref name="language"/>, for one
+    /// work unit: the root's own term definitions serve the default language, then the template and component
+    /// ontologies whose archetype id is the owner's. Text is never borrowed from another language or archetype.
+    /// </summary>
+    public ArchetypeTerm? FindTerm(CArchetypeRoot owner, string code, string language, string path)
+    {
+        ChargeWork(1, path);
+        if (language == DefaultLanguage && owner.TermDefinitions.TryGetValue(code, out var own))
+        {
+            return own;
+        }
+
+        return _ontologyTerms.TryGetValue((owner.ArchetypeId, language), out var terms) ? terms.GetValueOrDefault(code) : null;
+    }
+
+    /// <summary>Looks <paramref name="code"/> up in every language and charges the localized maps as generated text.</summary>
+    public WebTemplateLocalizedTerm Localize(CArchetypeRoot owner, string code, string path)
+    {
+        string? defaultText = null;
+        var texts = new List<KeyValuePair<string, string>>();
+        var descriptions = new List<KeyValuePair<string, string>>();
+        foreach (var language in Languages)
+        {
+            var term = FindTerm(owner, code, language, path);
+            if (term?.Text is { } text)
+            {
+                texts.Add(Entry(language, text, path));
+                if (language == DefaultLanguage)
+                {
+                    defaultText = text;
+                }
+            }
+
+            if (term?.Items.GetValueOrDefault(DescriptionItem) is { } description)
+            {
+                descriptions.Add(Entry(language, description, path));
+            }
+        }
+
+        return new WebTemplateLocalizedTerm(defaultText, texts.ToReadOnlyMap(), descriptions.ToReadOnlyMap());
+    }
+
+    /// <summary>
+    /// Returns the openEHR terminology rubric from <see cref="WebTemplateOptions.OpenEhrTermRubrics"/>, charged as a
+    /// term lookup, or <see langword="null"/> when there is no rubric source or it has no rubric.
+    /// </summary>
+    public string? Rubric(string code, string language, string path)
+    {
+        if (Options.OpenEhrTermRubrics is not { } rubrics)
+        {
+            return null;
+        }
+
+        ChargeWork(1, path);
+        return rubrics.Rubric(code, language) is { } rubric ? ChargeText(rubric, path) : null;
+    }
+
+    /// <summary>Charges a localized map entry (its language key and its value) as generated text.</summary>
+    public KeyValuePair<string, string> Entry(string language, string value, string path) =>
+        new(ChargeText(language, path), ChargeText(value, path));
+
+    private static string IssuePath(string path) => path.Length == 0 ? "/" : path;
+
+    private static WebTemplateGenerationException Refusal(string path, string code, string message) =>
+        new(new WebTemplateIssue(IssuePath(path), code, message));
+
+    private void AddOntologyTerms(
+        (string ArchetypeId, string Language) key,
+        IReadOnlyDictionary<string, ArchetypeTerm> terms,
+        HashSet<(string, string)> merged)
+    {
+        if (!_ontologyTerms.TryGetValue(key, out var existing))
+        {
+            _ontologyTerms[key] = terms;
+            return;
+        }
+
+        var combined = merged.Add(key)
+            ? new Dictionary<string, ArchetypeTerm>(existing, StringComparer.Ordinal)
+            : (Dictionary<string, ArchetypeTerm>)existing;
+        foreach (var (code, term) in terms)
+        {
+            combined.TryAdd(code, term);
+        }
+
+        _ontologyTerms[key] = combined;
+    }
+}
