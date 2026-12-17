@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -30,6 +32,9 @@ public sealed class AqlMatchesUri : AqlCondition
     public AqlIdentifiedPath Left { get; }
 
     public string Uri { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitMatchesUri(this, context);
 
     internal override string Render() => $"{Left} MATCHES {{{Uri}}}";
 }

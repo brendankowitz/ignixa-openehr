@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -115,6 +117,9 @@ public sealed class AqlClassExpression : AqlContainment
     public AqlVersionSelector? VersionSelector { get; }
 
     public AqlContainment? Contains { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitClassExpression(this, context);
 
     /// <summary>
     /// Returns a copy with <paramref name="ehrId"/> set; used to bind an implicit EHR id. Replaces any existing

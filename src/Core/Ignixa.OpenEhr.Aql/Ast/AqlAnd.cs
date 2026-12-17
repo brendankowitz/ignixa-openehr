@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -21,6 +22,9 @@ public sealed class AqlAnd : AqlCondition
     }
 
     public ImmutableArray<AqlCondition> Operands { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitAnd(this, context);
 
     internal override int Binding => AndBinding;
 

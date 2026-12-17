@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -18,4 +20,10 @@ public abstract class AqlNode
 
     /// <summary>Where the node starts in the query text, or <see cref="AqlPosition.None"/> when synthesized.</summary>
     public AqlPosition Position { get; }
+
+    /// <summary>
+    /// Calls the <paramref name="visitor"/> method for this node's own type and returns its result. The node does not
+    /// walk its children; that is the visitor's choice (see <see cref="DefaultAqlExpressionVisitor{TContext, TOutput}"/>).
+    /// </summary>
+    public abstract TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context);
 }

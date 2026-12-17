@@ -12,7 +12,8 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 /// <summary>
 /// The openEHR conformance (CNF) robot suite's AQL: the valid-query JSON fixtures, and the queries written inline in
 /// its keyword file. The inline set includes one deliberate exception, a TIMEWINDOW query: AQL 1.1 removed
-/// TIMEWINDOW, so it stays a syntax error.
+/// TIMEWINDOW, so it stays a syntax error. Every query that parses is also compared node by node with
+/// <see cref="LegacyParserStructures.Cnf"/>, which the legacy parser generated.
 /// </summary>
 public partial class CnfCorpusTests
 {
@@ -51,12 +52,12 @@ public partial class CnfCorpusTests
     [MemberData(nameof(JsonFixtures))]
     public void GivenValidJsonFixture_WhenParsed_ThenItParsesAndItsRenderingParsesToTheSameText(string file)
     {
-        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(Resource("test_data_sets/query/aql_queries_valid"), file)));
-        string text = document.RootElement.GetProperty("q").GetString().ShouldNotBeNull();
+        string text = JsonFixtureQuery(file);
 
         AqlQuery query = Aql.Parse(text);
 
         Aql.Parse(query.ToString()).ToString().ShouldBe(query.ToString());
+        AqlStructure.Canonical(query).ShouldBe(LegacyParserStructures.Cnf[text]);
     }
 
     [Fact]
@@ -72,6 +73,17 @@ public partial class CnfCorpusTests
         AqlQuery query = Aql.Parse(text);
 
         Aql.Parse(query.ToString()).ToString().ShouldBe(query.ToString());
+        AqlStructure.Canonical(query).ShouldBe(LegacyParserStructures.Cnf[text]);
+    }
+
+    // The fixtures hold exactly the corpus queries that parse, so none can drop out of the structural comparison.
+    [Fact]
+    public void GivenLegacyStructureFixtures_WhenListed_ThenTheyCoverExactlyTheCorpusQueriesThatParse()
+    {
+        string[] parsing = JsonFixtureFiles().Select(JsonFixtureQuery).Concat(ReadInlineQueries().Where(q => !IsTimeWindow(q))).ToArray();
+
+        parsing.Length.ShouldBe(22);
+        LegacyParserStructures.Cnf.Keys.Order(StringComparer.Ordinal).ShouldBe(parsing.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -111,8 +123,15 @@ public partial class CnfCorpusTests
         queries.ShouldAllBe(q => Aql.Parse(q).Features.Contains(AqlFeature.Top) && Aql.Parse(q).Features.Contains(AqlFeature.EhrMetadataPath));
     }
 
-    private static string[] JsonFixtureFiles() =>
+    internal static string[] JsonFixtureFiles() =>
         Directory.EnumerateFiles(Resource("test_data_sets/query/aql_queries_valid"), "*.json").Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>The <c>q</c> property of a valid-query JSON fixture.</summary>
+    internal static string JsonFixtureQuery(string file)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(Resource("test_data_sets/query/aql_queries_valid"), file)));
+        return document.RootElement.GetProperty("q").GetString().ShouldNotBeNull();
+    }
 
     private static bool IsTimeWindow(string query) => query.Contains("TIMEWINDOW", StringComparison.OrdinalIgnoreCase);
 
@@ -120,7 +139,7 @@ public partial class CnfCorpusTests
     /// Each keyword-file line holding a query, from its first <c>select </c> to the end of the line, without a trailing
     /// literal <c>\n\n</c>, with every <c>${variable}</c> replaced by a fixed id; duplicates removed, in file order.
     /// </summary>
-    private static IReadOnlyList<string> ReadInlineQueries()
+    internal static IReadOnlyList<string> ReadInlineQueries()
     {
         List<string> queries = new List<string>();
         foreach (string line in File.ReadLines(Resource("keywords/aql_query_keywords.robot")))
