@@ -66,9 +66,9 @@ A consumer that must not mis-execute queries should check `Features` against a p
 
 ### Visitors
 
-Every concrete AST node implements `Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput>, TContext)`, which calls the node's own method (`VisitQuery`, `VisitComparison`, ...) and returns its result. Derive from `DefaultAqlExpressionVisitor<TContext, TOutput>` to walk the whole tree: each method visits the node's children in rendering order with the same context and returns `default`, so override only the nodes you need and call the base method to keep descending. `AqlQuery.Features` is itself built this way.
+Every concrete AST node implements `Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput>, TContext)`, which calls the node's own method (`VisitQuery`, `VisitComparison`, ...) and returns its result. Derive from `DefaultAqlExpressionVisitor<TContext, TOutput>` to walk the whole tree: each method visits the node's children in rendering order with the same context and returns `default`, so override only the nodes you need and call the base method to keep descending. `AqlQuery.Features` does not inherit this walk: its scanner implements `IAqlExpressionVisitor` directly with an explicit stack, so every node type must be classified there explicitly.
 
-The default walk is recursive. It is safe on anything `AqlParser` accepts, because parsed nesting is bounded by `MaxNestingDepth` (see Limits), but an AST built in code can be arbitrarily deeper and is not guaranteed stack-safe: do not run the default walk on untrusted programmatic trees, and keep a visitor that must handle them iterative, as the feature scan does. A node shared under several parents is visited once per parent.
+The default walk is recursive. It is safe on anything `AqlParser` accepts, because parsed nesting is bounded by `MaxNestingDepth` (see Limits), but an AST built in code can be arbitrarily deeper and is not guaranteed stack-safe: do not run the default walk on untrusted programmatic trees, and keep a visitor that must handle them iterative, as the feature scan is. A node shared under several parents is visited once per parent.
 
 ### EHR id binding
 

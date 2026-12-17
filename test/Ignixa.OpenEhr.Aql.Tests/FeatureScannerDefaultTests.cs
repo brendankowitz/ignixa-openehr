@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Aql.Visitors;
 using static Ignixa.OpenEhr.Aql.Ast.AqlFeature;
 
 namespace Ignixa.OpenEhr.Aql.Tests;
@@ -160,6 +161,19 @@ public class FeatureScannerDefaultTests
         AqlQuery query = Query(Select(call));
 
         Should.Throw<InvalidOperationException>(() => query.Features);
+    }
+
+    [Fact]
+    public void GivenScanner_WhenVisitorMethodsResolved_ThenEveryOneIsImplementedByTheScannerItself()
+    {
+        // A method inherited from a default walk would let a future node type be scanned without being classified.
+        // The scanner is internal and the test assembly has no access to it, so it is found by name.
+        Type scanner = typeof(AqlQuery).Assembly.GetType("Ignixa.OpenEhr.Aql.Ast.AqlFeatureScanner", throwOnError: true)!;
+        Type visitor = scanner.GetInterfaces().Single(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IAqlExpressionVisitor<,>));
+        InterfaceMapping map = scanner.GetInterfaceMap(visitor);
+
+        map.TargetMethods.ShouldNotBeEmpty();
+        map.TargetMethods.ShouldAllBe(method => method.DeclaringType == scanner);
     }
 
     private static AqlQuery Query(AqlSelect select) =>
