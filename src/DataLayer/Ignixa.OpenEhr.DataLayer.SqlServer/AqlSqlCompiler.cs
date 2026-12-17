@@ -5,6 +5,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using System.Data.SqlTypes;
 using System.Globalization;
 using System.Text;
 using Ignixa.OpenEhr.Aql.Ast;
@@ -74,6 +75,7 @@ internal sealed partial class AqlSqlCompiler
     private readonly Dictionary<string, ValueRef> _scalars = new(StringComparer.Ordinal);
     private readonly HashSet<string> _repeated = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _logical = new(StringComparer.Ordinal);
+    private readonly DateTimeOffset _now;
     private LeafScope? _leaf;
     private OperandTrace? _trace;
     private int _aliasCounter;
@@ -84,6 +86,10 @@ internal sealed partial class AqlSqlCompiler
         _query = query;
         _arguments = arguments;
         _cancellationToken = cancellationToken;
+
+        // Read once, to the millisecond AQL date-times carry, so every temporal call in the query agrees.
+        DateTimeOffset now = DateTimeOffset.Now;
+        _now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond));
     }
 
     /// <summary>
@@ -121,7 +127,9 @@ internal sealed partial class AqlSqlCompiler
         or AqlFeature.Comparison or AqlFeature.Like or AqlFeature.MatchesValues
         or AqlFeature.OrderBy or AqlFeature.Limit or AqlFeature.Offset
         or AqlFeature.Version or AqlFeature.VersionedObject or AqlFeature.LatestVersion or AqlFeature.AllVersions
-        or AqlFeature.VersionPredicate or AqlFeature.ClassPredicate or AqlFeature.EhrMetadataPath;
+        or AqlFeature.VersionPredicate or AqlFeature.ClassPredicate or AqlFeature.EhrMetadataPath
+        or AqlFeature.StringFunction or AqlFeature.NumericFunction or AqlFeature.TemporalFunction
+        or AqlFeature.FunctionColumn or AqlFeature.FunctionComparison;
 
     private static string Symbol(AqlComparisonOperator op) => op switch
     {
@@ -988,6 +996,9 @@ internal sealed partial class AqlSqlCompiler
                 case AqlIdentifiedPath path:
                     Projected(path);
                     break;
+                case AqlFunctionCall call:
+                    JoinCallPaths(call);
+                    break;
             }
         }
 
@@ -1122,6 +1133,7 @@ internal sealed partial class AqlSqlCompiler
         AqlComparison comparison => Comparison(comparison.Left, comparison.Operator, Operand(comparison.Right)),
         AqlLike like => Like(like),
         AqlMatches matches => Matches(matches),
+        AqlFunctionComparison comparison => FunctionComparison(comparison),
         _ => throw new AqlNotSupportedException($"The condition {condition} is not supported."),
     };
 
@@ -1242,9 +1254,9 @@ internal sealed partial class AqlSqlCompiler
         AqlColumn[] columns = [.. _query.Select.Columns];
         bool aggregate = columns.Any(c => c.Expression is AqlAggregate);
         bool backward = TopIsBackward();
-        if (aggregate && columns.Any(c => c.Expression is AqlIdentifiedPath))
+        if (aggregate && columns.Any(c => c.Expression is AqlIdentifiedPath or AqlFunctionCall))
         {
-            throw new AqlNotSupportedException("Mixing an aggregate with a path column is not supported (there is no GROUP BY); select only aggregates and literals, or only paths and literals.");
+            throw new AqlNotSupportedException("Mixing an aggregate with a path or function column is not supported (there is no GROUP BY); select only aggregates and literals, or only paths, functions and literals.");
         }
 
         if (aggregate && !_query.OrderBy.IsDefaultOrEmpty)
@@ -1280,6 +1292,13 @@ internal sealed partial class AqlSqlCompiler
                     }
 
                     outputs.Add((-1, parameter));
+                    break;
+                case AqlFunctionCall call:
+                    ValueRef result = FunctionColumn(call);
+                    resultColumns.Add(new AqlResultColumn(name, null));
+                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
+                    outputs.Add((selectedPaths.Count, null));
+                    selectedPaths.Add(("#fn" + i.ToString(CultureInfo.InvariantCulture), result));
                     break;
                 default:
                     var path = (AqlIdentifiedPath)column.Expression;
@@ -1597,8 +1616,15 @@ internal sealed partial class AqlSqlCompiler
 
     private string Text(string value) => AddParameter(n => SqlParameters.NVarCharMax(n, value));
 
+    // Bound as a SqlDecimal already at scale 18: SqlClient rescales a System.Decimal in System.Decimal arithmetic,
+    // which overflows for magnitudes of 1e10 and over, while every value in the domain fits decimal(38,18).
     private string Decimal(decimal value) =>
-        AddParameter(n => new SqlParameter(n, SqlDbType.Decimal) { Precision = 38, Scale = 18, Value = value });
+        AddParameter(n => new SqlParameter(n, SqlDbType.Decimal)
+        {
+            Precision = 38,
+            Scale = 18,
+            SqlValue = SqlDecimal.ConvertToPrecScale(new SqlDecimal(value), 38, 18),
+        });
 
     private string Instant(DateTimeOffset value) =>
         AddParameter(n => new SqlParameter(n, SqlDbType.DateTimeOffset) { Scale = 7, Value = value });

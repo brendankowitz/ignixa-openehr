@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
+using System.Data.SqlTypes;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -15,13 +16,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class AqlSqlCompilerAdmissionTests
 {
     [Theory]
-    [InlineData("SELECT LENGTH(c/name/value) FROM COMPOSITION c", nameof(AqlFeature.StringFunction))]
-    [InlineData("SELECT ABS(-1) FROM COMPOSITION c", nameof(AqlFeature.NumericFunction))]
-    [InlineData("SELECT CURRENT_DATE() FROM COMPOSITION c", nameof(AqlFeature.TemporalFunction))]
     [InlineData("SELECT TERMINOLOGY('lookup', 'local', 'code=x') FROM COMPOSITION c", nameof(AqlFeature.TerminologyFunction))]
-    [InlineData("SELECT MOD(3, 2) FROM COMPOSITION c", nameof(AqlFeature.FunctionColumn))]
-    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE LENGTH(c/name/value) = 1", nameof(AqlFeature.FunctionComparison))]
-    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = CURRENT_DATE()", nameof(AqlFeature.FunctionComparison))]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = TERMINOLOGY('lookup', 'local', 'code=x')", nameof(AqlFeature.TerminologyFunction))]
+    [InlineData("SELECT LENGTH(TERMINOLOGY('lookup', 'local', 'code=x')) FROM COMPOSITION c", nameof(AqlFeature.TerminologyFunction))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {terminology://local/codes}", nameof(AqlFeature.MatchesUri))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES TERMINOLOGY('expand', 'local', 'set=x')", nameof(AqlFeature.MatchesTerminology))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'x', TERMINOLOGY('expand', 'local', 'set=x')}", nameof(AqlFeature.MatchesTerminology))]
@@ -63,7 +60,9 @@ public sealed class AqlSqlCompilerAdmissionTests
             compiled.Sql.ShouldNotContain(fragment, Case.Insensitive);
         }
 
-        SqlParameter Bound(object value) => compiled.Parameters.Single(p => Equals(p.Value, value));
+        // Decimals are bound as SqlDecimal at the exact (38,18) domain, so compare their numeric value.
+        SqlParameter Bound(object value) =>
+            compiled.Parameters.Single(p => Equals(p.Value is SqlDecimal exact ? exact.Value : p.Value, value));
         Bound("zq-literal").SqlDbType.ShouldBe(SqlDbType.NVarChar);
         Bound(4242L).SqlDbType.ShouldBe(SqlDbType.BigInt);
         Bound(2.5m).SqlDbType.ShouldBe(SqlDbType.Decimal);

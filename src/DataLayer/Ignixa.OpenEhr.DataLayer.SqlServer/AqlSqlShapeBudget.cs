@@ -13,20 +13,29 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     // Lowering and AST diagnostic formatting still recurse. This ceiling is independent of the configurable widths.
     private const int MaxDepth = 24;
 
+    // Calls nested inside calls. Each level adds a derived table to the statement.
+    private const int MaxFunctionNesting = 8;
+
     private int _containmentLeft = options.MaxContainmentNodes;
     private int _joinsLeft = options.MaxJoinUnits;
     private int _termsLeft = options.MaxPredicateTerms;
+    private int _projectedLeft = options.MaxProjectedPaths;
 
     public void Check(AqlQuery query, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        int projected = options.MaxProjectedPaths;
-        Spend(ref projected, (long)query.Select.Columns.Length + query.OrderBy.Length, "projected paths");
+        Spend(ref _projectedLeft, (long)query.Select.Columns.Length + query.OrderBy.Length, "projected paths");
         Walk<AqlContainment>(query.From, node => CheckContainment(node, cancellationToken), cancellationToken);
 
         foreach (AqlColumn column in query.Select.Columns)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (column.Expression is AqlFunctionCall call)
+            {
+                CheckOperand(call, projected: true, cancellationToken);
+                continue;
+            }
+
             CheckPath(column.Expression switch
             {
                 AqlIdentifiedPath path => path,
@@ -105,10 +114,45 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
                 Spend(ref _termsLeft, matches.Values.Length - 1, "predicate terms");
                 CheckPath(matches.Left, cancellationToken, matches.Values.Length);
                 break;
+            case AqlFunctionComparison comparison:
+                CheckOperand(comparison.Left, projected: false, cancellationToken);
+                CheckOperand(comparison.Right, projected: false, cancellationToken);
+                break;
         }
 
         return [];
     }
+
+    /// <summary>
+    /// Charges a call and every call nested in it: a predicate term for the call and each argument, nesting up to
+    /// <see cref="MaxFunctionNesting"/>, and each path argument's steps as join work. A selected call's path arguments
+    /// are also projected, so each spends a projected path.
+    /// </summary>
+    private void CheckOperand(AqlOperand operand, bool projected, CancellationToken cancellationToken) =>
+        Walk(
+            operand,
+            node =>
+            {
+                switch (node)
+                {
+                    case AqlFunctionCall call:
+                        Spend(ref _termsLeft, 1L + call.Arguments.Length, "predicate terms");
+                        return call.Arguments;
+                    case AqlIdentifiedPath path:
+                        if (projected)
+                        {
+                            Spend(ref _projectedLeft, 1, "projected paths");
+                        }
+
+                        CheckPath(path, cancellationToken);
+                        break;
+                }
+
+                return [];
+            },
+            cancellationToken,
+            MaxFunctionNesting + 1,
+            "function nesting");
 
     private void CheckPath(AqlIdentifiedPath? path, CancellationToken cancellationToken, int uses = 1)
     {
@@ -149,7 +193,10 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
         }
     }
 
-    private static void Walk<T>(T root, Func<T, IReadOnlyList<T>> visit, CancellationToken cancellationToken)
+    // A node with children at level d is checked against maxDepth when frames.Count == d, so maxDepth - 1 levels of
+    // parents pass.
+    private static void Walk<T>(
+        T root, Func<T, IReadOnlyList<T>> visit, CancellationToken cancellationToken, int maxDepth = MaxDepth, string budget = "nesting depth")
     {
         // Keep only a cursor per level. Even a wide direct-AST group is not copied or queued before it is charged.
         var frames = new Stack<(IReadOnlyList<T> Siblings, int Next)>();
@@ -166,9 +213,9 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
             IReadOnlyList<T> children = visit(frame.Siblings[frame.Next]);
             if (children.Count > 0)
             {
-                if (frames.Count >= MaxDepth)
+                if (frames.Count >= maxDepth)
                 {
-                    throw Exceeded("nesting depth");
+                    throw Exceeded(budget);
                 }
 
                 frames.Push((children, 0));

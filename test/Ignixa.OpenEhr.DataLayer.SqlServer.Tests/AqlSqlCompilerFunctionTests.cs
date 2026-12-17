@@ -1,0 +1,175 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
+using Microsoft.Data.SqlClient;
+using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// Built-in string, numeric and temporal functions compile to fixed SQL over bound parameters; a call the executor
+/// cannot type or bound is refused at compile time with a named reason.
+/// </summary>
+public sealed class AqlSqlCompilerFunctionTests
+{
+    private const string FromC = " FROM COMPOSITION c";
+
+    [Theory]
+    [InlineData("SELECT LENGTH(c/name/value)" + FromC)]
+    [InlineData("SELECT ABS(-1)" + FromC)]
+    [InlineData("SELECT CURRENT_DATE()" + FromC)]
+    [InlineData("SELECT MOD(3, 2)" + FromC)]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE LENGTH(c/name/value) = 1")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE c/name/value = CONCAT('a', 'b')")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE c/context/start_time/value < NOW()")]
+    public void GivenAStringNumericOrTemporalFunction_WhenCompiling_ThenItIsAdmitted(string statement)
+    {
+        Compile(statement).Sql.ShouldNotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public void GivenFunctionArguments_WhenCompiling_ThenNoArgumentTextOrFunctionNameReachesTheStatement()
+    {
+        CompiledAqlQuery compiled = Compile(
+            "SELECT CONCAT_WS('zq-sep', c/name/value, 'zq-tail') AS zq_alias, ROUND(4242.125, 2)" + FromC
+            + " WHERE CONTAINS(c/name/value, 'zq-needle') = true AND LENGTH(c/name/value) > 31337");
+
+        foreach (string fragment in new[] { "zq", "4242", "31337", "CONCAT_WS", "'name'" })
+        {
+            compiled.Sql.ShouldNotContain(fragment, Case.Insensitive);
+        }
+
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-sep");
+        compiled.Parameters.Select(p => p.Value).ShouldContain("zq-needle");
+        compiled.Columns.ShouldBe([new AqlResultColumn("zq_alias", null), new AqlResultColumn("#1", null)]);
+        compiled.Projections.Select(p => p.Kind).ShouldBe([AqlProjectionKind.Scalar, AqlProjectionKind.Scalar]);
+    }
+
+    [Fact]
+    public void GivenTemporalFunctions_WhenCompiling_ThenTheClockIsReadOnceAndBoundAsText()
+    {
+        CompiledAqlQuery compiled = Compile(
+            "SELECT CURRENT_DATE(), CURRENT_TIME(), CURRENT_DATE_TIME(), NOW(), CURRENT_TIMEZONE()" + FromC);
+
+        foreach (string function in new[] { "GETDATE", "SYSDATETIME", "CURRENT_TIMESTAMP", "SYSDATETIMEOFFSET", "GETUTCDATE" })
+        {
+            compiled.Sql.ShouldNotContain(function, Case.Insensitive);
+        }
+
+        // NOW() and CURRENT_DATE_TIME() are one reading, so exactly one distinct date-time value is bound.
+        string[] texts = [.. compiled.Parameters.Select(p => p.Value).OfType<string>().Distinct()];
+        string dateTime = texts.Single(t => Regex.IsMatch(t, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$"));
+        texts.ShouldContain(dateTime[..10]);
+        texts.ShouldContain(dateTime[11..19]);
+        texts.ShouldContain(dateTime[^6..]);
+        DateTimeOffset.ParseExact(dateTime, "yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture)
+            .ShouldBeInRange(DateTimeOffset.Now.AddMinutes(-5), DateTimeOffset.Now.AddMinutes(5));
+    }
+
+    [Fact]
+    public void GivenNestedFunctionsThatReuseTheirArguments_WhenCompiling_ThenTheStatementGrowsLinearly()
+    {
+        int Length(int depth)
+        {
+            string expression = "o/" + ItemPath("at0004") + "/value/magnitude";
+            for (int i = 0; i < depth; i++)
+            {
+                expression = $"MOD(ROUND({expression}, 1), 7)";
+            }
+
+            return Compile($"SELECT {expression} FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[{BloodPressure}]").Sql.Length;
+        }
+
+        int two = Length(1);
+        int four = Length(2);
+        int eight = Length(4);
+
+        // Linear growth doubles the increment when the depth step doubles; argument duplication would square it.
+        (eight - four).ShouldBeLessThan(3 * (four - two));
+    }
+
+    [Theory]
+    [InlineData("SELECT LENGTH(5)" + FromC, "LENGTH")]
+    [InlineData("SELECT ABS('x')" + FromC, "ABS")]
+    [InlineData("SELECT CONCAT(c/name/value, 1)" + FromC, "CONCAT")]
+    [InlineData("SELECT SUBSTRING(c/name/value, '1')" + FromC, "SUBSTRING")]
+    [InlineData("SELECT LENGTH(CONTAINS(c/name/value, 'a'))" + FromC, "LENGTH")]
+    [InlineData("SELECT CONCAT(c/name/value, NULL)" + FromC, "NULL")]
+    [InlineData("SELECT ROUND(1.5, c/name/value)" + FromC, "ROUND")]
+    [InlineData("SELECT ROUND(1.5, 1.5)" + FromC, "ROUND")]
+    [InlineData("SELECT LENGTH(c/content)" + FromC, "bare object")]
+    [InlineData("SELECT LENGTH(c/name/value), COUNT(*)" + FromC, "aggregate")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE LENGTH(c/name/value) = 'x'", "type")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE CONTAINS(c/name/value, 'a') > true", "boolean")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE CONTAINS(c/name/value, 'a') = 1", "type")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE NOW() > '2020-01-01T00:00:00Z'", "path")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE CURRENT_DATE_TIME() = CURRENT_DATE_TIME()", "path")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE c/context/start_time/value > CURRENT_DATE()", "date")]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE c/context/start_time/value > CURRENT_TIME()", "time")]
+    public void GivenACallTheExecutorCannotTypeOrRun_WhenCompiling_ThenItIsRefusedWithAReason(string statement, string reason)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => Compile(statement));
+
+        error.Message.ShouldContain(reason, Case.Insensitive);
+    }
+
+    [Fact]
+    public void GivenAnInstantParameterAsAFunctionArgument_WhenCompiling_ThenItIsRefused()
+    {
+        var arguments = new Dictionary<string, object?> { ["p"] = DateTimeOffset.UnixEpoch };
+
+        Should.Throw<AqlNotSupportedException>(() => Compile("SELECT LENGTH($p)" + FromC, arguments))
+            .Message.ShouldContain("$p");
+    }
+
+    [Fact]
+    public void GivenFunctionsNestedPastTheLimit_WhenCompiling_ThenTheShapeBudgetRefusesThem()
+    {
+        string Nested(int depth) => string.Concat(Enumerable.Repeat("ABS(", depth)) + "c/name/value" + new string(')', depth);
+
+        Compile($"SELECT LENGTH({Nested(0)}), {Nested(8).Replace("c/name/value", "1", StringComparison.Ordinal)}" + FromC);
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Nested(9).Replace("c/name/value", "1", StringComparison.Ordinal)}" + FromC))
+            .Message.ShouldContain("function nesting");
+    }
+
+    [Fact]
+    public void GivenMoreFunctionArgumentsThanTheTermBudget_WhenCompiling_ThenTheShapeBudgetRefusesThem()
+    {
+        string arguments = string.Join(", ", Enumerable.Repeat("'x'", 40));
+
+        Compile($"SELECT CONCAT({arguments})" + FromC, options: new SqlServerAqlOptions { MaxPredicateTerms = 41 });
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT CONCAT({arguments})" + FromC, options: new SqlServerAqlOptions { MaxPredicateTerms = 40 }))
+            .Message.ShouldContain("predicate terms");
+    }
+
+    [Fact]
+    public void GivenPathsInsideASelectedFunction_WhenCompiling_ThenEachIsChargedAsAProjectedPath()
+    {
+        const string statement = "SELECT CONCAT(c/name/value, c/language/code_string)" + FromC;
+
+        Compile(statement, options: new SqlServerAqlOptions { MaxProjectedPaths = 3 });
+        Should.Throw<AqlNotSupportedException>(() => Compile(statement, options: new SqlServerAqlOptions { MaxProjectedPaths = 2 }))
+            .Message.ShouldContain("projected paths");
+    }
+
+    [Fact]
+    public void GivenPathsInsideAFunctionComparison_WhenCompiling_ThenTheirStepsAreChargedAsJoinWork()
+    {
+        const string statement = "SELECT c/uid/value" + FromC + " WHERE CONCAT(c/name/value, c/language/code_string) = 'x'";
+
+        // The COMPOSITION class reserves two units and every path step costs one: 2 + 2 + 2 + 2.
+        Compile(statement, options: new SqlServerAqlOptions { MaxJoinUnits = 8 });
+        Should.Throw<AqlNotSupportedException>(() => Compile(statement, options: new SqlServerAqlOptions { MaxJoinUnits = 7 }))
+            .Message.ShouldContain("join work");
+    }
+
+    private static CompiledAqlQuery Compile(
+        string statement, Dictionary<string, object?>? arguments = null, SqlServerAqlOptions? options = null) =>
+        AqlSqlCompiler.Compile(Parse(statement), arguments ?? [], tenantId: 1, skip: 0, take: 100, options);
+}

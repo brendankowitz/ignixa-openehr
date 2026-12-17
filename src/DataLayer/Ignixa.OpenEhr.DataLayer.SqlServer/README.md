@@ -1,5 +1,23 @@
 # SQL Server data layer
 
+Requires **SQL Server 2022 or later**, or Azure SQL Database, with database compatibility
+level **160 or higher**. Schema deployment checks the level before applying any migrations;
+hosts that apply the schema at startup stop if the check fails. SQL Server 2019 LocalDB
+(maximum level 150) cannot run the integration suite.
+
+For local development and integration tests, set `MSSQL_SA_PASSWORD` in your shell to a strong
+throwaway password and start an isolated SQL Server 2022 container on a loopback port:
+
+```powershell
+docker run --detach --rm --name ignixa-openehr-sql2022 --publish 127.0.0.1:14633:1433 --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD mcr.microsoft.com/mssql/server:2022-latest
+```
+
+Once SQL Server is ready, point `IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION` at
+`127.0.0.1,14633` with the container credentials and run
+`dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests`. The fixture creates and drops
+uniquely named test databases. Stop the container after the run with
+`docker stop ignixa-openehr-sql2022`.
+
 ## Commit preconditions
 
 The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent.
