@@ -67,6 +67,13 @@ internal static class OptFixtures
     public static WebTemplateGenerationContext Context(OperationalTemplate template, WebTemplateOptions? options = null) =>
         new(template, options ?? new WebTemplateOptions());
 
+    /// <summary>
+    /// Returns a context whose work limit leaves exactly <paramref name="units"/> once the context has indexed the
+    /// template's ontologies, which it charges on creation.
+    /// </summary>
+    public static WebTemplateGenerationContext ContextWithWorkLeft(OperationalTemplate template, int units) =>
+        Context(template, new WebTemplateOptions { MaxWorkUnits = Context(template).WorkUsed + units });
+
     /// <summary>Serializes <paramref name="inputs"/> the way a web template writes them, as compact JSON.</summary>
     public static string Json(IReadOnlyList<WebTemplateInput> inputs)
     {

@@ -28,7 +28,8 @@ internal static class OptXml
     /// <param name="content">The objects of the composition's <c>content</c> (see <see cref="Root"/>).</param>
     /// <param name="compositionAttributes">Further attributes of the composition, written before <c>content</c>.</param>
     /// <param name="constraints">The template-level default value constraints.</param>
-    public static string Composition(string content, string compositionAttributes = "", string constraints = "") =>
+    /// <param name="ontologies">Component ontologies (see <see cref="Ontology"/>), written after the definition.</param>
+    public static string Composition(string content, string compositionAttributes = "", string constraints = "", string ontologies = "") =>
         $"""
         <?xml version="1.0" encoding="utf-8"?>
         <template xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://schemas.openehr.org/v1">
@@ -44,6 +45,7 @@ internal static class OptXml
             <archetype_id><value>openEHR-EHR-COMPOSITION.sdt_inline.v1</value></archetype_id>
             <term_definitions code="at0000"><items id="text">Inline</items></term_definitions>
           </definition>
+          {ontologies}
           {(constraints.Length == 0 ? string.Empty : $"<constraints>{constraints}</constraints>")}
         </template>
         """;
@@ -102,6 +104,12 @@ internal static class OptXml
     /// <summary>A <c>DV_CODED_TEXT</c> object whose <c>defining_code</c> lists <paramref name="codes"/> of <paramref name="terminology"/>.</summary>
     public static string CodedText(string terminology, params string[] codes) =>
         Complex("DV_CODED_TEXT", string.Empty, Single("defining_code", CodePhrase(terminology, codes), 1, 1), lower: 1);
+
+    /// <summary>A component ontology of <paramref name="archetypeId"/> with <paramref name="terms"/> (code, text) in <paramref name="language"/>.</summary>
+    public static string Ontology(string archetypeId, string language, IEnumerable<(string Code, string Text)> terms) =>
+        $"""<component_ontologies archetype_id="{archetypeId}"><term_definitions language="{language}">"""
+        + string.Concat(terms.Select(term => $"""<items code="{term.Code}"><items id="text">{Escaped(term.Text)}</items></items>"""))
+        + "</term_definitions></component_ontologies>";
 
     public static string Term(string code, string text) => $"""<term_definitions code="{code}"><items id="text">{Escaped(text)}</items></term_definitions>""";
 

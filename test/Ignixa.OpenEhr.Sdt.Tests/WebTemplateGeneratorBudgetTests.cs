@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Tests;
 
@@ -75,7 +76,42 @@ public class WebTemplateGeneratorBudgetTests
         issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
     }
 
+    [Fact]
+    public void GivenComponentOntologiesThatRepeatAnArchetypeId_WhenGenerated_ThenIndexingTheirTermsIsChargedBeforeAnyNode()
+    {
+        const int terms = 500;
+        const string unused = "openEHR-EHR-CLUSTER.sdt_unused.v1";
+        var merged = InlineCluster(OptXml.Ontology(unused, "en", Terms("1", terms)) + OptXml.Ontology(unused, "en", Terms("2", terms)));
+
+        var need = Work(merged);
+
+        // One unit per ontology and per language of each; merging the second into the first copies the first's terms once and adds each of its own.
+        (need - Work(InlineCluster())).ShouldBe(2 + 2 + terms + terms);
+        AssertWorkBoundary(merged, need);
+        var refusal = WebTemplateTrees.Refusal(merged, new WebTemplateOptions { MaxWorkUnits = 2 + 2 + terms + terms - 1 });
+        refusal.ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
+    }
+
     private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    private static int Work(OperationalTemplate template) => WebTemplateGenerator.Generate(template).Usage.WorkUnits;
+
+    /// <summary>Generates within a work limit of exactly <paramref name="need"/>, and refuses one unit less with <c>work-limit</c>.</summary>
+    private static void AssertWorkBoundary(OperationalTemplate template, int need)
+    {
+        Should.NotThrow(() => WebTemplateGenerator.Generate(template, new WebTemplateOptions { MaxWorkUnits = need }));
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = need - 1 }).Code.ShouldBe("work-limit");
+    }
+
+    /// <summary>A composition holding the inline cluster with one element, plus <paramref name="ontologies"/> and <paramref name="constraints"/>.</summary>
+    private static OperationalTemplate InlineCluster(string ontologies = "", string constraints = "") =>
+        OptFixtures.Parse(OptXml.Composition(
+            OptXml.Root("CLUSTER", OptXml.ClusterId, OptXml.Multiple("items", OptXml.Element("at0001")), OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text")),
+            ontologies: ontologies,
+            constraints: constraints));
+
+    private static IEnumerable<(string Code, string Text)> Terms(string prefix, int count) =>
+        Enumerable.Range(0, count).Select(index => ($"at{prefix}{index:D4}", "Term " + index));
 
     private static void AssertBoundary(string file, int need, Func<int, WebTemplateOptions> options, string code)
     {

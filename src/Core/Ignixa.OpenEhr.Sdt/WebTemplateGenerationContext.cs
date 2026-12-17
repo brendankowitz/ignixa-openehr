@@ -23,7 +23,11 @@ internal sealed class WebTemplateGenerationContext
     // archetype id are merged, first definition winning, so a lookup costs one probe however the OPT is shaped.
     private readonly Dictionary<(string ArchetypeId, string Language), IReadOnlyDictionary<string, ArchetypeTerm>> _ontologyTerms = [];
 
-    /// <summary>Creates the context and records <c>no-template-language</c> when the template declares no language.</summary>
+    /// <summary>
+    /// Creates the context and records <c>no-template-language</c> when the template declares no language. Indexing
+    /// the ontologies is charged as work before it runs (see <see cref="AddOntologyTerms"/>), so an OPT with more
+    /// ontology entries than the work limit allows is refused here, at <c>/</c>.
+    /// </summary>
     public WebTemplateGenerationContext(OperationalTemplate template, WebTemplateOptions options)
     {
         Template = template;
@@ -33,8 +37,10 @@ internal sealed class WebTemplateGenerationContext
         var merged = new HashSet<(string, string)>();
         foreach (var ontology in new[] { template.Ontology }.Concat(template.ComponentOntologies).OfType<ArchetypeOntology>())
         {
+            ChargeWork(1, string.Empty);
             foreach (var (language, terms) in ontology.TermDefinitions)
             {
+                ChargeWork(1, string.Empty);
                 ontologyLanguages.Add(language);
                 AddOntologyTerms((ontology.ArchetypeId, language), terms, merged);
             }
@@ -233,6 +239,11 @@ internal sealed class WebTemplateGenerationContext
 
     private static string IssuePath(string path) => path.Length == 0 ? "/" : path;
 
+    /// <summary>
+    /// Indexes <paramref name="terms"/> under <paramref name="key"/>. The first terms for a key are kept as they are, at
+    /// no further cost; terms for a key already indexed are merged into a copy, charged one unit per term copied (once,
+    /// on the key's first merge) and one per term merged, before the copy is made.
+    /// </summary>
     private void AddOntologyTerms(
         (string ArchetypeId, string Language) key,
         IReadOnlyDictionary<string, ArchetypeTerm> terms,
@@ -244,9 +255,12 @@ internal sealed class WebTemplateGenerationContext
             return;
         }
 
-        var combined = merged.Add(key)
+        var copy = !merged.Contains(key);
+        ChargeWork(copy ? existing.Count + terms.Count : terms.Count, string.Empty);
+        var combined = copy
             ? new Dictionary<string, ArchetypeTerm>(existing, StringComparer.Ordinal)
             : (Dictionary<string, ArchetypeTerm>)existing;
+        merged.Add(key);
         foreach (var (code, term) in terms)
         {
             combined.TryAdd(code, term);

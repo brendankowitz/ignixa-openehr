@@ -269,7 +269,9 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   uses depth.
 - Nodes counts every node created (removed and synthetic ones too) and every input list item.
 - Work counts one unit per constraint object or attribute visited, reference step, term lookup, name
-  alternative, sibling id assignment and binding; one per default examined at each node on its path (a default
+  alternative, sibling id assignment and binding; for indexing the ontologies when generation starts, one per
+  ontology, one per language of each ontology and, when an ontology repeats an archetype id and language already
+  indexed, one per term it merges plus, on the first such merge, one per term already indexed (copied once); one per default examined at each node on its path (a default
   that cannot be mapped is still charged at every matching node); one per KiB of default value XML, plus one, for
   each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
   and one per current state given to each step, so a long step list times a long state list is refused rather

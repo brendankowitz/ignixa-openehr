@@ -15,10 +15,11 @@ public class WebTemplateValueConstraintTests
     {
         var template = OptFixtures.Load(OptFixtures.InputConstraints);
         var context = OptFixtures.Context(template);
+        var before = context.WorkUsed;
 
         new WebTemplateValueConstraint(OptFixtures.Single(template, CountList), "/p", context).Child("units").ShouldBeNull();
 
-        context.WorkUsed.ShouldBe(1);
+        (context.WorkUsed - before).ShouldBe(1);
     }
 
     [Fact]
@@ -26,17 +27,18 @@ public class WebTemplateValueConstraintTests
     {
         var template = OptFixtures.Load(OptFixtures.InputConstraints);
         var context = OptFixtures.Context(template);
+        var before = context.WorkUsed;
 
         new WebTemplateValueConstraint(OptFixtures.Single(template, CountList), "/p", context).Child("magnitude").ShouldNotBeNull();
 
-        context.WorkUsed.ShouldBe(1);
+        (context.WorkUsed - before).ShouldBe(1);
     }
 
     [Fact]
     public void GivenNoWorkLeft_WhenChildRead_ThenItIsRefusedBeforeTheScan()
     {
         var template = OptFixtures.Load(OptFixtures.InputConstraints);
-        var context = OptFixtures.Context(template, new WebTemplateOptions { MaxWorkUnits = 1 });
+        var context = OptFixtures.ContextWithWorkLeft(template, 1);
         context.ChargeWork(1, "/p");
 
         var refusal = Should.Throw<WebTemplateGenerationException>(
@@ -49,9 +51,10 @@ public class WebTemplateValueConstraintTests
     public void GivenNoConstraint_WhenChildRead_ThenNothingIsScannedOrCharged()
     {
         var context = OptFixtures.Context(OptFixtures.Load(OptFixtures.InputConstraints));
+        var before = context.WorkUsed;
 
         new WebTemplateValueConstraint(null, "/p", context).Child("magnitude").ShouldBeNull();
 
-        context.WorkUsed.ShouldBe(0);
+        context.WorkUsed.ShouldBe(before);
     }
 }

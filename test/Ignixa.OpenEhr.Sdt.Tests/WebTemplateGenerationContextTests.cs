@@ -122,7 +122,7 @@ public class WebTemplateGenerationContextTests
     public void GivenWorkLimit_WhenTermLookupsReachIt_ThenTheNextLookupIsRefusedBeforeItRuns()
     {
         var template = OptFixtures.Load(OptFixtures.InputConstraints);
-        var context = OptFixtures.Context(template, new WebTemplateOptions { MaxWorkUnits = 2 });
+        var context = OptFixtures.ContextWithWorkLeft(template, 2);
         var cluster = OptFixtures.Root(template, ClusterRoot);
         context.FindTerm(cluster, "at0010", "en", "/x");
         context.ChargeWork(1, "/x");

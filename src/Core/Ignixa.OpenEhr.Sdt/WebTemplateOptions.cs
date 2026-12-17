@@ -41,7 +41,7 @@ public sealed record WebTemplateOptions
     } = 100_000;
 
     /// <summary>
-    /// Maximum work units: one per constraint object or attribute visited, reference step, term lookup, name
+    /// Maximum work units: one per constraint object or attribute visited, ontology entry indexed, reference step, term lookup, name
     /// alternative, sibling id assignment and binding, charged before the work. Default 2,000,000.
     /// </summary>
     public int MaxWorkUnits
