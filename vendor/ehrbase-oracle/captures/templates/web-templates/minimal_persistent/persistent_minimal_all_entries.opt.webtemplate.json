@@ -1,0 +1,861 @@
+{
+  "templateId": "persistent_minimal_all_entries.en.v1",
+  "version": "2.3",
+  "defaultLanguage": "en",
+  "languages": [
+    "en"
+  ],
+  "tree": {
+    "id": "persistent_minimal",
+    "name": "Persistent minimal",
+    "localizedName": "Persistent minimal",
+    "rmType": "COMPOSITION",
+    "nodeId": "openEHR-EHR-COMPOSITION.persistent_minimal.v1",
+    "min": 1,
+    "max": 1,
+    "localizedNames": {
+      "en": "Persistent minimal"
+    },
+    "localizedDescriptions": {
+      "en": "unknown"
+    },
+    "children": [
+      {
+        "id": "category",
+        "name": "category",
+        "localizedName": "category",
+        "rmType": "DV_CODED_TEXT",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/category",
+        "inputs": [
+          {
+            "suffix": "code",
+            "type": "CODED_TEXT",
+            "list": [
+              {
+                "value": "431",
+                "label": "persistent",
+                "localizedLabels": {
+                  "en": "persistent"
+                }
+              }
+            ],
+            "terminology": "openehr"
+          }
+        ],
+        "inContext": true
+      },
+      {
+        "id": "minimal",
+        "name": "Minimal",
+        "localizedName": "Minimal",
+        "rmType": "OBSERVATION",
+        "nodeId": "openEHR-EHR-OBSERVATION.minimal.v1",
+        "min": 0,
+        "max": -1,
+        "localizedNames": {
+          "en": "Minimal"
+        },
+        "localizedDescriptions": {
+          "en": "unknown"
+        },
+        "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]",
+        "children": [
+          {
+            "id": "text",
+            "name": "text",
+            "localizedName": "text",
+            "rmType": "DV_TEXT",
+            "nodeId": "at0004",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "text"
+            },
+            "localizedDescriptions": {
+              "en": "*"
+            },
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value",
+            "inputs": [
+              {
+                "type": "TEXT"
+              }
+            ]
+          },
+          {
+            "id": "time",
+            "name": "time",
+            "rmType": "DV_DATE_TIME",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/data[at0001]/events[at0002]/time",
+            "inputs": [
+              {
+                "type": "DATETIME"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "subject",
+            "name": "subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "language",
+            "name": "language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/encoding",
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "minimal2",
+        "name": "Minimal",
+        "localizedName": "Minimal",
+        "rmType": "EVALUATION",
+        "nodeId": "openEHR-EHR-EVALUATION.minimal.v1",
+        "min": 0,
+        "max": -1,
+        "localizedNames": {
+          "en": "Minimal"
+        },
+        "localizedDescriptions": {
+          "en": "unknown"
+        },
+        "aqlPath": "/content[openEHR-EHR-EVALUATION.minimal.v1]",
+        "children": [
+          {
+            "id": "quantity",
+            "name": "quantity",
+            "localizedName": "quantity",
+            "rmType": "DV_QUANTITY",
+            "nodeId": "at0002",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "quantity"
+            },
+            "localizedDescriptions": {
+              "en": "*"
+            },
+            "aqlPath": "/content[openEHR-EHR-EVALUATION.minimal.v1]/data[at0001]/items[at0002]/value",
+            "inputs": [
+              {
+                "suffix": "magnitude",
+                "type": "DECIMAL"
+              },
+              {
+                "suffix": "unit",
+                "type": "CODED_TEXT",
+                "list": [
+                  {
+                    "value": "kg",
+                    "label": "kg"
+                  },
+                  {
+                    "value": "mg",
+                    "label": "mg"
+                  },
+                  {
+                    "value": "gm",
+                    "label": "gm"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "subject",
+            "name": "subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-EVALUATION.minimal.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "language",
+            "name": "language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-EVALUATION.minimal.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-EVALUATION.minimal.v1]/encoding",
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "minimal3",
+        "name": "Minimal",
+        "localizedName": "Minimal",
+        "rmType": "INSTRUCTION",
+        "nodeId": "openEHR-EHR-INSTRUCTION.minimal.v1",
+        "min": 0,
+        "max": -1,
+        "localizedNames": {
+          "en": "Minimal"
+        },
+        "localizedDescriptions": {
+          "en": "unknown"
+        },
+        "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]",
+        "children": [
+          {
+            "id": "current_activity",
+            "name": "Current Activity",
+            "localizedName": "Current Activity",
+            "rmType": "ACTIVITY",
+            "nodeId": "at0001",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "Current Activity"
+            },
+            "localizedDescriptions": {
+              "en": "Current Activity"
+            },
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]",
+            "children": [
+              {
+                "id": "duration",
+                "name": "duration",
+                "localizedName": "duration",
+                "rmType": "DV_DURATION",
+                "nodeId": "at0003",
+                "min": 0,
+                "max": 1,
+                "localizedNames": {
+                  "en": "duration"
+                },
+                "localizedDescriptions": {
+                  "en": "*"
+                },
+                "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/description[at0002]/items[at0003]/value",
+                "inputs": [
+                  {
+                    "suffix": "day",
+                    "type": "INTEGER",
+                    "validation": {
+                      "range": {
+                        "min": 0,
+                        "minOp": ">="
+                      }
+                    }
+                  },
+                  {
+                    "suffix": "hour",
+                    "type": "INTEGER",
+                    "validation": {
+                      "range": {
+                        "min": 0,
+                        "minOp": ">="
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "timing",
+                "name": "timing",
+                "rmType": "DV_PARSABLE",
+                "min": 0,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/timing",
+                "inputs": [
+                  {
+                    "suffix": "value",
+                    "type": "TEXT"
+                  },
+                  {
+                    "suffix": "formalism",
+                    "type": "TEXT"
+                  }
+                ],
+                "inContext": true
+              },
+              {
+                "id": "action_archetype_id",
+                "name": "action_archetype_id",
+                "rmType": "STRING",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/activities[at0001]/action_archetype_id",
+                "inputs": [
+                  {
+                    "type": "TEXT"
+                  }
+                ],
+                "inContext": true
+              }
+            ]
+          },
+          {
+            "id": "subject",
+            "name": "subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "narrative",
+            "name": "narrative",
+            "rmType": "DV_TEXT",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/narrative",
+            "inputs": [
+              {
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "language",
+            "name": "language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/encoding",
+            "inContext": true
+          },
+          {
+            "id": "expiry_time",
+            "name": "expiry_time",
+            "rmType": "DV_DATE_TIME",
+            "min": 0,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-INSTRUCTION.minimal.v1]/expiry_time",
+            "inputs": [
+              {
+                "type": "DATETIME"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "minimal4",
+        "name": "Minimal",
+        "localizedName": "Minimal",
+        "rmType": "ACTION",
+        "nodeId": "openEHR-EHR-ACTION.minimal.v1",
+        "min": 0,
+        "max": -1,
+        "localizedNames": {
+          "en": "Minimal"
+        },
+        "localizedDescriptions": {
+          "en": "unknown"
+        },
+        "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]",
+        "children": [
+          {
+            "id": "multimedia",
+            "name": "Multimedia",
+            "localizedName": "Multimedia",
+            "rmType": "DV_MULTIMEDIA",
+            "nodeId": "at0002",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "Multimedia"
+            },
+            "localizedDescriptions": {
+              "en": "*"
+            },
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/description[at0001]/items[at0002]/value",
+            "inputs": [
+              {
+                "type": "TEXT"
+              }
+            ]
+          },
+          {
+            "id": "subject",
+            "name": "subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "language",
+            "name": "language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/encoding",
+            "inContext": true
+          },
+          {
+            "id": "activity_id",
+            "name": "activity_id",
+            "rmType": "STRING",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/instruction_details/activity_id",
+            "inputs": [
+              {
+                "type": "TEXT"
+              }
+            ]
+          },
+          {
+            "id": "instruction_id",
+            "name": "instruction_id",
+            "rmType": "LOCATABLE_REF",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/instruction_details/instruction_id"
+          },
+          {
+            "id": "time",
+            "name": "time",
+            "rmType": "DV_DATE_TIME",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/time",
+            "inputs": [
+              {
+                "type": "DATETIME"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "ism_transition",
+            "name": "ism_transition",
+            "rmType": "ISM_TRANSITION",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/ism_transition",
+            "children": [
+              {
+                "id": "careflow_step",
+                "name": "Careflow_step",
+                "rmType": "DV_CODED_TEXT",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/ism_transition/careflow_step",
+                "inputs": [
+                  {
+                    "suffix": "code",
+                    "type": "CODED_TEXT",
+                    "list": [
+                      {
+                        "value": "at0003",
+                        "label": "Planned",
+                        "localizedLabels": {
+                          "en": "Planned"
+                        },
+                        "localizedDescriptions": {
+                          "en": "*"
+                        },
+                        "currentStates": [
+                          "526"
+                        ]
+                      },
+                      {
+                        "value": "at0004",
+                        "label": "Completed",
+                        "localizedLabels": {
+                          "en": "Completed"
+                        },
+                        "localizedDescriptions": {
+                          "en": "*"
+                        },
+                        "currentStates": [
+                          "532"
+                        ]
+                      }
+                    ],
+                    "terminology": "local"
+                  }
+                ],
+                "inContext": true
+              },
+              {
+                "id": "current_state",
+                "name": "Current_state",
+                "rmType": "DV_CODED_TEXT",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/ism_transition/current_state",
+                "inputs": [
+                  {
+                    "suffix": "code",
+                    "type": "CODED_TEXT",
+                    "list": [
+                      {
+                        "value": "526",
+                        "label": "planned",
+                        "localizedLabels": {
+                          "en": "planned"
+                        }
+                      },
+                      {
+                        "value": "532",
+                        "label": "completed",
+                        "localizedLabels": {
+                          "en": "completed"
+                        }
+                      }
+                    ],
+                    "terminology": "openehr"
+                  }
+                ],
+                "inContext": true
+              },
+              {
+                "id": "transition",
+                "name": "transition",
+                "rmType": "DV_CODED_TEXT",
+                "min": 0,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-ACTION.minimal.v1]/ism_transition/transition",
+                "inputs": [
+                  {
+                    "suffix": "code",
+                    "type": "TEXT"
+                  },
+                  {
+                    "suffix": "value",
+                    "type": "TEXT"
+                  }
+                ],
+                "inContext": true
+              }
+            ],
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "minimal5",
+        "name": "Minimal",
+        "localizedName": "Minimal",
+        "rmType": "ADMIN_ENTRY",
+        "nodeId": "openEHR-EHR-ADMIN_ENTRY.minimal.v1",
+        "min": 0,
+        "max": -1,
+        "localizedNames": {
+          "en": "Minimal"
+        },
+        "localizedDescriptions": {
+          "en": "unknown"
+        },
+        "aqlPath": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]",
+        "children": [
+          {
+            "id": "ordinal",
+            "name": "ordinal",
+            "localizedName": "ordinal",
+            "rmType": "DV_ORDINAL",
+            "nodeId": "at0002",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "ordinal"
+            },
+            "localizedDescriptions": {
+              "en": "*"
+            },
+            "aqlPath": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/data[at0001]/items[at0002]/value",
+            "inputs": [
+              {
+                "type": "CODED_TEXT",
+                "list": [
+                  {
+                    "value": "at0003",
+                    "label": "option 1",
+                    "localizedLabels": {
+                      "en": "option 1"
+                    },
+                    "localizedDescriptions": {
+                      "en": "*"
+                    },
+                    "ordinal": 1
+                  },
+                  {
+                    "value": "at0004",
+                    "label": "option 2",
+                    "localizedLabels": {
+                      "en": "option 2"
+                    },
+                    "localizedDescriptions": {
+                      "en": "*"
+                    },
+                    "ordinal": 2
+                  },
+                  {
+                    "value": "at0005",
+                    "label": "option 3",
+                    "localizedLabels": {
+                      "en": "option 3"
+                    },
+                    "localizedDescriptions": {
+                      "en": "*"
+                    },
+                    "ordinal": 3
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "subject",
+            "name": "subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "language",
+            "name": "language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/encoding",
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "composer",
+        "name": "composer",
+        "rmType": "PARTY_PROXY",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/composer",
+        "inputs": [
+          {
+            "suffix": "id",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "id_scheme",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "id_namespace",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "name",
+            "type": "TEXT"
+          }
+        ],
+        "inContext": true
+      },
+      {
+        "id": "language",
+        "name": "language",
+        "rmType": "CODE_PHRASE",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/language",
+        "inContext": true
+      },
+      {
+        "id": "context",
+        "name": "context",
+        "rmType": "EVENT_CONTEXT",
+        "min": 0,
+        "max": 1,
+        "aqlPath": "/context",
+        "children": [
+          {
+            "id": "start_time",
+            "name": "start_time",
+            "rmType": "DV_DATE_TIME",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/context/start_time",
+            "inputs": [
+              {
+                "type": "DATETIME"
+              }
+            ]
+          },
+          {
+            "id": "setting",
+            "name": "setting",
+            "rmType": "DV_CODED_TEXT",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/context/setting",
+            "inputs": [
+              {
+                "suffix": "code",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "value",
+                "type": "TEXT"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "territory",
+        "name": "territory",
+        "rmType": "CODE_PHRASE",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/territory",
+        "inContext": true
+      }
+    ]
+  }
+}

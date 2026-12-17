@@ -1,0 +1,16 @@
+{
+  "id": "op-multiply",
+  "title": "Arithmetic * operator in SELECT",
+  "features": [
+    "operator-arithmetic",
+    "boundary-probe"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude * 2 FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 53 mismatched input '*' expecting {AS, FROM, ',', '/', '['}"
+  }
+}

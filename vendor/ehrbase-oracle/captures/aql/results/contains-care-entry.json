@@ -1,0 +1,42 @@
+{
+  "id": "contains-care-entry",
+  "title": "Abstract CARE_ENTRY archetype ids",
+  "features": [
+    "contains",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT ce/archetype_node_id FROM COMPOSITION c CONTAINS CARE_ENTRY ce ORDER BY ce/archetype_node_id",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT ce/archetype_node_id FROM COMPOSITION c CONTAINS CARE_ENTRY ce ORDER BY ce/archetype_node_id ASC",
+      "resultsize": 4
+    },
+    "columns": [
+      {
+        "path": "ce/archetype_node_id",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "openEHR-EHR-ACTION.minimal_2.v1"
+      ],
+      [
+        "openEHR-EHR-EVALUATION.minimal.v1"
+      ],
+      [
+        "openEHR-EHR-INSTRUCTION.minimal.v1"
+      ],
+      [
+        "openEHR-EHR-OBSERVATION.minimal.v1"
+      ]
+    ]
+  }
+}

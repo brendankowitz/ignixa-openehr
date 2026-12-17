@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -27,6 +29,9 @@ public sealed class AqlLike : AqlCondition
     public AqlIdentifiedPath Left { get; }
 
     public AqlOperand Pattern { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitLike(this, context);
 
     internal override string Render() => $"{Left} LIKE {Pattern}";
 }

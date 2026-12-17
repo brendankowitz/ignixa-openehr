@@ -1,0 +1,17 @@
+{
+  "case": "cardinality_of_section__full.json-944f8333",
+  "source": "openehr-cnf-compositions/compositions/CANONICAL_JSON/cardinality_of_section__full.json",
+  "sha256": "66e4f562a4cc745c1258e1870c1f1827e7c928af74e829b00afdd8fe9eeb2ffa",
+  "template_id": "cardinality_of_section",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "Provided Id 7544bbae-0448-494b-bba6-67629f9e680e::{{SYSTEM_ID}}::1 is not a ObjectVersionId"
+      }
+    }
+  }
+}

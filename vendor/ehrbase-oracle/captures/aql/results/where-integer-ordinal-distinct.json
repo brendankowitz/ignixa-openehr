@@ -1,0 +1,42 @@
+{
+  "id": "where-integer-ordinal-distinct",
+  "title": "Integer literal lower bound on DV_ORDINAL values, distinct and descending",
+  "features": [
+    "where-compare",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value >= 2 ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value >= 2 ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/value",
+        "name": "#0"
+      },
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/symbol/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        3,
+        "option 3"
+      ],
+      [
+        2,
+        "option 2"
+      ]
+    ]
+  }
+}

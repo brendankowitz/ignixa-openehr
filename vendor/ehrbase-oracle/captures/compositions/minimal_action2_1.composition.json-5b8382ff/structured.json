@@ -1,0 +1,96 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal_2": [
+      {
+        "proportion": [
+          {
+            "|value": 3.0,
+            "|denominator": 1.0,
+            "|numerator": 3.0,
+            "|precision": 1,
+            "|type": 3
+          }
+        ],
+        "ism_transition": [
+          {
+            "current_state": [
+              {
+                "|code": "526",
+                "|value": "planned",
+                "|terminology": "openehr"
+              }
+            ]
+          }
+        ],
+        "language": [
+          {
+            "|terminology": "ISO_639-1",
+            "|code": "en"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ],
+        "time": [
+          "2021-10-12T20:29:59.329-03:00"
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2021-10-12T20:29:59.258-03:00"
+    ],
+    "setting": [
+      {
+        "|code": "227",
+        "|value": "emergency care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "10",
+            "|value": "mother"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Alexandra Alamo",
+        "|function": "legal guardian consent author"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. Yamamoto",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "2461ccd2-e50b-4d01-9cd6-3432924c7900"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

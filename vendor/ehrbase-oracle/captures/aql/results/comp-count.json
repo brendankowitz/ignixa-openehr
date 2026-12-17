@@ -1,0 +1,31 @@
+{
+  "id": "comp-count",
+  "title": "Count compositions",
+  "features": [
+    "count",
+    "composition-metadata"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM EHR e CONTAINS COMPOSITION c",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(c/uid/value) FROM COMPOSITION c",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        45
+      ]
+    ]
+  }
+}

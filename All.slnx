@@ -46,6 +46,7 @@
     <Project Path="test/Ignixa.OpenEhr.Fhir.DataTypes.Tests/Ignixa.OpenEhr.Fhir.DataTypes.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.DataLayer.SqlServer.Tests/Ignixa.OpenEhr.DataLayer.SqlServer.Tests.csproj" />
     <Project Path="test/Ignixa.OpenEhr.E2ETests/Ignixa.OpenEhr.E2ETests.csproj" />
+    <Project Path="test/Ignixa.OpenEhr.Sdt.Tests/Ignixa.OpenEhr.Sdt.Tests.csproj" />
   </Folder>
   <Folder Name="/codegen/">
     <Project Path="codegen/Ignixa.OpenEhr.Rm.Generator/Ignixa.OpenEhr.Rm.Generator.csproj" />
@@ -60,6 +61,7 @@
     <Project Path="src/Core/Ignixa.OpenEhr.Serialization/Ignixa.OpenEhr.Serialization.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Client/Ignixa.OpenEhr.Client.csproj" />
     <Project Path="src/Core/Ignixa.OpenEhr.Fhir.DataTypes/Ignixa.OpenEhr.Fhir.DataTypes.csproj" />
+    <Project Path="src/Core/Ignixa.OpenEhr.Sdt/Ignixa.OpenEhr.Sdt.csproj" />
   </Folder>
   <Folder Name="/src/DataLayer/">
     <Project Path="src/DataLayer/Ignixa.OpenEhr.DataLayer.InMemory/Ignixa.OpenEhr.DataLayer.InMemory.csproj" />

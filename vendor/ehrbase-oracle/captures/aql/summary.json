@@ -1,0 +1,2166 @@
+{
+  "stack": "B (AQL corpus)",
+  "queries": 203,
+  "outcomes": {
+    "result": 141,
+    "refused": 50,
+    "empty": 12
+  },
+  "results": [
+    {
+      "id": "ehr-subjects",
+      "features": [
+        "ehr-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 10
+    },
+    {
+      "id": "ehr-count",
+      "features": [
+        "count",
+        "ehr-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-system-id",
+      "features": [
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-predicate-by-id",
+      "features": [
+        "ehr-metadata",
+        "predicate"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-where-id",
+      "features": [
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-fields",
+      "features": [
+        "ehr-status",
+        "ehr-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-object",
+      "features": [
+        "ehr-status",
+        "object-select"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-other-details",
+      "features": [
+        "ehr-status",
+        "null-result",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 10
+    },
+    {
+      "id": "ehr-status-modifiable-count",
+      "features": [
+        "ehr-status",
+        "count",
+        "grouping"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-subject-matches",
+      "features": [
+        "ehr-status",
+        "matches",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "ehr-order-by-unselected",
+      "features": [
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "ehr-empty-subject",
+      "features": [
+        "ehr-metadata",
+        "contains",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "ehr-composition-counts",
+      "features": [
+        "count",
+        "grouping",
+        "ehr-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "ehr-observation-ehr-count",
+      "features": [
+        "count",
+        "distinct",
+        "contains"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-time-created-order",
+      "features": [
+        "ehr-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 10
+    },
+    {
+      "id": "comp-count",
+      "features": [
+        "count",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-count-star",
+      "features": [
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-names-start",
+      "features": [
+        "composition-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 45
+    },
+    {
+      "id": "comp-header",
+      "features": [
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-composer-distinct",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "comp-uid-for-ehr",
+      "features": [
+        "composition-metadata",
+        "ehr-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "comp-uid-where",
+      "features": [
+        "composition-metadata",
+        "where-compare",
+        "version"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-uid-old-version",
+      "features": [
+        "composition-metadata",
+        "version",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "comp-participations",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-context-object",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-composer-object",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-feeder-audit-null",
+      "features": [
+        "composition-metadata",
+        "null-result"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-end-time-null",
+      "features": [
+        "composition-metadata",
+        "null-result"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "comp-whole",
+      "features": [
+        "object-select",
+        "composition-metadata",
+        "where-and"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-template-where",
+      "features": [
+        "composition-metadata",
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "comp-template-counts",
+      "features": [
+        "count",
+        "grouping",
+        "composition-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "comp-name-counts",
+      "features": [
+        "count",
+        "grouping",
+        "alias"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 11
+    },
+    {
+      "id": "comp-archetype-predicate-name",
+      "features": [
+        "predicate",
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 18
+    },
+    {
+      "id": "comp-unknown-archetype",
+      "features": [
+        "predicate",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "comp-start-time-min-max",
+      "features": [
+        "min",
+        "max",
+        "temporal-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-name-max-probe",
+      "features": [
+        "max",
+        "min",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "comp-count-distinct-name",
+      "features": [
+        "count",
+        "distinct"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-distinct-names",
+      "features": [
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 11
+    },
+    {
+      "id": "comp-distinct-name-template",
+      "features": [
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 15
+    },
+    {
+      "id": "comp-distinct-start-desc",
+      "features": [
+        "distinct",
+        "order-by",
+        "temporal-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 14
+    },
+    {
+      "id": "contains-eval",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-obs",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-action",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-admin",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-instruction",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-or",
+      "features": [
+        "contains-or",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 18
+    },
+    {
+      "id": "contains-and-empty",
+      "features": [
+        "contains-and",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "contains-or-nested-and",
+      "features": [
+        "contains-or",
+        "contains-and"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-ehr-and",
+      "features": [
+        "contains-and",
+        "ehr-status",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-ehr-and-or",
+      "features": [
+        "contains-and",
+        "contains-or"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 18
+    },
+    {
+      "id": "contains-nested-where",
+      "features": [
+        "contains",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "contains-not-probe",
+      "features": [
+        "contains-not",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "contains-and-not-probe",
+      "features": [
+        "contains-not",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "contains-section-empty",
+      "features": [
+        "contains",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "contains-element-node",
+      "features": [
+        "contains",
+        "predicate",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-element-unarchetyped-probe",
+      "features": [
+        "contains",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "contains-cluster-empty",
+      "features": [
+        "contains",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "contains-folder-probe",
+      "features": [
+        "contains",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "contains-entry-generic",
+      "features": [
+        "contains",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "contains-care-entry",
+      "features": [
+        "contains",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 4
+    },
+    {
+      "id": "contains-event-type",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-observation-object",
+      "features": [
+        "object-select",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "contains-observation-times",
+      "features": [
+        "contains",
+        "temporal-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "contains-versioned-object-probe",
+      "features": [
+        "versioned-object",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "contains-ehr-versioned-object-probe",
+      "features": [
+        "versioned-object",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "select-null-literals",
+      "features": [
+        "select-null",
+        "select-literal",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 10
+    },
+    {
+      "id": "select-literals-limit",
+      "features": [
+        "select-literal",
+        "select-null",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 10
+    },
+    {
+      "id": "select-literal-alias",
+      "features": [
+        "select-literal",
+        "alias",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "select-null-only",
+      "features": [
+        "select-null"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "select-negative-literals",
+      "features": [
+        "select-literal"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "select-date-literals",
+      "features": [
+        "select-literal",
+        "temporal-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "select-dv-quantity-object",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "select-dv-ordinal-object",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "select-dv-proportion-object",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "select-dv-duration-object",
+      "features": [
+        "object-select"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "where-and-range",
+      "features": [
+        "where-and",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "where-or",
+      "features": [
+        "where-or",
+        "like",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "where-not-equals",
+      "features": [
+        "where-not",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 27
+    },
+    {
+      "id": "where-not-like",
+      "features": [
+        "where-not",
+        "like",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "where-not-and-or",
+      "features": [
+        "where-not",
+        "where-and",
+        "where-or",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "where-and-or-precedence",
+      "features": [
+        "where-and",
+        "where-or",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 7
+    },
+    {
+      "id": "where-or-without-parens",
+      "features": [
+        "where-and",
+        "where-or"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "where-not-equal-op",
+      "features": [
+        "where-compare",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "where-angle-not-equal-probe",
+      "features": [
+        "where-compare",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-exists-probe",
+      "features": [
+        "where-exists",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-not-exists-probe",
+      "features": [
+        "where-exists",
+        "where-not",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-exists-and-probe",
+      "features": [
+        "where-exists",
+        "where-and",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-numeric-gt",
+      "features": [
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "where-real-equals",
+      "features": [
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "where-ordinal-equals",
+      "features": [
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "where-integer-vs-real-numerator",
+      "features": [
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "where-duration-string-compare",
+      "features": [
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "where-text-equals",
+      "features": [
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "where-text-no-match",
+      "features": [
+        "where-compare",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "where-temporal-gt",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 30
+    },
+    {
+      "id": "where-temporal-range",
+      "features": [
+        "temporal-compare",
+        "where-and",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 13
+    },
+    {
+      "id": "where-temporal-date-only",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 27
+    },
+    {
+      "id": "where-temporal-utc-equivalent",
+      "features": [
+        "temporal-compare",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "where-temporal-unquoted",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "count",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-boolean",
+      "features": [
+        "where-compare",
+        "ehr-status",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "where-boolean-false",
+      "features": [
+        "where-compare",
+        "ehr-status",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "where-parameter-probe",
+      "features": [
+        "parameter",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-parameter-bound",
+      "features": [
+        "parameter",
+        "where-compare",
+        "where-and",
+        "ehr-metadata",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "where-terminology-probe",
+      "features": [
+        "terminology",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "like-single-char",
+      "features": [
+        "like",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 27
+    },
+    {
+      "id": "like-multi-wildcard",
+      "features": [
+        "like",
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "like-exact",
+      "features": [
+        "like",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "like-case",
+      "features": [
+        "like",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "like-on-element-text",
+      "features": [
+        "like",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "like-percent-literal",
+      "features": [
+        "like",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "matches-strings",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "matches-integers",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "matches-reals",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 4
+    },
+    {
+      "id": "matches-not",
+      "features": [
+        "matches",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "matches-regex-probe",
+      "features": [
+        "matches",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "matches-template-ids",
+      "features": [
+        "matches",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-avg-sum-quantity",
+      "features": [
+        "avg",
+        "sum"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-ordinal-all",
+      "features": [
+        "min",
+        "max",
+        "avg",
+        "sum"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-proportion",
+      "features": [
+        "min",
+        "max",
+        "sum"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-count-distinct-magnitude",
+      "features": [
+        "count",
+        "distinct"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-grouped-by-unit",
+      "features": [
+        "avg",
+        "count",
+        "grouping"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-grouped-by-subject",
+      "features": [
+        "sum",
+        "grouping",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "agg-min-text-probe",
+      "features": [
+        "min",
+        "boundary-probe"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-avg-duration-probe",
+      "features": [
+        "avg",
+        "boundary-probe"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-over-no-rows",
+      "features": [
+        "count",
+        "sum",
+        "max",
+        "empty-aggregate"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-max-start-per-template",
+      "features": [
+        "max",
+        "grouping",
+        "temporal-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "agg-order-by-aggregate-probe",
+      "features": [
+        "count",
+        "grouping",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "agg-count-version",
+      "features": [
+        "count",
+        "version"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "fn-length",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-concat",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-substring",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-contains",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-position",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-length-where",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-current-date",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-current-date-time",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-current-time-timezone",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-current-date-time-where",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-abs",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-round",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-ceil-floor",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "fn-mod-where",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "op-multiply",
+      "features": [
+        "operator-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "op-add-where",
+      "features": [
+        "operator-arithmetic",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "top-probe",
+      "features": [
+        "top",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "top-backward-probe",
+      "features": [
+        "top",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "limit-offset",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "limit-desc",
+      "features": [
+        "limit",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 4
+    },
+    {
+      "id": "limit-zero",
+      "features": [
+        "limit",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "limit-offset-beyond",
+      "features": [
+        "limit",
+        "offset",
+        "empty"
+      ],
+      "status": 200,
+      "outcome": "empty",
+      "rows": 0
+    },
+    {
+      "id": "offset-without-limit-probe",
+      "features": [
+        "offset",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "limit-page-1",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "limit-page-3",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "limit-page-last",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "limit-distinct",
+      "features": [
+        "limit",
+        "offset",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "limit-subjects",
+      "features": [
+        "limit",
+        "offset",
+        "ehr-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "limit-aggregate-grouped",
+      "features": [
+        "limit",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "limit-multi-order",
+      "features": [
+        "limit",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "version-latest-eval",
+      "features": [
+        "version"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 9
+    },
+    {
+      "id": "version-latest-predicate",
+      "features": [
+        "version",
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "version-all-versions-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-all-versions-ehr-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-updated-record",
+      "features": [
+        "version",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-commit-audit",
+      "features": [
+        "version"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-lifecycle-probe",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-committer-probe",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-preceding-probe",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-order-by-probe",
+      "features": [
+        "version",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-where-time",
+      "features": [
+        "version",
+        "temporal-compare",
+        "count",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-object",
+      "features": [
+        "version",
+        "object-select",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-ehr-status",
+      "features": [
+        "version",
+        "ehr-status"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-count-per-template",
+      "features": [
+        "version",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 5
+    },
+    {
+      "id": "agg-magnitude-count-min-max",
+      "features": [
+        "count",
+        "min",
+        "max"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-real-range",
+      "features": [
+        "count",
+        "min",
+        "max",
+        "where-and",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-sum-filtered",
+      "features": [
+        "sum",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "agg-magnitude-one-ehr",
+      "features": [
+        "min",
+        "max",
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "order-magnitude-desc-limit",
+      "features": [
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "order-magnitude-desc-offset",
+      "features": [
+        "order-by",
+        "limit",
+        "offset"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "top-backward-magnitude-probe",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "top-forward-desc-probe",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "matches-not-template",
+      "features": [
+        "matches",
+        "where-not",
+        "composition-metadata",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 18
+    },
+    {
+      "id": "like-template-pattern-probe",
+      "features": [
+        "like",
+        "distinct",
+        "composition-metadata",
+        "order-by",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "like-not-template-count-probe",
+      "features": [
+        "like",
+        "where-not",
+        "count",
+        "composition-metadata",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "where-integer-ordinal-distinct",
+      "features": [
+        "where-compare",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "where-datetime-same-offset",
+      "features": [
+        "temporal-compare",
+        "count",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-scalar-filter",
+      "features": [
+        "ehr-status",
+        "where-and",
+        "where-compare",
+        "order-by",
+        "limit"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 3
+    },
+    {
+      "id": "ehr-status-distinct-scalars",
+      "features": [
+        "ehr-status",
+        "distinct"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-status-not-matches-count",
+      "features": [
+        "ehr-status",
+        "matches",
+        "where-not",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "ehr-id-not-equal-count",
+      "features": [
+        "ehr-metadata",
+        "where-compare",
+        "count"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "select-typed-literals-with-path",
+      "features": [
+        "select-literal",
+        "where-compare",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "comp-metadata-codes-distinct",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "order-template-desc-name-asc",
+      "features": [
+        "order-by",
+        "like",
+        "limit",
+        "composition-metadata"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 6
+    },
+    {
+      "id": "version-ehr-status-audit",
+      "features": [
+        "version",
+        "ehr-status"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-latest-ehr-status-count",
+      "features": [
+        "version",
+        "ehr-status",
+        "count",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "version-all-versions-ehr-status-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "ehr-status",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "version-all-versions-count-probe",
+      "features": [
+        "version",
+        "all-versions",
+        "count",
+        "boundary-probe"
+      ],
+      "status": 400,
+      "outcome": "refused",
+      "rows": 0
+    },
+    {
+      "id": "like-observation-text-not",
+      "features": [
+        "like",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 2
+    },
+    {
+      "id": "like-name-suffix-and-not",
+      "features": [
+        "like",
+        "where-and",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-metadata-mixed-predicate",
+      "features": [
+        "composition-metadata",
+        "count",
+        "distinct",
+        "matches",
+        "where-and",
+        "where-or"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-temporal-aggregate-for-composer",
+      "features": [
+        "composition-metadata",
+        "min",
+        "max",
+        "like"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "eval-count-distinct-ehrs-by-units",
+      "features": [
+        "ehr-metadata",
+        "contains",
+        "count",
+        "distinct",
+        "where-compare"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-min-max-ordinal-exclusion",
+      "features": [
+        "contains",
+        "min",
+        "max",
+        "matches",
+        "where-not"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 1
+    },
+    {
+      "id": "comp-distinct-composer-prefix-page",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "like",
+        "where-and",
+        "where-compare",
+        "order-by",
+        "limit",
+        "offset"
+      ],
+      "status": 200,
+      "outcome": "result",
+      "rows": 4
+    }
+  ]
+}

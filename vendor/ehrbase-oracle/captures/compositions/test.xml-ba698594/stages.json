@@ -1,0 +1,17 @@
+{
+  "case": "test.xml-ba698594",
+  "source": "openehr-cnf-templates/valid_templates/minimal/test.xml",
+  "sha256": "a7a47e012b8203e261cbd1a911d225bb87c5d5ae2a744e2f1366dcf56f891b25",
+  "template_id": "AddictionAlcoholTemplate",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "Template with template_id 'AddictionAlcoholTemplate' does not exist"
+      }
+    }
+  }
+}

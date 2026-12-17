@@ -1,0 +1,32 @@
+{
+  "id": "contains-nested-where",
+  "title": "Nested CONTAINS filtered by subject",
+  "features": [
+    "contains",
+    "where-compare"
+  ],
+  "q": "SELECT c/name/value FROM EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) WHERE e/ehr_status/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND (COMPOSITION c CONTAINS OBSERVATION o)) WHERE s/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "c/name/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "H_Minimal"
+      ]
+    ]
+  }
+}

@@ -1,5 +1,5 @@
-// Mirrors docs/adr/** and docs/guides/**, and the project READMEs in REFERENCE_READMES (the single sources of truth),
-// into the Starlight content collection as generated, gitignored pages. See ../README.md.
+// Mirrors docs/adr/** and docs/guides/**, the roadmap page in ROADMAP_PAGES and the project READMEs in REFERENCE_READMES
+// (the single sources of truth), into the Starlight content collection as generated, gitignored pages. See ../README.md.
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,9 +17,17 @@ const RAW_URL = 'https://raw.githubusercontent.com/brendankowitz/ignixa-openehr/
 const SITE_BASE = '/ignixa-openehr/';
 const SOURCE_DIRS = ['adr', 'guides'];
 const REFERENCE_DIR = 'reference';
+const ROADMAP_DIR = 'roadmap';
 // Every folder under the content root that the sync owns: it clears and rewrites them on each run.
-const GENERATED_DIRS = [...SOURCE_DIRS, REFERENCE_DIR];
+const GENERATED_DIRS = [...SOURCE_DIRS, REFERENCE_DIR, ROADMAP_DIR];
 const CONTENT_SUBPATH = ['src', 'content', 'docs'];
+
+/**
+ * The roadmap pages published under `roadmap/`. They are listed, not found by walking docs/roadmap: a source name
+ * such as `v0.1-follow-ups.md` has a dot, which Astro's slugger drops from the route, so its route is named here.
+ * Each source is the single source of its page; `route` must be `roadmap/<name>`.
+ */
+export const ROADMAP_PAGES = Object.freeze([Object.freeze({ source: 'docs/roadmap/v0.1-follow-ups.md', route: `${ROADMAP_DIR}/v0-1-follow-ups` })]);
 
 /**
  * The project READMEs published as reference pages, in the order the reference index lists them. Each README is the
@@ -787,6 +795,9 @@ export function distPageFor(route) {
 
 const CANONICAL_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/;
 const REFERENCE_ROUTE = /^reference\/[a-z0-9][a-z0-9_-]*$/; // REFERENCE_DIR plus one CANONICAL_SEGMENT
+const ROADMAP_ROUTE = /^roadmap\/[a-z0-9][a-z0-9_-]*$/; // ROADMAP_DIR plus one CANONICAL_SEGMENT
+// A direct child of docs/roadmap. Its name may hold dots (v0.1-follow-ups.md), which is why it is listed, not discovered.
+const ROADMAP_SOURCE = /^docs\/roadmap\/[^/\\]+\.md$/;
 // A README under src/, or exactly deploy/README.md (the reference deployment's README).
 const README_SOURCE = /^(?:src\/[^/\\]+(?:\/[^/\\]+)*|deploy)\/README\.md$/;
 
@@ -805,6 +816,26 @@ function assertReferenceList(references) {
     }
     if (seen.has(source)) {
       throw new Error(`${source} is listed more than once in the README list; list each README once`);
+    }
+    seen.add(source);
+  }
+}
+
+/**
+ * A roadmap page entry must be a canonical repo-relative POSIX path to a direct child `docs/roadmap/<name>.md` (it is
+ * used verbatim as the route map key and in the edit URL), name a fixed, slug-safe route under roadmap/, and appear once.
+ */
+function assertRoadmapList(roadmapPages) {
+  const seen = new Set();
+  for (const { source, route } of roadmapPages) {
+    if (!ROADMAP_SOURCE.test(source) || source.split('/').some((segment) => segment === '.' || segment === '..')) {
+      throw new Error(`${source}: roadmap page path is not a canonical repository path; it must be repo-relative, use "/" separators, have no "." or ".." segments and match ${ROADMAP_SOURCE}`);
+    }
+    if (!ROADMAP_ROUTE.test(route)) {
+      throw new Error(`${source}: roadmap page route "${route}" is not allowed; it must be "${ROADMAP_DIR}/<name>" with <name> matching ${CANONICAL_SEGMENT}`);
+    }
+    if (seen.has(source)) {
+      throw new Error(`${source} is listed more than once in the roadmap page list; list each roadmap page once`);
     }
     seen.add(source);
   }
@@ -852,24 +883,26 @@ async function workingTreeFile(repoRoot, repoRelativePath, role) {
 
 /**
  * Every markdown file the sync publishes: the git-tracked `*.md` files under docs/adr and docs/guides (kind `doc`),
- * plus each listed README (kind `reference`), sorted by repo-relative path. Untracked and gitignored files are not
- * published, because they have no GitHub URL and are absent from a clean checkout.
+ * plus each listed README (kind `reference`) and roadmap page (kind `roadmap`), sorted by repo-relative path.
+ * Untracked and gitignored files are not published, because they have no GitHub URL and are absent from a clean checkout.
  * @param {readonly { source: string, route: string }[]} [references] the README list; REFERENCE_READMES unless a test overrides it
- * @returns {Promise<{ repoRelativePath: string, file: string, kind: 'doc' | 'reference', output: string, route: string }[]>}
+ * @param {readonly { source: string, route: string }[]} [roadmapPages] the roadmap page list; ROADMAP_PAGES unless a test overrides it
+ * @returns {Promise<{ repoRelativePath: string, file: string, kind: 'doc' | 'reference' | 'roadmap', output: string, route: string }[]>}
  *   posix repo-relative path, absolute file path, kind, generated path under the content root and site route
  * @throws {Error} naming the source root if docs/adr or docs/guides is missing, not a directory or has no tracked
- *   file; naming the README if the list is malformed or a listed README is not tracked by git (exact case); naming
- *   the source if a tracked source is missing from the working tree or is not a file; naming the source and the
+ *   file; naming a README or roadmap page if its list entry is malformed or its file is not tracked (exact case);
+ *   naming the source if it is missing from the working tree or is not a file; naming the source and the
  *   linked component if any component of its path below the repository root is a symbolic link or junction; naming
  *   the source if it still resolves outside the repository; or if git cannot list the tracked files
  */
-export async function listSyncedSources(repoRoot, references = REFERENCE_READMES) {
-  return collectSources(repoRoot, references, listTrackedPaths(repoRoot));
+export async function listSyncedSources(repoRoot, references = REFERENCE_READMES, roadmapPages = ROADMAP_PAGES) {
+  return collectSources(repoRoot, references, roadmapPages, listTrackedPaths(repoRoot));
 }
 
 /** listSyncedSources, given the tracked paths, so syncDocs can share one `git ls-files` with its link checks. */
-async function collectSources(repoRoot, references, tracked) {
+async function collectSources(repoRoot, references, roadmapPages, tracked) {
   assertReferenceList(references);
+  assertRoadmapList(roadmapPages);
   for (const dir of SOURCE_DIRS) {
     await assertSourceRoot(repoRoot, dir, tracked);
   }
@@ -879,14 +912,18 @@ async function collectSources(repoRoot, references, tracked) {
     const file = await workingTreeFile(repoRoot, repoRelativePath, 'a synced doc');
     sources.push({ repoRelativePath, file, kind: 'doc', output: repoRelativePath.replace(/^docs\//, ''), route: routeFor(repoRelativePath) });
   }
-  for (const { source, route } of references) {
-    const role = `listed in the README list for ${route}`;
+  const listed = [
+    ...references.map((page) => ({ ...page, kind: 'reference', listName: 'README list', constant: 'REFERENCE_READMES' })),
+    ...roadmapPages.map((page) => ({ ...page, kind: 'roadmap', listName: 'roadmap page list', constant: 'ROADMAP_PAGES' })),
+  ];
+  for (const { source, route, kind, listName, constant } of listed) {
+    const role = `listed in the ${listName} for ${route}`;
     if (!tracked.files.has(source)) {
-      throw new Error(`${source}: ${role}, but it is not tracked by git (paths match exactly, case included); fix the path, git add the README or remove it from REFERENCE_READMES in scripts/sync-docs.mjs`);
+      throw new Error(`${source}: ${role}, but it is not tracked by git (paths match exactly, case included); fix the path, git add the file or remove it from ${constant} in scripts/sync-docs.mjs`);
     }
     const file = await workingTreeFile(repoRoot, source, role);
     const output = `${route}.md`;
-    sources.push({ repoRelativePath: source, file, kind: 'reference', output, route: routeForOutput(output) });
+    sources.push({ repoRelativePath: source, file, kind, output, route: routeForOutput(output) });
   }
   return sources.sort((a, b) => a.repoRelativePath.localeCompare(b.repoRelativePath));
 }
@@ -942,20 +979,21 @@ export function listTrackedPaths(repoRoot) {
 }
 
 /**
- * Regenerates `<siteRoot>/src/content/docs/{adr,guides,reference}` from `<repoRoot>/docs/{adr,guides}` and the
- * listed project READMEs. Every source is transformed before anything is deleted, so a failing file leaves the
- * previous output intact.
- * @param {{ repoRoot: string, siteRoot: string, references?: readonly { source: string, route: string }[] }} options
- *   `references` is the README list; REFERENCE_READMES unless a test overrides it
+ * Regenerates `<siteRoot>/src/content/docs/{adr,guides,reference,roadmap}` from `<repoRoot>/docs/{adr,guides}`, the
+ * listed project READMEs and the listed roadmap pages. Every source is transformed before anything is deleted, so a
+ * failing file leaves the previous output intact.
+ * @param {{ repoRoot: string, siteRoot: string, references?: readonly { source: string, route: string }[], roadmapPages?: readonly { source: string, route: string }[] }} options
+ *   `references` is the README list and `roadmapPages` the roadmap page list; REFERENCE_READMES and ROADMAP_PAGES unless a test overrides them
  * @returns the synced files with their title and site route, sorted by repo-relative path
- * @throws {Error} if a source root or listed README is missing, a source root has no tracked file, a listed README is
- *   not tracked by git or its path is not canonical, a tracked source is reached through a link, a source name
+ * @throws {Error} if a source root, listed README or listed roadmap page is missing, a source root has no tracked file,
+ *   a listed README or roadmap page is not tracked by git, a README path is not canonical, a tracked source is
+ *   reached through a link, a source name
  *   or README route is not canonical, two pages share a route, git cannot list the tracked files, or a generated
  *   directory, or any directory above it inside the site, is a link
  */
-export async function syncDocs({ repoRoot, siteRoot, references = REFERENCE_READMES }) {
+export async function syncDocs({ repoRoot, siteRoot, references = REFERENCE_READMES, roadmapPages = ROADMAP_PAGES }) {
   const tracked = listTrackedPaths(repoRoot);
-  const sources = await collectSources(repoRoot, references, tracked);
+  const sources = await collectSources(repoRoot, references, roadmapPages, tracked);
   assertCanonicalSourceNames(sources.filter((s) => s.kind === 'doc'));
 
   const owners = new Map([
@@ -1005,7 +1043,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const repoRoot = path.resolve(siteRoot, '..', '..');
   try {
     const synced = await syncDocs({ repoRoot, siteRoot });
-    console.log(`sync-docs: wrote ${synced.length} page(s) plus the ADR and reference indexes from docs/adr, docs/guides and ${REFERENCE_READMES.length} project READMEs`);
+    console.log(`sync-docs: wrote ${synced.length} page(s) plus the ADR and reference indexes from docs/adr, docs/guides, ${ROADMAP_PAGES.length} roadmap page(s) and ${REFERENCE_READMES.length} project READMEs`);
   } catch (error) {
     console.error(`sync-docs: ${error.message}`);
     process.exit(1);

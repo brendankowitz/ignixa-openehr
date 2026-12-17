@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Visitors;
+
 namespace Ignixa.OpenEhr.Aql.Ast;
 
 /// <summary>
@@ -19,9 +21,9 @@ public sealed class AqlColumn : AqlNode
     public AqlColumn(IAqlColumnExpression expression, string? alias, AqlPosition position, AqlPosition aliasPosition)
         : base(position)
     {
-        if (expression is not (AqlIdentifiedPath or AqlAggregate))
+        if (expression is not (AqlIdentifiedPath or AqlAggregate or AqlFunctionCall or AqlLiteral))
         {
-            throw new ArgumentException("A column is an identified path or aggregate.", nameof(expression));
+            throw new ArgumentException("A column is an identified path, aggregate, function call, or literal.", nameof(expression));
         }
 
         if (alias is not null)
@@ -43,6 +45,9 @@ public sealed class AqlColumn : AqlNode
     public string? Alias { get; }
 
     public AqlPosition AliasPosition { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitColumn(this, context);
 
     public override string ToString() => Expression + (Alias is null ? string.Empty : " AS " + Alias);
 }

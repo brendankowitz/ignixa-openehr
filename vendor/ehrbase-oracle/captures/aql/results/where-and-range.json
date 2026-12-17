@@ -1,0 +1,43 @@
+{
+  "id": "where-and-range",
+  "title": "Numeric range with AND",
+  "features": [
+    "where-and",
+    "where-compare"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude >= 80 AND ev/data[at0001]/items[at0002]/value/magnitude < 82.4",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE (ev/data[at0001]/items[at0002]/value/magnitude >= 80 AND ev/data[at0001]/items[at0002]/value/magnitude < 82.4)",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 80.7
+        }
+      ],
+      [
+        {
+          "_type": "DV_QUANTITY",
+          "units": "kg",
+          "magnitude": 80.7
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,1799 @@
+{
+  "templateId": "KDS_Laborbericht",
+  "version": "2.3",
+  "defaultLanguage": "en",
+  "languages": [
+    "en",
+    "de",
+    "nb"
+  ],
+  "tree": {
+    "id": "kds_laborbericht",
+    "name": "KDS_Laborbericht",
+    "localizedName": "KDS_Laborbericht",
+    "rmType": "COMPOSITION",
+    "nodeId": "openEHR-EHR-COMPOSITION.report-result.v1",
+    "min": 1,
+    "max": 1,
+    "localizedNames": {
+      "en": "KDS_Laborbericht"
+    },
+    "localizedDescriptions": {
+      "en": "Document to communicate information to others about the result of a test or assessment.",
+      "de": "Das Dokument wird verwendet, um Informationen über das Ergebnis eines Tests oder einer Bewertung zu übermitteln.",
+      "nb": "Dokument for å formidle informasjon til andre om svaret på en prøve eller undersøkelse."
+    },
+    "aqlPath": "",
+    "children": [
+      {
+        "id": "category",
+        "rmType": "DV_CODED_TEXT",
+        "nodeId": "",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/category",
+        "inputs": [
+          {
+            "suffix": "code",
+            "type": "CODED_TEXT",
+            "list": [
+              {
+                "value": "433"
+              }
+            ],
+            "terminology": "openehr"
+          }
+        ],
+        "inContext": true
+      },
+      {
+        "id": "context",
+        "rmType": "EVENT_CONTEXT",
+        "nodeId": "",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/context",
+        "children": [
+          {
+            "id": "id",
+            "name": "ID",
+            "localizedName": "ID",
+            "rmType": "DV_TEXT",
+            "nodeId": "at0002",
+            "min": 1,
+            "max": 1,
+            "localizedNames": {
+              "en": "ID"
+            },
+            "localizedDescriptions": {
+              "en": "Identification information about the report.",
+              "de": "Eindeutige Identifikation des Berichts.",
+              "nb": "Informasjon som identifiserer rapporten."
+            },
+            "aqlPath": "/context/other_context[at0001]/items[at0002]/value",
+            "inputs": [
+              {
+                "type": "TEXT"
+              }
+            ]
+          },
+          {
+            "id": "status",
+            "name": "Status",
+            "localizedName": "Status",
+            "rmType": "DV_CODED_TEXT",
+            "nodeId": "at0005",
+            "min": 1,
+            "max": 1,
+            "localizedNames": {
+              "en": "Status",
+              "de": "Status",
+              "nb": "Status"
+            },
+            "localizedDescriptions": {
+              "en": "The status of the entire report. Note: This is not the status of any of the report components.",
+              "de": "Der Status des gesamten Berichts. Hinweis: Dies ist nicht der Status einer Berichtskomponente.",
+              "nb": "Status for hele rapporten. Merk: Dette er ikke statusen for noen av enkeltkomponentene i rapporten."
+            },
+            "aqlPath": "/context/other_context[at0001]/items[at0005]/value",
+            "inputs": [
+              {
+                "suffix": "code",
+                "type": "TEXT",
+                "terminology": "http://hl7.org/fhir/ValueSet/diagnostic-report-status"
+              },
+              {
+                "suffix": "value",
+                "type": "TEXT",
+                "terminology": "http://hl7.org/fhir/ValueSet/diagnostic-report-status"
+              }
+            ]
+          },
+          {
+            "id": "case_identification",
+            "name": "Case identification",
+            "localizedName": "Case identification",
+            "rmType": "CLUSTER",
+            "nodeId": "openEHR-EHR-CLUSTER.case_identification.v0",
+            "min": 0,
+            "max": 1,
+            "localizedNames": {
+              "en": "Case identification",
+              "de": "Fallidentifikation",
+              "nb": "Case identifikasjon"
+            },
+            "localizedDescriptions": {
+              "en": "To record case identification details for public health purposes.",
+              "de": "Zur Erfassung von Details zur Identifikation eines Falls im Gesundheitswesen.",
+              "nb": "For registrering av case identifikasjons detaljer for offentlige helseformål."
+            },
+            "aqlPath": "/context/other_context[at0001]/items[openEHR-EHR-CLUSTER.case_identification.v0]",
+            "children": [
+              {
+                "id": "case_identifier",
+                "name": "Case identifier",
+                "localizedName": "Case identifier",
+                "rmType": "DV_CODED_TEXT",
+                "nodeId": "at0001",
+                "min": 1,
+                "max": 1,
+                "localizedNames": {
+                  "en": "Case identifier",
+                  "de": "Fall-Kennung",
+                  "nb": "Case identifikator"
+                },
+                "localizedDescriptions": {
+                  "en": "The identifier of this case.",
+                  "de": "Der Bezeichner/die Kennung dieses Falls.",
+                  "nb": "Case Identifikatoren.i"
+                },
+                "aqlPath": "/context/other_context[at0001]/items[openEHR-EHR-CLUSTER.case_identification.v0]/items[at0001]/value",
+                "inputs": [
+                  {
+                    "suffix": "code",
+                    "type": "TEXT"
+                  },
+                  {
+                    "suffix": "value",
+                    "type": "TEXT"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "start_time",
+            "name": "Start_time",
+            "rmType": "DV_DATE_TIME",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/context/start_time",
+            "inputs": [
+              {
+                "type": "DATETIME"
+              }
+            ],
+            "inContext": true
+          },
+          {
+            "id": "setting",
+            "name": "Setting",
+            "rmType": "DV_CODED_TEXT",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/context/setting",
+            "inputs": [
+              {
+                "suffix": "code",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "value",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "laborbefund",
+        "name": "Laborbefund",
+        "localizedName": "Laborbefund",
+        "rmType": "OBSERVATION",
+        "nodeId": "openEHR-EHR-OBSERVATION.laboratory_test_result.v1",
+        "min": 1,
+        "max": 1,
+        "localizedNames": {
+          "en": "Laborbefund"
+        },
+        "localizedDescriptions": {
+          "en": "The result, including findings and the laboratory's interpretation, of an investigation performed on specimens collected from an individual or related to that individual.",
+          "de": "Das Ergebnis - einschließlich der Befunde und der Interpretation des Labors - einer Untersuchung, die an Proben durchgeführt wurde, die von einer Einzelperson stammen oder mit dieser Person zusammenhängen.",
+          "nb": "Resultat, inkludert funn og laboratoriets tolkning, av en laboratorieundersøkelse utført på prøvemateriale fra et individ eller relatert til individet."
+        },
+        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]",
+        "children": [
+          {
+            "id": "any_event",
+            "name": "Any event",
+            "localizedName": "Any event",
+            "rmType": "EVENT",
+            "nodeId": "at0002",
+            "min": 0,
+            "max": -1,
+            "localizedNames": {
+              "en": "Any event",
+              "de": "Jedes Ereignis",
+              "nb": "Uspesifisert hendelse"
+            },
+            "localizedDescriptions": {
+              "en": "Default, unspecified point in time or interval event which may be explicitly defined in a template or at run-time.",
+              "de": "Jeder Zeitpunkt oder jedes Intervall, das in einem Template oder zur Laufzeit definiert werden kann.",
+              "nb": "Standard, uspesifisert tidspunkt eller tidsintervall som kan defineres mer eksplisitt i en templat eller i en applikasjon."
+            },
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]",
+            "children": [
+              {
+                "id": "labortest-bezeichnung",
+                "name": "Labortest-Bezeichnung",
+                "localizedName": "Labortest-Bezeichnung",
+                "rmType": "DV_CODED_TEXT",
+                "nodeId": "at0005",
+                "min": 1,
+                "max": 1,
+                "localizedNames": {
+                  "en": "Labortest-Bezeichnung"
+                },
+                "localizedDescriptions": {
+                  "en": "Name of the laboratory investigation performed on the specimen(s).",
+                  "de": "Name der Laboruntersuchung, die an der/den Probe(n) durchgeführt wurde.",
+                  "nb": "Navn på laboratorieundersøkelsen som er utført på prøvematerialet."
+                },
+                "annotations": {
+                  "comment": "A test result may be for a single analyte, or a group of items, including panel tests. It is strongly recommended that 'Test name' be coded with a terminology, for example LOINC or SNOMED CT. For example: 'Glucose', 'Urea and Electrolytes', 'Swab', 'Cortisol (am)', 'Potassium in perspiration' or 'Melanoma histopathology'. The name may sometimes include specimen type and patient state, for example 'Fasting blood glucose' or include other information, as 'Potassium (PNA blood gas)'."
+                },
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0005]/value",
+                "inputs": [
+                  {
+                    "suffix": "code",
+                    "type": "TEXT"
+                  },
+                  {
+                    "suffix": "value",
+                    "type": "TEXT"
+                  }
+                ]
+              },
+              {
+                "id": "probenmaterial",
+                "name": "Probenmaterial",
+                "localizedName": "Probenmaterial",
+                "rmType": "CLUSTER",
+                "nodeId": "openEHR-EHR-CLUSTER.specimen.v1",
+                "min": 0,
+                "max": -1,
+                "localizedNames": {
+                  "en": "Probenmaterial"
+                },
+                "localizedDescriptions": {
+                  "en": "A physical sample collected from, or related to, an individual for the purpose of investigation, examination or analysis.",
+                  "de": "Eine physikalische Probe zur Prüfung, Untersuchung oder Analyse, die von einer Person entnommen wurde oder die sich auf die Person bezieht.",
+                  "nb": "Et fysisk prøvemateriale tatt fra eller relatert til et individ, for undersøkelse eller analyse."
+                },
+                "annotations": {
+                  "comment": "For example: Tissue or body fluid."
+                },
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]",
+                "children": [
+                  {
+                    "id": "specimen_type",
+                    "name": "Specimen type",
+                    "localizedName": "Specimen type",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0029",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Specimen type",
+                      "de": "Probenart",
+                      "nb": "Type prøvemateriale"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The type of specimen.",
+                      "de": "Die Art der Probe.",
+                      "nb": "Type prøvemateriale."
+                    },
+                    "annotations": {
+                      "comment": "For example: Venous blood, bacterial culture, cytology, or tissue sample. Coding of the specimen type with a terminology is preferred, where possible."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0029]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0487"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0487"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "specimen_description",
+                    "name": "Specimen description",
+                    "localizedName": "Specimen description",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0097",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Specimen description",
+                      "de": "Beschreibung der Probe",
+                      "nb": "Prøvemateriale beskrivelse"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Narrative description about the specimen being examined.",
+                      "de": "Beschreibung der untersuchten Probe.",
+                      "nb": "Fritekstbeskrivelse av prøvematerialet som blir undersøkt."
+                    },
+                    "annotations": {
+                      "comment": "For example: the color and viscosity of a liquid; the shape of a solid tissue; or a description of tissue fragments."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0097]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0493"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0493"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "laboratory_specimen_identifier",
+                    "name": "Laboratory specimen identifier",
+                    "localizedName": "Laboratory specimen identifier",
+                    "rmType": "DV_IDENTIFIER",
+                    "nodeId": "at0001",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Laboratory specimen identifier",
+                      "de": "Laborprobenidentifikator",
+                      "nb": "Laboratoriets identifikator"
+                    },
+                    "localizedDescriptions": {
+                      "en": "A unique identifier of the specimen, normally assigned by the laboratory.",
+                      "de": "Eine eindeutige Kennung der Probe, die normalerweise vom Labor vergeben wird.",
+                      "nb": "En unik identifikator av prøvematerialet, som regel tilordnet av laboratoriet."
+                    },
+                    "annotations": {
+                      "comment": "Sometimes called the Accession Identifier. Specimen containers, for example vacuum vials or tissue cassettes, have their own identitiers which may be recorded in the 'Container identifier' element in the 'Specimen container' archetype."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0001]/value",
+                    "inputs": [
+                      {
+                        "suffix": "id",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "type",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "issuer",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "assigner",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "external_identifier",
+                    "name": "External identifier",
+                    "localizedName": "External identifier",
+                    "rmType": "ELEMENT",
+                    "nodeId": "at0088",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "External identifier",
+                      "de": "Externer Identifikator",
+                      "nb": "Ekstern identifikator"
+                    },
+                    "localizedDescriptions": {
+                      "en": "A unique identifier of the specimen, assigned by a party external to the laboratory.",
+                      "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
+                      "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
+                    },
+                    "annotations": {
+                      "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]",
+                    "children": [
+                      {
+                        "id": "identifier_value",
+                        "name": "External identifier",
+                        "localizedName": "External identifier",
+                        "rmType": "DV_IDENTIFIER",
+                        "nodeId": "at0088",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "External identifier",
+                          "de": "Externer Identifikator",
+                          "nb": "Ekstern identifikator"
+                        },
+                        "localizedDescriptions": {
+                          "en": "A unique identifier of the specimen, assigned by a party external to the laboratory.",
+                          "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
+                          "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
+                        },
+                        "annotations": {
+                          "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]/value",
+                        "inputs": [
+                          {
+                            "suffix": "id",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "type",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "issuer",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "assigner",
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "text_value",
+                        "name": "External identifier",
+                        "localizedName": "External identifier",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0088",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "External identifier",
+                          "de": "Externer Identifikator",
+                          "nb": "Ekstern identifikator"
+                        },
+                        "localizedDescriptions": {
+                          "en": "A unique identifier of the specimen, assigned by a party external to the laboratory.",
+                          "de": "Eine eindeutige Kennung der Probe, die von einer Organisation außerhalb des Labors wie dem Auftraggeber zugeordnet wurde.",
+                          "nb": "En unik identifikator av prøvematerialet, tilordnet av en part utenfor laboratoriet."
+                        },
+                        "annotations": {
+                          "comment": "For example: 'Requester ID', 'Archive ID, 'Biobank ID'."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0088]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "date_time_received",
+                    "name": "Date/time received",
+                    "localizedName": "Date/time received",
+                    "rmType": "DV_DATE_TIME",
+                    "nodeId": "at0034",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Date/time received",
+                      "de": "Zeitpunkt des Probeneingangs",
+                      "nb": "Dato/tid for mottak"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The date and time that the sample was received at the laboratory.",
+                      "de": "Datum und Uhrzeit des Eingangs der Probe im Labor.",
+                      "nb": "Datoen og klokkeslettet da prøven ble mottatt på laboratoriet."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0034]/value",
+                    "inputs": [
+                      {
+                        "type": "DATETIME"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "sampling_context",
+                    "name": "Sampling context",
+                    "localizedName": "Sampling context",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0008",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Sampling context",
+                      "de": "Probenentahmebedingung",
+                      "nb": "Prøvetakingsforhold"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The context in which the specimen is collected.",
+                      "de": "Der Kontext, in dem die Probe entnommen wird.",
+                      "nb": "Forhold under prøvetaking."
+                    },
+                    "annotations": {
+                      "comment": "For example: 'fasting'; 'full bladder'; 'sterile field'; or special instructions on the handling or immediate processing of the sample, such as 'centrifuge on receipt'. This data element also be used to document any known deviations from collection or handling instructions, for example that the patient had not fasted, even when this had been originally requested.\u00A0Coding of the 'Sampling context' with a terminology is preferred, where possible.\r\n\r\nIf this archetype is used within an INSTRUCTION archetype, the context will reflect the intended or desired conditions at sample collection. If this archetype is used for representing an ACTION archetype pathway step which correlates with the collection being performed or completed, the context will be reflecting the conditions that existed at sample collection and this may also be copied to the 'Confounding factors' element of the OBSERVATION.laboratory_test_result archetype."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0008]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0916"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://terminology.hl7.org/ValueSet/v2-0916"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collection_method",
+                    "name": "Collection method",
+                    "localizedName": "Collection method",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0007",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Collection method",
+                      "de": "Probenentnahmemethode",
+                      "nb": "Prøvetakingsmetode"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The method of collection used.",
+                      "de": "Die Methode der Probenentnahme, die angewendet wird oder wurde.",
+                      "nb": "Prøvetakingsmetoden som er brukt."
+                    },
+                    "annotations": {
+                      "comment": "For example: venepuncture, biopsy, resection. Coding of the collection method with a terminology is preferred, where possible. If the collection method is included in the 'Specimen type' via precoordinated codes, this data element becomes redundant."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0007]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "körperstelle",
+                    "name": "Körperstelle",
+                    "localizedName": "Körperstelle",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0087",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Körperstelle"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Identification of the body site or other location from where the specimen is collected.",
+                      "de": "Identifizierung der Körperstelle oder einer anderen Stelle, an der die Probe entnommen wird.",
+                      "nb": "Kroppssted eller annen lokalisering som prøven er tatt fra."
+                    },
+                    "annotations": {
+                      "comment": "For example: 'wound on left calf', 'IV cannula right arm', 'right kidney'.\r\nCoding of the name of the source site with a terminology is preferred, where possible. Use this data element to record precoordinated source sites. If the requirements for recording the source site are determined at run-time by the application or require more complex modelling such as relative locations then use the 'Structured source site' SLOT in this archetype. If the source site is included in the 'Specimen type' via precoordinated codes, this data element becomes redundant."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0087]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "collection_date_time",
+                    "name": "Collection date/time",
+                    "localizedName": "Collection date/time",
+                    "rmType": "ELEMENT",
+                    "nodeId": "at0015",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Collection date/time",
+                      "de": "Zeitpunkt der Probenentnahme",
+                      "nb": "Dato/tid for prøvetaking"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The date and time that collection has been ordered to take place or has taken place.",
+                      "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
+                      "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
+                    },
+                    "annotations": {
+                      "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]",
+                    "children": [
+                      {
+                        "id": "date_time_value",
+                        "name": "Collection date/time",
+                        "localizedName": "Collection date/time",
+                        "rmType": "DV_DATE_TIME",
+                        "nodeId": "at0015",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Collection date/time",
+                          "de": "Zeitpunkt der Probenentnahme",
+                          "nb": "Dato/tid for prøvetaking"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The date and time that collection has been ordered to take place or has taken place.",
+                          "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
+                          "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
+                        },
+                        "annotations": {
+                          "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value",
+                        "inputs": [
+                          {
+                            "type": "DATETIME"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "interval_dv_date_time_value",
+                        "name": "Collection date/time",
+                        "localizedName": "Collection date/time",
+                        "rmType": "DV_INTERVAL<DV_DATE_TIME>",
+                        "nodeId": "at0015",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Collection date/time",
+                          "de": "Zeitpunkt der Probenentnahme",
+                          "nb": "Dato/tid for prøvetaking"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The date and time that collection has been ordered to take place or has taken place.",
+                          "de": "Das Datum und die Uhrzeit, zu der die Probennahme angeordnet wurde oder stattfand.",
+                          "nb": "Dato og tid for når prøvetakingen skal skje, eller har skjedd."
+                        },
+                        "annotations": {
+                          "comment": "This datetime will be captured primarily in the INSTRUCTION timing, ACTION time or OBSERVATION times. However, as this is a critical piece of information, it can be useful to also associate it directly with the specimen itself."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value",
+                        "children": [
+                          {
+                            "id": "lower",
+                            "rmType": "DV_DATE_TIME",
+                            "nodeId": "",
+                            "min": 0,
+                            "max": 1,
+                            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value/lower",
+                            "inputs": [
+                              {
+                                "type": "DATETIME"
+                              }
+                            ]
+                          },
+                          {
+                            "id": "upper",
+                            "rmType": "DV_DATE_TIME",
+                            "nodeId": "",
+                            "min": 0,
+                            "max": 1,
+                            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0015]/value/upper",
+                            "inputs": [
+                              {
+                                "type": "DATETIME"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "specimen_collector_identifier",
+                    "name": "Specimen collector identifier",
+                    "localizedName": "Specimen collector identifier",
+                    "rmType": "DV_IDENTIFIER",
+                    "nodeId": "at0070",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Specimen collector identifier",
+                      "de": "Identifikator des Probenehmers",
+                      "nb": "Prøvetakers ID"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Identifier of the person or organisation responsible for collecting the specimen.",
+                      "de": "Identifizierung der für die Entnahme der Probe verantwortliche Person oder Organisation.",
+                      "nb": "Identifikator for personen eller organisasjonen som er ansvarlig for prøvetakingen."
+                    },
+                    "annotations": {
+                      "comment": "This element is intended to be used where the specimen has already been collected and the actual collector is known."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0070]/value",
+                    "inputs": [
+                      {
+                        "suffix": "id",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "type",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "issuer",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "assigner",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "parent_specimen_identifier",
+                    "name": "Parent specimen identifier",
+                    "localizedName": "Parent specimen identifier",
+                    "rmType": "DV_IDENTIFIER",
+                    "nodeId": "at0003",
+                    "min": 0,
+                    "max": -1,
+                    "localizedNames": {
+                      "en": "Parent specimen identifier",
+                      "de": "Identifikator der übergeordneten Probe",
+                      "nb": "Identifikator av overordnet prøve"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Unique identifier of the parent specimen, where the specimen is split into sub-samples.",
+                      "de": "Eindeutige Kennung der übergeordneten Probe(n), wobei die Probe in Teilproben aufgeteilt wird.",
+                      "nb": "Unik identifikator for den overordnede prøven, i de tilfeller der prøven deles inn i flere del-prøver."
+                    },
+                    "annotations": {
+                      "comment": "For example: A specific histology slide specimen can have a specific paraffin wax block as its parent specimen."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0003]/value",
+                    "inputs": [
+                      {
+                        "suffix": "id",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "type",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "issuer",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "assigner",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "adequacy_for_testing",
+                    "name": "Adequacy for testing",
+                    "localizedName": "Adequacy for testing",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0041",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Adequacy for testing"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Information about whether the specimen was adequate for testing.",
+                      "de": "Angabe darüber, ob die Probe für die Untersuchung geeignet war.",
+                      "nb": "Informasjon om hvorvidt prøvematerialet var av tilstrekkelig kvalitet for analyse."
+                    },
+                    "annotations": {
+                      "comment": "This element is intended to be used to record a judgement about whether or not the specimen quality was good enough for testing, and whether or not testing has been carried out. Coding of the specimen quality issues with a terminology is preferred, where possible."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing']/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/specimen-status"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/specimen-status"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "adequacy_for_testing_1",
+                    "name": "Adequacy for testing",
+                    "localizedName": "Adequacy for testing",
+                    "rmType": "DV_TEXT",
+                    "nodeId": "at0041",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Adequacy for testing"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Information about whether the specimen was adequate for testing.",
+                      "de": "Angabe darüber, ob die Probe für die Untersuchung geeignet war.",
+                      "nb": "Informasjon om hvorvidt prøvematerialet var av tilstrekkelig kvalitet for analyse."
+                    },
+                    "annotations": {
+                      "comment": "This element is intended to be used to record a judgement about whether or not the specimen quality was good enough for testing, and whether or not testing has been carried out. Coding of the specimen quality issues with a terminology is preferred, where possible."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing']/value",
+                    "inputs": [
+                      {
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "comment",
+                    "name": "Comment",
+                    "localizedName": "Comment",
+                    "rmType": "DV_TEXT",
+                    "nodeId": "at0045",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Comment",
+                      "de": "Kommentar",
+                      "nb": "Kommentar"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Additional narrative about the specimen not captured in other fields.",
+                      "de": "Zusätzliche Beschreibungen der Probe, die nicht in anderen Feldern abgebildet werden können.",
+                      "nb": "Ytterligere fritekst om prøvematerialet som ikke dekkes av andre felt."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0045]/value",
+                    "inputs": [
+                      {
+                        "type": "TEXT"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "pro_laboranalyt",
+                "name": "Pro Laboranalyt",
+                "localizedName": "Pro Laboranalyt",
+                "rmType": "CLUSTER",
+                "nodeId": "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1",
+                "min": 0,
+                "max": -1,
+                "localizedNames": {
+                  "en": "Pro Laboranalyt"
+                },
+                "localizedDescriptions": {
+                  "en": "The result of a laboratory test for a single analyte value.",
+                  "de": "Ergebnis einer Laboranalyse für einen bestimmten Analytwert.",
+                  "nb": "Resultatet av en individuell laboratorieanalyse."
+                },
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]",
+                "children": [
+                  {
+                    "id": "analyte_name",
+                    "name": "Analyte name",
+                    "localizedName": "Analyte name",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0024",
+                    "min": 1,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Analyte name",
+                      "de": "Bezeichnung des Analyts",
+                      "nb": "Analysenavn"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The name of the analyte result.",
+                      "de": "Der Name des untersuchten Analyts.",
+                      "nb": "Navnet på analyseresultatet."
+                    },
+                    "annotations": {
+                      "comment": "The value for this element is normally supplied in a specialisation, in a template or at run-time to reflect the actual analyte. For example: 'Serum sodium', 'Haemoglobin'. Coding with an external terminology is strongly recommended, such as LOINC, NPU, SNOMED CT, or local lab terminologies."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0024]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/uv/ips/ValueSet/results-laboratory-observations-uv-ips"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/uv/ips/ValueSet/results-laboratory-observations-uv-ips"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "messwert",
+                    "name": "Messwert",
+                    "localizedName": "Messwert",
+                    "rmType": "ELEMENT",
+                    "nodeId": "at0001",
+                    "min": 1,
+                    "max": -1,
+                    "localizedNames": {
+                      "en": "Messwert"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The value of the analyte result.",
+                      "de": "(Mess-)Wert des Analyt-Ergebnisses.",
+                      "nb": "Verdien av analyseresultatet."
+                    },
+                    "annotations": {
+                      "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]",
+                    "children": [
+                      {
+                        "id": "quantity_value",
+                        "name": "Messwert",
+                        "localizedName": "Messwert",
+                        "rmType": "DV_QUANTITY",
+                        "nodeId": "at0001",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Messwert"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The value of the analyte result.",
+                          "de": "(Mess-)Wert des Analyt-Ergebnisses.",
+                          "nb": "Verdien av analyseresultatet."
+                        },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
+                        "inputs": [
+                          {
+                            "suffix": "magnitude",
+                            "type": "DECIMAL"
+                          },
+                          {
+                            "suffix": "unit",
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "coded_text_value",
+                        "name": "Messwert",
+                        "localizedName": "Messwert",
+                        "rmType": "DV_CODED_TEXT",
+                        "nodeId": "at0001",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Messwert"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The value of the analyte result.",
+                          "de": "(Mess-)Wert des Analyt-Ergebnisses.",
+                          "nb": "Verdien av analyseresultatet."
+                        },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
+                        "inputs": [
+                          {
+                            "suffix": "code",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "value",
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "text_value",
+                        "name": "Messwert",
+                        "localizedName": "Messwert",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0001",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Messwert"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The value of the analyte result.",
+                          "de": "(Mess-)Wert des Analyt-Ergebnisses.",
+                          "nb": "Verdien av analyseresultatet."
+                        },
+                        "annotations": {
+                          "comment": "For example '7.3 mmol/l', 'Raised'. The 'Any' data type will need to be constrained to an appropriate data type in a specialisation, a template or at run-time to reflect the actual analyte result. The Quantity data type has reference model attributes that include flags for normal/abnormal, reference ranges and approximations - see https://specifications.openehr.org/releases/RM/latest/data_types.html#_dv_quantity_class for more details."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0001]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "geräteapplikation",
+                    "name": "Geräteapplikation",
+                    "localizedName": "Geräteapplikation",
+                    "rmType": "CLUSTER",
+                    "nodeId": "openEHR-EHR-CLUSTER.device.v1",
+                    "min": 0,
+                    "max": -1,
+                    "localizedNames": {
+                      "en": "Geräteapplikation"
+                    },
+                    "localizedDescriptions": {
+                      "en": "An instrument, apparatus, implant, material or similar, used in the provision of healthcare. In this context, a medical device includes a broad range of devices which act through a variety of physical, mechanical, thermal or similar means but specifically excludes devices which act through medicinal means such as pharmacological, metabolic or immunological methods.  The scope is inclusive of disposable devices as well as durable or persisting devices that require tracking, maintenance activities or regular calibration, recognising that each type of device has specific data recording requirements.",
+                      "de": "Ein Instrument, ein Gerät, ein Implantat, ein Material oder ähnliches, das für die Bereitstellung von Gesundheitsleistungen verwendet wird. In diesem Zusammenhang umfasst ein medizinisches Gerät eine breite Palette von Geräten, die auf verschiedene physikalische, mechanische, thermische oder ähnliche Weise wirken, schließt jedoch insbesondere Geräte aus, die auf medizinischem Wege wirken, wie zum Beispiel pharmakologische, metabolische oder immunologische Methoden. Der Geltungsbereich umfasst\r\nEinweggeräte sowie langlebige oder dauerhafte Geräte, die nachverfolgt,\r\ngewartet oder regelmäßig kalibriert werden müssen, wobei zu berücksichtigen ist, dass für jeden Gerätetyp bestimmte Datenaufzeichnungsanforderungen gelten.",
+                      "nb": "Et instrument, apparat, implantat, materiale, programvare eller lignende som er benyttet i utførelsen av helsetjenester. I denne konteksten er medisinsk utstyr et bredt spekter utstyr med fysiske, mekaniske, termiske, programvaremessige eller tilsvarende virkemåter. Utstyr som har en farmakologisk, metabolsk eller immunologisk virkning ekskluderes spesifikt. \r\n\r\nArketypen tar høyde for registrering av engangsutstyr samt varig utstyr som krever sporing, vedlikehold eller jevnlig kalibrering, og tar høyde for at hvert enkelt medisinsk utstyr har spesifikke behov for dataregistrering."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]",
+                    "children": [
+                      {
+                        "id": "device_name",
+                        "name": "Device name",
+                        "localizedName": "Device name",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0001",
+                        "min": 1,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Device name",
+                          "de": "Gerätename",
+                          "nb": "Navn på medisinsk utstyr"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Identification of the medical device, preferably by a common name, a formal fully descriptive name or, if required, by class or category of device.",
+                          "de": "Identifizierung des Medizingerätes, bevorzugt durch einen allgemein\r\ngebräuchlichen Namen, einer formellen und vollständig beschreibenden Bezeichnung oder falls notwendig anhand einer Klasse oder Kategorie des Gerätes.",
+                          "nb": "Identifisering av det medisinske utstyret, fortrinnsvis ved et vanlig navn, et formelt og fullstendig navn, eller om nødvendig ved utstyrets klasse eller kategori."
+                        },
+                        "annotations": {
+                          "comment": "This data element will capture the term, phrase or category used in clinical practice. For example: <brand name><machine> (XYZ Audiometer); <size> <brand name> <intravenous catheter> (14G Jelco IV catheter); or <brand name/type> <implant>. Coding with a terminology is desirable, where possible, although this may be local and depending on local supplies available.\r\n"
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0001]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "type",
+                        "name": "Type",
+                        "localizedName": "Type",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0003",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Type",
+                          "de": "Gerätetyp",
+                          "nb": "Type"
+                        },
+                        "localizedDescriptions": {
+                          "en": "The category or kind of device.",
+                          "de": "Die Kategorie des Medizingeräts.",
+                          "nb": "Kategori eller type medisinsk utstyr."
+                        },
+                        "annotations": {
+                          "comment": "Not applicable if a category is already recorded in 'Device name'.\r\n Example: if the 'Device' is named as a 'urinary catheter'; the 'Type' may be recorded as 'indwelling' or 'condom'.Coding with a terminology is desirable, where possible. This may include use of GTIN or EAN numbers."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0003]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "unique_device_identifier_udi",
+                        "name": "Unique device identifier (UDI)",
+                        "localizedName": "Unique device identifier (UDI)",
+                        "rmType": "DV_IDENTIFIER",
+                        "nodeId": "at0021",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Unique device identifier (UDI)",
+                          "de": "Eindeutige Identifikationsnummer (ID)",
+                          "nb": "Unique device identifier (UDI)"
+                        },
+                        "localizedDescriptions": {
+                          "en": "A numeric or alphanumeric string that is associated with this device within a given system.",
+                          "de": "Eine numerische oder alphanumerische Zeichenfolge, die diesem Gerät in einem bestimmten System zugeordnet ist.\r\n\r\n",
+                          "nb": "Et globalt system for enhetlig produktgjenkjenning for medisinsk utstyr, utviklet i USA."
+                        },
+                        "annotations": {
+                          "comment": "Often fixed to the device as a barcode."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0021]/value",
+                        "inputs": [
+                          {
+                            "suffix": "id",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "type",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "issuer",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "assigner",
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "manufacturer",
+                        "name": "Manufacturer",
+                        "localizedName": "Manufacturer",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0004",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Manufacturer",
+                          "de": "Hersteller",
+                          "nb": "Produsent"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Name of manufacturer.",
+                          "de": "Name des Herstellers.",
+                          "nb": "Navnet til produsenten."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0004]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "serial_number",
+                        "name": "Serial number",
+                        "localizedName": "Serial number",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0020",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Serial number",
+                          "de": "Seriennummer",
+                          "nb": "Serienummer"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Number assigned by the manufacturer which can be found on the device, and should be specific to each device., its label, or accompanying packaging.",
+                          "de": "Die vom Hersteller zugewiesene Nummer, die sich auf dem Gerät befindet, muss für jedes Gerät, sein Etikett oder die dazugehörige Verpackung spezifisch sein.",
+                          "nb": "Nummer tildelt produktet av en produsent og som finnes på det medisinske utstyret. Nummeret er spesifikt for hver enhet, etikett eller medfølgende innpakning."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0020]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "software_version",
+                        "name": "Software version",
+                        "localizedName": "Software version",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0025",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Software version",
+                          "de": "Softwareversion",
+                          "nb": "Programvareversjon"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Identification of the version of software being used in the medical device.",
+                          "de": "Identifizierung der im Medizingerät verwendeten Softwareversion.",
+                          "nb": "Identifikasjon av utstyrets programvareversjon."
+                        },
+                        "annotations": {
+                          "comment": "When the medical device is an actual software application, record the version of the software using this data element. When the medical device has multiple software applications embedded within it, record each software component in a separate CLUSTER archetype within the Components SLOT - either as a nested instance of another CLUSTER.device archetype or using a CLUSTER archetype designed specifically for recording software details (but not yet available at time of this archetype development)."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0025]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "comment",
+                        "name": "Comment",
+                        "localizedName": "Comment",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0008",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Comment",
+                          "de": "Kommentar",
+                          "nb": "Kommentar"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Additional narrative about the device not captured in other fields.",
+                          "de": "Informationen, die hier nicht strukturiert erfasst wurden.",
+                          "nb": "Fritekstopplysninger om enheten som ikke er fanget opp i andre felter."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[openEHR-EHR-CLUSTER.device.v1]/items[at0008]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "interpretation",
+                    "name": "Interpretation",
+                    "localizedName": "Interpretation",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0004",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Interpretation"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Additional advice on the applicability of the reference range to this result or may carry text or coded textual guidance as to whether the result is within the normal range.",
+                      "de": "Zusätzliche Hinweise zur Anwendbarkeit des Referenzbereichs für dieses Resultat oder (codierter) Text, ob das Ergebnis im Referenzbereich ist oder nicht.",
+                      "nb": "Veileder for å finne ut om referanseverdien er relevant for dette resultatet. Kan inneholde tekst eller kodet tekstlig råd for om resultatet ligger innenfor normalområdet."
+                    },
+                    "annotations": {
+                      "comment": "For example, 'within normal limits for age and sex'."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0004]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/observation-interpretation"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/observation-interpretation"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "test_method",
+                    "name": "Test method",
+                    "localizedName": "Test method",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0028",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Test method",
+                      "de": "Testmethode",
+                      "nb": "Testmetode"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Description about the method used to perform the test on this analyte only.",
+                      "de": "Die Beschreibung der Methode, mit der der Test nur für diesen Analyten durchgeführt wurde.",
+                      "nb": "Beskrivelse av metoden brukt for analysering av denne analytten."
+                    },
+                    "annotations": {
+                      "comment": "If the test method applies to an entire panel, the test method can be captured using the 'Test method' data element within the OBSERVATION.laboratory_test_result"
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0028]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "other",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "validation_time",
+                    "name": "Validation time",
+                    "localizedName": "Validation time",
+                    "rmType": "DV_DATE_TIME",
+                    "nodeId": "at0025",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Validation time",
+                      "de": "Zeitpunkt der Validierung",
+                      "nb": "Tidspunkt for medisinsk validering"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The date and time that the analyte result was validated in the laboratory by a healthcare practitioner.",
+                      "de": "Datum und Uhrzeit der Validierung des Analyt-Ergebnisses im Labor durch einen Arzt.",
+                      "nb": "Datoen og tidspunktet da analyseresultatet ble medisinsk validert i laboratoriet."
+                    },
+                    "annotations": {
+                      "comment": "In many jurisdictions the 'Result status' is assumed to include medical validation i.e. a 'final' result will be assumed to be medically validated, but in others this will be recorded and reported separately using this data element."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0025]/value",
+                    "inputs": [
+                      {
+                        "type": "DATETIME"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "result_status",
+                    "name": "Result status",
+                    "localizedName": "Result status",
+                    "rmType": "DV_CODED_TEXT",
+                    "nodeId": "at0005",
+                    "min": 1,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Result status"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The status of the analyte result value.",
+                      "de": "Status des Analyt-Ergebniswertes.",
+                      "nb": "Status for analyseresultatet."
+                    },
+                    "annotations": {
+                      "comment": "The values have been specifically chosen to match those in the HL7 FHIR Diagnostic report, historically derived from HL7v2 practice. Other local codes/terms can be used via the Text 'choice'.\r\n\r\nThis element allows multiple occurrences to support use cases where more than one type of status need to be implemented."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0005]/value",
+                    "inputs": [
+                      {
+                        "suffix": "code",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/observation-status"
+                      },
+                      {
+                        "suffix": "value",
+                        "type": "TEXT",
+                        "terminology": "http://hl7.org/fhir/ValueSet/observation-status"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "result_status_time",
+                    "name": "Result status time",
+                    "localizedName": "Result status time",
+                    "rmType": "DV_DATE_TIME",
+                    "nodeId": "at0006",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Result status time",
+                      "de": "Zeitpunkt Ergebnis-Status",
+                      "nb": "Tidspunkt for statusendring"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The date and time that the analyte result was issued for the recorded ‘Result status’.",
+                      "de": "Datum und/oder Zeitpunkt an dem der Status für das Analyseergebnis gesetzt wurde.",
+                      "nb": "Datoen og tidspunktet da analyseresultatet ble utstedt for den aktuelle \"Analyseresultatstatus\"."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0006]/value",
+                    "inputs": [
+                      {
+                        "type": "DATETIME"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "probe_id",
+                    "name": "Probe ID",
+                    "localizedName": "Probe ID",
+                    "rmType": "ELEMENT",
+                    "nodeId": "at0026",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Probe ID"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Identification of the specimen used for the analyte result.",
+                      "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
+                      "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
+                    },
+                    "annotations": {
+                      "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]",
+                    "children": [
+                      {
+                        "id": "identifier_value",
+                        "name": "Probe ID",
+                        "localizedName": "Probe ID",
+                        "rmType": "DV_IDENTIFIER",
+                        "nodeId": "at0026",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Probe ID"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Identification of the specimen used for the analyte result.",
+                          "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
+                          "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
+                        },
+                        "annotations": {
+                          "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]/value",
+                        "inputs": [
+                          {
+                            "suffix": "id",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "type",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "issuer",
+                            "type": "TEXT"
+                          },
+                          {
+                            "suffix": "assigner",
+                            "type": "TEXT"
+                          }
+                        ]
+                      },
+                      {
+                        "id": "uri_value",
+                        "name": "Probe ID",
+                        "localizedName": "Probe ID",
+                        "rmType": "DV_URI",
+                        "nodeId": "at0026",
+                        "min": 0,
+                        "max": 1,
+                        "localizedNames": {
+                          "en": "Probe ID"
+                        },
+                        "localizedDescriptions": {
+                          "en": "Identification of the specimen used for the analyte result.",
+                          "de": "Kennung der Probe, die für das Analyseergebnis verwendet wurde.",
+                          "nb": "Identifikator eller link til prøvematerialet som ble brukt i analysen."
+                        },
+                        "annotations": {
+                          "comment": "In some situations, a single Laboratory test result archetype will contain multiple Specimen archetypes and multiple Analyte result archetypes. In these situations, this 'Specimen' data element is needed to be able to connect the results with the correct specimens."
+                        },
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0026]/value",
+                        "inputs": [
+                          {
+                            "type": "TEXT"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "comment",
+                    "name": "Comment",
+                    "localizedName": "Comment",
+                    "rmType": "DV_TEXT",
+                    "nodeId": "at0003",
+                    "min": 0,
+                    "max": -1,
+                    "localizedNames": {
+                      "en": "Comment",
+                      "de": "Kommentar",
+                      "nb": "Kommentar"
+                    },
+                    "localizedDescriptions": {
+                      "en": "Additional narrative about the analyte result, not captured in other fields.",
+                      "de": "Kommentar zum Analyt-Ergebnis, soweit noch nicht in anderen Feldern erfasst.",
+                      "nb": "Ytterligere fritekst om analyseresultatet som ikke fanges opp av andre elementer."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.laboratory_test_analyte.v1]/items[at0003]/value",
+                    "inputs": [
+                      {
+                        "type": "TEXT"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "conclusion",
+                "name": "Conclusion",
+                "localizedName": "Conclusion",
+                "rmType": "DV_TEXT",
+                "nodeId": "at0057",
+                "min": 0,
+                "max": 1,
+                "localizedNames": {
+                  "en": "Conclusion",
+                  "de": "Schlussfolgerung",
+                  "nb": "Konklusjon"
+                },
+                "localizedDescriptions": {
+                  "en": "Narrative description of the key findings.",
+                  "de": "Beschreibung der wichtigsten Ergebnisse.",
+                  "nb": "Fritekstbeskrivelse av de viktigste funnene."
+                },
+                "annotations": {
+                  "comment": "For example: 'Pattern suggests significant renal impairment'. The content of the conclusion will vary, depending on the investigation performed. This conclusion should be aligned with the coded 'Test diagnosis'."
+                },
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[at0057]/value",
+                "inputs": [
+                  {
+                    "type": "TEXT"
+                  }
+                ]
+              },
+              {
+                "id": "time",
+                "name": "Time",
+                "rmType": "DV_DATE_TIME",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/time",
+                "inputs": [
+                  {
+                    "type": "DATETIME"
+                  }
+                ],
+                "inContext": true
+              }
+            ]
+          },
+          {
+            "id": "test_request_details",
+            "name": "Test request details",
+            "localizedName": "Test request details",
+            "rmType": "CLUSTER",
+            "nodeId": "at0094",
+            "min": 1,
+            "max": 1,
+            "dependsOn": [
+              "any_event"
+            ],
+            "localizedNames": {
+              "en": "Test request details",
+              "de": "Details der Testanforderung",
+              "nb": "Rekvisisjonsdetaljer"
+            },
+            "localizedDescriptions": {
+              "en": "Details about the test request.",
+              "de": "Details zur Testanforderung.",
+              "nb": "Detaljer knyttet til rekvisisjonen."
+            },
+            "annotations": {
+              "comment": "In most situations there is one test request and a single corresponding test result, however this repeating cluster allows for the situation where there may be multiple test requests reported using a single test result.\r\n\r\nAs an example: 'a clinician asks for blood glucose in one request and Urea/electrolytes in a second request, but the lab analyser does both and the lab wishes to report these together'."
+            },
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]",
+            "children": [
+              {
+                "id": "auftrags-id_des_empfangenden_systems",
+                "name": "Auftrags-ID des empfangenden Systems",
+                "localizedName": "Auftrags-ID des empfangenden Systems",
+                "rmType": "ELEMENT",
+                "nodeId": "at0063",
+                "min": 1,
+                "max": 1,
+                "localizedNames": {
+                  "en": "Auftrags-ID des empfangenden Systems"
+                },
+                "localizedDescriptions": {
+                  "en": "The local identifier assigned to the test order by the order filler, usually by the Laboratory Information System (LIS).",
+                  "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
+                  "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
+                },
+                "annotations": {
+                  "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
+                },
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]",
+                "children": [
+                  {
+                    "id": "identifier_value",
+                    "name": "Auftrags-ID des empfangenden Systems",
+                    "localizedName": "Auftrags-ID des empfangenden Systems",
+                    "rmType": "DV_IDENTIFIER",
+                    "nodeId": "at0063",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Auftrags-ID des empfangenden Systems"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The local identifier assigned to the test order by the order filler, usually by the Laboratory Information System (LIS).",
+                      "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
+                      "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
+                    },
+                    "annotations": {
+                      "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]/value",
+                    "inputs": [
+                      {
+                        "suffix": "id",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "type",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "issuer",
+                        "type": "TEXT"
+                      },
+                      {
+                        "suffix": "assigner",
+                        "type": "TEXT"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "text_value",
+                    "name": "Auftrags-ID des empfangenden Systems",
+                    "localizedName": "Auftrags-ID des empfangenden Systems",
+                    "rmType": "DV_TEXT",
+                    "nodeId": "at0063",
+                    "min": 0,
+                    "max": 1,
+                    "localizedNames": {
+                      "en": "Auftrags-ID des empfangenden Systems"
+                    },
+                    "localizedDescriptions": {
+                      "en": "The local identifier assigned to the test order by the order filler, usually by the Laboratory Information System (LIS).",
+                      "de": "Lokale Auftrags-ID, die vom auftragsempfangendem System, gewöhnlich dem Laborinformationssystem (LIS) zugewiesen wird.",
+                      "nb": "Bestillingens/rekvisisjonens lokale identifikator/referansenummer tildelt av tjenesteyter/mottaker, som regel av LIMS."
+                    },
+                    "annotations": {
+                      "comment": "Assigning an identifier to a request by the Laboratory lnformation System (LIS) enables tracking progress of the request and enables linking results to requests. It also provides a reference to assist with enquiries and it is usually equivalent to the HL7 Filler Order Identifier."
+                    },
+                    "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/protocol[at0004]/items[at0094]/items[at0063]/value",
+                    "inputs": [
+                      {
+                        "type": "TEXT"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "language",
+            "name": "Language",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/language",
+            "inContext": true
+          },
+          {
+            "id": "encoding",
+            "name": "Encoding",
+            "rmType": "CODE_PHRASE",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/encoding",
+            "inContext": true
+          },
+          {
+            "id": "subject",
+            "name": "Subject",
+            "rmType": "PARTY_PROXY",
+            "min": 1,
+            "max": 1,
+            "aqlPath": "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/subject",
+            "inputs": [
+              {
+                "suffix": "id",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_scheme",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "id_namespace",
+                "type": "TEXT"
+              },
+              {
+                "suffix": "name",
+                "type": "TEXT"
+              }
+            ],
+            "inContext": true
+          }
+        ]
+      },
+      {
+        "id": "language",
+        "name": "Language",
+        "rmType": "CODE_PHRASE",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/language",
+        "inContext": true
+      },
+      {
+        "id": "territory",
+        "name": "Territory",
+        "rmType": "CODE_PHRASE",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/territory",
+        "inContext": true
+      },
+      {
+        "id": "composer",
+        "name": "Composer",
+        "rmType": "PARTY_PROXY",
+        "min": 1,
+        "max": 1,
+        "aqlPath": "/composer",
+        "inputs": [
+          {
+            "suffix": "id",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "id_scheme",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "id_namespace",
+            "type": "TEXT"
+          },
+          {
+            "suffix": "name",
+            "type": "TEXT"
+          }
+        ],
+        "inContext": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "id": "select-literals-limit",
+  "title": "Literal-only SELECT with LIMIT",
+  "features": [
+    "select-literal",
+    "select-null",
+    "limit"
+  ],
+  "q": "SELECT NULL, 1, 'x', true, 2.5 FROM EHR e LIMIT 1",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT NULL, 1, 'x', true, 2.5 FROM EHR e LIMIT 1",
+      "fetch": 1,
+      "offset": 0,
+      "resultsize": 10
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      },
+      {
+        "name": "#3"
+      },
+      {
+        "name": "#4"
+      }
+    ],
+    "rows": [
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ],
+      [
+        null,
+        1,
+        "x",
+        true,
+        2.5
+      ]
+    ]
+  }
+}

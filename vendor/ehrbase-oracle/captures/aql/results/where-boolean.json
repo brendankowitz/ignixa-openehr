@@ -1,0 +1,32 @@
+{
+  "id": "where-boolean",
+  "title": "Boolean comparison on EHR_STATUS",
+  "features": [
+    "where-compare",
+    "ehr-status",
+    "count"
+  ],
+  "q": "SELECT COUNT(s/uid/value) FROM EHR_STATUS s WHERE s/is_queryable = true",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(s/uid/value) FROM EHR_STATUS s WHERE s/is_queryable = true",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        10
+      ]
+    ]
+  }
+}

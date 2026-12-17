@@ -1,0 +1,103 @@
+{
+  "case": "cache_composition_updated.xml-72840371",
+  "source": "openehr-cnf-templates/valid_templates/minimal/cache_composition_updated.xml",
+  "sha256": "8cad2f2c8410cec29ce7d24141145d3895764c182bdff0613a178290076cb03a",
+  "template_id": "cache_test.v1",
+  "template_opt": "openehr-cnf-templates/valid_templates/minimal/cache_updated.opt",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 204,
+      "version_uid": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    },
+    "read:JSON": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid} Accept: application/json",
+      "status": 200,
+      "content_type": "application/json",
+      "file": "variants/compositions/cache_composition_updated.xml-72840371/canonical.json"
+    },
+    "read:XML": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid} Accept: application/xml",
+      "status": 200,
+      "content_type": "application/xml",
+      "file": "variants/compositions/cache_composition_updated.xml-72840371/canonical.xml"
+    },
+    "read:FLAT": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=FLAT Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.flat.schema+json",
+      "file": "variants/compositions/cache_composition_updated.xml-72840371/flat.json"
+    },
+    "read:STRUCTURED": {
+      "request": "GET ehr/{ehr_id}/composition/{version_uid}?format=STRUCTURED Accept: application/json",
+      "status": 200,
+      "content_type": "application/openehr.wt.structured.schema+json",
+      "file": "variants/compositions/cache_composition_updated.xml-72840371/structured.json"
+    },
+    "reingest:FLAT": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "flat.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/minimal/_uid",
+          "before": "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [minimal/_participation:0|mode, minimal/_participation:0/relationship|terminology, minimal/_participation:0/relationship|code, minimal/setting|value, minimal/setting|code, minimal/_participation:0/relationship|value, minimal/_participation:0|name, minimal/start_time, minimal/setting|terminology, minimal/_participation:0|function]"
+      }
+    },
+    "reingest:STRUCTURED": {
+      "kind": "exact: the server's own output, only its `_uid` removed",
+      "input": "structured.json with the composition's own `_uid` removed (EHRbase honours a client uid on create and would answer 409 for a duplicate)",
+      "input_removed": [
+        {
+          "op": "removed",
+          "path": "/minimal/_uid",
+          "before": "<list 1>"
+        }
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=STRUCTURED&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [minimal/_participation|mode, minimal/_participation|function, minimal/setting|value, minimal/setting|code, minimal/_participation/relationship|terminology, minimal/_participation/relationship|value, minimal/_participation/relationship|code, minimal/_participation|name, minimal/start_time, minimal/setting|terminology]"
+      }
+    },
+    "reingest:FLAT:ctx-adapted": {
+      "kind": "adapted, value-preserving: emitted context keys renamed to SDK ctx/ keys",
+      "key_map": {
+        "minimal/start_time": "ctx/time",
+        "minimal/setting|code": "ctx/setting",
+        "minimal/_participation:0|mode": "ctx/participation_mode:0",
+        "minimal/_participation:0|name": "ctx/participation_name:0",
+        "minimal/_participation:0|function": "ctx/participation_function:0"
+      },
+      "implied_dropped": [
+        "minimal/setting|value",
+        "minimal/setting|terminology"
+      ],
+      "unmapped_kept": [
+        "minimal/_participation:0/relationship|terminology",
+        "minimal/_participation:0/relationship|code",
+        "minimal/_participation:0/relationship|value"
+      ],
+      "request": "POST ehr/{ehr_id}/composition?format=FLAT&templateId={template_id} Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not consume Parts [minimal/_participation:0/relationship|terminology, minimal/_participation:0/relationship|code, minimal/_participation:0/relationship|value]"
+      }
+    },
+    "reingest:FLAT:lossy-diagnostic": {
+      "kind": "LOSSY diagnostic, never an expectation; details only under diagnostics/",
+      "status": 204,
+      "diagnostic_log": "diagnostics/variants/cache_composition_updated.xml-72840371/flat-lossy-stage.json"
+    }
+  }
+}

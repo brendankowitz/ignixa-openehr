@@ -1,0 +1,19 @@
+{
+  "id": "like-template-pattern-probe",
+  "title": "LIKE with an inner wildcard over template ids",
+  "features": [
+    "like",
+    "distinct",
+    "composition-metadata",
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT DISTINCT c/archetype_details/template_id/value FROM COMPOSITION c WHERE c/archetype_details/template_id/value LIKE 'minimal_*.en.v1' ORDER BY c/archetype_details/template_id/value",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Conditions on 'archetype_details/template_id/value' only support =,!= and MATCHES"
+  }
+}

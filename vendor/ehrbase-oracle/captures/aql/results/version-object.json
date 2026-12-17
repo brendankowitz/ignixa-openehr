@@ -1,0 +1,17 @@
+{
+  "id": "version-object",
+  "title": "Whole VERSION object of the updated record (probe)",
+  "features": [
+    "version",
+    "object-select",
+    "boundary-probe"
+  ],
+  "q": "SELECT v FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: selecting the full VERSION object (v)"
+  }
+}

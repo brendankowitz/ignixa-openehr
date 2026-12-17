@@ -1,0 +1,18 @@
+{
+  "id": "version-all-versions-ehr-status-probe",
+  "title": "ALL_VERSIONS of one EHR's EHR_STATUS",
+  "features": [
+    "version",
+    "all-versions",
+    "ehr-status",
+    "boundary-probe"
+  ],
+  "q": "SELECT v/uid/value FROM EHR e[ehr_id/value='{{EHR:EHR02}}'] CONTAINS VERSION v[ALL_VERSIONS] CONTAINS EHR_STATUS s",
+  "ordered": false,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only VERSION queries without predicate or on LATEST_VERSION supported"
+  }
+}

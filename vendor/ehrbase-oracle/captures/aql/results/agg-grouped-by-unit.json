@@ -1,0 +1,41 @@
+{
+  "id": "agg-grouped-by-unit",
+  "title": "AVG and COUNT grouped by unit",
+  "features": [
+    "avg",
+    "count",
+    "grouping"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/units, AVG(ev/data[at0001]/items[at0002]/value/magnitude), COUNT(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value/units, AVG(ev/data[at0001]/items[at0002]/value/magnitude), COUNT(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/units",
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        "kg",
+        80.0333333333333333,
+        9
+      ]
+    ]
+  }
+}

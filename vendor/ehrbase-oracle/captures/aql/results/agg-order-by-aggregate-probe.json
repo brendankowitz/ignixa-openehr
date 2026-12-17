@@ -1,0 +1,18 @@
+{
+  "id": "agg-order-by-aggregate-probe",
+  "title": "ORDER BY an aggregate (probe)",
+  "features": [
+    "count",
+    "grouping",
+    "order-by",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY COUNT(c/uid/value) DESC",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 68 mismatched input 'COUNT' expecting IDENTIFIER"
+  }
+}

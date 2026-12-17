@@ -1,0 +1,2135 @@
+{
+  "description": "Original AQL corpus for the EHRbase 2.39.0 differential oracle, written for ignixa-openehr (not copied from EHRbase or CNF query suites). Queries run in file order against the data recorded in aql/seed.json. `ordered`: the row order is asserted because ORDER BY is total up to identical rows; otherwise rows are sorted canonically after normalization. `volatile_now`: run-time clock values may legitimately appear and are replaced by {{RUN_TIME}}/{{RUN_DATE}}. `{{NAME}}` placeholders are resolved to the run's generated identifiers before execution. `query_parameters` (optional) is sent as the ITS-REST request-body member of that name to bind `$name` operands; its string values are resolved the same way. Probes (feature `boundary-probe`) deliberately exercise syntax or semantics at the edge of EHRbase support; their outcome is recorded, not assumed.",
+  "queries": [
+    {
+      "id": "ehr-subjects",
+      "title": "EHR ids keyed by EHR_STATUS subject id",
+      "features": [
+        "ehr-metadata",
+        "order-by"
+      ],
+      "q": "SELECT e/ehr_id/value, e/ehr_status/subject/external_ref/id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "ehr-count",
+      "title": "Count EHRs",
+      "features": [
+        "count",
+        "ehr-metadata"
+      ],
+      "q": "SELECT COUNT(e/ehr_id/value) FROM EHR e",
+      "ordered": true
+    },
+    {
+      "id": "ehr-system-id",
+      "title": "EHR system_id and time_created for one subject",
+      "features": [
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "q": "SELECT e/ehr_id/value, e/system_id/value, e/time_created/value FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "ordered": true
+    },
+    {
+      "id": "ehr-predicate-by-id",
+      "title": "EHR selected by an ehr_id predicate",
+      "features": [
+        "ehr-metadata",
+        "predicate"
+      ],
+      "q": "SELECT e/ehr_status/subject/external_ref/id/value FROM EHR e[ehr_id/value='{{EHR:EHR02}}']",
+      "ordered": true
+    },
+    {
+      "id": "ehr-where-id",
+      "title": "EHR selected by ehr_id in WHERE",
+      "features": [
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "q": "SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value = '{{EHR:EHR03}}'",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-fields",
+      "title": "EHR_STATUS fields for one subject",
+      "features": [
+        "ehr-status",
+        "ehr-metadata"
+      ],
+      "q": "SELECT s/uid/value, s/name/value, s/archetype_node_id, s/is_modifiable, s/is_queryable, s/subject/external_ref/namespace, s/subject/external_ref/type, s/subject/external_ref/id/scheme FROM EHR e CONTAINS EHR_STATUS s WHERE s/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-object",
+      "title": "Whole EHR_STATUS object",
+      "features": [
+        "ehr-status",
+        "object-select"
+      ],
+      "q": "SELECT s FROM EHR e CONTAINS EHR_STATUS s WHERE s/subject/external_ref/id/value = '10101010-1010-1010-1010-101010101010'",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-other-details",
+      "title": "Absent other_details selects NULL",
+      "features": [
+        "ehr-status",
+        "null-result",
+        "order-by"
+      ],
+      "q": "SELECT s/subject/external_ref/id/value, s/other_details FROM EHR_STATUS s ORDER BY s/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-modifiable-count",
+      "title": "Implicit grouping by is_modifiable",
+      "features": [
+        "ehr-status",
+        "count",
+        "grouping"
+      ],
+      "q": "SELECT e/ehr_status/is_modifiable, COUNT(e/ehr_id/value) FROM EHR e",
+      "ordered": false
+    },
+    {
+      "id": "ehr-status-subject-matches",
+      "title": "Subjects via MATCHES on EHR_STATUS",
+      "features": [
+        "ehr-status",
+        "matches",
+        "order-by"
+      ],
+      "q": "SELECT s/subject/external_ref/id/value FROM EHR_STATUS s WHERE s/subject/external_ref/id/value MATCHES {'11111111-1111-1111-1111-111111111111', '99999999-9999-9999-9999-999999999999', 'not-a-subject'} ORDER BY s/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "ehr-order-by-unselected",
+      "title": "ORDER BY a path absent from SELECT (probe)",
+      "features": [
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT e/ehr_id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "ehr-empty-subject",
+      "title": "EHR without compositions yields no composition rows",
+      "features": [
+        "ehr-metadata",
+        "contains",
+        "empty"
+      ],
+      "q": "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '10101010-1010-1010-1010-101010101010'",
+      "ordered": false
+    },
+    {
+      "id": "ehr-composition-counts",
+      "title": "Compositions per EHR subject (implicit grouping)",
+      "features": [
+        "count",
+        "grouping",
+        "ehr-metadata",
+        "order-by"
+      ],
+      "q": "SELECT e/ehr_status/subject/external_ref/id/value, COUNT(c/uid/value) FROM EHR e CONTAINS COMPOSITION c ORDER BY e/ehr_status/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "ehr-observation-ehr-count",
+      "title": "COUNT DISTINCT EHRs with observations",
+      "features": [
+        "count",
+        "distinct",
+        "contains"
+      ],
+      "q": "SELECT COUNT(DISTINCT e/ehr_id/value) FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o",
+      "ordered": true
+    },
+    {
+      "id": "ehr-time-created-order",
+      "title": "EHR subjects descending with time_created",
+      "features": [
+        "ehr-metadata",
+        "order-by"
+      ],
+      "q": "SELECT e/ehr_status/subject/external_ref/id/value, e/time_created/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value DESC",
+      "ordered": true
+    },
+    {
+      "id": "comp-count",
+      "title": "Count compositions",
+      "features": [
+        "count",
+        "composition-metadata"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM EHR e CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "comp-count-star",
+      "title": "COUNT(*)",
+      "features": [
+        "count"
+      ],
+      "q": "SELECT COUNT(*) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "comp-names-start",
+      "title": "Name, start_time and template, fully ordered",
+      "features": [
+        "composition-metadata",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, c/context/start_time/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/context/start_time/value, c/name/value, c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-header",
+      "title": "Composer, language, territory, category and setting",
+      "features": [
+        "composition-metadata"
+      ],
+      "q": "SELECT c/composer/name, c/language/code_string, c/territory/code_string, c/category/value, c/category/defining_code/code_string, c/context/setting/value, c/archetype_node_id FROM COMPOSITION c WHERE c/name/value = 'A_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-composer-distinct",
+      "title": "Distinct composers",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/composer/name FROM COMPOSITION c ORDER BY c/composer/name",
+      "ordered": true
+    },
+    {
+      "id": "comp-uid-for-ehr",
+      "title": "Composition uids for one EHR",
+      "features": [
+        "composition-metadata",
+        "ehr-metadata"
+      ],
+      "q": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "ordered": false
+    },
+    {
+      "id": "comp-uid-where",
+      "title": "Composition by current version uid in WHERE",
+      "features": [
+        "composition-metadata",
+        "where-compare",
+        "version"
+      ],
+      "q": "SELECT c/name/value, c/uid/value FROM COMPOSITION c WHERE c/uid/value = '{{COMPOSITION:EHR01/minimal_evaluation_1}}::{{SYSTEM_ID}}::3'",
+      "ordered": true
+    },
+    {
+      "id": "comp-uid-old-version",
+      "title": "Composition by superseded version uid in WHERE",
+      "features": [
+        "composition-metadata",
+        "version",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/uid/value = '{{COMPOSITION:EHR01/minimal_evaluation_1}}::{{SYSTEM_ID}}::1'",
+      "ordered": true
+    },
+    {
+      "id": "comp-participations",
+      "title": "Context participations object",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "q": "SELECT c/context/participations FROM COMPOSITION c WHERE c/name/value = 'B_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-context-object",
+      "title": "Whole EVENT_CONTEXT",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "q": "SELECT c/context FROM COMPOSITION c WHERE c/name/value = 'E_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-composer-object",
+      "title": "Whole composer PARTY_IDENTIFIED",
+      "features": [
+        "composition-metadata",
+        "object-select"
+      ],
+      "q": "SELECT c/composer FROM COMPOSITION c WHERE c/name/value = 'G_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-feeder-audit-null",
+      "title": "Absent feeder_audit",
+      "features": [
+        "composition-metadata",
+        "null-result"
+      ],
+      "q": "SELECT c/name/value, c/feeder_audit FROM COMPOSITION c WHERE c/name/value = 'I_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-end-time-null",
+      "title": "Absent context end_time",
+      "features": [
+        "composition-metadata",
+        "null-result"
+      ],
+      "q": "SELECT c/name/value, c/context/end_time/value FROM COMPOSITION c WHERE c/name/value = 'J_Minimal'",
+      "ordered": false
+    },
+    {
+      "id": "comp-whole",
+      "title": "Whole COMPOSITION object for one fixture",
+      "features": [
+        "object-select",
+        "composition-metadata",
+        "where-and"
+      ],
+      "q": "SELECT c FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = '{{EHR:EHR02}}' AND c/archetype_details/template_id/value = 'minimal_observation.en.v1'",
+      "ordered": true
+    },
+    {
+      "id": "comp-template-where",
+      "title": "Template id comparison",
+      "features": [
+        "composition-metadata",
+        "where-compare",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/archetype_details/template_id/value = 'minimal_admin.en.v1' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-template-counts",
+      "title": "Compositions per template (implicit grouping)",
+      "features": [
+        "count",
+        "grouping",
+        "composition-metadata",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-name-counts",
+      "title": "Compositions per name with aliases",
+      "features": [
+        "count",
+        "grouping",
+        "alias"
+      ],
+      "q": "SELECT c/name/value AS name, COUNT(c/uid/value) AS n FROM COMPOSITION c",
+      "ordered": false
+    },
+    {
+      "id": "comp-archetype-predicate-name",
+      "title": "Archetype predicate with a name value",
+      "features": [
+        "predicate",
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1, 'Minimal'] ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-unknown-archetype",
+      "title": "Archetype predicate with no data",
+      "features": [
+        "predicate",
+        "empty"
+      ],
+      "q": "SELECT c FROM COMPOSITION c[openEHR-EHR-COMPOSITION.test_all_types.v1]",
+      "ordered": true
+    },
+    {
+      "id": "comp-start-time-min-max",
+      "title": "MIN/MAX over start_time",
+      "features": [
+        "min",
+        "max",
+        "temporal-compare"
+      ],
+      "q": "SELECT MIN(c/context/start_time/value), MAX(c/context/start_time/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "comp-name-max-probe",
+      "title": "MAX/MIN over a string path (probe)",
+      "features": [
+        "max",
+        "min",
+        "boundary-probe"
+      ],
+      "q": "SELECT MAX(c/name/value), MIN(c/name/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "comp-count-distinct-name",
+      "title": "COUNT DISTINCT names",
+      "features": [
+        "count",
+        "distinct"
+      ],
+      "q": "SELECT COUNT(DISTINCT c/name/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "comp-distinct-names",
+      "title": "DISTINCT names",
+      "features": [
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-distinct-name-template",
+      "title": "DISTINCT over two columns",
+      "features": [
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/archetype_details/template_id/value, c/name/value FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-distinct-start-desc",
+      "title": "DISTINCT start_time descending",
+      "features": [
+        "distinct",
+        "order-by",
+        "temporal-compare"
+      ],
+      "q": "SELECT DISTINCT c/context/start_time/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC",
+      "ordered": true
+    },
+    {
+      "id": "contains-eval",
+      "title": "EVALUATION quantities",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value/units FROM EHR e CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+      "ordered": true
+    },
+    {
+      "id": "contains-obs",
+      "title": "OBSERVATION text values",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM COMPOSITION c CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] ORDER BY o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-action",
+      "title": "ACTION proportions",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT a/description[at0001]/items[at0002]/value/numerator, a/description[at0001]/items[at0002]/value/denominator, a/description[at0001]/items[at0002]/value/type FROM COMPOSITION c CONTAINS ACTION a[openEHR-EHR-ACTION.minimal_2.v1] ORDER BY a/description[at0001]/items[at0002]/value/numerator",
+      "ordered": true
+    },
+    {
+      "id": "contains-admin",
+      "title": "ADMIN_ENTRY ordinals",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value, ad/data[at0001]/items[at0002]/value/symbol/defining_code/code_string FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-instruction",
+      "title": "INSTRUCTION durations",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM COMPOSITION c CONTAINS INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] ORDER BY i/activities[at0001]/description[at0002]/items[at0003]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-or",
+      "title": "Compositions containing OBSERVATION or EVALUATION",
+      "features": [
+        "contains-or",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR EVALUATION ev) ORDER BY c/archetype_details/template_id/value, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-and-empty",
+      "title": "Compositions containing OBSERVATION and EVALUATION (none in the data)",
+      "features": [
+        "contains-and",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c CONTAINS (OBSERVATION o AND EVALUATION ev)",
+      "ordered": true
+    },
+    {
+      "id": "contains-or-nested-and",
+      "title": "OR of a type and a nested AND",
+      "features": [
+        "contains-or",
+        "contains-and"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c CONTAINS (OBSERVATION o OR (ACTION a AND EVALUATION ev))",
+      "ordered": false
+    },
+    {
+      "id": "contains-ehr-and",
+      "title": "EHR containing EHR_STATUS and COMPOSITION",
+      "features": [
+        "contains-and",
+        "ehr-status",
+        "order-by"
+      ],
+      "q": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1]) WHERE c/archetype_details/template_id/value = 'minimal_admin.en.v1' ORDER BY s/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-ehr-and-or",
+      "title": "EHR_STATUS and a composition containing OBSERVATION or ACTION",
+      "features": [
+        "contains-and",
+        "contains-or"
+      ],
+      "q": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c CONTAINS (OBSERVATION o OR ACTION a))",
+      "ordered": false
+    },
+    {
+      "id": "contains-nested-where",
+      "title": "Nested CONTAINS filtered by subject",
+      "features": [
+        "contains",
+        "where-compare"
+      ],
+      "q": "SELECT c/name/value FROM EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) WHERE e/ehr_status/subject/external_ref/id/value = '22222222-2222-2222-2222-222222222222'",
+      "ordered": true
+    },
+    {
+      "id": "contains-not-probe",
+      "title": "NOT CONTAINS (probe)",
+      "features": [
+        "contains-not",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c NOT CONTAINS OBSERVATION o",
+      "ordered": true
+    },
+    {
+      "id": "contains-and-not-probe",
+      "title": "AND NOT CONTAINS (probe)",
+      "features": [
+        "contains-not",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c AND NOT CONTAINS OBSERVATION o",
+      "ordered": true
+    },
+    {
+      "id": "contains-section-empty",
+      "title": "SECTION containment (no data)",
+      "features": [
+        "contains",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c CONTAINS SECTION s",
+      "ordered": true
+    },
+    {
+      "id": "contains-element-node",
+      "title": "ELEMENT node predicate under an archetyped OBSERVATION",
+      "features": [
+        "contains",
+        "predicate",
+        "order-by"
+      ],
+      "q": "SELECT el/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS ELEMENT el[at0004] ORDER BY el/value/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-element-unarchetyped-probe",
+      "title": "ELEMENT node predicate under an unarchetyped OBSERVATION (probe)",
+      "features": [
+        "contains",
+        "boundary-probe"
+      ],
+      "q": "SELECT el/value/value FROM OBSERVATION o CONTAINS ELEMENT el[at0004]",
+      "ordered": true
+    },
+    {
+      "id": "contains-cluster-empty",
+      "title": "CLUSTER containment (none in the data)",
+      "features": [
+        "contains",
+        "empty"
+      ],
+      "q": "SELECT cl FROM COMPOSITION c CONTAINS CLUSTER cl",
+      "ordered": true
+    },
+    {
+      "id": "contains-folder-probe",
+      "title": "FOLDER containment (probe)",
+      "features": [
+        "contains",
+        "boundary-probe"
+      ],
+      "q": "SELECT f FROM EHR e CONTAINS FOLDER f",
+      "ordered": true
+    },
+    {
+      "id": "contains-entry-generic",
+      "title": "Abstract ENTRY matches every entry type",
+      "features": [
+        "contains",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, COUNT(en/archetype_node_id) FROM COMPOSITION c CONTAINS ENTRY en ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-care-entry",
+      "title": "Abstract CARE_ENTRY archetype ids",
+      "features": [
+        "contains",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT ce/archetype_node_id FROM COMPOSITION c CONTAINS CARE_ENTRY ce ORDER BY ce/archetype_node_id",
+      "ordered": true
+    },
+    {
+      "id": "contains-event-type",
+      "title": "EVENT within an OBSERVATION",
+      "features": [
+        "contains",
+        "order-by"
+      ],
+      "q": "SELECT ev2/time/value, ev2/name/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] CONTAINS EVENT ev2 ORDER BY ev2/time/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-observation-object",
+      "title": "Whole OBSERVATION filtered by value",
+      "features": [
+        "object-select",
+        "where-compare"
+      ],
+      "q": "SELECT o FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value = 'second value'",
+      "ordered": false
+    },
+    {
+      "id": "contains-observation-times",
+      "title": "Observation origin and event time",
+      "features": [
+        "contains",
+        "temporal-compare",
+        "order-by"
+      ],
+      "q": "SELECT o/data[at0001]/origin/value, o/data[at0001]/events[at0002]/time/value FROM OBSERVATION o ORDER BY o/data[at0001]/events[at0002]/time/value, o/data[at0001]/origin/value",
+      "ordered": true
+    },
+    {
+      "id": "contains-versioned-object-probe",
+      "title": "VERSIONED_OBJECT in FROM (probe)",
+      "features": [
+        "versioned-object",
+        "boundary-probe"
+      ],
+      "q": "SELECT vo/uid/value, vo/time_created/value FROM VERSIONED_OBJECT vo",
+      "ordered": true
+    },
+    {
+      "id": "contains-ehr-versioned-object-probe",
+      "title": "EHR CONTAINS VERSIONED_OBJECT (probe)",
+      "features": [
+        "versioned-object",
+        "boundary-probe"
+      ],
+      "q": "SELECT vo/uid/value FROM EHR e CONTAINS VERSIONED_OBJECT vo CONTAINS VERSION v",
+      "ordered": true
+    },
+    {
+      "id": "select-null-literals",
+      "title": "NULL and literals next to a path",
+      "features": [
+        "select-null",
+        "select-literal",
+        "order-by"
+      ],
+      "q": "SELECT NULL, 1, 'x', true, 2.5, e/ehr_status/subject/external_ref/id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "select-literals-limit",
+      "title": "Literal-only SELECT with LIMIT",
+      "features": [
+        "select-literal",
+        "select-null",
+        "limit"
+      ],
+      "q": "SELECT NULL, 1, 'x', true, 2.5 FROM EHR e LIMIT 1",
+      "ordered": true
+    },
+    {
+      "id": "select-literal-alias",
+      "title": "Aliased literal next to a path",
+      "features": [
+        "select-literal",
+        "alias",
+        "order-by"
+      ],
+      "q": "SELECT 'oracle' AS tag, c/name/value AS name FROM COMPOSITION c WHERE c/name/value LIKE 'A*' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "select-null-only",
+      "title": "Only NULL in SELECT",
+      "features": [
+        "select-null"
+      ],
+      "q": "SELECT NULL FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "ordered": true
+    },
+    {
+      "id": "select-negative-literals",
+      "title": "Negative and scientific literals",
+      "features": [
+        "select-literal"
+      ],
+      "q": "SELECT -1, -2.5, 1.5E2 FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "ordered": true
+    },
+    {
+      "id": "select-date-literals",
+      "title": "Date, time and date-time string literals",
+      "features": [
+        "select-literal",
+        "temporal-compare"
+      ],
+      "q": "SELECT '2021-10-16', '12:00:00', '2021-10-16T12:00:00Z' FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'",
+      "ordered": true
+    },
+    {
+      "id": "select-dv-quantity-object",
+      "title": "DV_QUANTITY objects",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude DESC",
+      "ordered": true
+    },
+    {
+      "id": "select-dv-ordinal-object",
+      "title": "DV_ORDINAL objects",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+      "ordered": true
+    },
+    {
+      "id": "select-dv-proportion-object",
+      "title": "DV_PROPORTION objects",
+      "features": [
+        "object-select",
+        "order-by"
+      ],
+      "q": "SELECT a/description[at0001]/items[at0002]/value/numerator, a/description[at0001]/items[at0002]/value FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1] ORDER BY a/description[at0001]/items[at0002]/value/numerator DESC",
+      "ordered": true
+    },
+    {
+      "id": "select-dv-duration-object",
+      "title": "DV_DURATION objects",
+      "features": [
+        "object-select"
+      ],
+      "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1]",
+      "ordered": false
+    },
+    {
+      "id": "where-and-range",
+      "title": "Numeric range with AND",
+      "features": [
+        "where-and",
+        "where-compare"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude >= 80 AND ev/data[at0001]/items[at0002]/value/magnitude < 82.4",
+      "ordered": false
+    },
+    {
+      "id": "where-or",
+      "title": "LIKE OR LIKE",
+      "features": [
+        "where-or",
+        "like",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE 'A*' OR c/name/value LIKE 'B*' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-not-equals",
+      "title": "NOT (=)",
+      "features": [
+        "where-not",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE NOT (c/name/value = 'Minimal') ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-not-like",
+      "title": "NOT LIKE that excludes every row",
+      "features": [
+        "where-not",
+        "like",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE NOT c/name/value LIKE '*Minimal'",
+      "ordered": true
+    },
+    {
+      "id": "where-not-and-or",
+      "title": "NOT combined with AND/OR",
+      "features": [
+        "where-not",
+        "where-and",
+        "where-or",
+        "order-by"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/value, c/name/value FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE NOT (ad/data[at0001]/items[at0002]/value/value = 2 OR c/name/value = 'Minimal') AND ad/data[at0001]/items[at0002]/value/value <= 3 ORDER BY ad/data[at0001]/items[at0002]/value/value, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-and-or-precedence",
+      "title": "AND/OR with parentheses",
+      "features": [
+        "where-and",
+        "where-or",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/name/value = 'Minimal' AND (c/context/start_time/value < '2021-09-22T00:00:00-03:00' OR c/archetype_details/template_id/value = 'minimal_admin.en.v1') ORDER BY c/context/start_time/value",
+      "ordered": true
+    },
+    {
+      "id": "where-or-without-parens",
+      "title": "AND binds tighter than OR",
+      "features": [
+        "where-and",
+        "where-or"
+      ],
+      "q": "SELECT c/name/value, c/archetype_details/template_id/value FROM COMPOSITION c WHERE c/name/value = 'A_Minimal' OR c/name/value = 'Minimal' AND c/archetype_details/template_id/value = 'minimal_action_2'",
+      "ordered": false
+    },
+    {
+      "id": "where-not-equal-op",
+      "title": "!= operator",
+      "features": [
+        "where-compare",
+        "count"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value != 'Minimal'",
+      "ordered": true
+    },
+    {
+      "id": "where-angle-not-equal-probe",
+      "title": "<> operator (probe)",
+      "features": [
+        "where-compare",
+        "boundary-probe"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value <> 'Minimal'",
+      "ordered": true
+    },
+    {
+      "id": "where-exists-probe",
+      "title": "EXISTS (probe)",
+      "features": [
+        "where-exists",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE EXISTS c/context/end_time",
+      "ordered": true
+    },
+    {
+      "id": "where-not-exists-probe",
+      "title": "NOT EXISTS (probe)",
+      "features": [
+        "where-exists",
+        "where-not",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE NOT EXISTS c/context/participations",
+      "ordered": true
+    },
+    {
+      "id": "where-exists-and-probe",
+      "title": "EXISTS combined with AND (probe)",
+      "features": [
+        "where-exists",
+        "where-and",
+        "boundary-probe"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE EXISTS ev/data[at0001]/items[at0002]/value/units AND ev/data[at0001]/items[at0002]/value/magnitude > 80",
+      "ordered": true
+    },
+    {
+      "id": "where-numeric-gt",
+      "title": "Numerator greater than, DESC order",
+      "features": [
+        "where-compare",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, a/description[at0001]/items[at0002]/value/numerator FROM COMPOSITION c CONTAINS ACTION a[openEHR-EHR-ACTION.minimal_2.v1] WHERE a/description[at0001]/items[at0002]/value/numerator > 5 ORDER BY a/description[at0001]/items[at0002]/value/numerator DESC, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-real-equals",
+      "title": "Real equality on magnitude",
+      "features": [
+        "where-compare"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude = 78.5",
+      "ordered": false
+    },
+    {
+      "id": "where-ordinal-equals",
+      "title": "Ordinal equals an integer",
+      "features": [
+        "where-compare"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/symbol/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value = 3",
+      "ordered": false
+    },
+    {
+      "id": "where-integer-vs-real-numerator",
+      "title": "Integer literal against a stored integral numerator",
+      "features": [
+        "where-compare"
+      ],
+      "q": "SELECT a/description[at0001]/items[at0002]/value/numerator FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1] WHERE a/description[at0001]/items[at0002]/value/numerator = 7",
+      "ordered": false
+    },
+    {
+      "id": "where-duration-string-compare",
+      "title": "Duration compared with >",
+      "features": [
+        "where-compare"
+      ],
+      "q": "SELECT i/activities[at0001]/description[at0002]/items[at0003]/value/value FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1] WHERE i/activities[at0001]/description[at0002]/items[at0003]/value/value > 'PT45M'",
+      "ordered": false
+    },
+    {
+      "id": "where-text-equals",
+      "title": "Text equality",
+      "features": [
+        "where-compare"
+      ],
+      "q": "SELECT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value, c/name/value FROM COMPOSITION c CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value = 'third value'",
+      "ordered": false
+    },
+    {
+      "id": "where-text-no-match",
+      "title": "Text equality with no match",
+      "features": [
+        "where-compare",
+        "empty"
+      ],
+      "q": "SELECT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value = 'fifth value'",
+      "ordered": true
+    },
+    {
+      "id": "where-temporal-gt",
+      "title": "Date-time greater than (offset-aware)",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value > '2021-10-01T00:00:00Z' ORDER BY c/context/start_time/value, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-temporal-range",
+      "title": "Date-time closed range",
+      "features": [
+        "temporal-compare",
+        "where-and",
+        "order-by"
+      ],
+      "q": "SELECT c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value >= '2021-10-16T15:16:16.166-03:00' AND c/context/start_time/value <= '2021-10-16T18:16:16.166-03:00' ORDER BY c/context/start_time/value",
+      "ordered": true
+    },
+    {
+      "id": "where-temporal-date-only",
+      "title": "Date-time compared with a date literal",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/context/start_time/value > '2021-10-16' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "where-temporal-utc-equivalent",
+      "title": "Same instant written in UTC",
+      "features": [
+        "temporal-compare",
+        "where-compare"
+      ],
+      "q": "SELECT c/name/value, c/context/start_time/value FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-16T13:16:16.166Z'",
+      "ordered": false
+    },
+    {
+      "id": "where-temporal-unquoted",
+      "title": "Unquoted date-time literal (probe)",
+      "features": [
+        "temporal-compare",
+        "where-compare",
+        "count",
+        "boundary-probe"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/context/start_time/value < 2021-10-01T00:00:00Z",
+      "ordered": true
+    },
+    {
+      "id": "where-boolean",
+      "title": "Boolean comparison on EHR_STATUS",
+      "features": [
+        "where-compare",
+        "ehr-status",
+        "count"
+      ],
+      "q": "SELECT COUNT(s/uid/value) FROM EHR_STATUS s WHERE s/is_queryable = true",
+      "ordered": true
+    },
+    {
+      "id": "where-boolean-false",
+      "title": "Boolean comparison with no match",
+      "features": [
+        "where-compare",
+        "ehr-status",
+        "empty"
+      ],
+      "q": "SELECT s/uid/value FROM EHR_STATUS s WHERE s/is_modifiable = false",
+      "ordered": true
+    },
+    {
+      "id": "where-parameter-probe",
+      "title": "Unbound $parameter: q uses $name but no query_parameters are sent (probe)",
+      "features": [
+        "parameter",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = $name",
+      "ordered": true
+    },
+    {
+      "id": "where-parameter-bound",
+      "title": "$ehr_id and $template_id bound through query_parameters (one EHR01 composition)",
+      "features": [
+        "parameter",
+        "where-compare",
+        "where-and",
+        "ehr-metadata",
+        "composition-metadata"
+      ],
+      "q": "SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id AND c/archetype_details/template_id/value = $template_id",
+      "query_parameters": {
+        "ehr_id": "{{EHR:EHR01}}",
+        "template_id": "minimal_observation.en.v1"
+      },
+      "ordered": false
+    },
+    {
+      "id": "where-terminology-probe",
+      "title": "TERMINOLOGY function in MATCHES (probe)",
+      "features": [
+        "terminology",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/category/defining_code/code_string MATCHES {TERMINOLOGY('expand', 'hl7.org/fhir/4.0', 'url=http://hl7.org/fhir/ValueSet/example')}",
+      "ordered": true
+    },
+    {
+      "id": "like-single-char",
+      "title": "LIKE with the ? wildcard",
+      "features": [
+        "like",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE '?_Minimal' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "like-multi-wildcard",
+      "title": "LIKE with two * wildcards",
+      "features": [
+        "like",
+        "order-by",
+        "limit"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE '*_Min*l' ORDER BY c/name/value LIMIT 1",
+      "ordered": true
+    },
+    {
+      "id": "like-exact",
+      "title": "LIKE without wildcards",
+      "features": [
+        "like",
+        "count"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value LIKE 'Minimal'",
+      "ordered": true
+    },
+    {
+      "id": "like-case",
+      "title": "LIKE case sensitivity",
+      "features": [
+        "like",
+        "count"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value LIKE 'minimal'",
+      "ordered": true
+    },
+    {
+      "id": "like-on-element-text",
+      "title": "LIKE on a DV_TEXT element",
+      "features": [
+        "like",
+        "order-by"
+      ],
+      "q": "SELECT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value LIKE '*th value' ORDER BY o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "like-percent-literal",
+      "title": "SQL % in an AQL LIKE pattern",
+      "features": [
+        "like",
+        "count"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/name/value LIKE '%Minimal'",
+      "ordered": true
+    },
+    {
+      "id": "matches-strings",
+      "title": "MATCHES a string list",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'A_Minimal', 'B_Minimal'} ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "matches-integers",
+      "title": "MATCHES an integer list",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value MATCHES {1, 3} ORDER BY ad/data[at0001]/items[at0002]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "matches-reals",
+      "title": "MATCHES a real list",
+      "features": [
+        "matches",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude MATCHES {79.3, 82.4, 100.0} ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+      "ordered": true
+    },
+    {
+      "id": "matches-not",
+      "title": "NOT MATCHES",
+      "features": [
+        "matches",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE NOT c/name/value MATCHES {'Minimal', 'A_Minimal'} ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "matches-regex-probe",
+      "title": "MATCHES with a regex (probe)",
+      "features": [
+        "matches",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {/^[A-C]_.*$/}",
+      "ordered": true
+    },
+    {
+      "id": "matches-template-ids",
+      "title": "MATCHES on template ids",
+      "features": [
+        "matches",
+        "count"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/archetype_details/template_id/value MATCHES {'minimal_evaluation.en.v1', 'minimal_observation.en.v1'}",
+      "ordered": true
+    },
+    {
+      "id": "agg-avg-sum-quantity",
+      "title": "AVG and SUM over DV_QUANTITY magnitude",
+      "features": [
+        "avg",
+        "sum"
+      ],
+      "q": "SELECT AVG(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-ordinal-all",
+      "title": "MIN, MAX, AVG and SUM over ordinal values",
+      "features": [
+        "min",
+        "max",
+        "avg",
+        "sum"
+      ],
+      "q": "SELECT MIN(ad/data[at0001]/items[at0002]/value/value), MAX(ad/data[at0001]/items[at0002]/value/value), AVG(ad/data[at0001]/items[at0002]/value/value), SUM(ad/data[at0001]/items[at0002]/value/value) FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-proportion",
+      "title": "MIN, MAX and SUM over proportion numerators",
+      "features": [
+        "min",
+        "max",
+        "sum"
+      ],
+      "q": "SELECT MIN(a/description[at0001]/items[at0002]/value/numerator), MAX(a/description[at0001]/items[at0002]/value/numerator), SUM(a/description[at0001]/items[at0002]/value/numerator) FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-count-distinct-magnitude",
+      "title": "COUNT DISTINCT magnitudes",
+      "features": [
+        "count",
+        "distinct"
+      ],
+      "q": "SELECT COUNT(DISTINCT ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-grouped-by-unit",
+      "title": "AVG and COUNT grouped by unit",
+      "features": [
+        "avg",
+        "count",
+        "grouping"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/units, AVG(ev/data[at0001]/items[at0002]/value/magnitude), COUNT(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": false
+    },
+    {
+      "id": "agg-grouped-by-subject",
+      "title": "SUM grouped by subject",
+      "features": [
+        "sum",
+        "grouping",
+        "order-by"
+      ],
+      "q": "SELECT e/ehr_status/subject/external_ref/id/value, SUM(ad/data[at0001]/items[at0002]/value/value) FROM EHR e CONTAINS COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] ORDER BY e/ehr_status/subject/external_ref/id/value",
+      "ordered": true
+    },
+    {
+      "id": "agg-min-text-probe",
+      "title": "MIN over a DV_TEXT value (probe)",
+      "features": [
+        "min",
+        "boundary-probe"
+      ],
+      "q": "SELECT MIN(o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value) FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-avg-duration-probe",
+      "title": "AVG over duration strings (probe)",
+      "features": [
+        "avg",
+        "boundary-probe"
+      ],
+      "q": "SELECT AVG(i/activities[at0001]/description[at0002]/items[at0003]/value/value) FROM INSTRUCTION i[openEHR-EHR-INSTRUCTION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-over-no-rows",
+      "title": "COUNT, SUM and MAX over no rows",
+      "features": [
+        "count",
+        "sum",
+        "max",
+        "empty-aggregate"
+      ],
+      "q": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), SUM(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude > 1000",
+      "ordered": true
+    },
+    {
+      "id": "agg-max-start-per-template",
+      "title": "MAX start_time per template",
+      "features": [
+        "max",
+        "grouping",
+        "temporal-compare",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, MAX(c/context/start_time/value) FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "agg-order-by-aggregate-probe",
+      "title": "ORDER BY an aggregate (probe)",
+      "features": [
+        "count",
+        "grouping",
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY COUNT(c/uid/value) DESC",
+      "ordered": true
+    },
+    {
+      "id": "agg-count-version",
+      "title": "COUNT over VERSION",
+      "features": [
+        "count",
+        "version"
+      ],
+      "q": "SELECT COUNT(v/uid/value) FROM VERSION v CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-length",
+      "title": "LENGTH in SELECT",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT LENGTH(c/name/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-concat",
+      "title": "CONCAT in SELECT",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT CONCAT(c/name/value, '-', c/archetype_details/template_id/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-substring",
+      "title": "SUBSTRING in SELECT",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT SUBSTRING(c/name/value, 1, 2) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-contains",
+      "title": "CONTAINS string function in SELECT",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT CONTAINS(c/name/value, 'Min') FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-position",
+      "title": "POSITION in SELECT",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT POSITION('_', c/name/value) FROM COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "fn-length-where",
+      "title": "LENGTH in WHERE",
+      "features": [
+        "function-string",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE LENGTH(c/name/value) > 7",
+      "ordered": true
+    },
+    {
+      "id": "fn-current-date",
+      "title": "CURRENT_DATE in SELECT",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "q": "SELECT CURRENT_DATE() FROM EHR e",
+      "ordered": true,
+      "volatile_now": true
+    },
+    {
+      "id": "fn-current-date-time",
+      "title": "CURRENT_DATE_TIME and NOW in SELECT",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "q": "SELECT CURRENT_DATE_TIME(), NOW() FROM EHR e",
+      "ordered": true,
+      "volatile_now": true
+    },
+    {
+      "id": "fn-current-time-timezone",
+      "title": "CURRENT_TIME and CURRENT_TIMEZONE in SELECT",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "q": "SELECT CURRENT_TIME(), CURRENT_TIMEZONE() FROM EHR e",
+      "ordered": true,
+      "volatile_now": true
+    },
+    {
+      "id": "fn-current-date-time-where",
+      "title": "CURRENT_DATE_TIME in WHERE",
+      "features": [
+        "function-temporal",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/context/start_time/value < CURRENT_DATE_TIME()",
+      "ordered": true,
+      "volatile_now": true
+    },
+    {
+      "id": "fn-abs",
+      "title": "ABS in SELECT",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT ABS(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "fn-round",
+      "title": "ROUND in SELECT",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT ROUND(ev/data[at0001]/items[at0002]/value/magnitude, 0) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "fn-ceil-floor",
+      "title": "CEIL and FLOOR in SELECT",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT CEIL(ev/data[at0001]/items[at0002]/value/magnitude), FLOOR(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "fn-mod-where",
+      "title": "MOD in WHERE",
+      "features": [
+        "function-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT ad/data[at0001]/items[at0002]/value/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE MOD(ad/data[at0001]/items[at0002]/value/value, 2) = 1",
+      "ordered": true
+    },
+    {
+      "id": "op-multiply",
+      "title": "Arithmetic * operator in SELECT",
+      "features": [
+        "operator-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude * 2 FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "op-add-where",
+      "title": "Arithmetic + operator in WHERE",
+      "features": [
+        "operator-arithmetic",
+        "boundary-probe"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude + 1 > 80",
+      "ordered": true
+    },
+    {
+      "id": "top-probe",
+      "title": "Deprecated TOP (probe)",
+      "features": [
+        "top",
+        "boundary-probe"
+      ],
+      "q": "SELECT TOP 3 c/name/value FROM COMPOSITION c ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "top-backward-probe",
+      "title": "TOP with BACKWARD (probe)",
+      "features": [
+        "top",
+        "boundary-probe"
+      ],
+      "q": "SELECT TOP 2 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "limit-offset",
+      "title": "LIMIT with OFFSET",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value LIMIT 3 OFFSET 2",
+      "ordered": true
+    },
+    {
+      "id": "limit-desc",
+      "title": "LIMIT on a DESC ordering",
+      "features": [
+        "limit",
+        "order-by"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC LIMIT 4",
+      "ordered": true
+    },
+    {
+      "id": "limit-zero",
+      "title": "LIMIT 0",
+      "features": [
+        "limit",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value LIMIT 0",
+      "ordered": true
+    },
+    {
+      "id": "limit-offset-beyond",
+      "title": "OFFSET past the end",
+      "features": [
+        "limit",
+        "offset",
+        "empty"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value LIMIT 5 OFFSET 100",
+      "ordered": true
+    },
+    {
+      "id": "offset-without-limit-probe",
+      "title": "OFFSET without LIMIT (probe)",
+      "features": [
+        "offset",
+        "boundary-probe"
+      ],
+      "q": "SELECT c/name/value FROM COMPOSITION c ORDER BY c/name/value OFFSET 40",
+      "ordered": true
+    },
+    {
+      "id": "limit-page-1",
+      "title": "Page 1 of quantities (two per page)",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude LIMIT 2 OFFSET 0",
+      "ordered": true
+    },
+    {
+      "id": "limit-page-3",
+      "title": "Page 3 of quantities (two per page)",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude LIMIT 2 OFFSET 4",
+      "ordered": true
+    },
+    {
+      "id": "limit-page-last",
+      "title": "Last partial page of quantities",
+      "features": [
+        "limit",
+        "offset",
+        "order-by"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude LIMIT 2 OFFSET 8",
+      "ordered": true
+    },
+    {
+      "id": "limit-distinct",
+      "title": "LIMIT and OFFSET over DISTINCT",
+      "features": [
+        "limit",
+        "offset",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC LIMIT 3 OFFSET 1",
+      "ordered": true
+    },
+    {
+      "id": "limit-subjects",
+      "title": "LIMIT and OFFSET on EHR subjects",
+      "features": [
+        "limit",
+        "offset",
+        "ehr-metadata",
+        "order-by"
+      ],
+      "q": "SELECT e/ehr_status/subject/external_ref/id/value FROM EHR e ORDER BY e/ehr_status/subject/external_ref/id/value LIMIT 3 OFFSET 7",
+      "ordered": true
+    },
+    {
+      "id": "limit-aggregate-grouped",
+      "title": "LIMIT over a grouped aggregate",
+      "features": [
+        "limit",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, COUNT(c/uid/value) FROM COMPOSITION c ORDER BY c/archetype_details/template_id/value DESC LIMIT 2",
+      "ordered": true
+    },
+    {
+      "id": "limit-multi-order",
+      "title": "Two-key ORDER BY with LIMIT",
+      "features": [
+        "limit",
+        "order-by"
+      ],
+      "q": "SELECT c/context/start_time/value, c/name/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC, c/name/value ASC LIMIT 5",
+      "ordered": true
+    },
+    {
+      "id": "version-latest-eval",
+      "title": "VERSION without predicate over evaluations",
+      "features": [
+        "version"
+      ],
+      "q": "SELECT v/uid/value, v/commit_audit/time_committed/value, c/name/value FROM VERSION v CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1] CONTAINS EVALUATION ev",
+      "ordered": false
+    },
+    {
+      "id": "version-latest-predicate",
+      "title": "VERSION[LATEST_VERSION]",
+      "features": [
+        "version",
+        "order-by",
+        "limit"
+      ],
+      "q": "SELECT c/name/value FROM VERSION v[LATEST_VERSION] CONTAINS COMPOSITION c ORDER BY c/name/value LIMIT 2",
+      "ordered": true
+    },
+    {
+      "id": "version-all-versions-probe",
+      "title": "VERSION[ALL_VERSIONS] (probe)",
+      "features": [
+        "version",
+        "all-versions",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/uid/value, c/name/value FROM VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "version-all-versions-ehr-probe",
+      "title": "ALL_VERSIONS of the updated record (probe)",
+      "features": [
+        "version",
+        "all-versions",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/uid/value FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c[openEHR-EHR-COMPOSITION.minimal.v1] CONTAINS EVALUATION ev",
+      "ordered": true
+    },
+    {
+      "id": "version-updated-record",
+      "title": "Latest version of the updated record",
+      "features": [
+        "version",
+        "composition-metadata"
+      ],
+      "q": "SELECT v/uid/value, v/commit_audit/time_committed/value, v/contribution/id/value, c/name/value, c/context/start_time/value FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+      "ordered": true
+    },
+    {
+      "id": "version-commit-audit",
+      "title": "VERSION commit_audit fields",
+      "features": [
+        "version"
+      ],
+      "q": "SELECT v/commit_audit/change_type/value, v/commit_audit/change_type/defining_code/code_string, v/commit_audit/system_id FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+      "ordered": true
+    },
+    {
+      "id": "version-lifecycle-probe",
+      "title": "VERSION lifecycle_state (probe)",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/lifecycle_state/value FROM VERSION v CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "version-committer-probe",
+      "title": "VERSION committer path (probe)",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/commit_audit/committer/name FROM VERSION v CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "version-preceding-probe",
+      "title": "VERSION preceding_version_uid (probe)",
+      "features": [
+        "version",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/preceding_version_uid/value FROM VERSION v CONTAINS COMPOSITION c",
+      "ordered": true
+    },
+    {
+      "id": "version-order-by-probe",
+      "title": "ORDER BY a VERSION path (probe)",
+      "features": [
+        "version",
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/commit_audit/time_committed/value FROM VERSION v CONTAINS COMPOSITION c ORDER BY v/commit_audit/time_committed/value",
+      "ordered": true
+    },
+    {
+      "id": "version-where-time",
+      "title": "WHERE on VERSION time_committed (probe)",
+      "features": [
+        "version",
+        "temporal-compare",
+        "count",
+        "boundary-probe"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM VERSION v CONTAINS COMPOSITION c WHERE v/commit_audit/time_committed/value > '2000-01-01T00:00:00Z'",
+      "ordered": true
+    },
+    {
+      "id": "version-object",
+      "title": "Whole VERSION object of the updated record (probe)",
+      "features": [
+        "version",
+        "object-select",
+        "boundary-probe"
+      ],
+      "q": "SELECT v FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS EVALUATION ev",
+      "ordered": true
+    },
+    {
+      "id": "version-ehr-status",
+      "title": "VERSION containing EHR_STATUS",
+      "features": [
+        "version",
+        "ehr-status"
+      ],
+      "q": "SELECT v/uid/value, s/subject/external_ref/id/value FROM EHR e[ehr_id/value='{{EHR:EHR01}}'] CONTAINS VERSION v CONTAINS EHR_STATUS s",
+      "ordered": true
+    },
+    {
+      "id": "version-count-per-template",
+      "title": "Latest versions per template",
+      "features": [
+        "version",
+        "count",
+        "grouping",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, COUNT(v/uid/value) FROM VERSION v CONTAINS COMPOSITION c ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "agg-magnitude-count-min-max",
+      "title": "COUNT, MIN and MAX of DV_QUANTITY magnitudes",
+      "features": [
+        "count",
+        "min",
+        "max"
+      ],
+      "q": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), MIN(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "agg-magnitude-real-range",
+      "title": "Aggregates over a half-open real-literal magnitude range",
+      "features": [
+        "count",
+        "min",
+        "max",
+        "where-and",
+        "where-compare"
+      ],
+      "q": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), MIN(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude >= 79.0 AND ev/data[at0001]/items[at0002]/value/magnitude < 82.0",
+      "ordered": true
+    },
+    {
+      "id": "agg-magnitude-sum-filtered",
+      "title": "SUM of magnitudes above a real literal",
+      "features": [
+        "sum",
+        "where-compare"
+      ],
+      "q": "SELECT SUM(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude > 80.0",
+      "ordered": true
+    },
+    {
+      "id": "agg-magnitude-one-ehr",
+      "title": "MIN and MAX magnitude within one EHR selected by ehr_id",
+      "features": [
+        "min",
+        "max",
+        "ehr-metadata",
+        "where-compare"
+      ],
+      "q": "SELECT MIN(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EHR e CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE e/ehr_id/value = '{{EHR:EHR02}}'",
+      "ordered": true
+    },
+    {
+      "id": "order-magnitude-desc-limit",
+      "title": "Highest magnitudes via ORDER BY DESC and LIMIT (spec replacement for TOP BACKWARD)",
+      "features": [
+        "order-by",
+        "limit"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude, ev/data[at0001]/items[at0002]/value/units FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude DESC LIMIT 3",
+      "ordered": true
+    },
+    {
+      "id": "order-magnitude-desc-offset",
+      "title": "Second page of magnitudes in descending order",
+      "features": [
+        "order-by",
+        "limit",
+        "offset"
+      ],
+      "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude DESC LIMIT 3 OFFSET 3",
+      "ordered": true
+    },
+    {
+      "id": "top-backward-magnitude-probe",
+      "title": "Deprecated TOP n BACKWARD over an ordered numeric path",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT TOP 3 BACKWARD ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+      "ordered": true
+    },
+    {
+      "id": "top-forward-desc-probe",
+      "title": "Deprecated TOP n FORWARD over a descending order",
+      "features": [
+        "top",
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT TOP 2 FORWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC",
+      "ordered": true
+    },
+    {
+      "id": "matches-not-template",
+      "title": "NOT MATCHES over template ids with a two-key order",
+      "features": [
+        "matches",
+        "where-not",
+        "composition-metadata",
+        "order-by"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, c/name/value FROM COMPOSITION c WHERE NOT c/archetype_details/template_id/value MATCHES {'minimal_evaluation.en.v1', 'minimal_instruction.en.v1', 'minimal_admin.en.v1'} ORDER BY c/archetype_details/template_id/value, c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "like-template-pattern-probe",
+      "title": "LIKE with an inner wildcard over template ids",
+      "features": [
+        "like",
+        "distinct",
+        "composition-metadata",
+        "order-by",
+        "boundary-probe"
+      ],
+      "q": "SELECT DISTINCT c/archetype_details/template_id/value FROM COMPOSITION c WHERE c/archetype_details/template_id/value LIKE 'minimal_*.en.v1' ORDER BY c/archetype_details/template_id/value",
+      "ordered": true
+    },
+    {
+      "id": "like-not-template-count-probe",
+      "title": "NOT LIKE count over template ids",
+      "features": [
+        "like",
+        "where-not",
+        "count",
+        "composition-metadata",
+        "boundary-probe"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE NOT c/archetype_details/template_id/value LIKE '*.en.v1'",
+      "ordered": true
+    },
+    {
+      "id": "where-integer-ordinal-distinct",
+      "title": "Integer literal lower bound on DV_ORDINAL values, distinct and descending",
+      "features": [
+        "where-compare",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT ad/data[at0001]/items[at0002]/value/value, ad/data[at0001]/items[at0002]/value/symbol/value FROM ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE ad/data[at0001]/items[at0002]/value/value >= 2 ORDER BY ad/data[at0001]/items[at0002]/value/value DESC",
+      "ordered": true
+    },
+    {
+      "id": "where-datetime-same-offset",
+      "title": "Date-time literal written with the stored offset",
+      "features": [
+        "temporal-compare",
+        "count",
+        "composition-metadata"
+      ],
+      "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/context/start_time/value = '2021-10-12T20:29:59.258-03:00'",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-scalar-filter",
+      "title": "EHR_STATUS boolean and string scalars in WHERE with paging",
+      "features": [
+        "ehr-status",
+        "where-and",
+        "where-compare",
+        "order-by",
+        "limit"
+      ],
+      "q": "SELECT s/subject/external_ref/id/value, s/is_modifiable FROM EHR_STATUS s WHERE s/is_queryable = true AND s/subject/external_ref/namespace = 'patients' AND s/subject/external_ref/type = 'PERSON' ORDER BY s/subject/external_ref/id/value LIMIT 3",
+      "ordered": true
+    },
+    {
+      "id": "ehr-status-distinct-scalars",
+      "title": "Distinct EHR_STATUS name, archetype node id and subject scheme",
+      "features": [
+        "ehr-status",
+        "distinct"
+      ],
+      "q": "SELECT DISTINCT s/name/value, s/archetype_node_id, s/subject/external_ref/id/scheme FROM EHR_STATUS s",
+      "ordered": false
+    },
+    {
+      "id": "ehr-status-not-matches-count",
+      "title": "Count of EHR_STATUS subjects outside a MATCHES set",
+      "features": [
+        "ehr-status",
+        "matches",
+        "where-not",
+        "count"
+      ],
+      "q": "SELECT COUNT(s/uid/value) FROM EHR_STATUS s WHERE NOT s/subject/external_ref/id/value MATCHES {'11111111-1111-1111-1111-111111111111', '55555555-5555-5555-5555-555555555555', '10101010-1010-1010-1010-101010101010'}",
+      "ordered": true
+    },
+    {
+      "id": "ehr-id-not-equal-count",
+      "title": "Count of EHRs excluding one ehr_id",
+      "features": [
+        "ehr-metadata",
+        "where-compare",
+        "count"
+      ],
+      "q": "SELECT COUNT(e/ehr_id/value) FROM EHR e WHERE e/ehr_id/value != '{{EHR:EHR10}}'",
+      "ordered": true
+    },
+    {
+      "id": "select-typed-literals-with-path",
+      "title": "Integer, real, boolean, string and date-time literal columns beside a path",
+      "features": [
+        "select-literal",
+        "where-compare",
+        "order-by"
+      ],
+      "q": "SELECT 42, -7.25, false, 'kg', '2021-10-12T20:29:59.258-03:00', ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/magnitude = 82.4 ORDER BY ev/data[at0001]/items[at0002]/value/magnitude",
+      "ordered": true
+    },
+    {
+      "id": "comp-metadata-codes-distinct",
+      "title": "Distinct language, territory and category codes",
+      "features": [
+        "composition-metadata",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/language/code_string, c/territory/code_string, c/category/defining_code/code_string FROM COMPOSITION c ORDER BY c/language/code_string, c/territory/code_string, c/category/defining_code/code_string",
+      "ordered": true
+    },
+    {
+      "id": "order-template-desc-name-asc",
+      "title": "Mixed-direction scalar ORDER BY on template id then name",
+      "features": [
+        "order-by",
+        "like",
+        "limit",
+        "composition-metadata"
+      ],
+      "q": "SELECT c/archetype_details/template_id/value, c/name/value FROM COMPOSITION c WHERE c/name/value LIKE '?_Minimal' ORDER BY c/archetype_details/template_id/value DESC, c/name/value ASC LIMIT 6",
+      "ordered": true
+    },
+    {
+      "id": "version-ehr-status-audit",
+      "title": "Commit audit and contribution of an EHR_STATUS version",
+      "features": [
+        "version",
+        "ehr-status"
+      ],
+      "q": "SELECT v/uid/value, v/commit_audit/change_type/value, v/commit_audit/time_committed/value, v/contribution/id/value, s/is_queryable FROM EHR e[ehr_id/value='{{EHR:EHR03}}'] CONTAINS VERSION v CONTAINS EHR_STATUS s",
+      "ordered": true
+    },
+    {
+      "id": "version-latest-ehr-status-count",
+      "title": "LATEST_VERSION of EHR_STATUS with a boolean filter",
+      "features": [
+        "version",
+        "ehr-status",
+        "count",
+        "where-compare"
+      ],
+      "q": "SELECT COUNT(v/uid/value) FROM VERSION v[LATEST_VERSION] CONTAINS EHR_STATUS s WHERE s/is_modifiable = true",
+      "ordered": true
+    },
+    {
+      "id": "version-all-versions-ehr-status-probe",
+      "title": "ALL_VERSIONS of one EHR's EHR_STATUS",
+      "features": [
+        "version",
+        "all-versions",
+        "ehr-status",
+        "boundary-probe"
+      ],
+      "q": "SELECT v/uid/value FROM EHR e[ehr_id/value='{{EHR:EHR02}}'] CONTAINS VERSION v[ALL_VERSIONS] CONTAINS EHR_STATUS s",
+      "ordered": false
+    },
+    {
+      "id": "version-all-versions-count-probe",
+      "title": "COUNT over ALL_VERSIONS of evaluation compositions",
+      "features": [
+        "version",
+        "all-versions",
+        "count",
+        "boundary-probe"
+      ],
+      "q": "SELECT COUNT(v/uid/value) FROM VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "ordered": true
+    },
+    {
+      "id": "like-observation-text-not",
+      "title": "NOT LIKE over observation element text, distinct and ordered",
+      "features": [
+        "like",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value FROM OBSERVATION o[openEHR-EHR-OBSERVATION.minimal.v1] WHERE NOT o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value LIKE 'f*' ORDER BY o/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value/value",
+      "ordered": true
+    },
+    {
+      "id": "like-name-suffix-and-not",
+      "title": "LIKE suffix combined with NOT LIKE prefix over composition names",
+      "features": [
+        "like",
+        "where-and",
+        "where-not",
+        "distinct",
+        "order-by"
+      ],
+      "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE c/name/value LIKE '*imal' AND NOT c/name/value LIKE '?_*' ORDER BY c/name/value",
+      "ordered": true
+    },
+    {
+      "id": "comp-metadata-mixed-predicate",
+      "title": "Count distinct templates after a language, territory and category predicate",
+      "features": ["composition-metadata", "count", "distinct", "matches", "where-and", "where-or"],
+      "q": "SELECT COUNT(DISTINCT c/archetype_details/template_id/value) FROM COMPOSITION c WHERE c/language/code_string = 'en' AND (c/territory/code_string MATCHES {'UY', 'AU'} OR c/category/defining_code/code_string = '431')",
+      "ordered": true
+    },
+    {
+      "id": "comp-temporal-aggregate-for-composer",
+      "title": "Bounds on composition start times filtered by composer name pattern",
+      "features": ["composition-metadata", "min", "max", "like"],
+      "q": "SELECT MIN(c/context/start_time/value), MAX(c/context/start_time/value) FROM COMPOSITION c WHERE c/composer/name LIKE '* *'",
+      "ordered": true
+    },
+    {
+      "id": "eval-count-distinct-ehrs-by-units",
+      "title": "Count EHRs rather than entries for a quantity unit condition",
+      "features": ["ehr-metadata", "contains", "count", "distinct", "where-compare"],
+      "q": "SELECT COUNT(DISTINCT e/ehr_id/value) FROM EHR e CONTAINS COMPOSITION c CONTAINS EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] WHERE ev/data[at0001]/items[at0002]/value/units = 'kg'",
+      "ordered": true
+    },
+    {
+      "id": "comp-min-max-ordinal-exclusion",
+      "title": "Ordinal value extrema after excluding a set of symbol texts",
+      "features": ["contains", "min", "max", "matches", "where-not"],
+      "q": "SELECT MIN(ad/data[at0001]/items[at0002]/value/value), MAX(ad/data[at0001]/items[at0002]/value/value) FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE NOT ad/data[at0001]/items[at0002]/value/symbol/value MATCHES {'none', 'unknown'}",
+      "ordered": true
+    },
+    {
+      "id": "comp-distinct-composer-prefix-page",
+      "title": "Page distinct composition names when composer and name have different scalar predicates",
+      "features": ["composition-metadata", "distinct", "like", "where-and", "where-compare", "order-by", "limit", "offset"],
+      "q": "SELECT DISTINCT c/name/value FROM COMPOSITION c WHERE c/composer/name LIKE '?*' AND c/language/code_string = 'en' ORDER BY c/name/value DESC LIMIT 4 OFFSET 1",
+      "ordered": true
+    }
+  ]
+}

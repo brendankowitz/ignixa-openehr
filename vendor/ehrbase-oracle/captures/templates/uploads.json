@@ -1,0 +1,653 @@
+{
+  "stack": "A (format captures)",
+  "uploads": [
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types.opt",
+      "sha256": "03c38178c7cee422514bab83c64b55cd2143d445df47179835d78c308c6b75fd",
+      "template_id": "test_all_types.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/all_types/Test_all_types.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "e64534bf4da3f7617d1f7fb1a1b9b1f7b2ab3e4aa12bcff88d6cecf42dbaf2aa"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types_v2.opt",
+      "sha256": "70b16678adac4297a036ca69e8255da5cd9408e00830b1de18974ffdb77aabff",
+      "template_id": "Test_all_types_v2",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/all_types/Test_all_types_v2.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "d35b590454d0d2ac85756b0d371fd550849f2692b9da826129beb0dfc29fd5a0"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/all_types/ehrn_vital_signs.v2.opt",
+      "sha256": "6be4474026ce6b362d7539d95128235bb88c9ac7ac05af5f427c9da234b82bc2",
+      "template_id": "ehrn_vital_signs.v2",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/all_types/ehrn_vital_signs.v2.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "eb560e4767589c51990e5b6f9f0dd7dc33df25cce73b270f7f9b12056349b86a"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.opt",
+      "sha256": "4cccf7e184de4b7a81db70227a641b7447d5313f853652d3156348e2d3a1951f",
+      "template_id": "alternative_types.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/alternative_types/alternative_types.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "52d878463c924a799c4b0406f2fc4d01b48c589eb8ec76e90b70ca806c78328d"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case.opt",
+      "sha256": "5758939e94da36f6848ac2e3035432eaa10a026141e1abe2c73aa081a8ee2752",
+      "template_id": "Case",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/cache/case.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "25449a3b51043d523c2baf00bae68d26eae5808249de0b0655f0ea9df3960b7e"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/cache/case2.opt",
+      "sha256": "ae3bc8c861436ba2269e220f96ed9e7741d91c4c0f7b5d3c71b94b9b2565bac8",
+      "template_id": "Case",
+      "post": {
+        "status": 409,
+        "body": {
+          "error": "Conflict",
+          "message": "Operational template with this template ID already exists: Case"
+        }
+      },
+      "role": "variant of openehr-cnf-templates/valid_templates/cache/case.opt",
+      "admin_put": {
+        "status": 200,
+        "body": "Case"
+      },
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/cache/case2.opt.webtemplate.json",
+        "identical_to_primary": true
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "148874e03f47d4b6f32a39572fcfbf93ae09847a39f585b9cd08857075691da4",
+        "identical_to_primary": false
+      },
+      "primary_restored": {
+        "status": 200,
+        "verified_identical": true
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache.opt",
+      "sha256": "35acbc2d8b056db8028dd435f7835683bb0d2035e7c22eed4536792c1a140da9",
+      "template_id": "cache_test.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/cache.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "665b9cb453d2be0fdbac39473b6a6aacad2c0801da7473cfed405eb3bb924f7f"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache_updated.opt",
+      "sha256": "288b4ee8285b640b77f4642787f5aefe7f46c17c2a01a390966b023864d4a9ba",
+      "template_id": "cache_test.v1",
+      "post": {
+        "status": 409,
+        "body": {
+          "error": "Conflict",
+          "message": "Operational template with this template ID already exists: cache_test.v1"
+        }
+      },
+      "role": "variant of openehr-cnf-templates/valid_templates/minimal/cache.opt",
+      "admin_put": {
+        "status": 200,
+        "body": "cache_test.v1"
+      },
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/cache_updated.opt.webtemplate.json",
+        "identical_to_primary": false
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "5fecf927bff2c98a73d050076ef348854a677019fba99025667c214327f96920",
+        "identical_to_primary": false
+      },
+      "primary_restored": {
+        "status": 200,
+        "verified_identical": true
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action.opt",
+      "sha256": "98b9282aee8ce1d03bbbd9776246506d0af90c50bc4d1f59677537b75e93228b",
+      "template_id": "minimal_action.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_action.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "d219ddcccbaa8a2340e0f9c241e5be5da162e98775cff8294e6287e5e395da19"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.es.opt",
+      "sha256": "aa42eb1e3ae2a7fee23ad18430f4aa4e25c53e87e4ca2c558c3dad5f9e41c2e0",
+      "template_id": "Minimal action 2",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_action_2.es.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "a99ba4ef6c436abe31bd6779cb419f03744dddacbe625bb6507e0a409033eec8"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.opt",
+      "sha256": "435bc5dc7fb1843fc33db9ac95b208697c53e8b8a8e37c1bdfde7240d5b81569",
+      "template_id": "minimal_action_2",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_action_2.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "1659ab0986475a3565d2405458bff2b3670d9e76f929a0a7aa7f8f7ce9f53850"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2_with_proportion_is_integral.opt",
+      "sha256": "946fe7efa5f41a4ca0ddb9c4b6fe2b61884ccf61a3f6218cf3b3b212c81cdc3c",
+      "template_id": "minimal_action_2",
+      "post": {
+        "status": 409,
+        "body": {
+          "error": "Conflict",
+          "message": "Operational template with this template ID already exists: minimal_action_2"
+        }
+      },
+      "role": "variant of openehr-cnf-templates/valid_templates/minimal/minimal_action_2.opt",
+      "admin_put": {
+        "status": 200,
+        "body": "minimal_action_2"
+      },
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_action_2_with_proportion_is_integral.opt.webtemplate.json",
+        "identical_to_primary": true
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "2b422edfebc458dedcf73a2a3f3ec1d886c9f0c37bcded3d9c4ba91985828ebc",
+        "identical_to_primary": false
+      },
+      "primary_restored": {
+        "status": 200,
+        "verified_identical": true
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.opt",
+      "sha256": "6d53b2915e4d3b5e35bf9d0c76b891d2aa4598ac8d7179b76a8007cf3d483392",
+      "template_id": "minimal_admin.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_admin.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "66dfc0d1b88849f1c98bc9a6187bf428ba3fc8d4cb8fec2512ad2fc611955427"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin_updated.opt",
+      "sha256": "08d9492d7998d22d4931b6d9a407b1a9d7c15c71f1034123eb01e6b685914622",
+      "template_id": "minimal_admin.en.v1",
+      "post": {
+        "status": 409,
+        "body": {
+          "error": "Conflict",
+          "message": "Operational template with this template ID already exists: minimal_admin.en.v1"
+        }
+      },
+      "role": "variant of openehr-cnf-templates/valid_templates/minimal/minimal_admin.opt",
+      "admin_put": {
+        "status": 200,
+        "body": "minimal_admin.en.v1"
+      },
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_admin_updated.opt.webtemplate.json",
+        "identical_to_primary": true
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "9125f5f1798708d396c713532f9648f19f569a530cab7928465de8a36d2f1d94",
+        "identical_to_primary": false
+      },
+      "primary_restored": {
+        "status": 200,
+        "verified_identical": true
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.opt",
+      "sha256": "729136ab6f75b0a3393ceb0425424b1a878bacffb2f1556fe4ae7d1c80ab4b5f",
+      "template_id": "minimal_evaluation.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_evaluation.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "6d7aa54b40698fe1d9e85283f33029b8e820218235ee9fa423a3af6c4728f6c0"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.opt",
+      "sha256": "6d5a63afa1cf2ee535fcd07540d74aab234541d5c6a2194ad2b9cf3eb68b5759",
+      "template_id": "minimal_instruction.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_instruction.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "0de1ed05909444c7b2f49e5d9af0d2079dea2346f4161878554d1ae02a902eac"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.opt",
+      "sha256": "f04d92a562441a8db6c828c997224ac1d2d3e0debee0d67a380e1d84d9178eb7",
+      "template_id": "minimal_observation.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal/minimal_observation.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "fa8c9e99f5f285a78c35c9f90718856cd6f5d463b4ad901bc65c4f2304113e86"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.opt",
+      "sha256": "52e896cb10dca18b3c5a643c42674323e9f29a44c5ba5dd0d6fe2699194472a0",
+      "template_id": "obs_act.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_entry_combination/obs_act.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "2a4ebd3513cb7ec573e6b3b9d784690e916b4a8b6f083aef67baf6eb4946c952"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.opt",
+      "sha256": "699b308ce91e7ef22ee886ee0c22536d2845028b161ff2dfa49b288bf6eec037",
+      "template_id": "obs_admin.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_entry_combination/obs_admin.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "b8a7cc7d3c43c6eb87ef018957e38fd583ae02d179cc630da3238cab57ae10bd"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.opt",
+      "sha256": "22ea6874b0c3755e336a9598036b8f594560a742621c8ab8b45c4ddce1f20db7",
+      "template_id": "obs_eva.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_entry_combination/obs_eva.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "29a2a479bf05f48b7b70b81241005eed8f34b37887c3611c234b0a1eca4f7c69"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.opt",
+      "sha256": "2e731d164358404d12e875eee9f3204b545f73ed611330d72bcaed6ed94db4dc",
+      "template_id": "obs_inst.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_entry_combination/obs_inst.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "66d9588a19a6d06b09fd0839173ca77afda2db9bc8c25e7ab6f07acc817501de"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.opt",
+      "sha256": "00e21bbfed26aee314d253343b60eb728aabf2d52986d030fd30860f0b0270f8",
+      "template_id": "persistent_minimal.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_persistent/persistent_minimal.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "089bce84945c14e957d0642f7ebe1e1602cd776465a4e4836a3555517bb5cd79"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_2.opt",
+      "sha256": "3095dc62fcc8e7bc76acc07794a1e32fe5da6fd41f21d3c9fb7a7d162246f8e1",
+      "template_id": "persistent_minimal_2.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_persistent/persistent_minimal_2.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "cef023d09c9f28cb6657621b07bd89d1d41a029a95ca34600b7e443ddff43062"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.opt",
+      "sha256": "befeea865acbe4b73dd635c5076182ca4b4c868e0cb83aa33bafebfe5a269957",
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/minimal_persistent/persistent_minimal_all_entries.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "7e4fbd4a3e325d620e2cffc0fbbcb36b924ffdb72e087b56ab05b1c052adef9a"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.opt",
+      "sha256": "bf1df4c48ed7dcd8ceae6b23c34598accb062783f3af2f176edb8e8f946464e3",
+      "template_id": "nested.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/nested/nested.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "e721ac626885a8b5cf305b1685826f61f78e296ca54dace63b80c161b7693121"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/removed_optional_elements/minimal_action_removed_language.opt",
+      "sha256": "fd9f4303b7563fe3aaa00fe7b3afe2dcaaa333ef1b07b6438c37deffb7df417a",
+      "template_id": "minimal_action.en.v1",
+      "post": {
+        "status": 400,
+        "body": {
+          "error": "Bad Request",
+          "message": "Supplied template has nil or empty language"
+        }
+      },
+      "role": "rejected"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.opt",
+      "sha256": "aeb2f9ad458f9c531ca34ce158776b9397c6b453dc064339014a2c54cdd6189a",
+      "template_id": "time_series.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/time_series/time_series.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "b936e82638ebd0833ea541de9198eeb21eb6f813e2be10e1042405621798f133"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/cardinality_of_section.opt",
+      "sha256": "ef5245e0cbf414c51630af66c20cede82fd0c84a534b12e82a2f23bcee8b8813",
+      "template_id": "cardinality_of_section",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/validation/cardinality_of_section.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "e49c816eb1cc948f40597fea9837b21bb9383952613352e1f92ec6acd81942ee"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/clinical_content_validation.opt",
+      "sha256": "7f6c572cd64de92704563129ec3dac50fa431ae8ee62eaa7e8dafed5c55345df",
+      "template_id": "clinical_content_validation",
+      "post": {
+        "status": 400,
+        "body": {
+          "error": "Bad Request",
+          "message": "The supplied template is not supported (unsupported types: ITEM_TABLE)"
+        }
+      },
+      "role": "rejected"
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/validation/composition_evaluation_test.opt",
+      "sha256": "56d07530c39a9566d76099516974e956da1b9c65df08c432cf6c2ae69b2213bc",
+      "template_id": "composition_evaluation_test",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/validation/composition_evaluation_test.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "ed111567020cbf67553bc1fddcc48113cb30b0407feb06425720b415c0dbb972"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v1.opt",
+      "sha256": "b4874038722bf8451c2dfdd598d95bdddaba9e316157f1bfcb1b5de6a4275669",
+      "template_id": "test_versioned.en.v1",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/versioned/Test versioned v1.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "b46435a32214ce7abd289e370e69f1cce0704006a9ecb1d3f328d12c386286a7"
+      }
+    },
+    {
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v2.opt",
+      "sha256": "e67d8c3d3595b3a3a66cb9e3d1e695fd6949dba31504fc3503c0bd09352c1162",
+      "template_id": "test_versioned.en.v2",
+      "post": {
+        "status": 201,
+        "body": null
+      },
+      "role": "primary",
+      "web_template": {
+        "status": 200,
+        "content_type": "application/openehr.wt+json",
+        "file": "templates/web-templates/versioned/Test versioned v2.opt.webtemplate.json"
+      },
+      "opt_readback": {
+        "status": 200,
+        "sha256": "d0a78fa73aa8e1e99e00253af099e7d3880882f8ca0b81d768e302ddd16bdbe5"
+      }
+    }
+  ]
+}
