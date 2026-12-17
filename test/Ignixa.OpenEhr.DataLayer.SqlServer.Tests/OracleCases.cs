@@ -243,8 +243,7 @@ internal static class OracleCases
         OracleCase.Compare("order-magnitude-desc-offset"),
         OracleCase.Compare("order-template-desc-name-asc"),
 
-        // Column 4 is a date-time literal: the capture renders it in the server zone, not as written, so it is compared as an instant.
-        OracleCase.Compare("select-typed-literals-with-path", instants: [4]),
+        OracleCase.Compare("select-typed-literals-with-path"),
 
         // Column 2 is the version's commit time.
         OracleCase.Compare("version-ehr-status-audit", instants: [2]),
