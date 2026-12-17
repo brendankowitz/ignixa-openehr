@@ -8,35 +8,74 @@
 Regenerates LegacyPathStructures.cs from the legacy archetype path parser of a fixed commit.
 
 .DESCRIPTION
-Extracts -Commit (git archive) into -Scratch, a directory outside the tracked tree, and builds there a console
+Extracts -Commit (git archive) into -Scratch, a new directory outside the repository, and builds there a console
 program that compiles the current ArchetypePathStructure.cs, PathVectors.cs and TemplatePathCorpus.cs against that
 commit's Ignixa.OpenEhr.Paths and Ignixa.OpenEhr.Templates. The program parses every vector with that commit's
 ArchetypePath.Parse - the legacy hand-written parser, the only one the commit has - and writes the fixture.
 
+-Scratch must not exist: the script creates it and owns only what it creates. It refuses an existing path rather than
+reuse or delete it, and refuses a path whose real location (links and junctions resolved) is inside the repository. It
+leaves the scratch directory in place; remove it yourself when done.
+
 Never point -Commit at a commit whose ArchetypePath.Parse runs the parser the fixture checks.
 
 .EXAMPLE
-pwsh test/Ignixa.OpenEhr.Paths.Tests/Oracle/New-LegacyPathStructures.ps1 -Scratch $env:TEMP/paths-oracle
+pwsh test/Ignixa.OpenEhr.Paths.Tests/Oracle/New-LegacyPathStructures.ps1
+
+Uses a new, uniquely named scratch directory under the system temporary directory.
 #>
+#Requires -Version 7.1
 param(
     [string] $Commit = '208a66210aa549fc91617100c113da3712df8216add73aed98e629d55ee57111',
-    [Parameter(Mandatory)] [string] $Scratch
+    [string] $Scratch = (Join-Path ([IO.Path]::GetTempPath()) "paths-oracle-$([Guid]::NewGuid().ToString('N'))")
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The path with every existing link or junction along it replaced by its final target.
+function Resolve-RealPath([string] $Path)
+{
+    $full = [IO.Path]::GetFullPath($Path)
+    $real = [IO.Path]::GetPathRoot($full)
+    foreach ($part in $full.Substring($real.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries))
+    {
+        $real = Join-Path $real $part
+        if ((Test-Path -LiteralPath $real) -and (Get-Item -LiteralPath $real -Force).LinkTarget)
+        {
+            $real = [IO.Path]::GetFullPath([IO.Directory]::ResolveLinkTarget($real, $true).FullName)
+        }
+    }
+
+    return $real.TrimEnd([IO.Path]::DirectorySeparatorChar)
+}
+
 $oracle = $PSScriptRoot
 $repository = (git -C $oracle rev-parse --show-toplevel).Trim()
 $Commit = (git -C $repository rev-parse --verify "$Commit^{commit}").Trim()
 
-if (Test-Path $Scratch) { Remove-Item -Recurse -Force $Scratch }
-New-Item -ItemType Directory -Path $Scratch | Out-Null
-$Scratch = (Resolve-Path $Scratch).Path
+$Scratch = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Scratch)
+if (Test-Path -LiteralPath $Scratch)
+{
+    throw "Scratch '$Scratch' already exists. Pass a path that does not exist; this script never reuses or deletes one."
+}
+
+$comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+$realRepository = Resolve-RealPath $repository
+$realScratch = Resolve-RealPath $Scratch
+if ($realScratch.Equals($realRepository, $comparison) -or $realScratch.StartsWith($realRepository + [IO.Path]::DirectorySeparatorChar, $comparison))
+{
+    throw "Scratch '$Scratch' resolves to '$realScratch', inside the repository '$realRepository'. Use a path outside it."
+}
+
+# New-Item fails if the directory appeared meanwhile, so the run never adopts a directory it did not create.
+$Scratch = (New-Item -ItemType Directory -Path $Scratch).FullName
+Write-Host "Scratch: $Scratch"
 $archive = Join-Path $Scratch 'archive.tar'
 git -C $repository archive --format=tar -o $archive $Commit
 if ($LASTEXITCODE -ne 0) { throw "git archive $Commit failed" }
 tar -xf $archive -C $Scratch
 if ($LASTEXITCODE -ne 0) { throw 'tar failed' }
-Remove-Item $archive
+Remove-Item -LiteralPath $archive
 
 $generator = Join-Path $Scratch 'oracle-generator'
 New-Item -ItemType Directory -Path $generator | Out-Null
