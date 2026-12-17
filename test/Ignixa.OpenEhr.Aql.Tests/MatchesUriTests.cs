@@ -85,9 +85,22 @@ public class MatchesUriTests
     [InlineData("c/a MATCHES {TERMINOLOGY('a','http://x/y','c')}")]
     [InlineData("c/a MATCHES {'a:b/c', 1}")]
     [InlineData("c/a MATCHES {true, NULL, $p}")]
+    [InlineData("c/a MATCHES {1--note: x\n}")]
+    [InlineData("c/a MATCHES {1--note:x\n}")]
+    [InlineData("c/a MATCHES {$p--note:x\n}")]
+    [InlineData("c/a MATCHES {$p--note/x\n}")]
+    [InlineData("c/a MATCHES {-1.5--note://x\n}")]
     public void GivenValidListItemsThatContainColonsOrSlashes_WhenParsed_ThenTheyAreNotTakenForMalformedUris(string condition)
     {
         Aql.Where(condition).ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData("terminology://a--b/c")]
+    [InlineData("http://x/y--z")]
+    public void GivenValidUriContainingDoubleHyphen_WhenParsed_ThenItIsStillOneUri(string uri)
+    {
+        Aql.Where($"c/a MATCHES {{{uri}}}").ShouldBeOfType<AqlMatchesUri>().Uri.ShouldBe(uri);
     }
 
     [Fact]
