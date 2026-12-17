@@ -31,9 +31,9 @@ internal static class RmJsonReader
     public static object Read(JsonElement root, RmTypeInfo staticType) =>
         staticType.IsEnumeration
             ? ReadEnumeration(root, staticType, RmJsonPath.Root)
-            : ReadObject(root, ObjectSlot.ForRoot(staticType), RmJsonPath.Root);
+            : ReadObject(root, RmObjectSlot.ForRoot(staticType), RmJsonPath.Root);
 
-    private static object ReadObject(JsonElement element, ObjectSlot slot, RmJsonPath path)
+    private static object ReadObject(JsonElement element, RmObjectSlot slot, RmJsonPath path)
     {
         RequireKind(element, JsonValueKind.Object, "a JSON object", path);
         var properties = ReadProperties(element, path);
@@ -110,7 +110,7 @@ internal static class RmJsonReader
     }
 
     /// <summary>Resolves a present <c>_type</c>, or the slot's declared type when it is absent or null.</summary>
-    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(JsonElement typeElement, ObjectSlot slot, RmJsonPath path)
+    private static (RmTypeInfo Logical, RmTypeInfo Storage) ResolveType(JsonElement typeElement, RmObjectSlot slot, RmJsonPath path)
     {
         var typePath = path.Property(RmJson.TypeProperty);
         if (typeElement.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
@@ -218,7 +218,7 @@ internal static class RmJsonReader
 
         return RmTypeRegistry.TryGetByClrType(clrType, out var enumeration) && enumeration.IsEnumeration
             ? ReadEnumeration(element, enumeration, path)
-            : ReadObject(element, ObjectSlot.ForAttribute(logical, storage), path);
+            : ReadObject(element, RmObjectSlot.ForAttribute(logical, storage), path);
     }
 
     /// <summary>
@@ -231,7 +231,7 @@ internal static class RmJsonReader
         var rmTypeName = logical.RmTypeName;
         if (RmTypeRegistry.TryGet(rmTypeName, out _) || (rmTypeName == Any && element.ValueKind == JsonValueKind.Object))
         {
-            return ReadObject(element, ObjectSlot.ForAttribute(logical, storage), path);
+            return ReadObject(element, RmObjectSlot.ForAttribute(logical, storage), path);
         }
 
         if (rmTypeName == Any)
@@ -407,65 +407,4 @@ internal static class RmJsonReader
 
     private static OpenEhrJsonException OutOfRange(JsonElement element, string expected, RmJsonPath path) =>
         new($"The number {element.GetRawText()} is not {expected}", path.ToString());
-
-    /// <summary>
-    /// Where an RM object is read: the document root (static type) or an attribute (logical and storage
-    /// views). Resolves a <c>_type</c> into the logical type and the storable closure.
-    /// </summary>
-    private readonly struct ObjectSlot
-    {
-        private readonly RmTypeInfo? _staticType;
-        private readonly RmAttributeInfo? _logical;
-        private readonly RmAttributeInfo? _storage;
-
-        private ObjectSlot(RmTypeInfo? staticType, RmAttributeInfo? logical, RmAttributeInfo? storage)
-        {
-            _staticType = staticType;
-            _logical = logical;
-            _storage = storage;
-        }
-
-        /// <summary>The logical RM type the value must conform to.</summary>
-        public string DeclaredRmTypeName => _staticType?.RmName ?? _logical!.RmTypeName;
-
-        public static ObjectSlot ForRoot(RmTypeInfo staticType) => new(staticType, null, null);
-
-        public static ObjectSlot ForAttribute(RmAttributeInfo logical, RmAttributeInfo storage) => new(null, logical, storage);
-
-        public bool TryResolve(string rmTypeName, out (RmTypeInfo Logical, RmTypeInfo Storage) resolution)
-        {
-            resolution = default;
-            if (_staticType is not null)
-            {
-                if (!_staticType.TryResolveValueType(rmTypeName, out var root))
-                {
-                    return false;
-                }
-
-                resolution = (root.Logical, root.Storage);
-                return true;
-            }
-
-            if (!_logical!.TryResolveValueType(rmTypeName, out var logical))
-            {
-                return false;
-            }
-
-            // The logical view decides the RM type; the storage view, whose CLR property is the one set, decides
-            // the closure to create (they differ under a widened generic, e.g. DV_INTERVAL<DV_ORDERED>.lower).
-            if (ReferenceEquals(_logical, _storage))
-            {
-                resolution = (logical.Logical, logical.Storage);
-                return true;
-            }
-
-            if (!_storage!.TryResolveValueType(logical.Logical.RmName, out var storage))
-            {
-                return false;
-            }
-
-            resolution = (logical.Logical, storage.Storage);
-            return true;
-        }
-    }
 }
