@@ -1,0 +1,16 @@
+{
+  "id": "where-exists-probe",
+  "title": "EXISTS (probe)",
+  "features": [
+    "where-exists",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE EXISTS c/context/end_time",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: WHERE: EXISTS operator is not supported"
+  }
+}

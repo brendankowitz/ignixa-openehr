@@ -1,0 +1,32 @@
+{
+  "id": "ehr-predicate-by-id",
+  "title": "EHR selected by an ehr_id predicate",
+  "features": [
+    "ehr-metadata",
+    "predicate"
+  ],
+  "q": "SELECT e/ehr_status/subject/external_ref/id/value FROM EHR e[ehr_id/value='{{EHR:EHR02}}']",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/subject/external_ref/id/value FROM EHR e[ehr_id/value='{{EHR:EHR02}}'] CONTAINS EHR_STATUS s",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "s/subject/external_ref/id/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "22222222-2222-2222-2222-222222222222"
+      ]
+    ]
+  }
+}

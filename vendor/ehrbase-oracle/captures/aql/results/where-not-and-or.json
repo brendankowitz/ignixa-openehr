@@ -1,0 +1,47 @@
+{
+  "id": "where-not-and-or",
+  "title": "NOT combined with AND/OR",
+  "features": [
+    "where-not",
+    "where-and",
+    "where-or",
+    "order-by"
+  ],
+  "q": "SELECT ad/data[at0001]/items[at0002]/value/value, c/name/value FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE NOT (ad/data[at0001]/items[at0002]/value/value = 2 OR c/name/value = 'Minimal') AND ad/data[at0001]/items[at0002]/value/value <= 3 ORDER BY ad/data[at0001]/items[at0002]/value/value, c/name/value",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ad/data[at0001]/items[at0002]/value/value, c/name/value FROM COMPOSITION c CONTAINS ADMIN_ENTRY ad[openEHR-EHR-ADMIN_ENTRY.minimal.v1] WHERE (NOT (ad/data[at0001]/items[at0002]/value/value = 2 OR c/name/value = 'Minimal') AND ad/data[at0001]/items[at0002]/value/value <= 3) ORDER BY ad/data[at0001]/items[at0002]/value/value ASC, c/name/value ASC",
+      "resultsize": 3
+    },
+    "columns": [
+      {
+        "path": "ad/data[at0001]/items[at0002]/value/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        1,
+        "A_Minimal"
+      ],
+      [
+        1,
+        "A_Minimal"
+      ],
+      [
+        1,
+        "A_Minimal"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "id": "limit-multi-order",
+  "title": "Two-key ORDER BY with LIMIT",
+  "features": [
+    "limit",
+    "order-by"
+  ],
+  "q": "SELECT c/context/start_time/value, c/name/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC, c/name/value ASC LIMIT 5",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT c/context/start_time/value, c/name/value FROM COMPOSITION c ORDER BY c/context/start_time/value DESC, c/name/value ASC LIMIT 5",
+      "fetch": 5,
+      "offset": 0,
+      "resultsize": 5
+    },
+    "columns": [
+      {
+        "path": "c/context/start_time/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "2021-10-16T18:16:16.166-03:00",
+        "J_Minimal"
+      ],
+      [
+        "2021-10-16T18:16:16.166-03:00",
+        "J_Minimal"
+      ],
+      [
+        "2021-10-16T18:16:16.166-03:00",
+        "J_Minimal"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00",
+        "I_Minimal"
+      ],
+      [
+        "2021-10-16T17:16:16.166-03:00",
+        "I_Minimal"
+      ]
+    ]
+  }
+}

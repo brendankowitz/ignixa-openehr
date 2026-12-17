@@ -1,0 +1,79 @@
+{
+  "minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|value": "event",
+        "|code": "433"
+      }
+    ],
+    "minimal": [
+      {
+        "quantity": [
+          {
+            "|magnitude": 78.5,
+            "|unit": "kg"
+          }
+        ],
+        "language": [
+          {
+            "|code": "en",
+            "|terminology": "ISO_639-1"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|terminology": "ISO_639-1",
+        "|code": "en"
+      }
+    ],
+    "start_time": [
+      "2019-01-28T21:22:19.979Z"
+    ],
+    "setting": [
+      {
+        "|code": "229",
+        "|value": "primary nursing care",
+        "|terminology": "openehr"
+      }
+    ],
+    "_participation": [
+      {
+        "relationship": [
+          {
+            "|terminology": "openehr",
+            "|code": "24",
+            "|value": "sister"
+          }
+        ],
+        "|mode": "not specified",
+        "|name": "Betty Bix",
+        "|function": "companion"
+      }
+    ],
+    "territory": [
+      {
+        "|terminology": "ISO_3166-1",
+        "|code": "UY"
+      }
+    ],
+    "composer": [
+      {
+        "|name": "Dr. Yamamoto",
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "830f2fb4-1bbf-4376-9d52-77ef4b8f92e8"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ]
+  }
+}

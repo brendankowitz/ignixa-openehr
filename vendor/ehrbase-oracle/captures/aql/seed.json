@@ -1,0 +1,724 @@
+{
+  "stack": "B (AQL corpus)",
+  "templates": [
+    {
+      "template_id": "Case",
+      "source": "openehr-cnf-templates/valid_templates/cache/case.opt",
+      "status": 201
+    },
+    {
+      "template_id": "Minimal action 2",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.es.opt",
+      "status": 201
+    },
+    {
+      "template_id": "Test_all_types_v2",
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types_v2.opt",
+      "status": 201
+    },
+    {
+      "template_id": "alternative_types.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/alternative_types/alternative_types.opt",
+      "status": 201
+    },
+    {
+      "template_id": "cache_test.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/cache.opt",
+      "status": 201
+    },
+    {
+      "template_id": "cardinality_of_section",
+      "source": "openehr-cnf-templates/valid_templates/validation/cardinality_of_section.opt",
+      "status": 201
+    },
+    {
+      "template_id": "composition_evaluation_test",
+      "source": "openehr-cnf-templates/valid_templates/validation/composition_evaluation_test.opt",
+      "status": 201
+    },
+    {
+      "template_id": "ehrn_vital_signs.v2",
+      "source": "openehr-cnf-templates/valid_templates/all_types/ehrn_vital_signs.v2.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_action.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_action_2",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_action_2.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_admin.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_admin.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_evaluation.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_evaluation.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_instruction.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_instruction.opt",
+      "status": 201
+    },
+    {
+      "template_id": "minimal_observation.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.opt",
+      "status": 201
+    },
+    {
+      "template_id": "nested.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/nested/nested.opt",
+      "status": 201
+    },
+    {
+      "template_id": "obs_act.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_act.opt",
+      "status": 201
+    },
+    {
+      "template_id": "obs_admin.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_admin.opt",
+      "status": 201
+    },
+    {
+      "template_id": "obs_eva.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_eva.opt",
+      "status": 201
+    },
+    {
+      "template_id": "obs_inst.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_entry_combination/obs_inst.opt",
+      "status": 201
+    },
+    {
+      "template_id": "persistent_minimal.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal.opt",
+      "status": 201
+    },
+    {
+      "template_id": "persistent_minimal_2.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_2.opt",
+      "status": 201
+    },
+    {
+      "template_id": "persistent_minimal_all_entries.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.opt",
+      "status": 201
+    },
+    {
+      "template_id": "test_all_types.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/all_types/Test_all_types.opt",
+      "status": 201
+    },
+    {
+      "template_id": "test_versioned.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v1.opt",
+      "status": 201
+    },
+    {
+      "template_id": "test_versioned.en.v2",
+      "source": "openehr-cnf-templates/valid_templates/versioned/Test versioned v2.opt",
+      "status": 201
+    },
+    {
+      "template_id": "time_series.en.v1",
+      "source": "openehr-cnf-templates/valid_templates/time_series/time_series.opt",
+      "status": 201
+    }
+  ],
+  "ehrs": [
+    {
+      "key": "EHR01",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_01.json",
+      "status": 201
+    },
+    {
+      "key": "EHR02",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_02.json",
+      "status": 201
+    },
+    {
+      "key": "EHR03",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_03.json",
+      "status": 201
+    },
+    {
+      "key": "EHR04",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_04.json",
+      "status": 201
+    },
+    {
+      "key": "EHR05",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_05.json",
+      "status": 201
+    },
+    {
+      "key": "EHR06",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_06.json",
+      "status": 201
+    },
+    {
+      "key": "EHR07",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_07.json",
+      "status": 201
+    },
+    {
+      "key": "EHR08",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_08.json",
+      "status": 201
+    },
+    {
+      "key": "EHR09",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_09.json",
+      "status": 201
+    },
+    {
+      "key": "EHR10",
+      "source": "openehr-cnf-compositions/query/data_load/ehrs/ehr_status_10.json",
+      "status": 201
+    }
+  ],
+  "compositions": [
+    {
+      "key": "EHR01/minimal_action2_1",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR01/minimal_admin_1",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR01/minimal_evaluation_1",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_1.composition.json",
+          "status": 204
+        },
+        {
+          "version": 2,
+          "source": "openehr-cnf-compositions/compositions/valid/minimal_evaluation_1.composition.json",
+          "status": 204
+        },
+        {
+          "version": 3,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR01/minimal_instruction_1",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR01/minimal_observation_1",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR01/all_types",
+      "ehr": "EHR01",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/all_types.composition.json",
+          "status": 422,
+          "rejection": {
+            "error": "Unprocessable Entity",
+            "message": "/content[openEHR-EHR-SECTION.test_all_types.v1]/items[at0001]/items[at0002]/items[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]/description[at0002]/items[at0003]/value: The value 2021-10-18 does not match the pattern yyyy-??-XX"
+          }
+        }
+      ]
+    },
+    {
+      "key": "EHR02/minimal_action2_2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR02/minimal_admin_2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR02/minimal_evaluation_2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR02/minimal_instruction_2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR02/minimal_observation_2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR02/all_types_v2",
+      "ehr": "EHR02",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/all_types_v2.composition.json",
+          "status": 422,
+          "rejection": {
+            "error": "Unprocessable Entity",
+            "message": "/content[openEHR-EHR-SECTION.test_all_types.v1]/items[at0001]/items[at0002]/items[openEHR-EHR-INSTRUCTION.test_all_types.v1]/activities[at0001]/description[at0002]/items[at0003]/value: The value 2021-10-20 does not match the pattern yyyy-??-XX"
+          }
+        }
+      ]
+    },
+    {
+      "key": "EHR03/minimal_action2_3",
+      "ehr": "EHR03",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR03/minimal_admin_3",
+      "ehr": "EHR03",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR03/minimal_evaluation_3",
+      "ehr": "EHR03",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR03/minimal_instruction_3",
+      "ehr": "EHR03",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR03/minimal_observation_3",
+      "ehr": "EHR03",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR04/minimal_action2_1",
+      "ehr": "EHR04",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR04/minimal_admin_1",
+      "ehr": "EHR04",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR04/minimal_evaluation_4",
+      "ehr": "EHR04",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR04/minimal_instruction_4",
+      "ehr": "EHR04",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR04/minimal_observation_4",
+      "ehr": "EHR04",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR05/minimal_action2_2",
+      "ehr": "EHR05",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR05/minimal_admin_2",
+      "ehr": "EHR05",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR05/minimal_evaluation_1",
+      "ehr": "EHR05",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR05/minimal_instruction_1",
+      "ehr": "EHR05",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR05/minimal_observation_1",
+      "ehr": "EHR05",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR06/minimal_action2_3",
+      "ehr": "EHR06",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR06/minimal_admin_3",
+      "ehr": "EHR06",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR06/minimal_evaluation_2",
+      "ehr": "EHR06",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR06/minimal_instruction_2",
+      "ehr": "EHR06",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR06/minimal_observation_2",
+      "ehr": "EHR06",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR07/minimal_action2_1",
+      "ehr": "EHR07",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR07/minimal_admin_1",
+      "ehr": "EHR07",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR07/minimal_evaluation_3",
+      "ehr": "EHR07",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR07/minimal_instruction_3",
+      "ehr": "EHR07",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR07/minimal_observation_3",
+      "ehr": "EHR07",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR08/minimal_action2_2",
+      "ehr": "EHR08",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR08/minimal_admin_2",
+      "ehr": "EHR08",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_2.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR08/minimal_evaluation_4",
+      "ehr": "EHR08",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR08/minimal_instruction_4",
+      "ehr": "EHR08",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR08/minimal_observation_4",
+      "ehr": "EHR08",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_4.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR09/minimal_action2_3",
+      "ehr": "EHR09",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_action2_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR09/minimal_admin_3",
+      "ehr": "EHR09",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_admin_3.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR09/minimal_evaluation_1",
+      "ehr": "EHR09",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_evaluation_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR09/minimal_instruction_1",
+      "ehr": "EHR09",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_instruction_1.composition.json",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "key": "EHR09/minimal_observation_1",
+      "ehr": "EHR09",
+      "versions": [
+        {
+          "version": 1,
+          "source": "openehr-cnf-compositions/query/data_load/compositions/minimal_observation_1.composition.json",
+          "status": 204
+        }
+      ]
+    }
+  ]
+}

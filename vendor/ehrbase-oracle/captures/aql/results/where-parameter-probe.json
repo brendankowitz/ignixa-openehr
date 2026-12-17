@@ -1,0 +1,16 @@
+{
+  "id": "where-parameter-probe",
+  "title": "Unbound $parameter: q uses $name but no query_parameters are sent (probe)",
+  "features": [
+    "parameter",
+    "boundary-probe"
+  ],
+  "q": "SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = $name",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: Only primitive operands are supported"
+  }
+}

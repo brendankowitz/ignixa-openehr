@@ -1,0 +1,18 @@
+{
+  "id": "where-temporal-unquoted",
+  "title": "Unquoted date-time literal (probe)",
+  "features": [
+    "temporal-compare",
+    "where-compare",
+    "count",
+    "boundary-probe"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM COMPOSITION c WHERE c/context/start_time/value < 2021-10-01T00:00:00Z",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Could not parse AQL query: Parse exception: line 1: char 84 mismatched input '-' expecting {<EOF>, ORDER, LIMIT, '--'}"
+  }
+}

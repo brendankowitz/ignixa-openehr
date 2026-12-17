@@ -1,0 +1,38 @@
+{
+  "id": "limit-page-3",
+  "title": "Page 3 of quantities (two per page)",
+  "features": [
+    "limit",
+    "offset",
+    "order-by"
+  ],
+  "q": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude LIMIT 2 OFFSET 4",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT ev/data[at0001]/items[at0002]/value/magnitude FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1] ORDER BY ev/data[at0001]/items[at0002]/value/magnitude ASC LIMIT 2 OFFSET 4",
+      "fetch": 2,
+      "offset": 4,
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "ev/data[at0001]/items[at0002]/value/magnitude",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        79.3
+      ],
+      [
+        80.7
+      ]
+    ]
+  }
+}

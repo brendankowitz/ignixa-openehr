@@ -1,0 +1,36 @@
+{
+  "id": "comp-composer-distinct",
+  "title": "Distinct composers",
+  "features": [
+    "composition-metadata",
+    "distinct",
+    "order-by"
+  ],
+  "q": "SELECT DISTINCT c/composer/name FROM COMPOSITION c ORDER BY c/composer/name",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT DISTINCT c/composer/name FROM COMPOSITION c ORDER BY c/composer/name ASC",
+      "resultsize": 2
+    },
+    "columns": [
+      {
+        "path": "c/composer/name",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "Dr. House"
+      ],
+      [
+        "Dr. Yamamoto"
+      ]
+    ]
+  }
+}

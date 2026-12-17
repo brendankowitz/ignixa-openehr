@@ -1,0 +1,67 @@
+{
+  "persistent_minimal": {
+    "category": [
+      {
+        "|terminology": "openehr",
+        "|code": "431",
+        "|value": "persistent"
+      }
+    ],
+    "minimal": [
+      {
+        "text": [
+          "mZuaaqmqaTrdKLzBlCGGpgGMPwKviHMXm,xZLQTTUPViNByMBMOvJNEgwdLxIoYlmGyPEFspiXJvlIlvYThXru.aOxzCjeqKc.sUdDCuBfkzlNvpBzHXIcJOdkvJGpUgAfijSPGXKKGyQuPQRtdGQFGJNnDWlfNTbnsJQSDod,GVIaeYSkvWs EhedKs.tJickka,zbAYQvdVbyuXolfVgTtvj.liDyRNW,vXxTsGAwWsKXvx O..MfwvaHStwDOdCgkph.JOumFVkcWBSjPUvqNUMX.jejUkv jmfkZgsf."
+        ],
+        "time": [
+          "2021-09-21T21:11:27.522-03:00"
+        ],
+        "language": [
+          {
+            "|terminology": "ISO_639-1",
+            "|code": "en"
+          }
+        ],
+        "encoding": [
+          {
+            "|code": "UTF-8",
+            "|terminology": "IANA_character-sets"
+          }
+        ]
+      }
+    ],
+    "language": [
+      {
+        "|code": "en",
+        "|terminology": "ISO_639-1"
+      }
+    ],
+    "territory": [
+      {
+        "|code": "UY",
+        "|terminology": "ISO_3166-1"
+      }
+    ],
+    "composer": [
+      {
+        "|id_namespace": "DEMOGRAPHIC",
+        "|id": "79a14a08-10ef-400a-962f-d2442c184967",
+        "|name": "composer test value"
+      }
+    ],
+    "_uid": [
+      "{{COMPOSITION:canonical}}::{{SYSTEM_ID}}::1"
+    ],
+    "_link": [
+      {
+        "|meaning": "meaning",
+        "|type": "type",
+        "|target": "ehr://target1"
+      },
+      {
+        "|meaning": "meaning",
+        "|type": "type",
+        "|target": "ehr://target2"
+      }
+    ]
+  }
+}

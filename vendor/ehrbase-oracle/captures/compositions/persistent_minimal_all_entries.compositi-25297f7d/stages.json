@@ -1,0 +1,17 @@
+{
+  "case": "persistent_minimal_all_entries.compositi-25297f7d",
+  "source": "openehr-cnf-templates/valid_templates/minimal_persistent/persistent_minimal_all_entries.composition.xml",
+  "sha256": "aa29ec11d23cce0ce13595469a3b018559760deffe6a7e1818036f81db29ea7a",
+  "template_id": "persistent_minimal_all_entries.en.v1",
+  "source_media_type": "application/xml",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/xml",
+      "status": 422,
+      "rejection": {
+        "error": "Unprocessable Entity",
+        "message": "/content[openEHR-EHR-ADMIN_ENTRY.minimal.v1]/data[at0001]/items[at0002]/value: DV_CODED_TEXT/defining_code/code_string does not match any option. found: at0010"
+      }
+    }
+  }
+}

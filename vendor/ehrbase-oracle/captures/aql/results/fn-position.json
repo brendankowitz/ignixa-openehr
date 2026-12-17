@@ -1,0 +1,16 @@
+{
+  "id": "fn-position",
+  "title": "POSITION in SELECT",
+  "features": [
+    "function-string",
+    "boundary-probe"
+  ],
+  "q": "SELECT POSITION('_', c/name/value) FROM COMPOSITION c",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

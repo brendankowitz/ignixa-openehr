@@ -1,0 +1,16 @@
+{
+  "id": "fn-round",
+  "title": "ROUND in SELECT",
+  "features": [
+    "function-arithmetic",
+    "boundary-probe"
+  ],
+  "q": "SELECT ROUND(ev/data[at0001]/items[at0002]/value/magnitude, 0) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: SelectExpression is not supported in SELECT"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "agg-proportion",
+  "title": "MIN, MAX and SUM over proportion numerators",
+  "features": [
+    "min",
+    "max",
+    "sum"
+  ],
+  "q": "SELECT MIN(a/description[at0001]/items[at0002]/value/numerator), MAX(a/description[at0001]/items[at0002]/value/numerator), SUM(a/description[at0001]/items[at0002]/value/numerator) FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1]",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT MIN(a/description[at0001]/items[at0002]/value/numerator), MAX(a/description[at0001]/items[at0002]/value/numerator), SUM(a/description[at0001]/items[at0002]/value/numerator) FROM ACTION a[openEHR-EHR-ACTION.minimal_2.v1]",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        3.0,
+        11.0,
+        63.0
+      ]
+    ]
+  }
+}

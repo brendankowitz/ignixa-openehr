@@ -1,0 +1,17 @@
+{
+  "case": "minimal_observation.composition.particip-83b81433",
+  "source": "openehr-cnf-templates/valid_templates/minimal/minimal_observation.composition.participations.extdatetimes.ehrbase.json",
+  "sha256": "7cfdbf8150ac7165bd59be6f7238d934fe04f086f355773eeff643ec3f80fe44",
+  "template_id": "minimal_observation.en.v1",
+  "source_media_type": "application/json",
+  "stages": {
+    "create": {
+      "request": "POST ehr/{ehr_id}/composition Content-Type: application/json",
+      "status": 400,
+      "rejection": {
+        "error": "Bad Request",
+        "message": "Could not resolve subtype of [simple type, class com.nedap.archie.rm.support.identification.UIDBasedId]: missing type id property '_type' (for POJO property 'uid')\n at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 199, column: 1] (through reference chain: com.nedap.archie.rm.composition.Composition[\"uid\"])"
+      }
+    }
+  }
+}

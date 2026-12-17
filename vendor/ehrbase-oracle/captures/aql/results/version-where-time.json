@@ -1,0 +1,18 @@
+{
+  "id": "version-where-time",
+  "title": "WHERE on VERSION time_committed (probe)",
+  "features": [
+    "version",
+    "temporal-compare",
+    "count",
+    "boundary-probe"
+  ],
+  "q": "SELECT COUNT(c/uid/value) FROM VERSION v CONTAINS COMPOSITION c WHERE v/commit_audit/time_committed/value > '2000-01-01T00:00:00Z'",
+  "ordered": true,
+  "status": 400,
+  "outcome": "refused",
+  "response": {
+    "error": "Bad Request",
+    "message": "Not implemented: WHERE: VERSION path v/commit_audit/time_committed/value is not supported"
+  }
+}

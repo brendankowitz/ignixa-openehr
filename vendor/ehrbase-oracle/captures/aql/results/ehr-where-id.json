@@ -1,0 +1,32 @@
+{
+  "id": "ehr-where-id",
+  "title": "EHR selected by ehr_id in WHERE",
+  "features": [
+    "ehr-metadata",
+    "where-compare"
+  ],
+  "q": "SELECT e/ehr_id/value FROM EHR e WHERE e/ehr_id/value = '{{EHR:EHR03}}'",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT e/ehr_id/value FROM EHR e[ehr_id/value='{{EHR:EHR03}}']",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "path": "e/ehr_id/value",
+        "name": "#0"
+      }
+    ],
+    "rows": [
+      [
+        "{{EHR:EHR03}}"
+      ]
+    ]
+  }
+}

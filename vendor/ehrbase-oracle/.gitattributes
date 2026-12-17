@@ -1,0 +1,3 @@
+# Oracle captures and the verbatim upstream LICENSE/NOTICE are committed byte-for-byte (LF).
+# Disable text normalization so core.autocrlf cannot rewrite them; the generator verifies sha256s.
+* -text whitespace=cr-at-eol,-trailing-space,-blank-at-eof,-space-before-tab

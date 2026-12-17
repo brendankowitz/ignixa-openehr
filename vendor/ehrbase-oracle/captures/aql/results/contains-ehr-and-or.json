@@ -1,0 +1,105 @@
+{
+  "id": "contains-ehr-and-or",
+  "title": "EHR_STATUS and a composition containing OBSERVATION or ACTION",
+  "features": [
+    "contains-and",
+    "contains-or"
+  ],
+  "q": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND COMPOSITION c CONTAINS (OBSERVATION o OR ACTION a))",
+  "ordered": false,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT s/subject/external_ref/id/value, c/name/value FROM EHR e CONTAINS (EHR_STATUS s AND (COMPOSITION c CONTAINS (OBSERVATION o OR ACTION a)))",
+      "resultsize": 18
+    },
+    "columns": [
+      {
+        "path": "s/subject/external_ref/id/value",
+        "name": "#0"
+      },
+      {
+        "path": "c/name/value",
+        "name": "#1"
+      }
+    ],
+    "rows": [
+      [
+        "11111111-1111-1111-1111-111111111111",
+        "G_Minimal"
+      ],
+      [
+        "11111111-1111-1111-1111-111111111111",
+        "I_Minimal"
+      ],
+      [
+        "22222222-2222-2222-2222-222222222222",
+        "H_Minimal"
+      ],
+      [
+        "22222222-2222-2222-2222-222222222222",
+        "J_Minimal"
+      ],
+      [
+        "33333333-3333-3333-3333-333333333333",
+        "Minimal"
+      ],
+      [
+        "33333333-3333-3333-3333-333333333333",
+        "Minimal"
+      ],
+      [
+        "44444444-4444-4444-4444-444444444444",
+        "I_Minimal"
+      ],
+      [
+        "44444444-4444-4444-4444-444444444444",
+        "Minimal"
+      ],
+      [
+        "55555555-5555-5555-5555-555555555555",
+        "G_Minimal"
+      ],
+      [
+        "55555555-5555-5555-5555-555555555555",
+        "J_Minimal"
+      ],
+      [
+        "66666666-6666-6666-6666-666666666666",
+        "H_Minimal"
+      ],
+      [
+        "66666666-6666-6666-6666-666666666666",
+        "Minimal"
+      ],
+      [
+        "77777777-7777-7777-7777-777777777777",
+        "I_Minimal"
+      ],
+      [
+        "77777777-7777-7777-7777-777777777777",
+        "Minimal"
+      ],
+      [
+        "88888888-8888-8888-8888-888888888888",
+        "J_Minimal"
+      ],
+      [
+        "88888888-8888-8888-8888-888888888888",
+        "Minimal"
+      ],
+      [
+        "99999999-9999-9999-9999-999999999999",
+        "G_Minimal"
+      ],
+      [
+        "99999999-9999-9999-9999-999999999999",
+        "Minimal"
+      ]
+    ]
+  }
+}
