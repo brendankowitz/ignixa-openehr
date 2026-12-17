@@ -203,7 +203,9 @@ a coded value or the value of an ordinal, a coded-text or ordinal default always
 though its code is applied.
 
 Each default is read once per generation, on the first node it matches, and the result is reused by every other
-node it matches (one object generated under several names is several nodes on one name-free path). Reading builds
+node it matches (one object generated under several names is several nodes on one name-free path). Reading is charged
+once, but every node on a default's path examines it, so each such examination costs one work unit whether or not
+the default maps: names times defaults is bounded by the work limit. Reading builds
 the path of local names of each leaf element only while it fits the longest field path
 (`symbol/defining_code/code_string`); a leaf below a longer path, such as one under a very long element name, is
 counted as a field the inputs do not carry without its path being built, so reading is linear in the XML. A default
@@ -264,8 +266,9 @@ Constraints an input cannot express are never dropped silently; each one is a wa
   uses depth.
 - Nodes counts every node created (removed and synthetic ones too) and every input list item.
 - Work counts one unit per constraint object or attribute visited, reference step, term lookup, name
-  alternative, sibling id assignment and binding; one per KiB of default value XML, plus one, for each default
-  once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
+  alternative, sibling id assignment and binding; one per default examined at each node on its path (a default
+  that cannot be mapped is still charged at every matching node); one per KiB of default value XML, plus one, for
+  each default once; and for an action's `careflow_step`, one per listed step, one per current state code of each transition
   and one per current state given to each step, so a long step list times a long state list is refused rather
   than built.
 - Text counts the generated ids, names, maps, paths, labels, binding values and `currentStates` strings.

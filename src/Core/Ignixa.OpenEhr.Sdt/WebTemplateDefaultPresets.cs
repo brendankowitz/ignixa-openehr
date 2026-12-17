@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Sdt;
 /// Applies the template-level default values (design C.3) to the value nodes whose name-free path
 /// (<see cref="WebTemplatePath.NameFree"/>) equals the default's <see cref="WebTemplateDefaultValues.CanonicalPath"/> and whose RM type is the
 /// default's. Each default is mapped (its XML parsed and charged) once, on the first such node; every further node,
-/// such as the same object under another name, reuses the mapping. A default that reaches no such node is reported as
+/// such as the same object under another name, reuses the mapping. Every node on a default's path examines it, so
+/// each such examination is charged one work unit, whether or not the default maps. A default that reaches no such node is reported as
 /// <c>unrepresented-constraint</c> at its path.
 /// </summary>
 internal sealed class WebTemplateDefaultPresets
@@ -46,6 +47,9 @@ internal sealed class WebTemplateDefaultPresets
             return inputs;
         }
 
+        // Every default at the path is examined at every node, whether or not it maps: charge for each examination
+        // before the scan, so the cost of names x defaults shows in the work counter.
+        _context.ChargeWork(values.Count, path.Text);
         foreach (var value in values.Where(value => value.RmTypeName == rmType))
         {
             if (!_mappings.TryGetValue(value, out var mapping))

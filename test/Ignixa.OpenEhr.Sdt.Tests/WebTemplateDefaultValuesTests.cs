@@ -267,8 +267,24 @@ public class WebTemplateDefaultValuesTests
 
         three.Warnings().ShouldBeEmpty();
 
-        // Parsing the default costs 9 units, once however many names the node has; applying it costs 1 per node it presets.
-        (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits).ShouldBe((32, 44, 32 + 9 + 1, 44 + 9 + 3));
+        // Parsing the default costs 9 units, once however many names the node has; each node examining it costs 1, and applying it 1 more per node it presets.
+        (oneWithout.Usage.WorkUnits, threeWithout.Usage.WorkUnits, one.Usage.WorkUnits, three.Usage.WorkUnits).ShouldBe((32, 44, 32 + 9 + 1 + 1, 44 + 9 + 3 + 3));
+    }
+
+    // A default that cannot be mapped is not re-parsed, but every node on its path still examines it: names x defaults
+    // examinations must cost work, or the cost grows without the work counter moving.
+    [Fact]
+    public void GivenManyNamesAndManyUnmappableDefaults_WhenGenerated_ThenEveryExaminationIsChargedAndTheWorkLimitRefuses()
+    {
+        const int names = 20;
+        const int defaults = 20;
+        var template = OptFixtures.Parse(UnmappableDefaults(names, defaults));
+
+        var usage = WebTemplateGenerator.Generate(template).Usage.WorkUnits;
+        usage.ShouldBeGreaterThanOrEqualTo(names * defaults);
+
+        var issue = WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = names * defaults });
+        issue.Code.ShouldBe("work-limit");
     }
 
     [Fact]
@@ -356,6 +372,19 @@ public class WebTemplateDefaultValuesTests
             OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Counted"),
             constraints: withDefault ? defaultValue : string.Empty);
         return WebTemplateGenerator.Generate(OptFixtures.Parse(xml));
+    }
+
+    /// <summary>A cluster whose count element has <paramref name="names"/> name alternatives and <paramref name="defaults"/> unparsable defaults on its value.</summary>
+    private static string UnmappableDefaults(int names, int defaults)
+    {
+        const string Unmappable =
+            "<attributes><rm_attribute_name>value</rm_attribute_name>"
+            + "<children><default_value xsi:type=\"DV_COUNT\"><magnitude>three</magnitude></default_value></children>"
+            + "<differential_path>[openEHR-EHR-COMPOSITION.sdt_inline.v1]/content[openEHR-EHR-CLUSTER.sdt_inline.v1]/items[at0001]</differential_path></attributes>";
+        return OptXml.Template(
+            OptXml.Element("at0001", "DV_COUNT", OptXml.NameList(false, [.. Enumerable.Range(0, names).Select(i => "name" + i)])),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Counted"),
+            constraints: string.Concat(Enumerable.Repeat(Unmappable, defaults)));
     }
 
     private static void ShouldMap(TemplateDefaultValue value, string targetRmType, bool incomplete, params WebTemplateInputDefault[] expected)
