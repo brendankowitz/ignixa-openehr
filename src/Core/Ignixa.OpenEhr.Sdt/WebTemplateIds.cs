@@ -80,9 +80,9 @@ internal static class WebTemplateIds
         return result;
     }
 
-    // Approximates Java's \p{IsAlphabetic}: letters, letter numbers and combining marks.
+    // Approximates Java's \p{IsAlphabetic}: letters, letter numbers and combining marks. '_' is handled by the caller.
     private static bool IsKept(Rune rune) =>
-        rune.Value is '_' or '.' or '-' or (>= '0' and <= '9')
+        rune.Value is '.' or '-' or (>= '0' and <= '9')
         || Rune.GetUnicodeCategory(rune) is UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter
             or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
             or UnicodeCategory.LetterNumber or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;

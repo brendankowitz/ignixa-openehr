@@ -192,7 +192,10 @@ internal static class WebTemplateJsonWriter
     private static void WriteReal(Utf8JsonWriter writer, double value)
     {
         Span<byte> text = stackalloc byte[DoubleBufferLength];
-        value.TryFormat(text, out var length, default, CultureInfo.InvariantCulture);
+        if (!value.TryFormat(text, out var length, default, CultureInfo.InvariantCulture))
+        {
+            throw new InvalidOperationException("A decimal value did not fit the formatting buffer.");
+        }
         if (!text[..length].ContainsAny((byte)'.', (byte)'E'))
         {
             text[length++] = (byte)'.';
