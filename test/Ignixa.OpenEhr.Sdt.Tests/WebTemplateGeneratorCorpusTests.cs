@@ -8,9 +8,18 @@ using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.Sdt.Tests;
 
-/// <summary>Every valid CNF template and the openFHIR fixtures generate a well-formed web template with default options.</summary>
+/// <summary>
+/// Every valid CNF template, the openFHIR fixtures and the authored templates that generate (escaped name predicates,
+/// internal reference use sites, a collapsed event) produce a well-formed web template with default options.
+/// </summary>
 public class WebTemplateGeneratorCorpusTests(ITestOutputHelper output)
 {
+    /// <summary>The authored templates that generate; the unresolved and cyclic reference templates are refused by design.</summary>
+    private static readonly string[] AuthoredTemplates =
+    [
+        OptFixtures.InputConstraints, OptFixtures.NoLanguageOntology, OptFixtures.GeneratorShapes, OptFixtures.InternalReferences, OptFixtures.CollapsedEvent,
+    ];
+
     public static TheoryData<string> CorpusTemplates() => [.. CorpusFiles()];
 
     private static string[] CorpusFiles()
@@ -20,7 +29,8 @@ public class WebTemplateGeneratorCorpusTests(ITestOutputHelper output)
             .Select(file => Path.GetRelativePath(AppContext.BaseDirectory, file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)
             .Append(OptFixtures.BloodPressure)
-            .Append(OptFixtures.KdsLaborbericht);
+            .Append(OptFixtures.KdsLaborbericht)
+            .Concat(AuthoredTemplates);
         return [.. files];
     }
 
@@ -32,6 +42,7 @@ public class WebTemplateGeneratorCorpusTests(ITestOutputHelper output)
         templates.Count(file => file.StartsWith("cnf/", StringComparison.Ordinal)).ShouldBe(32);
         templates.ShouldContain(OptFixtures.BloodPressure);
         templates.ShouldContain(OptFixtures.KdsLaborbericht);
+        templates.Where(file => file.StartsWith("TestData/", StringComparison.Ordinal)).ShouldBe(AuthoredTemplates);
     }
 
     [Theory]
