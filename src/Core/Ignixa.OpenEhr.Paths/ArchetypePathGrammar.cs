@@ -440,9 +440,12 @@ internal sealed class ArchetypePathGrammar
 
     private readonly record struct Literal(string Value, ArchetypePathSpan Span);
 
-    /// <summary>Unwinds the grammar at the first issue. Thrown and caught only within <see cref="Parse"/>.</summary>
+    /// <summary>
+    /// Unwinds the grammar at the first issue. Thrown and caught only within <see cref="Parse"/>. Its message is fixed:
+    /// the issue's message can quote the input, and first-chance observers see every exception's message.
+    /// </summary>
     [SuppressMessage("Design", "CA1064:Exceptions should be public", Justification = "Internal unwinding signal; always caught inside ArchetypePathGrammar.Parse and returned as the result's issue.")]
-    private sealed class PathAbortedException(ArchetypePathIssue issue) : Exception(issue.Message)
+    private sealed class PathAbortedException(ArchetypePathIssue issue) : Exception("The archetype path grammar stopped at its first issue.")
     {
         public ArchetypePathIssue Issue { get; } = issue;
     }
