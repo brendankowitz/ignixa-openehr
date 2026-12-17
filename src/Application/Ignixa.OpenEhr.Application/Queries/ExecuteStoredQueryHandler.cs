@@ -30,12 +30,13 @@ public sealed class ExecuteStoredQueryHandler(
     public async Task<OpenEhrResult<AqlResultSet>> HandleAsync(ExecuteStoredQuery request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.QualifiedQueryName);
-        ArgumentNullException.ThrowIfNull(request.QueryParameters);
         if (StoredQueryRules.PortOf(_templates) is not { } store)
         {
             return new OpenEhrProblem.NotSupported(StoredQueryRules.StoreNotSupported);
         }
+
+        ArgumentNullException.ThrowIfNull(request.QualifiedQueryName);
+        ArgumentNullException.ThrowIfNull(request.QueryParameters);
 
         OpenEhrResult<QualifiedQueryName> name = StoredQueryRules.ParseName(request.QualifiedQueryName);
         if (!name.IsSuccess)

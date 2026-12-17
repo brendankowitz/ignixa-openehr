@@ -320,6 +320,19 @@ public sealed class StoreQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenATemplateStoreWithoutTheStoredQueryPort_WhenStoringWithNullFields_ThenNotSupportedInsteadOfAnException()
+    {
+        var templates = new CountingTemplateStore(new InMemoryOpenEhrStore());
+
+        OpenEhrResult<StoredQueryView> result = await new StoreQueryHandler(templates, _time)
+            .HandleAsync(new StoreQueryCommand(Tenant, null!, null, null, null!), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported(NotSupportedText));
+        templates.Adds.ShouldBeEmpty();
+        templates.Reads.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenANullQueryText_WhenStoring_ThenItThrowsArgumentNullException()
     {
         await Should.ThrowAsync<ArgumentNullException>(

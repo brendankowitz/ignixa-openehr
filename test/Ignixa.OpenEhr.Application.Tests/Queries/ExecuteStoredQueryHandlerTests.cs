@@ -163,6 +163,24 @@ public sealed class ExecuteStoredQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenATemplateStoreWithoutTheStoredQueryPort_WhenExecutingWithNullFields_ThenNotSupportedInsteadOfAnException()
+    {
+        var templates = new CountingTemplateStore(new InMemoryOpenEhrStore());
+        var handler = new ExecuteStoredQueryHandler(templates, _adHoc);
+
+        OpenEhrResult<AqlResultSet> noName = await handler.HandleAsync(
+            new ExecuteStoredQuery(Tenant, null!, null, NoParameters, null, null, null), CancellationToken.None);
+        OpenEhrResult<AqlResultSet> noParameters = await handler.HandleAsync(
+            new ExecuteStoredQuery(Tenant, "q", null, null!, null, null, null), CancellationToken.None);
+
+        string notSupported = "This server's storage does not support stored queries.";
+        noName.Problem.ShouldBe(new OpenEhrProblem.NotSupported(notSupported));
+        noParameters.Problem.ShouldBe(new OpenEhrProblem.NotSupported(notSupported));
+        templates.Reads.ShouldBeEmpty();
+        _adHoc.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenNullArguments_WhenExecuting_ThenItThrowsArgumentNullException()
     {
         await Should.ThrowAsync<ArgumentNullException>(() => _handler.HandleAsync(null!, CancellationToken.None));

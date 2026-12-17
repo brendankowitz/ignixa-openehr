@@ -122,6 +122,18 @@ public sealed class GetStoredQueryHandlerTests
     }
 
     [Fact]
+    public async Task GivenATemplateStoreWithoutTheStoredQueryPort_WhenGettingWithANullName_ThenNotSupportedInsteadOfAnException()
+    {
+        var templates = new CountingTemplateStore(new InMemoryOpenEhrStore());
+
+        OpenEhrResult<StoredQueryView> result = await new GetStoredQueryHandler(templates)
+            .HandleAsync(new GetStoredQueryQuery(Tenant, null!, null), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotSupported("This server's storage does not support stored queries."));
+        templates.Reads.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenANullName_WhenGetting_ThenItThrowsArgumentNullException()
     {
         await Should.ThrowAsync<ArgumentNullException>(
