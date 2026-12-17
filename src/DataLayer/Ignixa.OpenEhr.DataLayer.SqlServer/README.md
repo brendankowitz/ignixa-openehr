@@ -113,7 +113,7 @@ The actual plan of run 5 (scoped query, a different EHR from the ones the series
 
 The population query (reported only) read 45,715,046 `Node` rows (all seeks, but driven per EHR and per composition: 1,000,000 executions of the inner seeks), and its single warm-up took 113,995 ms. The reported store-commit series gave 5 warm-ups of 343.1, 26.6, 57.4, 142.8 and 171.6 ms, then 100 samples with min 25.3, median 37.6, p95 230.6 and max 450.2 ms; it has no target.
 
-Run 6 (the same tree plus the warm-up rule fix, scoped series with all 10 warm-ups and 300 verified samples) was in progress when this section was checkpointed; its figures are added below when it completes.
+**Run 6 (same compiler, corrected warm-up rule): scoped p95 210.8 ms, target missed.** All 10 warm-ups and 300 timed samples completed and returned the expected rows (min 67.0 ms, median 117.2 ms, max 505.7 ms). The actual scoped plan still used seven tenant-and-EHR-keyed Node seeks and read 1,760 Node rows; the plan was parallel and one leaf seek estimated 12,415 rows against 110 actual. The population query read 45,657,866 Node rows and took 131,388.4 ms on the first warm-up, so it stopped without a p95. Store-commit p95 was 30.2 ms across 100 samples.
 
 ## Migration notes
 
