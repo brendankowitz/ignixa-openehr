@@ -109,7 +109,8 @@ internal sealed partial class AqlSqlCompiler
 
     // This is a capability allowlist, not a promise that every combination passes SQL admission.
     private static bool Supports(AqlFeature feature) => feature is
-        AqlFeature.SelectDistinct or AqlFeature.ColumnAlias or AqlFeature.PathColumn
+        AqlFeature.SelectDistinct or AqlFeature.Top or AqlFeature.ColumnAlias or AqlFeature.PathColumn
+        or AqlFeature.LiteralColumn or AqlFeature.NullLiteral
         or AqlFeature.CountStar or AqlFeature.CountPath or AqlFeature.CountDistinct or AqlFeature.Min or AqlFeature.Max
         or AqlFeature.Contains or AqlFeature.ContainmentAnd or AqlFeature.ContainmentOr
         or AqlFeature.ArchetypePredicate or AqlFeature.EhrIdPredicate or AqlFeature.EhrIdPath
@@ -205,6 +206,20 @@ internal sealed partial class AqlSqlCompiler
 
     private static RmTypeInfo ValidateClass(AqlClassExpression x, bool atTop)
     {
+        // Defence in depth behind the feature gate (M1-F11): nothing below lowers a version selector or a class
+        // standard predicate, and dropping either would widen the matched set, so reaching here with one refuses
+        // the query instead. Remove each refusal only together with the lowering it stands in for.
+        if (x.VersionSelector is { } selector)
+        {
+            string written = selector == AqlVersionSelector.LatestVersion ? "[LATEST_VERSION]" : "[ALL_VERSIONS]";
+            throw new AqlNotSupportedException($"The version selector {written} on {x.RmType} is not lowered to SQL.");
+        }
+
+        if (x.StandardPredicate is not null)
+        {
+            throw new AqlNotSupportedException($"The standard predicate on {x.RmType} is not lowered to SQL.");
+        }
+
         if (!RmTypeRegistry.TryGet(x.RmType, out RmTypeInfo? type))
         {
             throw new AqlNotSupportedException($"The RM type {x.RmType} is not known.");
@@ -916,9 +931,10 @@ internal sealed partial class AqlSqlCompiler
         _cancellationToken.ThrowIfCancellationRequested();
         AqlColumn[] columns = [.. _query.Select.Columns];
         bool aggregate = columns.Any(c => c.Expression is AqlAggregate);
-        if (aggregate && columns.Any(c => c.Expression is not AqlAggregate))
+        bool backward = TopIsBackward();
+        if (aggregate && columns.Any(c => c.Expression is AqlIdentifiedPath))
         {
-            throw new AqlNotSupportedException("Mixing an aggregate with a non-aggregate column is not supported (there is no GROUP BY); select only aggregates or only paths.");
+            throw new AqlNotSupportedException("Mixing an aggregate with a path column is not supported (there is no GROUP BY); select only aggregates and literals, or only paths and literals.");
         }
 
         if (aggregate && !_query.OrderBy.IsDefaultOrEmpty)
@@ -930,23 +946,39 @@ internal sealed partial class AqlSqlCompiler
         var projections = new List<AqlProjection>();
         var select = new List<string>();
         var selectedPaths = new List<(string Key, ValueRef Reference)>();
+
+        // Each non-aggregate column in order: a selected path's index, or a literal's bound parameter.
+        var outputs = new List<(int Path, string? Literal)>();
         for (int i = 0; i < columns.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             AqlColumn column = columns[i];
             string name = column.Alias ?? "#" + i.ToString(CultureInfo.InvariantCulture);
-            if (column.Expression is AqlAggregate function)
+            switch (column.Expression)
             {
-                resultColumns.Add(new AqlResultColumn(name, null));
-                projections.Add(Aggregate(function, select));
-            }
-            else
-            {
-                var path = (AqlIdentifiedPath)column.Expression;
-                ValueRef reference = Projected(path);
-                resultColumns.Add(new AqlResultColumn(name, path.Path is null ? null : "/" + path.Path));
-                projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
-                selectedPaths.Add((PathKey(path), reference));
+                case AqlAggregate function:
+                    resultColumns.Add(new AqlResultColumn(name, null));
+                    projections.Add(Aggregate(function, select));
+                    break;
+                case AqlLiteral literal:
+                    string parameter = LiteralColumn(literal);
+                    resultColumns.Add(new AqlResultColumn(name, null));
+                    projections.Add(new AqlProjection(AqlProjectionKind.Literal, string.Empty));
+                    if (aggregate)
+                    {
+                        select.Add($"{parameter} AS l{outputs.Count.ToString(CultureInfo.InvariantCulture)}");
+                    }
+
+                    outputs.Add((-1, parameter));
+                    break;
+                default:
+                    var path = (AqlIdentifiedPath)column.Expression;
+                    ValueRef reference = Projected(path);
+                    resultColumns.Add(new AqlResultColumn(name, path.Path is null ? null : "/" + path.Path));
+                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
+                    outputs.Add((selectedPaths.Count, null));
+                    selectedPaths.Add((PathKey(path), reference));
+                    break;
             }
         }
 
@@ -1000,50 +1032,120 @@ internal sealed partial class AqlSqlCompiler
         }
 
         string where = string.Join(" AND ", _where);
-        string paging = $"OFFSET {AddParameter(n => SqlParameters.BigInt(n, skip))} ROWS FETCH NEXT {AddParameter(n => SqlParameters.BigInt(n, take))} ROWS ONLY";
-        if (distinct)
+
+        // The select list (each path as v{i}, t{i} and each literal as l{k}, in column order) and the names the
+        // BACKWARD wrapper reads them back by, so the materializer sees the same columns in either direction.
+        var list = new List<string>();
+        var names = new List<string>();
+        for (int k = 0; k < outputs.Count; k++)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            (int index, string? literal) = outputs[k];
+            if (literal is null)
+            {
+                string i = index.ToString(CultureInfo.InvariantCulture);
+                ValueRef reference = distinct ? Distinct(index) : selectedPaths[index].Reference;
+                list.Add($"{reference.V} AS v{i}, {reference.T} AS t{i}");
+                names.Add($"b.v{i}, b.t{i}");
+            }
+            else
+            {
+                string l = "l" + k.ToString(CultureInfo.InvariantCulture);
+                list.Add($"{literal} AS {l}");
+                names.Add("b." + l);
+            }
+        }
+
+        string source;
+        if (distinct && selectedPaths.Count == 0)
+        {
+            // DISTINCT over literals alone is one row when anything matches: a single witness stands in for the groups.
+            source = $"(SELECT TOP (1) {_ehr}.EhrId AS g FROM {FromClause()} WHERE {where}) AS d";
+            orderKeys.Add("d.g");
+        }
+        else if (distinct)
         {
             // Grouped rather than DISTINCT so the RM type, which only orders the group, never splits equal values.
+            // Literals are constant per row, so they stay outside the grouping and the order.
             var inner = new List<string>();
             var groups = new List<string>();
-            var outer = new List<string>();
             for (int i = 0; i < selectedPaths.Count; i++)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 ValueRef reference = selectedPaths[i].Reference;
                 inner.Add($"{reference.V} COLLATE {Bin2} AS v{i}, {reference.T} AS t{i}, MIN({reference.R}) AS r{i}");
                 groups.Add($"{reference.V} COLLATE {Bin2}, {reference.T}, DATALENGTH({reference.V})");
-                outer.Add($"d.v{i}, d.t{i}");
                 AddOrderKey(Distinct(i), null);
             }
 
-            return Finish(
-                $"SELECT {string.Join(", ", outer)} FROM (SELECT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where} GROUP BY {string.Join(", ", groups)}) AS d "
-                + $"ORDER BY {string.Join(", ", orderKeys)} {paging}",
-                resultColumns,
-                projections,
-                isAggregate: false);
+            source = $"(SELECT {string.Join(", ", inner)} FROM {FromClause()} WHERE {where} GROUP BY {string.Join(", ", groups)}) AS d";
         }
-
-        for (int i = 0; i < selectedPaths.Count; i++)
+        else
         {
-            _cancellationToken.ThrowIfCancellationRequested();
-            select.Add($"{selectedPaths[i].Reference.V} AS v{i}, {selectedPaths[i].Reference.T} AS t{i}");
+            source = $"{FromClause()} WHERE {where}";
+            orderKeys.Add($"{_ehr}.EhrId");
+            foreach (string node in _orderNodes)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                orderKeys.Add($"{node}.EhrId, {node}.ObjectUid, {node}.TrunkVersion, {node}.Ordinal");
+            }
         }
 
-        orderKeys.Add($"{_ehr}.EhrId");
-        foreach (string node in _orderNodes)
+        string keys = string.Join(", ", orderKeys);
+        string selectList = string.Join(", ", list);
+        if (!backward)
         {
-            _cancellationToken.ThrowIfCancellationRequested();
-            orderKeys.Add($"{node}.EhrId, {node}.ObjectUid, {node}.TrunkVersion, {node}.Ordinal");
+            return Finish($"SELECT {selectList} FROM {source} ORDER BY {keys} {Paging(skip, take)}", resultColumns, projections, isAggregate: false);
         }
 
+        // TOP n BACKWARD is the last n rows of the complete stable order, returned in that order: number the rows
+        // once, keep the tail, and page within it. The executor's skip and take already slice the n-row window.
+        string count = AddParameter(n => SqlParameters.BigInt(n, _query.Select.Top!.Count));
         return Finish(
-            $"SELECT {string.Join(", ", select)} FROM {FromClause()} WHERE {where} ORDER BY {string.Join(", ", orderKeys)} {paging}",
+            $"SELECT {string.Join(", ", names)} FROM (SELECT {selectList}, ROW_NUMBER() OVER (ORDER BY {keys}) AS rn, COUNT_BIG(*) OVER () AS rc "
+            + $"FROM {source}) AS b WHERE b.rn > b.rc - {count} ORDER BY b.rn {Paging(skip, take)}",
             resultColumns,
             projections,
             isAggregate: false);
     }
+
+    /// <summary>
+    /// Plain TOP and TOP FORWARD are the first rows, which the executor's window already selects; BACKWARD needs
+    /// the compiler. An unknown direction is refused rather than read as forward.
+    /// </summary>
+    private bool TopIsBackward()
+    {
+        AqlTopDirection? direction = _query.Select.Top?.Direction;
+        switch (direction)
+        {
+            case null or AqlTopDirection.Forward:
+                return false;
+            case AqlTopDirection.Backward when _query.OrderBy.IsDefaultOrEmpty:
+                throw new AqlNotSupportedException(
+                    "TOP BACKWARD needs ORDER BY: without an order there are no last rows to take.");
+            case AqlTopDirection.Backward:
+                return true;
+            default:
+                throw new AqlNotSupportedException($"The TOP direction {direction} is not supported.");
+        }
+    }
+
+    private string Paging(long skip, long take) =>
+        $"OFFSET {AddParameter(n => SqlParameters.BigInt(n, skip))} ROWS FETCH NEXT {AddParameter(n => SqlParameters.BigInt(n, take))} ROWS ONLY";
+
+    /// <summary>
+    /// Binds a SELECT literal as a typed parameter; a string is returned exactly as written, whatever it looks like,
+    /// and a real must be exact in <c>decimal(38,18)</c>, as it would be to compare.
+    /// </summary>
+    private string LiteralColumn(AqlLiteral literal) => literal switch
+    {
+        AqlStringLiteral text => Text(text.Value),
+        AqlIntegerLiteral integer => AddParameter(n => SqlParameters.BigInt(n, integer.Value)),
+        AqlRealLiteral real => Decimal(((AqlScalar.NumberValue)AqlScalar.FromLiteral(real)).Value),
+        AqlBooleanLiteral boolean => AddParameter(n => new SqlParameter(n, SqlDbType.Bit) { Value = boolean.Value }),
+        AqlNullLiteral => AddParameter(n => SqlParameters.NVarCharMax(n, null)),
+        _ => throw new AqlNotSupportedException($"The literal {literal} cannot be selected."),
+    };
 
     private CompiledAqlQuery Finish(string sql, List<AqlResultColumn> columns, List<AqlProjection> projections, bool isAggregate) =>
         new(sql, _parameters, columns, projections, isAggregate);

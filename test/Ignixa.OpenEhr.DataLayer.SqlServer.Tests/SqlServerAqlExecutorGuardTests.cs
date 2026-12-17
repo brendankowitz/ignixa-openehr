@@ -287,6 +287,8 @@ public sealed class SqlServerAqlExecutorGuardTests
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value > true", "boolean")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = $missing", "missing")]
     [InlineData("SELECT c/name/value, COUNT(c/name/value) FROM EHR e CONTAINS COMPOSITION c", "aggregate")]
+    [InlineData("SELECT 'k', c/name/value, COUNT(*) FROM EHR e CONTAINS COMPOSITION c", "aggregate")]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c WHERE c/name/value = NULL", "NULL")]
     [InlineData("SELECT COUNT(c/name/value) FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value", "ORDER BY")]
     [InlineData("SELECT DISTINCT c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/uid/value", "ORDER BY")]
     [InlineData("SELECT MIN(c) FROM EHR e CONTAINS COMPOSITION c", "MIN")]
@@ -298,14 +300,41 @@ public sealed class SqlServerAqlExecutorGuardTests
         _resolverCalls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task GivenAParsedTopModifier_WhenExecuting_ThenItIsRefusedWithoutResolving()
+    [Theory]
+    [InlineData("SELECT TOP 1 c/name/value FROM COMPOSITION c", 0, null)]
+    [InlineData("SELECT TOP 2 FORWARD c/name/value FROM COMPOSITION c", null, 2)]
+    [InlineData("SELECT TOP 2 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value", null, 5)]
+    public async Task GivenTopWhoseWindowIsEmpty_WhenExecuting_ThenNoRowsWithoutResolving(string aql, int? fetch, int? offset)
     {
-        AqlExecutionResult result = await ExecuteAsync("SELECT TOP 1 c/name/value FROM COMPOSITION c", fetch: 0);
+        AqlExecutionResult result = await ExecuteAsync(aql, fetch: fetch, offset: offset);
+
+        AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
+        rows.Columns.ShouldBe([new AqlResultColumn("#0", "/name/value")]);
+        rows.Values.ShouldBeEmpty();
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP 11 c/name/value FROM COMPOSITION c", null)]
+    [InlineData("SELECT TOP 11 FORWARD c/name/value FROM COMPOSITION c", null)]
+    [InlineData("SELECT TOP 11 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value", null)]
+    [InlineData("SELECT TOP 12 c/name/value FROM COMPOSITION c", 1)]
+    public async Task GivenTopAboveRowCap_WhenExecuting_ThenNotSupportedWithoutResolving(string aql, int? offset)
+    {
+        AqlExecutionResult result = await ExecuteAsync(aql, offset: offset, options: new SqlServerAqlOptions { MaxRows = 10 });
+
+        result.ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("10");
+        _resolverCalls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GivenUnorderedTopBackward_WhenExecuting_ThenNotSupportedWithoutResolving()
+    {
+        AqlExecutionResult result = await ExecuteAsync("SELECT TOP 2 BACKWARD c/name/value FROM COMPOSITION c");
 
         AqlExecutionResult.NotSupported unsupported = result.ShouldBeOfType<AqlExecutionResult.NotSupported>();
         unsupported.Scope.ShouldBe(AqlNotSupportedScope.Query);
-        unsupported.Reason.ShouldContain("Top", Case.Insensitive);
+        unsupported.Reason.ShouldContain("BACKWARD");
         _resolverCalls.ShouldBe(0);
     }
 

@@ -3,8 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data;
 using Ignixa.OpenEhr.Aql;
 using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Domain.Aql;
+using Microsoft.Data.SqlClient;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -14,7 +17,6 @@ public sealed class AqlSqlCompilerAdmissionTests
     [Theory]
     [InlineData("SELECT SUM(c/name/value) FROM COMPOSITION c", "SUM")]
     [InlineData("SELECT AVG(c/name/value) FROM COMPOSITION c", "AVG")]
-    [InlineData("SELECT TOP 1 c/name/value FROM COMPOSITION c", "TOP")]
     [InlineData("SELECT LENGTH(c/name/value) FROM COMPOSITION c", nameof(AqlFeature.StringFunction))]
     [InlineData("SELECT ABS(-1) FROM COMPOSITION c", nameof(AqlFeature.NumericFunction))]
     [InlineData("SELECT CURRENT_DATE() FROM COMPOSITION c", nameof(AqlFeature.TemporalFunction))]
@@ -22,9 +24,6 @@ public sealed class AqlSqlCompilerAdmissionTests
     [InlineData("SELECT MOD(3, 2) FROM COMPOSITION c", nameof(AqlFeature.FunctionColumn))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE LENGTH(c/name/value) = 1", nameof(AqlFeature.FunctionComparison))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = CURRENT_DATE()", nameof(AqlFeature.FunctionComparison))]
-    [InlineData("SELECT 'sample' FROM COMPOSITION c", nameof(AqlFeature.LiteralColumn))]
-    [InlineData("SELECT NULL FROM COMPOSITION c", nameof(AqlFeature.NullLiteral))]
-    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {1, NULL}", nameof(AqlFeature.NullLiteral))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {terminology://local/codes}", nameof(AqlFeature.MatchesUri))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES TERMINOLOGY('expand', 'local', 'set=x')", nameof(AqlFeature.MatchesTerminology))]
     [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {'x', TERMINOLOGY('expand', 'local', 'set=x')}", nameof(AqlFeature.MatchesTerminology))]
@@ -47,15 +46,110 @@ public sealed class AqlSqlCompilerAdmissionTests
     }
 
     [Fact]
-    public void GivenUnsupportedTopAndOverBudgetAst_WhenCompiling_ThenTheFeatureIsRefusedFirst()
+    public void GivenUnsupportedFeatureAndOverBudgetAst_WhenCompiling_ThenTheFeatureIsRefusedFirst()
     {
-        AqlQuery query = Parse("SELECT TOP 1 c/name/value, c/uid/value FROM COMPOSITION c");
+        AqlQuery query = Parse("SELECT SUM(c/name/value), c/uid/value FROM COMPOSITION c");
         var options = new SqlServerAqlOptions { MaxProjectedPaths = 1 };
 
         AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
             () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100, options));
 
-        error.Message.ShouldContain("Top", Case.Insensitive);
+        error.Message.ShouldContain(nameof(AqlFeature.Sum));
+    }
+
+    [Fact]
+    public void GivenLiteralColumns_WhenCompiling_ThenEachIsATypedParameterAndNoLiteralOrAliasIsStatementText()
+    {
+        AqlQuery query = Parse(
+            "SELECT 'zq-literal' AS zq_text, 4242 AS zq_integer, 2.50 AS zq_real, true AS zq_boolean, NULL AS zq_null, "
+            + "'2026-01-01T10:00:00Z' AS zq_instant, '2026-01-02' AS zq_date, c/name/value FROM COMPOSITION c");
+
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100);
+
+        // The statement text is fixed SQL: no literal value, lexeme or user alias reaches it.
+        foreach (string fragment in new[] { "zq", "4242", "2.5", "2026" })
+        {
+            compiled.Sql.ShouldNotContain(fragment, Case.Insensitive);
+        }
+
+        SqlParameter Bound(object value) => compiled.Parameters.Single(p => Equals(p.Value, value));
+        Bound("zq-literal").SqlDbType.ShouldBe(SqlDbType.NVarChar);
+        Bound(4242L).SqlDbType.ShouldBe(SqlDbType.BigInt);
+        Bound(2.5m).SqlDbType.ShouldBe(SqlDbType.Decimal);
+        Bound(true).SqlDbType.ShouldBe(SqlDbType.Bit);
+        Bound("2026-01-01T10:00:00Z").SqlDbType.ShouldBe(SqlDbType.NVarChar);
+        Bound("2026-01-02").SqlDbType.ShouldBe(SqlDbType.NVarChar);
+        Bound(DBNull.Value).SqlDbType.ShouldBe(SqlDbType.NVarChar);
+        compiled.Columns.ShouldBe([
+            new AqlResultColumn("zq_text", null), new AqlResultColumn("zq_integer", null), new AqlResultColumn("zq_real", null),
+            new AqlResultColumn("zq_boolean", null), new AqlResultColumn("zq_null", null), new AqlResultColumn("zq_instant", null),
+            new AqlResultColumn("zq_date", null), new AqlResultColumn("#7", "/name/value")]);
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP 3 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value")]
+    [InlineData("SELECT DISTINCT TOP 3 BACKWARD c/name/value FROM COMPOSITION c ORDER BY c/name/value DESC")]
+    public void GivenOrderedTopBackward_WhenCompiling_ThenTheCountIsABoundParameter(string statement)
+    {
+        CompiledAqlQuery compiled = AqlSqlCompiler.Compile(Parse(statement), new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100);
+
+        compiled.Parameters.ShouldContain(p => p.SqlDbType == SqlDbType.BigInt && Equals(p.Value, 3L));
+    }
+
+    [Theory]
+    [InlineData("SELECT TOP 3 BACKWARD c/name/value FROM COMPOSITION c")]
+    [InlineData("SELECT DISTINCT TOP 3 BACKWARD c/name/value FROM COMPOSITION c")]
+    [InlineData("SELECT TOP 1 BACKWARD COUNT(*) FROM COMPOSITION c")]
+    public void GivenUnorderedTopBackward_WhenCompiling_ThenItIsRefusedBecauseNoLastRowsAreDefined(string statement)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(Parse(statement), new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Message.ShouldContain("BACKWARD");
+        error.Message.ShouldContain("ORDER BY");
+    }
+
+    [Theory]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value = NULL")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value != NULL")]
+    [InlineData("SELECT c/name/value FROM COMPOSITION c WHERE c/name/value MATCHES {1, NULL}")]
+    public void GivenNullInAComparison_WhenCompiling_ThenItIsRefusedAsTwoValuedLogicHasNoNull(string statement)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(Parse(statement), new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Message.ShouldContain("NULL cannot be compared");
+    }
+
+    [Fact]
+    public void GivenARealLiteralColumnOutsideTheExactDecimalRange_WhenCompiling_ThenItIsRefused()
+    {
+        AqlQuery query = Parse("SELECT 123456789012345678901.5 FROM COMPOSITION c");
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(query, new Dictionary<string, object?>(), tenantId: 1, skip: 0, take: 100));
+
+        error.Message.ShouldContain("1e20");
+    }
+
+    /// <summary>
+    /// Defence in depth (M1-F11): the feature gate refuses these today, and the class must still be refused if the gate
+    /// admits the feature before its lowering exists, because <c>Match</c> lowers only the RM type and archetype id and
+    /// would otherwise drop the predicate or selector and return every row.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c[uid/value=$uid]", "(?i)(class ?predicate|standard predicate)")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[commit_audit/time_committed/value > $t]", "(?i)(version ?predicate|standard predicate)")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[LATEST_VERSION]", "(?i)latest_?version")]
+    [InlineData("SELECT v/uid/value FROM EHR e CONTAINS VERSION v[ALL_VERSIONS]", "(?i)all_?versions")]
+    public void GivenAClassConstraintWithoutLowering_WhenCompiling_ThenItIsRefusedNamingTheConstraint(string statement, string named)
+    {
+        var parameters = new Dictionary<string, object?> { ["uid"] = "x", ["t"] = "2026-01-01T00:00:00Z" };
+
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(
+            () => AqlSqlCompiler.Compile(Parse(statement), parameters, tenantId: 1, skip: 0, take: 100));
+
+        error.Message.ShouldMatch(named);
     }
 
     [Fact]

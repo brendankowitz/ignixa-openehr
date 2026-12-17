@@ -60,10 +60,13 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         ArgumentOutOfRangeException.ThrowIfNegative(offset.GetValueOrDefault());
         cancellationToken.ThrowIfCancellationRequested();
 
-        // REST paging slices the window the AQL LIMIT/OFFSET defines.
+        // REST paging slices the window the AQL defines: LIMIT/OFFSET, or TOP, whose count is a LIMIT whichever
+        // direction it takes (the compiler picks which rows a BACKWARD window holds). TOP and LIMIT never coexist.
+        // A default limit supplied by the Application layer would apply here, as the window when the query has none.
+        int? limit = query.Limit ?? query.Select.Top?.Count;
         long restOffset = offset.GetValueOrDefault();
         long skip = (long)(query.Offset ?? 0) + restOffset;
-        long? take = query.Limit is { } limit ? Math.Max(0, limit - restOffset) : null;
+        long? take = limit is { } window ? Math.Max(0, window - restOffset) : null;
         if (fetch is { } requested)
         {
             take = take is { } limited ? Math.Min(limited, requested) : requested;

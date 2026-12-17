@@ -22,6 +22,12 @@ internal enum AqlProjectionKind
     /// and other values.
     /// </summary>
     MinMax,
+
+    /// <summary>
+    /// One column holding a SELECT literal as its bound parameter: <c>nvarchar</c> (null for NULL), <c>bigint</c>,
+    /// <c>decimal(38,18)</c> or <c>bit</c>.
+    /// </summary>
+    Literal,
 }
 
 /// <summary>One selected column's reader layout; <see cref="Function"/> names the aggregate in messages.</summary>

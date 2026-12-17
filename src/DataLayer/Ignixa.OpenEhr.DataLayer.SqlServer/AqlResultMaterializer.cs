@@ -91,6 +91,8 @@ internal static class AqlResultMaterializer
                 return (reader.GetInt64(ordinal), ordinal + 1);
             case AqlProjectionKind.MinMax:
                 return (await ReadExtremeAsync(reader, projection.Function, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 7);
+            case AqlProjectionKind.Literal:
+                return (await ReadLiteralAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 1);
             default:
                 string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
                 int type = await reader.IsDBNullAsync(ordinal + 1, cancellationToken).ConfigureAwait(false)
@@ -134,6 +136,46 @@ internal static class AqlResultMaterializer
         {
             ArrayPool<char>.Shared.Return(chunk);
         }
+    }
+
+    /// <summary>
+    /// Reads a SELECT literal, typed by the parameter the compiler bound it as; the returned value is charged like
+    /// a stored value of the same type.
+    /// </summary>
+    private static async Task<object?> ReadLiteralAsync(SqlDataReader reader, int ordinal, Budget budget, CancellationToken cancellationToken)
+    {
+        Type type = reader.GetFieldType(ordinal);
+        if (type == typeof(string))
+        {
+            string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
+            budget.Charge(2L * (text?.Length ?? 0));
+            return text;
+        }
+
+        if (await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidDataException($"The database returned null for a literal of type {type.Name}.");
+        }
+
+        if (type == typeof(long))
+        {
+            budget.Charge(8);
+            return reader.GetInt64(ordinal);
+        }
+
+        if (type == typeof(decimal))
+        {
+            budget.Charge(16);
+            return ParseNumber(reader.GetSqlDecimal(ordinal).ToString());
+        }
+
+        if (type == typeof(bool))
+        {
+            budget.Charge(1);
+            return reader.GetBoolean(ordinal);
+        }
+
+        throw new InvalidDataException($"The database returned a literal of the unexpected type {type.Name}.");
     }
 
     private static object? ToValue(string? text, int type, Budget budget)
