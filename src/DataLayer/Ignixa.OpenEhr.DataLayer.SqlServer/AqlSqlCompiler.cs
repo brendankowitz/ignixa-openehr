@@ -32,7 +32,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// elements such as events are one row each and values from one event stay together; a missing optional is null. Only
 /// queryable EHRs are visible, and of their compositions only the latest live version, unless a containing VERSION
 /// selects otherwise: <c>[ALL_VERSIONS]</c> or a predicate on the version's own metadata ranges over every stored
-/// version, tombstones included, while the data under it comes from that same version only. Comparisons are two-valued and typed by
+/// version, tombstones included, while the data under it comes from that same version only. An EHR_STATUS is not
+/// shredded into nodes: under EHR it is the current status row that gates queryability, under VERSION that version's
+/// own row, and only a fixed set of its scalars is read. Comparisons are two-valued and typed by
 /// the operand: a comparison is true only when the stored value has the operand's JSON type, so <c>NOT</c>
 /// includes absent values and values of another type, while <c>!=</c> needs a present value of the operand's type.
 /// Numbers compare as exact <c>decimal(38,18)</c>, text by UTF-16 code unit, and an instant only against a
@@ -62,6 +64,21 @@ internal sealed partial class AqlSqlCompiler
     private const string NumberText = "decimal(38, 18)";
     private const string NoOwnerType = "CAST(NULL AS nvarchar(50))";
     private const string EhrIdSupport = "ehr_id/value only supports = and != against a string or a GUID.";
+    private const string StatusWhole =
+        "EHR_STATUS cannot be selected as a whole; select a scalar such as subject/external_ref/id/value.";
+
+    /// <summary>The EHR_STATUS document scalars, beyond its version uid, that are read straight from its JSON.</summary>
+    private static readonly string[][] StatusScalars =
+    [
+        ["name", "value"],
+        ["archetype_node_id"],
+        ["is_modifiable"],
+        ["is_queryable"],
+        ["subject", "external_ref", "namespace"],
+        ["subject", "external_ref", "type"],
+        ["subject", "external_ref", "id", "value"],
+        ["subject", "external_ref", "id", "scheme"],
+    ];
 
     private readonly AqlQuery _query;
     private readonly IReadOnlyDictionary<string, object?> _arguments;
@@ -77,10 +94,18 @@ internal sealed partial class AqlSqlCompiler
     private readonly HashSet<string> _repeated = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _logical = new(StringComparer.Ordinal);
     private readonly DateTimeOffset _now;
+
+    /// <summary>The EHR row every query ranges over.</summary>
+    private readonly string _ehr;
+
+    /// <summary>
+    /// The EHR's current EHR_STATUS version, joined by every query because it gates whether the EHR is queryable at
+    /// all; a root or EHR-contained EHR_STATUS variable reads this row.
+    /// </summary>
+    private readonly string _status;
     private LeafScope? _leaf;
     private OperandTrace? _trace;
     private int _aliasCounter;
-    private string _ehr = string.Empty;
 
     /// <summary>
     /// The parameter a root <c>EHR[ehr_id/value = ...]</c> bound its id to, or null when the query does not name one
@@ -97,6 +122,8 @@ internal sealed partial class AqlSqlCompiler
         // Read once, to the millisecond AQL date-times carry, so every temporal call in the query agrees.
         DateTimeOffset now = DateTimeOffset.Now;
         _now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond));
+        _ehr = NewAlias("e");
+        _status = NewAlias("s");
     }
 
     /// <summary>
@@ -152,8 +179,6 @@ internal sealed partial class AqlSqlCompiler
     {
         _parameters.Add(SqlParameters.Int("@tenantId", tenantId));
         AqlClassExpression from = _query.From;
-        _ehr = NewAlias("e");
-        string status = NewAlias("s");
         bool ehrRoot = from.RmType == "EHR";
         AqlContainment? top = ehrRoot ? from.Contains : from;
         if (ehrRoot && from.Variable is { } ehrVariable)
@@ -176,7 +201,7 @@ internal sealed partial class AqlSqlCompiler
             _where.Add(Condition(where));
         }
 
-        return Assemble(status, skip, take);
+        return Assemble(skip, take);
     }
 
     // ----- Containment ---------------------------------------------------------------------------------------
@@ -190,13 +215,17 @@ internal sealed partial class AqlSqlCompiler
                 (VariableKind kind, RmTypeInfo? type) = ValidateClass(x, parent);
                 if (x.Variable is { } name)
                 {
-                    string prefix = kind switch
+                    string alias = kind switch
                     {
-                        VariableKind.Version => "v",
-                        VariableKind.VersionedObject => "o",
-                        _ => "n",
+                        VariableKind.Version => NewAlias("v"),
+                        VariableKind.VersionedObject => NewAlias("o"),
+
+                        // Under EHR it is the current status the FROM clause already joins; under VERSION, that version's row.
+                        VariableKind.EhrStatus when parent == VariableKind.Ehr => _status,
+                        VariableKind.EhrStatus => NewAlias("h"),
+                        _ => NewAlias("n"),
                     };
-                    AddVariable(name, new Variable(NewAlias(prefix), kind, inOr, type));
+                    AddVariable(name, new Variable(alias, kind, inOr, type));
                 }
 
                 Declare(x.Contains, inOr, kind);
@@ -262,6 +291,8 @@ internal sealed partial class AqlSqlCompiler
                 return x.ArchetypeId is null
                     ? (VariableKind.Version, null)
                     : throw new AqlNotSupportedException("A VERSION has no archetype, so an archetype id predicate on it is not supported.");
+            case "EHR_STATUS":
+                return ValidateStatus(x, parent);
         }
 
         if (parent == VariableKind.VersionedObject)
@@ -279,7 +310,7 @@ internal sealed partial class AqlSqlCompiler
             throw new AqlNotSupportedException($"The abstract RM type {x.RmType} cannot be queried; name a concrete type.");
         }
 
-        if (!type.Conforms("LOCATABLE") || x.RmType is "FOLDER" or "EHR_STATUS")
+        if (!type.Conforms("LOCATABLE") || x.RmType == "FOLDER")
         {
             throw new AqlNotSupportedException($"{x.RmType} is not stored as queryable nodes, so it cannot be contained.");
         }
@@ -290,6 +321,32 @@ internal sealed partial class AqlSqlCompiler
         }
 
         return (VariableKind.Node, type);
+    }
+
+    /// <summary>
+    /// An EHR_STATUS is a version row, not shredded nodes, so only its own scalars are lowered: it may stand under EHR
+    /// (the current status) or VERSION (that version's status) and can neither carry a predicate nor contain anything.
+    /// </summary>
+    private static (VariableKind Kind, RmTypeInfo? Type) ValidateStatus(AqlClassExpression x, VariableKind parent)
+    {
+        if (parent is not (VariableKind.Ehr or VariableKind.Version))
+        {
+            throw new AqlNotSupportedException("An EHR_STATUS may only be contained directly by EHR or VERSION, not by another class expression.");
+        }
+
+        if (x.ArchetypeId is not null)
+        {
+            throw new AqlNotSupportedException("An archetype id predicate on EHR_STATUS is not lowered to SQL.");
+        }
+
+        if (x.StandardPredicate is not null)
+        {
+            throw new AqlNotSupportedException("A predicate on EHR_STATUS is not lowered to SQL; filter its scalars in WHERE instead.");
+        }
+
+        return x.Contains is null
+            ? (VariableKind.EhrStatus, null)
+            : throw new AqlNotSupportedException("An EHR_STATUS contains nothing stored as queryable nodes, so CONTAINS under it is not supported.");
     }
 
     private IEnumerable<AqlContainment> Flatten(AqlContainment? containment)
@@ -343,6 +400,12 @@ internal sealed partial class AqlSqlCompiler
             }
 
             var x = (AqlClassExpression)child;
+            if (x.RmType == "EHR_STATUS")
+            {
+                BindStatus(x, owner);
+                continue;
+            }
+
             if (x.RmType is "VERSION" or "VERSIONED_OBJECT")
             {
                 // Each contained row belongs to exactly one version and one object, so joining an anonymous one
@@ -429,6 +492,26 @@ internal sealed partial class AqlSqlCompiler
         BindChildren(x.Contains, anchor: null, chain: [], owner: alias);
     }
 
+    /// <summary>
+    /// Joins a named EHR_STATUS. Under EHR it is the current status row the FROM clause already joins; under a VERSION
+    /// it is that version's own row, so a historical status keeps its own identity and content while the EHR stays
+    /// gated by its current status. A version row is unique, so the join adds no rows and no order key.
+    /// </summary>
+    private void BindStatus(AqlClassExpression x, string? owner)
+    {
+        if (owner is null)
+        {
+            return;
+        }
+
+        // Named, as it contains nothing that could make an anonymous one bear a name; only a VERSION may own it.
+        string alias = _variables[x.Variable!].Alias;
+        _joins.Add($"INNER JOIN dbo.ObjectVersion AS {alias} ON {SameVersionAs(alias, owner)} AND {StatusOf(alias)}");
+    }
+
+    /// <summary>The version row <paramref name="version"/> is a version of the EHR's status, not a tombstone.</summary>
+    private string StatusOf(string version) => $"{version}.ObjectUid = {_ehr}.EhrStatusUid AND {version}.DataJson IS NOT NULL";
+
     private static string NodeKey(string alias) => $"{alias}.EhrId, {alias}.ObjectUid, {alias}.TrunkVersion, {alias}.Ordinal";
 
     private static string VersionTable(AqlClassExpression x) => x.RmType == "VERSION" ? "dbo.ObjectVersion" : "dbo.VersionedObject";
@@ -506,6 +589,9 @@ internal sealed partial class AqlSqlCompiler
         _cancellationToken.ThrowIfCancellationRequested();
         return containment switch
         {
+            // Every EHR the FROM clause admits has a current, queryable status, so an anonymous one under EHR always holds.
+            AqlClassExpression { RmType: "EHR_STATUS" } when owner is null => "1 = 1",
+            AqlClassExpression { RmType: "EHR_STATUS" } => $"({StatusOf(owner)})",
             AqlClassExpression { RmType: "VERSION" or "VERSIONED_OBJECT" } x => ExistsVersion(x, owner),
             AqlClassExpression x => ExistsClass(x, anchor, owner),
             AqlContainmentAnd and => "(" + string.Join(" AND ", and.Operands.Select(o => Subtree(o, anchor, owner))) + ")",
@@ -695,23 +781,27 @@ internal sealed partial class AqlSqlCompiler
     // ----- Version metadata -----------------------------------------------------------------------------------
 
     /// <summary>
-    /// Maps a path on an EHR, VERSION or VERSIONED_OBJECT variable to the stored column that holds it, or to a scalar
-    /// inside the version's commit audit. Only what the store keeps verbatim is mapped; anything else is refused by
-    /// name rather than synthesized.
+    /// Maps a path on an EHR, EHR_STATUS, VERSION or VERSIONED_OBJECT variable to the stored column that holds it, or
+    /// to a scalar inside the version's commit audit or the status document. Only what the store keeps verbatim is
+    /// mapped; anything else is refused by name rather than synthesized.
     /// </summary>
     private MetadataValue Metadata(VariableKind kind, string alias, string variable, AqlPath? path)
     {
         string what = kind switch
         {
             VariableKind.Ehr => "EHR",
+            VariableKind.EhrStatus => "EHR_STATUS",
             VariableKind.Version => "VERSION",
             _ => "VERSIONED_OBJECT",
         };
         if (path is null)
         {
-            throw new AqlNotSupportedException(kind == VariableKind.Ehr
-                ? "The EHR variable cannot be selected as a whole; select ehr_id/value."
-                : $"The {what} variable {variable} cannot be selected as a whole; select a metadata path such as {variable}/uid/value.");
+            throw new AqlNotSupportedException(kind switch
+            {
+                VariableKind.Ehr => "The EHR variable cannot be selected as a whole; select ehr_id/value.",
+                VariableKind.EhrStatus => StatusWhole,
+                _ => $"The {what} variable {variable} cannot be selected as a whole; select a metadata path such as {variable}/uid/value.",
+            });
         }
 
         if (path.Segments.Any(s => s.Predicate is not null))
@@ -719,10 +809,15 @@ internal sealed partial class AqlSqlCompiler
             throw new AqlNotSupportedException($"The {what} path {path} has a predicate, which is not supported on version metadata.");
         }
 
-        MetadataValue Column(ValueRef reference) => new(reference, [], Bare: false);
+        MetadataColumn Column(ValueRef reference) => new(reference);
 
         switch (kind)
         {
+            case VariableKind.Ehr when path.Segments[0].Attribute == "ehr_status":
+                // The current status: the row the FROM clause joins to gate the EHR.
+                return StatusValue(_status, [.. path.Segments.Skip(1).Select(s => s.Attribute)]);
+            case VariableKind.EhrStatus:
+                return StatusValue(alias, [.. path.Segments.Select(s => s.Attribute)]);
             case VariableKind.Ehr when IsPath(path, "ehr_id", "value"):
                 return Column(EhrIdValue());
             case VariableKind.Ehr when IsPath(path, "system_id", "value"):
@@ -740,7 +835,8 @@ internal sealed partial class AqlSqlCompiler
                     null));
             case VariableKind.Ehr:
                 throw new AqlNotSupportedException(
-                    $"The EHR path {path} is not lowered to SQL; only ehr_id/value, system_id/value, time_created and time_created/value are.");
+                    $"The EHR path {path} is not lowered to SQL; only ehr_id/value, system_id/value, time_created, time_created/value "
+                    + "and the EHR_STATUS scalars under ehr_status are.");
             case VariableKind.Version when IsPath(path, "uid", "value"):
                 return Column(Stored($"{alias}.VersionUid"));
             case VariableKind.Version when IsPath(path, "preceding_version_uid", "value"):
@@ -750,7 +846,7 @@ internal sealed partial class AqlSqlCompiler
             case VariableKind.Version when IsPath(path, "lifecycle_state", "defining_code", "code_string"):
                 return Column(Stored($"{alias}.LifecycleState"));
             case VariableKind.Version when path.Segments[0].Attribute == "commit_audit":
-                return AuditValue(path);
+                return AuditValue(alias, path);
             case VariableKind.Version:
                 throw new AqlNotSupportedException(
                     $"The VERSION path {path} is not lowered to SQL; only uid/value, preceding_version_uid/value, contribution/id/value, "
@@ -771,7 +867,7 @@ internal sealed partial class AqlSqlCompiler
     /// Types a path under <c>commit_audit</c> against AUDIT_DETAILS, so an attribute the RM does not define is refused
     /// rather than read as a missing value.
     /// </summary>
-    private MetadataValue AuditValue(AqlPath path)
+    private MetadataJson AuditValue(string alias, AqlPath path)
     {
         if (path.Segments.Length == 1)
         {
@@ -797,7 +893,34 @@ internal sealed partial class AqlSqlCompiler
             current = next;
         }
 
-        return new MetadataValue(null, tail, bare);
+        return new MetadataJson(alias, $"{alias}.AuditJson", tail, bare);
+    }
+
+    /// <summary>
+    /// A scalar of the EHR_STATUS version row <paramref name="row"/>: its version uid column, or one of the fixed
+    /// document scalars below. An exact allowlist rather than RM typing: other_details is archetyped content the store
+    /// does not shred, and a whole object would need the RM serializer, so both are refused rather than approximated.
+    /// </summary>
+    private static MetadataValue StatusValue(string row, string[] attributes)
+    {
+        if (attributes.Length == 0)
+        {
+            throw new AqlNotSupportedException(StatusWhole);
+        }
+
+        if (attributes is ["uid", "value"])
+        {
+            return new MetadataColumn(Stored($"{row}.VersionUid"));
+        }
+
+        if (StatusScalars.Any(scalar => scalar.AsSpan().SequenceEqual(attributes)))
+        {
+            return new MetadataJson(row, $"{row}.DataJson", attributes, Bare: false);
+        }
+
+        throw new AqlNotSupportedException(
+            $"The EHR_STATUS path {string.Join('/', attributes)} is not lowered to SQL; only uid/value, "
+            + string.Join(", ", StatusScalars.Select(scalar => string.Join('/', scalar))) + " are.");
     }
 
     /// <summary>One comparison of a VERSION or VERSIONED_OBJECT standard predicate, as a test of the row <paramref name="alias"/>.</summary>
@@ -805,14 +928,15 @@ internal sealed partial class AqlSqlCompiler
     {
         MetadataValue value = Metadata(kind, alias, alias, comparison.Path);
         AqlScalar scalar = Operand(comparison.Value);
-        if (value.Column is { } column)
+        if (value is MetadataColumn column)
         {
-            return Compare(column, comparison.Operator, scalar);
+            return Compare(column.Reference, comparison.Operator, scalar);
         }
 
+        var document = (MetadataJson)value;
         string json = NewAlias("j");
         var reference = new ValueRef($"{json}.v", $"{json}.t", $"{json}.r", ValueShape.Scalar, null);
-        return $"EXISTS (SELECT 1 FROM ({JsonScalarSelect($"{alias}.AuditJson", value.AuditTail)}) AS {json} "
+        return $"EXISTS (SELECT 1 FROM ({JsonScalarSelect(document.Document, document.Tail)}) AS {json} "
             + $"WHERE {Compare(reference, comparison.Operator, scalar)})";
     }
 
@@ -852,13 +976,14 @@ internal sealed partial class AqlSqlCompiler
         if (variable.Kind != VariableKind.Node)
         {
             MetadataValue value = Metadata(variable.Kind, variable.Alias, path.Variable, path.Path);
-            if (value.Column is { } column)
+            if (value is MetadataColumn column)
             {
-                return column;
+                return column.Reference;
             }
 
-            ValueRef audit = JsonScalar(variable.Alias, $"{variable.Alias}.AuditJson", value.AuditTail);
-            return value.Bare ? audit with { Shape = ValueShape.Bare } : audit;
+            var document = (MetadataJson)value;
+            ValueRef json = JsonScalar(document.Row, document.Document, document.Tail);
+            return document.Bare ? json with { Shape = ValueShape.Bare } : json;
         }
 
         ImmutableArray<AqlPathSegment> segments = path.Path is null ? [] : path.Path.Segments;
@@ -1278,7 +1403,7 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- Projection, ordering and assembly -------------------------------------------------------------------
 
-    private CompiledAqlQuery Assemble(string status, long skip, long take)
+    private CompiledAqlQuery Assemble(long skip, long take)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         AqlColumn[] columns = [.. _query.Select.Columns];
@@ -1342,9 +1467,9 @@ internal sealed partial class AqlSqlCompiler
         }
 
         // Built last: resolving ORDER BY paths below can still add joins.
-        string FromClause() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {status} ON {InScope(status)} "
-            + $"AND {status}.EhrId = {_ehr}.EhrId AND {status}.ObjectUid = {_ehr}.EhrStatusUid AND {status}.IsLatest = 1 "
-            + $"AND JSON_VALUE({status}.DataJson, '$.is_queryable') = 'true'"
+        string FromClause() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {_status} ON {InScope(_status)} "
+            + $"AND {_status}.EhrId = {_ehr}.EhrId AND {_status}.ObjectUid = {_ehr}.EhrStatusUid AND {_status}.IsLatest = 1 "
+            + $"AND JSON_VALUE({_status}.DataJson, '$.is_queryable') = 'true'"
             + string.Concat(_joins.Select(j => " " + j));
 
         if (aggregate)
@@ -1706,14 +1831,28 @@ internal sealed partial class AqlSqlCompiler
 
         /// <summary>A row of <c>dbo.VersionedObject</c>.</summary>
         VersionedObject,
+
+        /// <summary>
+        /// An EHR_STATUS version row of <c>dbo.ObjectVersion</c>: the EHR's current status, or under a VERSION that
+        /// version's own row.
+        /// </summary>
+        EhrStatus,
     }
 
     private sealed record Variable(string Alias, VariableKind Kind, bool InsideOr, RmTypeInfo? Type);
 
     private sealed record ValueRef(string V, string T, string R, ValueShape Shape, string? NodeKey);
 
-    /// <summary>A metadata path's value: a stored column, or the scalar at a tail inside the version's commit audit.</summary>
-    private sealed record MetadataValue(ValueRef? Column, IReadOnlyList<string> AuditTail, bool Bare);
+    /// <summary>A metadata path's value: a stored column, or a scalar inside a version row's JSON document.</summary>
+    private abstract record MetadataValue;
+
+    private sealed record MetadataColumn(ValueRef Reference) : MetadataValue;
+
+    /// <summary>
+    /// The scalar at <paramref name="Tail"/> inside <paramref name="Document"/>, a JSON column of the row
+    /// <paramref name="Row"/>; <paramref name="Bare"/> when it holds a repeated or locatable attribute.
+    /// </summary>
+    private sealed record MetadataJson(string Row, string Document, IReadOnlyList<string> Tail, bool Bare) : MetadataValue;
 
     private sealed class Witness(string alias, AqlClassExpression expression)
     {

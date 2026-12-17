@@ -269,7 +269,7 @@ public sealed class SqlServerAqlExecutorGuardTests
     [Theory]
     [InlineData("SELECT o1/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS (OBSERVATION o1[" + Bp + "] OR OBSERVATION o2)", "OR")]
     [InlineData("SELECT e FROM EHR e", "EHR")]
-    [InlineData("SELECT e/ehr_status/uid/value FROM EHR e", "ehr_status")]
+    [InlineData("SELECT e/ehr_status/other_details FROM EHR e", "ehr_status")]
     [InlineData("SELECT v/data/name/value FROM EHR e CONTAINS VERSION v", "data")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS ENTRY n", "ENTRY")]
     [InlineData("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c CONTAINS FOLDER f", "FOLDER")]

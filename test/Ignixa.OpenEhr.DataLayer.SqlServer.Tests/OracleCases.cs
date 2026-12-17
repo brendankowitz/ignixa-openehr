@@ -16,12 +16,9 @@ internal static class OracleCases
     private const string Mixing = "Mixing an aggregate with a path or function column";
     private const string BareObject = "bare object";
     private const string AbstractType = "abstract RM type";
-    private const string StatusNotQueryable = "EHR_STATUS";
-    private const string EhrPathNotLowered = "is not lowered to SQL";
 
-    // The EHR_STATUS-subject filter is how the corpus picks one EHR; Ignixa filters on the EHR id instead.
-    private const string Ehr01 = "{{EHR:EHR01}}";
-
+    // EHR_STATUS scalars are lowered; the status as a whole and its archetyped other_details are not.
+    private const string StatusOutsideScalars = "EHR_STATUS";
 
     /// <summary>Gets every case.</summary>
     public static IReadOnlyList<OracleCase> All { get; } =
@@ -120,7 +117,27 @@ internal static class OracleCases
         OracleCase.Compare("contains-section-empty"),
 
         // EHR.
+        OracleCase.Compare("ehr-predicate-by-id"),
+        OracleCase.Compare("ehr-system-id", instants: [2]),
         OracleCase.Compare("ehr-where-id"),
+
+        // EHR_STATUS: the current status under EHR or as the FROM type, and a version's own status under VERSION.
+        OracleCase.Compare("comp-uid-for-ehr"),
+        OracleCase.Compare("contains-ehr-and-or"),
+        OracleCase.Compare("contains-ehr-and"),
+        OracleCase.Compare("contains-nested-where"),
+        OracleCase.Compare("ehr-empty-subject"),
+        OracleCase.Compare("ehr-status-fields"),
+        OracleCase.Compare("ehr-status-subject-matches"),
+        OracleCase.Compare("ehr-subjects"),
+        OracleCase.Compare("ehr-time-created-order", instants: [1]),
+        OracleCase.Compare("limit-subjects"),
+        OracleCase.Compare("select-date-literals"),
+        OracleCase.Compare("select-null-literals"),
+        OracleCase.Compare("select-null-only"),
+        OracleCase.Compare("version-ehr-status"),
+        OracleCase.Compare("where-boolean-false"),
+        OracleCase.Compare("where-boolean"),
 
         // LIKE and MATCHES.
         OracleCase.Compare("like-multi-wildcard"),
@@ -177,40 +194,14 @@ internal static class OracleCases
         OracleCase.Compare("where-text-no-match"),
     ];
 
-    // These captures pick the EHR by its EHR_STATUS subject, which Ignixa does not lower. The derived query picks the same
-    // EHR by its id instead (a rewrite, so these are not direct comparisons); the test also asserts the capture's own query
-    // is refused, so a derivation cannot silently outlive the gap.
+    // A shared result that the capture reaches through syntax Ignixa does not support. The test also asserts the capture's
+    // own query is refused, so a derivation cannot silently outlive the gap.
     private static OracleCase[] Derived() =>
     [
         OracleCase.Derived(
-            "comp-uid-for-ehr",
-            "The capture picks the EHR by its EHR_STATUS subject; Ignixa does not lower e/ehr_status, so the EHR id picks it.",
-            $"SELECT c/uid/value, c/archetype_details/template_id/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = '{Ehr01}'"),
-        OracleCase.Derived(
-            "contains-nested-where",
-            "EHR_STATUS subject 2222... is EHR02; Ignixa filters on the EHR id.",
-            "SELECT c/name/value FROM EHR e CONTAINS (COMPOSITION c CONTAINS OBSERVATION o) WHERE e/ehr_id/value = '{{EHR:EHR02}}'"),
-        OracleCase.Derived(
-            "ehr-empty-subject",
-            "EHR_STATUS subject 1010... is EHR10, which has no compositions; Ignixa filters on the EHR id.",
-            "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = '{{EHR:EHR10}}'"),
-        OracleCase.Derived(
-            "ehr-system-id",
-            "EHR_STATUS subject 1111... is EHR01; Ignixa filters on the EHR id. time_created is a date-time.",
-            $"SELECT e/ehr_id/value, e/system_id/value, e/time_created/value FROM EHR e WHERE e/ehr_id/value = '{Ehr01}'",
-            instants: [2]),
-        OracleCase.Derived(
-            "select-date-literals",
-            "Literal-only SELECT over the EHR_STATUS-filtered EHR01 row; Ignixa filters on the EHR id. Strings stay strings.",
-            $"SELECT '2021-10-16', '12:00:00', '2021-10-16T12:00:00Z' FROM EHR e WHERE e/ehr_id/value = '{Ehr01}'"),
-        OracleCase.Derived(
             "select-negative-literals",
-            "Literal-only SELECT over EHR01; Ignixa filters on the EHR id and the parser refuses exponent notation, so 1.5E2 is written out as 150.0 (two rewrites).",
-            $"SELECT -1, -2.5, 150.0 FROM EHR e WHERE e/ehr_id/value = '{Ehr01}'"),
-        OracleCase.Derived(
-            "select-null-only",
-            "Literal-only SELECT over EHR01; Ignixa filters on the EHR id.",
-            $"SELECT NULL FROM EHR e WHERE e/ehr_id/value = '{Ehr01}'"),
+            "The parser refuses exponent notation, so 1.5E2 is written out as 150.0; the query is otherwise the capture's.",
+            "SELECT -1, -2.5, 150.0 FROM EHR e WHERE e/ehr_status/subject/external_ref/id/value = '11111111-1111-1111-1111-111111111111'"),
     ];
 
     private static OracleCase[] KnownDifferences() =>
@@ -243,14 +234,14 @@ internal static class OracleCases
         OracleCase.NotSupported("agg-avg-sum-quantity", "EHRbase rounds the mean to a double (80.0333...); Ignixa computes it exactly, refuses a mean with more than 18 decimal places and never rounds it.", "the exact mean has more than 18 decimal places"),
 
         // An aggregate next to a path column needs GROUP BY semantics Ignixa does not implement.
-        OracleCase.NotSupported("agg-grouped-by-subject", "Aggregate beside an e/ehr_status path column; either refusal applies.", Mixing, EhrPathNotLowered),
+        OracleCase.NotSupported("agg-grouped-by-subject", "Aggregate beside an e/ehr_status path column.", Mixing),
         OracleCase.NotSupported("agg-grouped-by-unit", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("agg-max-start-per-template", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("comp-name-counts", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("comp-template-counts", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("contains-entry-generic", "ENTRY is abstract and the aggregate sits beside a path column; either refusal applies.", AbstractType, Mixing),
-        OracleCase.NotSupported("ehr-composition-counts", "Aggregate beside an e/ehr_status path column; either refusal applies.", Mixing, EhrPathNotLowered),
-        OracleCase.NotSupported("ehr-status-modifiable-count", "Aggregate beside an e/ehr_status path; either refusal applies.", Mixing, EhrPathNotLowered, StatusNotQueryable),
+        OracleCase.NotSupported("ehr-composition-counts", "Aggregate beside an e/ehr_status path column.", Mixing),
+        OracleCase.NotSupported("ehr-status-modifiable-count", "Aggregate beside an e/ehr_status path column.", Mixing),
         OracleCase.NotSupported("limit-aggregate-grouped", "Aggregate beside a path column.", Mixing),
         OracleCase.NotSupported("version-count-per-template", "Aggregate beside a path column.", Mixing),
 
@@ -271,20 +262,8 @@ internal static class OracleCases
         OracleCase.NotSupported("contains-instruction", "ORDER BY over DV_DURATION is refused: a relative value has no chronological order to apply exactly.", "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported"),
         OracleCase.NotSupported("where-temporal-date-only", "A date-only literal is refused: a date has no instant to compare.", "a date has no instant to compare"),
 
-        // EHR_STATUS is not stored as queryable nodes, so it cannot be contained or have its paths lowered.
-        OracleCase.NotSupported("contains-ehr-and-or", "EHR_STATUS is contained.", StatusNotQueryable),
-        OracleCase.NotSupported("contains-ehr-and", "EHR_STATUS is contained.", StatusNotQueryable),
-        OracleCase.NotSupported("ehr-predicate-by-id", "EHR path outside the lowered metadata paths.", EhrPathNotLowered),
-        OracleCase.NotSupported("ehr-status-fields", "e/ehr_status path.", StatusNotQueryable),
-        OracleCase.NotSupported("ehr-status-object", "e/ehr_status selected whole.", StatusNotQueryable),
-        OracleCase.NotSupported("ehr-status-other-details", "e/ehr_status path.", StatusNotQueryable),
-        OracleCase.NotSupported("ehr-status-subject-matches", "e/ehr_status path.", StatusNotQueryable),
-        OracleCase.NotSupported("ehr-subjects", "e/ehr_status path.", EhrPathNotLowered),
-        OracleCase.NotSupported("ehr-time-created-order", "e/ehr_status path.", EhrPathNotLowered),
-        OracleCase.NotSupported("limit-subjects", "e/ehr_status path.", EhrPathNotLowered),
-        OracleCase.NotSupported("select-null-literals", "Filters on an e/ehr_status path.", EhrPathNotLowered),
-        OracleCase.NotSupported("version-ehr-status", "EHR_STATUS version.", StatusNotQueryable),
-        OracleCase.NotSupported("where-boolean-false", "EHR_STATUS as a FROM type.", StatusNotQueryable),
-        OracleCase.NotSupported("where-boolean", "EHR_STATUS as a FROM type.", StatusNotQueryable),
+        // EHR_STATUS scalars are lowered; the status object and its archetyped other_details are not.
+        OracleCase.NotSupported("ehr-status-object", "e/ehr_status selected whole.", StatusOutsideScalars),
+        OracleCase.NotSupported("ehr-status-other-details", "s/other_details is an archetyped structure, not an EHR_STATUS scalar.", StatusOutsideScalars),
     ];
 }

@@ -30,7 +30,7 @@ internal sealed record OracleCase
     /// <summary>
     /// Gets the query to run on Ignixa when it differs from the capture's (a <em>derived</em> case); null runs the capture's
     /// query. A derived case is for a shared result that the capture reaches through a feature Ignixa does not support (for
-    /// example, an <c>e/ehr_status</c> subject filter). The derived query must select the same data, and the test also
+    /// example, exponent notation in a literal). The derived query must select the same data, and the test also
     /// asserts that the capture's own query is NotSupported, so the derivation cannot outlive the gap.
     /// </summary>
     public string? IgnixaAql { get; private init; }
