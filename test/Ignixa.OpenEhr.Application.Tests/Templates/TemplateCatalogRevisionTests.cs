@@ -44,7 +44,7 @@ public sealed class TemplateCatalogRevisionTests
     public async Task GivenAWarmedTemplate_WhenLookedUp_ThenTheWarmedRevisionIsReturnedWithoutReadingTheStore()
     {
         TemplateRevision warmedRevision = TemplateRevision.Of(Revised);
-        _catalog.Warm(Tenant, TemplateCatalog.Parse(Original), warmedRevision);
+        _catalog.Warm(Tenant, CatalogTemplate.Parse(Revised), _catalog.BeginChange());
 
         (await _catalog.GetWithRevisionAsync(Tenant, TemplateId, CancellationToken.None)).ShouldNotBeNull().Revision.ShouldBe(warmedRevision);
         _counting.ReadsOf(TemplateId).ShouldBe(0);

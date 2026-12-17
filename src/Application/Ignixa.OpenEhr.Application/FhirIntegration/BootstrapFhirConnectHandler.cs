@@ -293,14 +293,14 @@ public sealed class BootstrapFhirConnectHandler
         List<string> failures = [];
         foreach (BootstrapOptFile file in files)
         {
-            OpenEhrResult<OperationalTemplate> checkedTemplate = TemplateUploadRules.Check(file.Text, _options);
+            OpenEhrResult<CatalogTemplate> checkedTemplate = TemplateUploadRules.Check(file.Text, _options);
             if (!checkedTemplate.IsSuccess)
             {
                 failures.AddRange(Refused(file, checkedTemplate.Problem));
                 continue;
             }
 
-            OperationalTemplate template = checkedTemplate.Value;
+            OperationalTemplate template = checkedTemplate.Value.Template;
             if (byTemplateId.TryGetValue(template.TemplateId, out ParsedOpt? first))
             {
                 if (!string.Equals(first.File.Text, file.Text, StringComparison.Ordinal))

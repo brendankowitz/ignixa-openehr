@@ -30,7 +30,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// reported by <see cref="TemplateValidator"/>, so every composition commit against it is
 /// <see cref="OpenEhrProblem.Unprocessable"/>. A template stored is also handed, parsed, with its revision, to the
 /// <see cref="TemplateCatalog"/>, so a lookup after the upload does not read the store again unless the catalog's bound has
-/// evicted it meanwhile.
+/// evicted it meanwhile, or a newer change of the template (a deletion or replacement completing first) did; see
+/// <see cref="TemplateCatalog.Warm"/>.
 /// </summary>
 /// <remarks>
 /// A template id the tenant already has is decided by <see cref="TemplateUploadOptions.Reupload"/>. With
@@ -81,31 +82,34 @@ public sealed class UploadTemplateHandler(
 
         // The parse below is synchronous and may take long, so a request already canceled is not parsed.
         cancellationToken.ThrowIfCancellationRequested();
-        OpenEhrResult<OperationalTemplate> checkedTemplate = TemplateUploadRules.Check(request.OptXml, _options);
+        OpenEhrResult<CatalogTemplate> checkedTemplate = TemplateUploadRules.Check(request.OptXml, _options);
         if (!checkedTemplate.IsSuccess)
         {
             return checkedTemplate.Problem;
         }
 
-        OperationalTemplate template = checkedTemplate.Value;
+        CatalogTemplate template = checkedTemplate.Value;
 
         // Cancellation during the parse is honoured before anything is stored.
         cancellationToken.ThrowIfCancellationRequested();
-        TemplateRecord record = TemplateRecords.New(template, request.OptXml, _timeProvider);
+        TemplateRecord record = TemplateRecords.New(template.Template, request.OptXml, _timeProvider);
+
+        // Begun before the store changes, so a newer change's eviction keeps this one from being published over it.
+        TemplateCatalogChange change = _catalog.BeginChange();
         if (await _templates.AddAsync(request.TenantId, record, cancellationToken))
         {
-            return Stored(request.TenantId, template, record);
+            return Stored(request.TenantId, template, record, change);
         }
 
         // The stored template is kept unless the policy replaces it, and its text may differ from this one, so nothing parsed
         // here is cached until this text is stored.
         return _uploadOptions.Reupload == TemplateReuploadPolicy.Reject
             ? new OpenEhrProblem.AlreadyExists(TemplateIdTaken)
-            : await ReuploadAsync(request.TenantId, template, record, cancellationToken);
+            : await ReuploadAsync(request.TenantId, template, record, change, cancellationToken);
     }
 
     private async Task<OpenEhrResult<TemplateView>> ReuploadAsync(
-        TenantId tenantId, OperationalTemplate template, TemplateRecord record, CancellationToken cancellationToken)
+        TenantId tenantId, CatalogTemplate template, TemplateRecord record, TemplateCatalogChange change, CancellationToken cancellationToken)
     {
         if (_lifecycle is null)
         {
@@ -124,23 +128,23 @@ public sealed class UploadTemplateHandler(
             case TemplateChangeResult.Unchanged unchanged:
                 return TemplateView.From(unchanged.Current);
             case TemplateChangeResult.Replaced:
-                _catalog.Evict(tenantId, record.TemplateId);
-                return Stored(tenantId, template, record);
+                return Stored(tenantId, template, record, change);
             case TemplateChangeResult.Referenced:
                 return new OpenEhrProblem.AlreadyExists(TemplateInUse);
             case TemplateChangeResult.NotFound:
                 // Deleted since the add found it taken: added again, once.
                 return await _templates.AddAsync(tenantId, record, cancellationToken)
-                    ? Stored(tenantId, template, record)
+                    ? Stored(tenantId, template, record, change)
                     : new OpenEhrProblem.AlreadyExists(TemplateIdTaken);
             case var other:
                 throw new InvalidOperationException($"A template replacement returned '{other.GetType().Name}'.");
         }
     }
 
-    private TemplateView Stored(TenantId tenantId, OperationalTemplate template, TemplateRecord record)
+    // The catalog's entry is replaced by this parse unless a newer change of the template evicted since this one began.
+    private TemplateView Stored(TenantId tenantId, CatalogTemplate template, TemplateRecord record, TemplateCatalogChange change)
     {
-        _catalog.Warm(tenantId, template, TemplateRevision.Of(record.OptXml));
+        _catalog.Warm(tenantId, template, change);
         return TemplateView.From(record);
     }
 }

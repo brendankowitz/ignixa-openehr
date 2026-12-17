@@ -282,8 +282,18 @@ checked as upload checks it (`TemplateUploadRules`, the same texts) and must nam
 answer 501 first, before anything is read, unless the storage can change templates safely: the injected `ITemplateStore`
 implements `ITemplateLifecycle` and the injected `IOpenEhrUnitOfWork` declares `IEnforcesTemplateRevisions` (type checks
 on the injected instances, so a decorator keeps the capability only by implementing both). On success the catalog's entry
-is evicted (a replacement then installs its own parse and revision), so a composition committed after the answer is
-validated against the new text, or refused as naming an unknown template.
+is evicted (a replacement, as an upload, then installs its own parse and revision), so a composition committed after the
+answer is validated against the new text, or refused as naming an unknown template.
+
+**Catalog publication order.** Handlers can return in another order than the store applied their changes (a replacement
+may pause after the store applied it while a newer deletion or replacement completes), so the catalog must not let a
+late handler cache its older text. Every change of the store begins with `TemplateCatalog.BeginChange()`, before the store
+is called; `TemplateCatalog.Warm` then always evicts the key, and installs the change's parse only when no eviction (of
+any key: the count is global, so a rare spurious skip costs one store read) came after the change began, since that
+eviction may be a newer change's. A newer change that evicts after an older publication removes it, so no entry outlives a
+newer change. A load that read the store before an eviction or publication is not held when it completes (its entry is no
+longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
+holds always come from one text (`CatalogTemplate.Parse`).
 
 | Outcome (in this order) | Problem | HTTP | Text |
 | --- | --- | --- | --- |

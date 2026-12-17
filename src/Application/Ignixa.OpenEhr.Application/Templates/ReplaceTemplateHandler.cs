@@ -20,8 +20,10 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// store checks the last two atomically with the replacement (<see cref="ITemplateLifecycle"/>). An OPT whose text is
 /// ordinal-equal to the stored text writes nothing, whether or not the template is used: the answer is the stored
 /// template's metadata (<see cref="TemplateChangeResult.Unchanged"/>, decided before the use). On a replacement the template's
-/// created timestamp is now (a whole millisecond, as upload's), and the catalog's entry is evicted and replaced by this
-/// parse and its revision, so a composition committed after the answer is validated against the new text; a commit
+/// created timestamp is now (a whole millisecond, as upload's), and the catalog's entry is replaced by this parse and its
+/// revision (<see cref="TemplateCatalog.Warm"/>: only evicted when a newer change of the template evicted since this one
+/// began, so a replacement returning after a newer deletion or replacement never caches its older text), so a composition
+/// committed after the answer is validated against the new text; a commit
 /// validated against the old text before it is refused by the store and checked again
 /// (<see cref="Domain.Storage.CommitResult.TemplateChanged"/>). The texts are fixed and quote nothing submitted.
 /// </summary>
@@ -59,27 +61,29 @@ public sealed class ReplaceTemplateHandler(
 
         // The parse is synchronous and may take long, so a request already canceled is not parsed.
         cancellationToken.ThrowIfCancellationRequested();
-        OpenEhrResult<OperationalTemplate> checkedTemplate = TemplateUploadRules.Check(request.OptXml, _options);
+        OpenEhrResult<CatalogTemplate> checkedTemplate = TemplateUploadRules.Check(request.OptXml, _options);
         if (!checkedTemplate.IsSuccess)
         {
             return checkedTemplate.Problem;
         }
 
-        OperationalTemplate template = checkedTemplate.Value;
-        if (!string.Equals(template.TemplateId, request.TemplateId, StringComparison.Ordinal))
+        CatalogTemplate template = checkedTemplate.Value;
+        if (!string.Equals(template.Template.TemplateId, request.TemplateId, StringComparison.Ordinal))
         {
             return new OpenEhrProblem.Invalid([OtherTemplateId]);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        TemplateRecord record = TemplateRecords.New(template, request.OptXml, _timeProvider);
+        TemplateRecord record = TemplateRecords.New(template.Template, request.OptXml, _timeProvider);
+
+        // Begun before the store changes, so a newer change's eviction keeps this one from being published over it.
+        TemplateCatalogChange change = _catalog.BeginChange();
         switch (await _lifecycle.ReplaceAsync(request.TenantId, record, cancellationToken))
         {
             case TemplateChangeResult.Unchanged unchanged:
                 return TemplateView.From(unchanged.Current);
             case TemplateChangeResult.Replaced:
-                _catalog.Evict(request.TenantId, record.TemplateId);
-                _catalog.Warm(request.TenantId, template, TemplateRevision.Of(record.OptXml));
+                _catalog.Warm(request.TenantId, template, change);
                 return TemplateView.From(record);
             case TemplateChangeResult.NotFound:
                 return new OpenEhrProblem.NotFound(GetTemplateHandler.NoSuchTemplate);

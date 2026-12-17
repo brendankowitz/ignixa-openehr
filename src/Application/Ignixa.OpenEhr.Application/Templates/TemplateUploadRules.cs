@@ -21,14 +21,15 @@ internal static class TemplateUploadRules
 
     /// <summary>Parses <paramref name="optXml"/> as upload does and checks the template it names.</summary>
     /// <returns>
-    /// The template, or <see cref="OpenEhrProblem.Invalid"/> with fixed messages that never quote the document.
+    /// The template with the revision of <paramref name="optXml"/>, or <see cref="OpenEhrProblem.Invalid"/> with fixed
+    /// messages that never quote the document.
     /// </returns>
-    public static OpenEhrResult<OperationalTemplate> Check(string optXml, OpenEhrApplicationOptions options)
+    public static OpenEhrResult<CatalogTemplate> Check(string optXml, OpenEhrApplicationOptions options)
     {
-        OperationalTemplate template;
+        CatalogTemplate parsed;
         try
         {
-            template = TemplateCatalog.Parse(optXml);
+            parsed = CatalogTemplate.Parse(optXml);
         }
         catch (OperationalTemplateParseException ex)
         {
@@ -45,6 +46,8 @@ internal static class TemplateUploadRules
         {
             return new OpenEhrProblem.Invalid(["The template is not a valid OPT 1.4 document: it has an unpaired surrogate, which is not a character."]);
         }
+
+        OperationalTemplate template = parsed.Template;
 
         // A template stored under an id the get route cannot address would be listed but never readable. The id is
         // submitted data, so the message does not quote it.
@@ -66,7 +69,7 @@ internal static class TemplateUploadRules
             return new OpenEhrProblem.Invalid(["The template's concept is blank."]);
         }
 
-        return template;
+        return parsed;
     }
 
     private static OpenEhrProblem.Invalid NotAnOpt(int lineNumber, int linePosition) => new([lineNumber > 0
