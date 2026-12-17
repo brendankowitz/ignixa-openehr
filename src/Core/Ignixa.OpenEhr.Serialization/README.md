@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Serialization
 
-openEHR canonical JSON (contract C-JSON@1) and canonical XML (contract C-XML@1, writing; see [Canonical XML](#canonical-xml)) for the RM types in `Ignixa.OpenEhr.Rm`. Reading and writing are driven by `RmTypeRegistry` metadata and its generated accessors; no reflection is involved.
+openEHR canonical JSON (contract C-JSON@1) and canonical XML (contract C-XML@1; see [Canonical XML](#canonical-xml)) for the RM types in `Ignixa.OpenEhr.Rm`. Reading and writing are driven by `RmTypeRegistry` metadata and its generated accessors; no reflection is involved.
 
 ```csharp
 string json = OpenEhrJson.Serialize(composition);
@@ -53,19 +53,61 @@ The library is marked `IsAotCompatible`, so the trimming and AOT analyzers run o
 
 ## Canonical XML
 
-`OpenEhrXml` writes openEHR canonical XML (contract C-XML@1, openEHR ITS-XML) for the same RM types, with the same "every value must conform to its declared slot" rules as the JSON writer. Reading canonical XML is not available yet.
+`OpenEhrXml` reads and writes openEHR canonical XML (contract C-XML@1, openEHR ITS-XML) for the same RM types, with the same rules as the JSON reader and writer wherever XML allows.
 
 ```csharp
-string xml = OpenEhrXml.Serialize(composition);                              // http://schemas.openehr.org/v2
+string xml = OpenEhrXml.Serialize(composition);                                     // http://schemas.openehr.org/v2
 byte[] utf8 = OpenEhrXml.SerializeToUtf8Bytes(composition, OpenEhrXmlNamespace.V1); // http://schemas.openehr.org/v1
+Composition read = OpenEhrXml.Deserialize<Composition>(xml);                        // either namespace
+object version = OpenEhrXml.Deserialize(stream, "ORIGINAL_VERSION<COMPOSITION>", new OpenEhrXmlReaderOptions { MaxDocumentSize = 1_000_000 });
 ```
 
-- **Namespaces.** Two profiles, chosen per call: `V2` (`OpenEhrXml.V2NamespaceUri`, the namespace of the ITS-XML Release-2.0.0 schemas for RM 1.1.0, vendored in `vendor/openehr-its-xml`; the default) and `V1` (`OpenEhrXml.V1NamespaceUri`, the namespace EHRbase, Archie and the openEHR conformance fixtures use). Both write the same elements; only the URI differs. The openEHR namespace is the default namespace and `xsi` is declared on the root.
+### Namespace profiles
+
+Two first-class profiles, chosen per write call with `OpenEhrXmlNamespace`:
+
+- `V2` (`OpenEhrXml.V2NamespaceUri`, `http://schemas.openehr.org/v2`): the namespace of the ITS-XML Release-2.0.0 schemas for RM 1.1.0, vendored in `vendor/openehr-its-xml`. The default.
+- `V1` (`OpenEhrXml.V1NamespaceUri`, `http://schemas.openehr.org/v1`): the namespace EHRbase, Archie and the openEHR conformance (CNF) fixtures use.
+
+Both carry exactly the same elements (RM 1.1.0 attributes included); only the namespace URI differs. The reader accepts either: the root element's namespace must be one of the two, and every RM element of the document must be in that same namespace.
+
+### Writing
+
 - **Element order follows the XSD sequence**, not RM order (LOCATABLE writes `name`, `uid`, `links`, `archetype_details`, `feeder_audit`; OBJECT_REF writes `id` first; ELEMENT writes `value`, `null_flavour`, `null_reason`). The order is a hand-written table (`RmXmlLayout`) that a test compares with the compiled schemas. Attributes a type's XSD lacks follow in RM order, and types with no XSD complexType (`ITEM_TAG`, `RESOURCE_DESCRIPTION`, `TRANSLATION_DETAILS`) are written in RM order; nothing is dropped. Three elements are renamed as the XSD names them: `EXTRACT_SPEC.includes_multimedia`, `EXTRACT_VERSION_SPEC.includes_revision_history` and `includes_data`.
 - `archetype_node_id` is an XML attribute on every LOCATABLE's element. Containers repeat their element per item without a wrapper; null and empty containers, mandatory ones included, write nothing. A `Hash` repeats its element per entry with the key in an `id` attribute.
 - **Root element**: `composition`, `version` (any VERSION), `items` (any ITEM_STRUCTURE), `extract`, `extract_request`, otherwise the bare RM type name in lower case (`ehr_status`, `folder`).
 - **xsi:type** is on the root always, and on a nested RM object exactly when its bare type name differs from the type the element declares: the XSD's type where the XSD has the element (so a `DV_QUANTITY` bound of a `DV_INTERVAL`, declared `DV_ORDERED`, carries it, and `ORIGINAL_VERSION.data`, declared `xs:anyType`, always does), else the RM's. A primitive in an `Any` slot carries an XSD built-in type: `xs:string` (also a Character or a string enumeration value), `xs:boolean`, `xs:int` (also an integer enumeration value), `xs:long` or `xs:double`.
-- **Values.** Strings are written as held, whitespace included; a carriage return is written as `&#xD;` so XML line-end normalisation cannot change it. A string, Character, hash key or `archetype_node_id` holding a character XML 1.0 cannot carry (a C0 control other than tab, line feed and carriage return, U+FFFE, U+FFFF or an unpaired surrogate) is an error at its path, never replaced. Temporal values are written exactly as held; Reals use the shortest form that round-trips (NaN and infinities are errors); `Array<Octet>` is base64; enumerations are their RM value.
+- **Values.** Strings are written as held, whitespace included; a carriage return is written as `&#xD;` (and line ends in XML attributes as character references) so XML line-end and attribute normalisation cannot change it. A string, Character, hash key or `archetype_node_id` holding a character XML 1.0 cannot carry (a C0 control other than tab, line feed and carriage return, U+FFFE, U+FFFF or an unpaired surrogate) is an error at its path, never replaced. Temporal values are written exactly as held; Reals use the shortest form that round-trips (NaN and infinities are errors); `Array<Octet>` is base64; enumerations are their RM value. Every value must conform to the RM type its attribute declares, as in JSON.
 - The output is UTF-8 without a byte order mark, with an XML declaration and no indentation. Nesting is limited to 256 elements (the root is level 1; every element counts).
 
-Every write error is an `OpenEhrXmlException` (an `XmlException`) whose `XmlPath` locates the value (`/composition/content[0]/data/events[1]/time`, `/composition/@archetype_node_id`, hash entries by index, never by key) and whose message is a fixed reason that never contains a value. The library uses no XML schemas at run time; `System.Xml.Schema` appears only in the tests.
+### Reading
+
+Reading is strict, so a server can turn every error into a 400 or 422:
+
+- The static type is `T` or the named RM type: the root's `xsi:type`, if present, must conform to it, and is required when it is abstract. The root element's local name is not checked.
+- **xsi:type** is a QName resolved against the element's in-scope namespaces. An unprefixed name, or one whose prefix maps to the document's openEHR namespace, names an RM type, resolved exactly like a JSON `_type` (bare generic names close over the slot). A prefix mapping to the XML Schema namespace names a primitive, and only in an `Any` slot (`xs:string`, `xs:boolean`, `xs:int`, `xs:long`, `xs:double`). Anything else is an error.
+- **Without xsi:type** an element has the type it declares: the XSD's type where the layout has the element and that type is a concrete RM type the slot accepts (the type the writer omits `xsi:type` for, so reading what was written is exact), otherwise the RM attribute's declared type, which is an error when abstract (so a `DV_QUANTITY.normal_range` bound without `xsi:type` reads as `DV_QUANTITY`). `Any` slots require `xsi:type`.
+- **Allowed XML attributes**: namespace declarations and `xsi:type` anywhere, `archetype_node_id` on LOCATABLE elements, `id` on hash entries, and on the root only `xsi:schemaLocation` and `xsi:noNamespaceSchemaLocation`, which are ignored metadata and never resolved.
+- Element order is not enforced (JSON ignores property order too); the elements of a container may be interleaved with others and are appended in document order.
+- Unknown elements (XSD-only ones such as `DV_PARSABLE.size` and `VERSIONED_OBJECT.versions` included) and unknown XML attributes, elements outside the document's openEHR namespace, a repeated element for a single-valued attribute, non-whitespace text (or CDATA) inside an RM object, child elements inside a primitive, `xsi:nil`, a hash entry without `id` or with a duplicate one, wrong lexical forms, out-of-range numbers, non-finite Reals and unknown enumeration values are errors.
+- **Primitives**: strings are the element's text and CDATA concatenated exactly (no trimming); Booleans accept `true`, `false`, `1` and `0`; integers are `[+-]digits`, range-checked for Integer and Integer64; Reals use the invariant culture and must be finite (`INF`, `NaN` and `Infinity` are errors); a Character is exactly one character; base64 ignores XML whitespace. Booleans, numbers and integer enumeration values ignore surrounding XML whitespace, as XSD collapses it; strings, Characters and string enumeration values are taken exactly.
+- **Absent attributes**: an absent mandatory container (`CLUSTER.items`, `RESOURCE_DESCRIPTION.original_author`) is read as an empty one, since XML cannot write an empty container; an absent optional container stays null. This keeps JSON -> XML -> JSON byte-equal. An attribute whose CLR property cannot represent absence (`DV_QUANTITY.magnitude`, `DV_INTERVAL.lower_unbounded`) must be present. Other mandatory attributes are not enforced; run `RmValidator.CheckMandatory` on the result.
+
+### Security limits
+
+XML is untrusted input:
+
+- `DtdProcessing.Prohibit` and no `XmlResolver`: a DTD (`<!DOCTYPE`) is refused outright, so no entity can be declared or expanded (no external entities, no billion laughs), and nothing is ever fetched. An undeclared entity reference is malformed. There is no XInclude processing; an `xi:include` element is an element outside the openEHR namespace and is rejected. Comments and processing instructions are skipped.
+- **Budgets** (`OpenEhrXmlReaderOptions`): `MaxDocumentSize` (default 50 MiB; characters for `string` input, checked before parsing; bytes for `Stream` input, counted as the stream is read, so an oversized stream is never buffered) and `MaxElements` (default 1,000,000, every element in any namespace). Nesting is fixed at 256 elements, the root being level 1. Depth and element count are checked at each start element before it is added to the tree.
+- **Errors quote nothing.** Every error is an `OpenEhrXmlException` (an `XmlException`) whose message is a fixed reason, the `XmlPath` and, where known, the 1-based line and position. Reasons may name registered RM vocabulary (type names, matched attribute names, declared types) but never input text: no unmatched element or attribute names, no values, no unregistered `xsi:type` values, no hash keys. A malformed document, a DTD or an undeclared entity is reported with the one reason "The XML is not well-formed, or uses a DTD or entity reference, which is not allowed" and the parser's line and position (.NET gives none for a prohibited DTD), never with the parser's exception, whose message quotes the input.
+- `XmlPath` is `/` for document-level errors (malformed text, budgets), otherwise the element name the writer would use for the static type followed by matched attribute names and 0-based indices: `/composition/content[0]/data/events[1]/time`, `/composition/@archetype_node_id`; hash entries by index, never by key.
+
+The library uses no XML schemas at run time; `System.Xml.Schema` appears only in the tests, which validate the writer's output for every CNF fixture against the vendored XSDs.
+
+### Known divergences from the XSDs
+
+- `EXTRACT.participations` is `PARTICIPATION` in the XSD but `EXTRACT_PARTICIPATION` in RM 1.1.0, which is not an XSD subtype of it. The writer writes `xsi:type="EXTRACT_PARTICIPATION"`, so an EXTRACT with participations cannot validate against the XSD. The reader reads such elements, with or without `xsi:type`, as `EXTRACT_PARTICIPATION`.
+- XSD-only elements (`DV_PARSABLE.size`, `VERSIONED_OBJECT.versions` and its subtypes') are not RM attributes: never written, and rejected on read like any unknown element.
+- The XSD declares `DV_INTERVAL.lower_included` and `upper_included` optional; the RM holds them as non-nullable Booleans, so the reader requires them, as the JSON reader does.
+- ELEMENT's XSD choice (`value` or `null_flavour`) and other occurrence constraints are not enforced on read; that is `RmValidator`'s job.
+- The BASE `Resource.xsd` models the AOM 2 resource types, not RM 1.1.0's `AUTHORED_RESOURCE`, `RESOURCE_DESCRIPTION` or `TRANSLATION_DETAILS`; those are written in RM order with no XSD to validate against.

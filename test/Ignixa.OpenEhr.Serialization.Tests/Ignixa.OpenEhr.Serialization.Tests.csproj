@@ -29,6 +29,11 @@
     <None Include="..\..\vendor\openehr-its-xml\**\*.xsd" LinkBase="xsd" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The CNF Robot XML test data (canonical XML and Template Data Documents) is copied unchanged to <output>/cnf-xml/<upstream layout>. -->
+  <ItemGroup>
+    <None Include="..\..\vendor\openehr-cnf-robot\robot\_resources\test_data_sets\**\*.xml" LinkBase="cnf-xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The tests inventory the source fixtures; the build records where they are, so output outside the repo (artifacts path) still works. -->
   <ItemGroup>
     <AssemblyMetadata Include="RepoRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))" />
