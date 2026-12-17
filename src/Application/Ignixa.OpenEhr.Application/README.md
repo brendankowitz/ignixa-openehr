@@ -244,7 +244,8 @@ until the Api has built the `SetItemTagsCommand` from it.
 
 Operational templates are provisioned by upload (`POST /definition/template/adl1.4`, `UploadTemplateCommand`), listed
 (`GET /definition/template/adl1.4`, `ListTemplatesQuery`) and read (`GetTemplateQuery`) as before; C-DOMAIN@3 adds
-replacing and deleting a template while no stored composition uses it, as two administrative requests
+replacing and deleting a template while no stored composition uses it and the tenant's FHIR Connect bootstrap does not
+depend on it, as two administrative requests
 (`ReplaceTemplateCommand`, `DeleteTemplateCommand`; their routes are the Api owner's later task), a re-upload policy for
 the upload route, and a commit precondition that keeps a composition from being stored against template text it was not
 validated with. Every answer is a `TemplateView`, the ITS-REST TemplateMetadata: `template_id`, `concept`,
@@ -256,12 +257,23 @@ older version of a composition since moved to another template, and the versions
 count). Versions are never removed today, so a referenced template stays referenced; only a physical delete of the
 compositions (a later task) frees it. The store decides it atomically with the change (`ITemplateLifecycle`).
 
+**Protected (FHIR Connect bootstrap).** A template the tenant's FHIR Connect bootstrap depends on (every OPT of the
+tenant's bootstrap files the installed engine was built over, mapped or not) cannot be replaced or deleted by any path
+while it is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
+with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
+operator's reload keeps working. An upload of the stored text still succeeds unchanged (201). The bootstrap holds this
+as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, which the store checks in the same lock or transaction as
+the references; see [Bootstrap and reload](#bootstrap-and-reload-bootstrapfhirconnectcommand) for how a reload moves it.
+To change a bootstrapped template, the operator removes its OPT file and the mappings that use it from the tenant's
+bootstrap files and reloads (which releases it), replaces it, then restores the files with the new text and reloads. A
+template a stored composition uses stays refused whatever the bootstrap does; use a new template id for a changed one.
+
 **Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
 (`TemplateReuploadPolicy`; the module registers one `TemplateUploadOptions` unless the host registered its own, and the
 host does not bind it from configuration yet, the Web owner binding it later, so until then it keeps its default). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
-the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below) and no stored composition uses it,
-answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
+the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below), no stored composition uses it and
+the FHIR Connect bootstrap does not depend on it, answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
 storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
 record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
 once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
@@ -275,7 +287,7 @@ lists only as an optional response; it now fails, and the conformance owner reco
 | --- | --- | --- | --- |
 | `ReplaceUnreferenced`, the stored text | (none) | 201 | the stored template's metadata |
 | `ReplaceUnreferenced`, other text, unreferenced, storage can replace | (none) | 201 | the new metadata |
-| `ReplaceUnreferenced`, other text, referenced | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
+| `ReplaceUnreferenced`, other text, referenced or protected (the FHIR Connect bootstrap depends on it) | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
 | `ReplaceUnreferenced`, other text, storage cannot replace; or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
 
 **Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
@@ -297,8 +309,8 @@ answer is validated against the new text, or refused as naming an unknown templa
 | Replace: the OPT names another template id (ordinal) | `Invalid` | 400 | `The template's template id is not the template id of the request.` |
 | The tenant has no template with the id | `NotFound` | 404 | `The tenant has no template with this template id.` |
 | Replace: the OPT's text is the stored text (ordinal), used or not | (none) | the route's success status | the stored template's metadata, nothing written |
-| Replace: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
-| Delete: referenced | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
+| Replace: referenced or protected | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
+| Delete: referenced or protected | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
 
 **Catalog publication order.** Handlers can return in another order than the store applied their changes (a replacement
 may pause after the store applied it while a newer deletion or replacement completes), so the catalog must not let a
@@ -310,27 +322,11 @@ newer change. A load that read the store before an eviction or publication is no
 longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
 holds always come from one text (`CatalogTemplate.Parse`).
 
-**Known limit (bootstrapped FHIR Connect templates).** The tenant's installed FHIR Connect engine keeps the parses it was
-built over, and nothing rebuilds it when one of those templates (one the FHIR integration's bootstrap provisioned)
-changes. Three paths change one: `ReplaceTemplateCommand`, `DeleteTemplateCommand`, and, under the default
-`ReplaceUnreferenced` policy, a plain upload (`POST /definition/template/adl1.4`) of different text under the template id
-while no stored composition uses it. Until the engine is rebuilt, `$commit` and the sync job compose against the old
-structure (a COMPOSITION the new text refuses is 422, and after a deletion the template is not known), and `$tofhir`
-maps the old structure. The two kinds of change then differ:
-
-- **Replaced** (by the admin request or by an upload): every later reload of the tenant fails as "differs", since the
-  bootstrap OPT file no longer matches the stored text. Remedy: update the tenant's bootstrap OPT file to the new text
-  and reload; or, while no stored composition uses the new text, restore the original text (replace or upload it again)
-  and reload. Once a composition uses the new text the original is refused (referenced), so only the file update helps.
-- **Deleted**: the engine is stale until the next reload, which adds the file's text again and rebuilds the engine, so a
-  reload fixes it. Only if another upload took the id with different text meanwhile does that reload fail as "differs"
-  (the replaced case's remedy then applies).
-
-Mitigation: for a server with bootstrapped templates, register `TemplateUploadOptions` with `Reupload` = `Reject`
-(server-wide; not configuration-bound yet, see Re-upload above), so an upload never replaces a template, and do not
-replace or delete bootstrapped templates. A follow-up is recorded: refuse
-replacing or deleting a template the installed engine uses, by every path (the replace and delete requests and an
-upload's replacement), or rebuild the engine on such a change. Nothing enforces this today.
+**Deployment constraint (FHIR Connect bootstrap).** For M1 a single host per SQL database owns the FHIR Connect engine
+registry and the `fhir-connect` protection: the registry, which remembers the installed engine's templates, is in the
+host's memory, so two hosts reloading one tenant against one database would each narrow the protection to their own
+engine's templates. Multi-host coordination is deferred to the M3 high-availability work (the SQL-lease single runner of
+ADR 2613), together with the stale template cache across instances (the multi-instance limit below).
 
 **Revision precondition.** A writer validates a COMPOSITION against its template outside the store's transaction, so a
 replacement or deletion between the check and the commit would otherwise store a composition against text it was never
@@ -383,7 +379,11 @@ a commit compares the stored revision under its lock instead of encoding and has
 in-memory store keeps it beside the record). A transaction under ordinary isolation does not serialise the lifecycle with
 commits: both must take an exclusive lock per tenant and template id for their whole transaction (for example
 `sp_getapplock` on a resource naming both), a commit taking the locks of all its stated templates in ordinal order of
-template id.
+template id. `ProtectAsync` belongs to the same port: it compares the stored revisions with the stated ones and replaces
+the owner's set (for example rows keyed by tenant, owner and template id) in one transaction under the same locks, and
+`ReplaceAsync` and `DeleteAsync` answer `Referenced` for a template any owner's set names. The protection is persistent,
+so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
+`fhir-connect` owner of every served tenant without a FHIR integration, since no bootstrap runs for it to release it.
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
@@ -494,13 +494,20 @@ upload route's re-upload policy: bootstrap never replaces a template); one it ha
 unchanged, and so is one another request stores with identical text between the comparison and the provisioning, while
 one stored with other text then is the "differs" failure. One deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
-tenant, the result of the one that started last wins. A template the bootstrap provisioned that is later changed (by
-`ReplaceTemplateCommand`, `DeleteTemplateCommand`, or, under the default `ReplaceUnreferenced` policy, an upload of
-different text while no composition uses it) leaves the installed engine on the old parse. A replaced template makes every
-later reload fail as "differs" until the tenant's OPT file is updated to the new text (or, while no composition uses the
-new text, the original is restored); a deleted one is re-added and the engine rebuilt by the next reload, which fails as
-"differs" only if another upload took the id with different text meanwhile. See the known limit under
-[Template lifecycle](#template-lifecycle), which also names the mitigation (a server-wide `TemplateUploadOptions` registered with `Reupload` = `Reject`).
+tenant, the result of the one that started last wins.
+
+Every OPT of the tenant's files is then protected for as long as the installed engine depends on it (owner
+`fhir-connect`, `ITemplateLifecycle.ProtectAsync`; see Protected under [Template lifecycle](#template-lifecycle)): no
+upload, replacement or deletion can change it, so none can make a later reload fail as "differs". The bootstraps of a
+tenant publish one at a time. A reload overtaken by a later one changes neither the engine nor the protection; otherwise
+it first protects the installed engine's templates and its own together, checking that each is still stored with the
+revision of the text it parsed (one changed since the comparison, for example by an upload landing between the
+comparison and this step, is the "differs" failure, and the installed engine and its protection are kept), then installs
+its engine, then narrows the protection to its own templates, releasing those its files dropped. Once the first
+protection succeeded the installation and narrowing finish even if the request is canceled; a narrowing that fails
+leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
+`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
+neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
@@ -519,7 +526,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
-| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
+| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, then released its templates' protection, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
@@ -528,7 +535,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | A file where the `{tenantId}` folder should be | `Invalid` | 400 | `The tenant's bootstrap folder is not a folder.` |
 | The `templates` folder cannot be listed | `Invalid` | 400 | `The tenant's templates folder cannot be read.` |
 | The `mappings` folder cannot be read (the loader throws) | `Invalid` | 400 | `The tenant's mappings folder cannot be read.` |
-| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, refused by the upload rules (`The OPT file templates/{file} is refused: ` and upload's fixed sentence, for example `The template is not a valid OPT 1.4 document (line L, position P).`), two files with one template id and different text, a stored template with different text | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
+| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, refused by the upload rules (`The OPT file templates/{file} is refused: ` and upload's fixed sentence, for example `The template is not a valid OPT 1.4 document (line L, position P).`), two files with one template id and different text, a stored template with different text (also one changed between the comparison and its protection; the engine in place and its protection are kept) | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
 | A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
 
 ### Issues in responses
