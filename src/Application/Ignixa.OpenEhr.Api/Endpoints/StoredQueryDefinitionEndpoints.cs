@@ -89,7 +89,9 @@ internal static class StoredQueryDefinitionEndpoints
     {
         OpenEhrResult<IReadOnlyList<StoredQueryView>> result = await mediator.SendAsync(
             new ListStoredQueriesQuery(tenant.TenantId, pattern), cancellationToken);
-        return result.IsSuccess ? TypedResults.Json(result.Value) : Problem(result.Problem);
+        return result.IsSuccess
+            ? TypedResults.Json(result.Value.Select(StoredQueryDefinition.From).ToArray())
+            : Problem(result.Problem);
     }
 
     private static async Task<IResult> GetAsync(
@@ -97,7 +99,7 @@ internal static class StoredQueryDefinitionEndpoints
     {
         OpenEhrResult<StoredQueryView> result = await mediator.SendAsync(
             new GetStoredQueryQuery(tenant.TenantId, name, version), cancellationToken);
-        return result.IsSuccess ? TypedResults.Json(result.Value) : Problem(result.Problem);
+        return result.IsSuccess ? TypedResults.Json(StoredQueryDefinition.From(result.Value)) : Problem(result.Problem);
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) =>

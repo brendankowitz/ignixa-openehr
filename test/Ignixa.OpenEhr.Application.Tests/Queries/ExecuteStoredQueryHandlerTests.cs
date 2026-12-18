@@ -154,7 +154,7 @@ public sealed class ExecuteStoredQueryHandlerTests
     public async Task GivenTheAdHocHandlerRefusesTheStoredText_WhenExecuting_ThenItsProblemIsReturnedUnchanged()
     {
         await AddAsync(Tenant, "q", "1.0.0", Stored);
-        var problem = new OpenEhrProblem.Invalid(["The AQL query uses a construct, value or result size this server cannot execute."]);
+        var problem = new OpenEhrProblem.AqlUnsupported(AqlFeature.SelectDistinct);
         _adHoc.HandleAsync(default!, default).ReturnsForAnyArgs(new OpenEhrResult<AqlResultSet>(problem));
 
         OpenEhrResult<AqlResultSet> result = await ExecuteAsync(Tenant, "q", null);

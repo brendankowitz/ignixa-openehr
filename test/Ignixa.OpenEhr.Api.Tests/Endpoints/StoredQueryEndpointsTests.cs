@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Queries;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 
@@ -71,6 +72,26 @@ public sealed class StoredQueryEndpointsTests
         resource.GetProperty("version").GetString().ShouldBe("1.2.0");
         (resource.GetProperty("saved").GetDateTimeOffset().Ticks % TimeSpan.TicksPerMillisecond).ShouldBe(0);
         resource.GetProperty("q").GetString().ShouldBe(Query);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAnAlternateJsonNamingPolicy_WhenReadingDefinitions_ThenWireNamesAreUnchanged(bool list)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithServices(services => services.ConfigureHttpJsonOptions(
+                options => options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseUpper));
+        using HttpClient client = factory.CreateClient();
+        using HttpResponseMessage put = await PutAsync(client, $"{Definition}/{Name}/1.0.0");
+        put.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using HttpResponseMessage response = await client.GetAsync(list ? Definition : $"{Definition}/{Name}/1.0.0");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using JsonDocument document = await response.ReadJsonAsync();
+        JsonElement definition = list ? document.RootElement[0] : document.RootElement;
+        definition.EnumerateObject().Select(field => field.Name).ShouldBe(["name", "type", "version", "saved", "q"]);
     }
 
     [Theory]
