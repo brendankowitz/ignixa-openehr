@@ -40,6 +40,41 @@ public class FlatKeyParserTests
         result.Expression.Span.ShouldBe(new SdtSpan(0, text.Length));
     }
 
+    [Theory]
+    [InlineData("vital_signs/body_temperature:0/any_event:0/temperature|magnitude", "vital_signs / body_temperature=0 / any_event=0 / temperature | magnitude")]
+    [InlineData("vital_signs/body_temperature:0/any_event:0/temperature/_normal_range/lower|magnitude", "vital_signs / body_temperature=0 / any_event=0 / temperature / rm:normal_range / lower | magnitude")]
+    [InlineData("ctx/language", "ctx / language")]
+    [InlineData("ctx/participation_name:1", "ctx / participation_name=1")]
+    [InlineData("ctx/participation_identifiers:0|id:1", "ctx / participation_identifiers=0 | id=1")]
+    [InlineData("ctx/health_care_facility|name", "ctx / health_care_facility | name")]
+    [InlineData("path/observation:0/_link:0|meaning|code", "path / observation=0 / rm:link=0 | meaning | code")]
+    [InlineData("x/y|raw", "x / y | raw")]
+    [InlineData("x/y|other", "x / y | other")]
+    [InlineData("x/party|_type", "x / party | _type")]
+    [InlineData("vital_signs", "vital_signs")]
+    [InlineData("ctx", "ctx")]
+    [InlineData("ctx|x", "ctx | x")]
+    [InlineData("template.v1-x/node_2", "template.v1-x / node_2")]
+    [InlineData(".root/-x", ".root / -x")]
+    [InlineData("körper/größe:3", "körper / größe=3")]
+    [InlineData("ÄBC/Δx/体温", "ÄBC / Δx / 体温")]
+    [InlineData("e\u0301/x\u0903", "e\u0301 / x\u0903")]
+    [InlineData("a/b:99999", "a / b=99999")]
+    [InlineData("a/_uid|raw", "a / rm:uid | raw")]
+    public void GivenValidKey_WhenParsed_ThenNamesAndIndexesAreTheLiteralParts(string text, string expected)
+    {
+        FlatKeyExpression key = FlatKeyParser.Parse(text).Expression.ShouldNotBeNull();
+
+        (IEnumerable<string> path, IEnumerable<string> suffixes) = key switch
+        {
+            FlatCompositionKey composition => (composition.Segments.Prepend(composition.Root).Select(Part), composition.Suffixes.Select(Part)),
+            FlatContextKey context => (["ctx", Part(context.Field)], context.Suffixes.Select(Part)),
+            _ => throw new InvalidOperationException("Unknown key kind."),
+        };
+
+        (string.Join(" / ", path) + string.Concat(suffixes.Select(suffix => " | " + suffix))).ShouldBe(expected);
+    }
+
     [Fact]
     public void GivenSpecificationExample_WhenParsed_ThenEveryPartIsPositioned()
     {
@@ -235,6 +270,11 @@ public class FlatKeyParserTests
         _ when code.EndsWith("-limit", StringComparison.Ordinal) => "Format limit exceeded.",
         _ => throw new ArgumentOutOfRangeException(nameof(code), code, null),
     };
+
+    private static string Part(FlatSegment segment) =>
+        $"{(segment.IsRmAttribute ? "rm:" : string.Empty)}{segment.Name}{(segment.Index is { } index ? $"={index}" : string.Empty)}";
+
+    private static string Part(FlatSuffix suffix) => $"{suffix.Name}{(suffix.Index is { } index ? $"={index}" : string.Empty)}";
 
     private static string Describe(FlatSegment segment) =>
         $"{segment.Name} rm={segment.IsRmAttribute} index={segment.Index} span={Describe(segment.Span)} indexSpan={Describe(segment.IndexSpan)}";
