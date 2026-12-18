@@ -475,7 +475,9 @@ module registers the options unless the host registered its own; they are not bo
 README ("C-DOMAIN@3 (physical delete)") and `IPhysicalDelete`: for a composition, its versioned object and every version
 (logical deletions included), the item tags on it and its versions, its references from contributions (a contribution
 left with other references keeps its uid, audit, time and their order; one left empty is removed), the associations
-pointing at it and the receipts attributable to it, and its template references; the EHR stays. For an EHR, every
+pointing at it and the receipts attributable to it (a committed receipt by the contribution it committed, never by an
+association that may since have moved to another EHR; a Failed one by its source's association), and its template
+references; the EHR stays. For an EHR, every
 versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
 subject link and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, every
 other EHR. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary

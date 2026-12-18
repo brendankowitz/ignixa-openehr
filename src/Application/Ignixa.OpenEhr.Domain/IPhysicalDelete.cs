@@ -32,8 +32,10 @@ namespace Ignixa.OpenEhr.Domain;
 /// all its versions (logical deletions included); the ITEM_TAGs on the object and on each of its versions; its version
 /// references from every contribution (a contribution left with other references is kept with its uid, audit, time and
 /// the order of its remaining references; one left empty is removed); the source associations that point at it; the
-/// ingestion receipts attributable to it (every receipt of a source resource whose association points at it, and every
-/// committed receipt whose contribution the purge removes); one template reference per removed COMPOSITION version
+/// ingestion receipts attributable to it (a committed receipt by the contribution it committed: one that held a removed
+/// version, whether the contribution goes or is trimmed, whatever its source's association says now, since that may have
+/// moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association pointing at
+/// it); one template reference per removed COMPOSITION version
 /// that names a template (a template left unreferenced can be replaced and deleted again); and any data the store
 /// derives per version (a node index, a path-index side table). The EHR stays. An EHR purge removes every versioned
 /// object of the EHR (compositions, EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the

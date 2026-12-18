@@ -742,14 +742,18 @@ internal sealed class TenantState
             }
         }
 
-        HashSet<Guid> removedContributions = [.. removed];
+
+        // A committed receipt is attributed by the contribution it committed: one that held a version the purge removes,
+        // whether the contribution goes whole or is trimmed. Never by its source's current association, which may have
+        // moved to another EHR since (the receipt then still records the first EHR's commit, and its replay reads that
+        // contribution). A Pending or Failed receipt has no contribution, so it is attributed by its source's association.
+        HashSet<Guid> touchedContributions = [.. touched.Select(contribution => contribution.Uid)];
         SourceVersionKey[] receipts =
         [
             .. _receipts.Values
-                .Where(receipt => sources.Contains(receipt.Key.Resource)
-                    || (receipt.State == ReceiptState.Committed
-                        && receipt.ContributionUid is { } contributionUid
-                        && removedContributions.Contains(contributionUid)))
+                .Where(receipt => receipt.State == ReceiptState.Committed
+                    ? receipt.ContributionUid is { } contributionUid && touchedContributions.Contains(contributionUid)
+                    : sources.Contains(receipt.Key.Resource))
                 .Select(receipt => receipt.Key),
         ];
         ItemTagTarget[] tagTargets = [.. _itemTags.Keys.Where(tagTarget => objectUids.Contains(tagTarget.VersionedObjectUid))];

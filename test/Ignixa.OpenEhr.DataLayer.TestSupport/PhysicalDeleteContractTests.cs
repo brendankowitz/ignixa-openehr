@@ -127,13 +127,14 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
-    public async Task GivenCommittedReceiptsWithoutAnAssociation_WhenTheCompositionIsPurged_ThenOnlyTheOneWhoseContributionIsRemovedGoes()
+    public async Task GivenCommittedReceiptsWithoutAnAssociation_WhenTheCompositionIsPurged_ThenEveryOneWhoseContributionHeldAPurgedVersionGoes()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
         EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
         Guid target = Guid.NewGuid(), other = Guid.NewGuid();
         SourceVersionKey whole = TestWrites.SourceVersion("obs-1", "1");
         SourceVersionKey shared = TestWrites.SourceVersion("obs-2", "1");
+        SourceVersionKey untouched = TestWrites.SourceVersion("obs-3", "1");
         await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, target, TestRm.At(1)), TestWrites.Ingestion(whole));
         await CommitAsync(
             stores,
@@ -143,17 +144,54 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
                 TestRm.At(2),
                 [TestWrites.UpdateCompositionVersion(target, 2, TestRm.At(2)), TestWrites.CreateCompositionVersion(other, TestRm.At(2))]),
             TestWrites.Ingestion(shared));
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, other, 2, TestRm.At(3)), TestWrites.Ingestion(untouched));
+        SourceReceipt kept = (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldNotBeNull();
 
         PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, target)))
             .ShouldBeOfType<PurgeResult.Purged>();
 
+        // A committed receipt is attributed by the contribution it committed: removed whole or trimmed of a purged version.
         purged.Counts.ShouldBe(new PurgeCounts(
-            Versions: 2, VersionedObjects: 1, ContributionsRemoved: 1, ContributionsTrimmed: 1, ItemTags: 0, Receipts: 1, Associations: 0));
+            Versions: 2, VersionedObjects: 1, ContributionsRemoved: 1, ContributionsTrimmed: 1, ItemTags: 0, Receipts: 2, Associations: 0));
         (await stores.Ingestion.GetReceiptAsync(Tenant1, whole, CancellationToken.None)).ShouldBeNull();
-        (await stores.Ingestion.GetReceiptAsync(Tenant1, shared, CancellationToken.None)).ShouldNotBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, shared, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldBe(kept);
         purged.Tombstone.SourceKeys.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task GivenASourceWhoseAssociationMovedToAnotherEhr_WhenThatEhrIsPurged_ThenTheFirstEhrsCommittedReceiptAndItsReplayStay()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds first = await CreateEhrAsync(stores, Tenant1);
+        EhrIds second = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        Guid firstComposition = Guid.NewGuid(), secondComposition = Guid.NewGuid();
+        SourceVersionKey version1 = TestWrites.SourceVersion("obs-1", "1");
+        SourceVersionKey version2 = TestWrites.SourceVersion("obs-1", "2");
+        ContributionWrite committedToFirst = TestWrites.CreateComposition(first.EhrId, firstComposition, TestRm.At(1));
+        await CommitAsync(stores, Tenant1, committedToFirst, TestWrites.Ingestion(version1, first.EhrId, firstComposition));
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.CreateComposition(second.EhrId, secondComposition, TestRm.At(2)),
+            TestWrites.Ingestion(version2, second.EhrId, secondComposition));
+        SourceReceipt before = (await stores.Ingestion.GetReceiptAsync(Tenant1, version1, CancellationToken.None)).ShouldNotBeNull();
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(second.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Counts.Receipts.ShouldBe(1);
+        purged.Counts.Associations.ShouldBe(1);
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, version1, CancellationToken.None)).ShouldBe(before);
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, version2, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.GetAsync(Tenant1, first.EhrId, committedToFirst.Uid, CancellationToken.None)).ShouldNotBeNull();
+
+        // The first EHR's replay of version 1 still finds its committed receipt.
+        (await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            TestWrites.UpdateComposition(first.EhrId, firstComposition, 2, TestRm.At(3)),
+            TestWrites.Ingestion(version1, first.EhrId, firstComposition),
+            CancellationToken.None)).ShouldBe(new CommitResult.ReceiptAlreadyCommitted(version1));
+    }
     [Fact]
     public async Task GivenCompositionsNamingATemplate_WhenEachIsPurged_ThenTheTemplateStaysReferencedUntilTheLastIsGone()
     {
