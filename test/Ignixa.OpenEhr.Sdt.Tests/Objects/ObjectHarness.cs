@@ -111,7 +111,7 @@ internal static class ObjectHarness
         SdtStagedObject owner = target.OwnerPath.Aggregate(root, (current, attribute) => current.Children.First(child => child.Step!.Attribute == attribute));
         return target.IsNode
             ? SdtValueInput.FromStaged(owner.Children.First(child => child.Step!.Attribute == target.Attribute), target.Path, 2, ledger)
-            : SdtValueInput.FromAttribute(owner, target.Attribute, target.Index, target.Path, 2, ledger);
+            : SdtValueInput.FromAttribute(owner.FieldsByAttribute(ledger).GetValueOrDefault((target.Attribute, target.Index)) ?? [], target.Path, 2, ledger);
     }
 
     private static string Document(IEnumerable<(string Key, string Json)> properties)

@@ -519,7 +519,8 @@ internal sealed class SdtContextResolver
     private string ExplicitOrigin(SdtStagedObject history, string path)
     {
         SdtValueSlot slot = SdtValueSlot.Of(Attribute("HISTORY", Origin), "DV_DATE_TIME")!;
-        return ((DvDateTime)SdtValueCodec.Read(SdtValueInput.FromAttribute(history, Origin, null, Join(path, [Origin]), 1, _ledger), slot, _scope)).Value!;
+        List<SdtStagedField> fields = history.FieldsByAttribute(_ledger).GetValueOrDefault((Origin, null)) ?? [];
+        return ((DvDateTime)SdtValueCodec.Read(SdtValueInput.FromAttribute(fields, Join(path, [Origin]), 1, _ledger), slot, _scope)).Value!;
     }
 
     private string? ExplicitTime(SdtStagedObject staged, string path)

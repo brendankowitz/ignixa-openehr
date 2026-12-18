@@ -69,20 +69,16 @@ internal sealed class SdtValueInput
     }
 
     /// <summary>
-    /// Returns the input of attribute <paramref name="attribute"/> (list position <paramref name="index"/>) of a staged
-    /// object: the fields addressed to it, such as an element's <c>_name</c>.
+    /// Returns the input of one registered attribute (one list position) of a staged object from the fields addressed
+    /// to it (<see cref="SdtStagedObject.FieldsByAttribute"/>), such as an element's <c>_name</c>.
     /// </summary>
-    public static SdtValueInput FromAttribute(SdtStagedObject owner, string attribute, int? index, string path, int depth, SdtLedger ledger)
+    public static SdtValueInput FromAttribute(IReadOnlyList<SdtStagedField> fields, string path, int depth, SdtLedger ledger)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(fields);
         var input = new SdtValueInput(path, depth, null, null);
-        foreach (SdtStagedField field in owner.Fields)
+        foreach (SdtStagedField field in fields)
         {
-            ledger.ChargeWork(1, field.Ordinal);
-            if (field.Address.Attribute == attribute && field.Address.AttributeIndex == index)
-            {
-                input.Add(field, attributeOwned: true, ledger);
-            }
+            input.Add(field, attributeOwned: true, ledger);
         }
 
         return input;

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 
@@ -57,4 +58,25 @@ internal sealed class SdtStagedObject
 
     /// <summary>Gets the fields assigned to this object.</summary>
     public ImmutableArray<SdtStagedField> Fields { get; }
+
+    /// <summary>
+    /// Groups the fields addressed to a registered attribute (<c>_name</c>, <c>_link:i</c>) by attribute and list
+    /// position, each group in field order, charging one work unit per field: reading every position of a long list
+    /// then costs its own fields, never every field of the object again.
+    /// </summary>
+    public Dictionary<(string Attribute, int? Index), List<SdtStagedField>> FieldsByAttribute(SdtLedger ledger)
+    {
+        var groups = new Dictionary<(string Attribute, int? Index), List<SdtStagedField>>();
+        foreach (SdtStagedField field in Fields)
+        {
+            ledger.ChargeWork(1, field.Ordinal);
+            if (field.Address.Attribute is { } attribute)
+            {
+                (string, int?) key = (attribute, field.Address.AttributeIndex);
+                (groups.TryGetValue(key, out List<SdtStagedField>? group) ? group : groups[key] = []).Add(field);
+            }
+        }
+
+        return groups;
+    }
 }

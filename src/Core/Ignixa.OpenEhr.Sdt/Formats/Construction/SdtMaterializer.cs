@@ -93,9 +93,10 @@ internal sealed class SdtMaterializer
     private object Structure(SdtStagedObject staged, RmValueTypeResolution type, WebTemplateNode retained, string path, int enclosing)
     {
         object instance = type.Storage.Create();
+        Dictionary<(string Attribute, int? Index), List<SdtStagedField>> attributes = staged.FieldsByAttribute(_ledger);
         if (instance is Locatable locatable)
         {
-            Identify(staged, locatable, retained, path, enclosing);
+            Identify(staged, attributes, locatable, retained, path, enclosing);
         }
 
         foreach ((string name, List<SdtStagedObject> children) in ChildrenByAttribute(staged))
@@ -117,7 +118,7 @@ internal sealed class SdtMaterializer
             }
         }
 
-        Attributes(staged, instance, type, path, enclosing);
+        Attributes(staged, attributes, instance, type, path, enclosing);
         foreach (SdtContextDefault value in _plan.DefaultsFor(staged))
         {
             Apply(instance, type.Storage, retained, value, path, enclosing);
@@ -178,14 +179,15 @@ internal sealed class SdtMaterializer
     /// is consistent with a name that tells same-id siblings apart; explicit archetype details must keep the route's
     /// archetype and template identity.
     /// </summary>
-    private void Identify(SdtStagedObject staged, Locatable locatable, WebTemplateNode retained, string path, int enclosing)
+    private void Identify(
+        SdtStagedObject staged, Dictionary<(string Attribute, int? Index), List<SdtStagedField>> attributes, Locatable locatable, WebTemplateNode retained, string path, int enclosing)
     {
         WebTemplateRouteStep? step = staged.Role == SdtStagedObjectRole.Root ? null : staged.Step;
         locatable.ArchetypeNodeId = SdtLocatableIdentity.NodeId(_source, step);
         Archetyped? details = SdtLocatableIdentity.Details(_source, step);
         if (Has(staged, ArchetypeDetails))
         {
-            var explicitDetails = (Archetyped)ReadAttribute(staged, locatable, ArchetypeDetails, null, path, enclosing);
+            var explicitDetails = (Archetyped)ReadAttribute(staged, attributes, locatable, ArchetypeDetails, null, path, enclosing);
             CheckDetails(explicitDetails, details, step is null, Append(path, ArchetypeDetails, null), MaxOrdinal(staged, ArchetypeDetails));
             details = explicitDetails;
         }
@@ -199,7 +201,7 @@ internal sealed class SdtMaterializer
         };
         if (Has(staged, NameAttribute))
         {
-            var name = (DvText)ReadAttribute(staged, locatable, NameAttribute, null, path, enclosing);
+            var name = (DvText)ReadAttribute(staged, attributes, locatable, NameAttribute, null, path, enclosing);
             if (staged.Role == SdtStagedObjectRole.Occurrence && IsDiscriminated(staged.Node!, retained) && name.Value != derived?.Value)
             {
                 throw SdtRefusals.Refuse(SdtIssueCodes.Conflict, SdtIssueCodes.ConflictMessage, MaxOrdinal(staged, NameAttribute), Append(path, NameAttribute, null));
@@ -221,7 +223,8 @@ internal sealed class SdtMaterializer
     }
 
     /// <summary>Reads the registered attributes a staged object's fields assign (<c>_uid</c>, <c>_link:i</c>, a history's origin, ...).</summary>
-    private void Attributes(SdtStagedObject staged, object instance, RmValueTypeResolution type, string path, int enclosing)
+    private void Attributes(
+        SdtStagedObject staged, Dictionary<(string Attribute, int? Index), List<SdtStagedField>> attributes, object instance, RmValueTypeResolution type, string path, int enclosing)
     {
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var order = new List<string>();
@@ -254,20 +257,21 @@ internal sealed class SdtMaterializer
                 var list = (IList)storage.CreateContainer();
                 for (int index = 0; index < counts[name]; index++)
                 {
-                    list.Add(ReadAttribute(staged, instance, name, index, path, enclosing));
+                    list.Add(ReadAttribute(staged, attributes, instance, name, index, path, enclosing));
                 }
 
                 storage.Set(instance, list);
             }
             else
             {
-                storage.Set(instance, ReadAttribute(staged, instance, name, null, path, enclosing));
+                storage.Set(instance, ReadAttribute(staged, attributes, instance, name, null, path, enclosing));
             }
         }
     }
 
     /// <summary>Reads one registered attribute (one list position) from the fields addressed to it.</summary>
-    private object ReadAttribute(SdtStagedObject staged, object owner, string name, int? index, string path, int enclosing)
+    private object ReadAttribute(
+        SdtStagedObject staged, Dictionary<(string Attribute, int? Index), List<SdtStagedField>> attributes, object owner, string name, int? index, string path, int enclosing)
     {
         RmAttributeInfo attribute = RmTypeRegistry.TryGetByClrType(owner.GetType(), out RmTypeInfo? info) ? info.FindAttribute(name)! : throw new InvalidOperationException();
         string attributePath = Append(path, name, index);
@@ -277,7 +281,7 @@ internal sealed class SdtMaterializer
             SdtRmAttributes.NullFlavour => SdtValueSlot.Of(attribute, "DV_CODED_TEXT") is { } coded ? coded with { Node = SdtNullFlavours.Node } : null,
             _ => SdtValueSlot.Of(attribute, attribute.RmTypeName),
         }) ?? throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, MaxOrdinal(staged, name), attributePath);
-        SdtValueInput input = SdtValueInput.FromAttribute(staged, name, index, attributePath, enclosing + (attribute.IsContainer ? 2 : 1), _ledger);
+        SdtValueInput input = SdtValueInput.FromAttribute(attributes.GetValueOrDefault((name, index)) ?? [], attributePath, enclosing + (attribute.IsContainer ? 2 : 1), _ledger);
         object value = SdtValueCodec.Read(input, slot, _scope);
         if (value is DvCodedText flavour && name == SdtRmAttributes.NullFlavour && !SdtNullFlavours.IsFlavour(flavour))
         {
