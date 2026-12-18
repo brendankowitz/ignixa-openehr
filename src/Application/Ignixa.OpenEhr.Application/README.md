@@ -227,10 +227,10 @@ The refusals are applied in this order, the first that applies being the answer:
 (`PUT` only), the EHR, the target, the key (`DELETE` only). The texts are fixed and never quote a submitted value. The
 handlers find the port by a type check on the injected `IVersionedObjectStore` (`versionedObjects as IItemTagStore`): a
 store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the DataLayer test support's opt-in
-`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
-it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
-the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
-the write; a later physical delete of a target (not implemented yet) must remove the target's tags in the same lock or
+`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation. The in-memory and SQL Server
+stores implement it; SQL Server needs the `DomainPorts` migration. The store checks, atomically with each read or write,
+that the EHR exists and that the target exists in it with that kind (and, for a version target, that the version exists),
+so no handler-side check races the write; a later physical delete of a target (not implemented yet) must remove the target's tags in the same lock or
 transaction, so no tag outlives its target (and, in the in-memory store, decrement the template reference count of each
 COMPOSITION version it removes). The handler checks the EHR itself only for a `uid_based_id` that can name
 no stored target. Tags are tenant-scoped.

@@ -143,6 +143,7 @@ A binary that stores stored queries needs the `DomainPorts` migration (final num
 - **Older binaries.** An older binary with `ApplySchemaOnStartup: true` refuses to start against a database at a newer schema version, so stop or upgrade such instances before the schema is deployed.
 - **No downgrade.** `SchemaDeployer` never downgrades a database. To roll back, restore the pre-upgrade database and run the old binary against it. An old binary may instead run against the upgraded database only if you have validated that combination yourself and manage the schema externally, with auto deployment off.
 - **Least-privilege runtime principal.** Stored queries need `SELECT` and `INSERT` on `dbo.StoredQuery`; the store never updates or deletes a row. For an object-level role: `GRANT SELECT, INSERT ON OBJECT::dbo.StoredQuery TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
+- **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
 
 ## Write-side node safety
 

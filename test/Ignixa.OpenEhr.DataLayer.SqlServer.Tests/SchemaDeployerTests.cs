@@ -136,11 +136,13 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "kept", "<template/>", null, null, new DateTimeOffset(2026, 12, 11, 1, 2, 3, TimeSpan.Zero));
         await store.AddAsync(new TenantId(1), template, CancellationToken.None);
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("StoredQuery");
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("ItemTag");
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.StoredQuery;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ItemTag;")).ShouldBe(0);
         (await store.GetAsync(new TenantId(1), "kept", CancellationToken.None)).ShouldBe(template);
     }
 
@@ -158,6 +160,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "IngestionAssociation",
             "IngestionCheckpoint",
             "IngestionReceipt",
+            "ItemTag",
             "Node",
             "ObjectVersion",
             "SchemaVersion",
