@@ -31,6 +31,19 @@ internal static class RestJson
         return value.ValueKind == JsonValueKind.String ? StringValue(value) : throw new JsonException($"Property '{name}' must be a string.");
     }
 
+    /// <summary>A required string property holding an ISO 8601 date-time with an offset.</summary>
+    public static DateTimeOffset RequiredDateTimeOffset(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Required property '{name}' is missing or not a string.");
+        }
+
+        // Check the string is valid Unicode first, so the date parser never meets a lone surrogate.
+        StringValue(value);
+        return value.TryGetDateTimeOffset(out DateTimeOffset time) ? time : throw new JsonException($"Property '{name}' must be a date-time.");
+    }
+
     /// <summary>
     /// The value of a JSON string token. The reader accepts escapes that decode to invalid Unicode (an unpaired surrogate),
     /// and <see cref="JsonElement.GetString"/> then throws <see cref="InvalidOperationException"/>; this reports it as the

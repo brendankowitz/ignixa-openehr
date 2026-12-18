@@ -1,0 +1,122 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace Ignixa.OpenEhr.Client;
+
+/// <summary>
+/// The fields every AQL execution request shares, ad-hoc or stored: the checks that keep a bad value off the wire, and the
+/// JSON and query-string forms of the parameters. Argument exceptions name <c>value</c>, the setter's implicit parameter.
+/// </summary>
+internal static class AqlFields
+{
+    // The server compares query keys case-insensitively, so a parameter named like one of these is indistinguishable on GET
+    // whatever its case.
+    private static readonly string[] ReservedGetNames = ["q", "ehr_id", "offset", "fetch"];
+
+    public static IReadOnlyDictionary<string, object> NoParameters { get; } = ReadOnlyDictionary<string, object>.Empty;
+
+    /// <exception cref="ArgumentException">The value is empty or contains characters outside visible ASCII.</exception>
+    public static string? CheckEhrId(string? value)
+        => value is null || HeaderText.IsVisible(value)
+            ? value
+            : throw new ArgumentException("The EHR id must be visible ASCII to travel in a header.", nameof(value));
+
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public static int? CheckPaging(int? value)
+    {
+        if (value is int paging)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(paging, nameof(value));
+        }
+
+        return value;
+    }
+
+    /// <summary>Copies <paramref name="value"/> in the caller's order, refusing a value the wire cannot carry unambiguously.</summary>
+    /// <exception cref="ArgumentException">A value is null or of another type, or a double is not finite.</exception>
+    public static IReadOnlyDictionary<string, object> CopyParameters(IReadOnlyDictionary<string, object> value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var copy = new OrderedDictionary<string, object>(value.Count, StringComparer.Ordinal);
+        foreach ((string name, object parameter) in value)
+        {
+            copy.Add(name, parameter is string or bool or int or long or decimal or Guid || parameter is double d && double.IsFinite(d)
+                ? parameter
+                : throw new ArgumentException($"Parameter '{name}' has an unsupported value; use a string, bool, int, long, finite double, decimal or Guid.", nameof(value)));
+        }
+
+        return new ReadOnlyDictionary<string, object>(copy);
+    }
+
+    /// <summary>Writes <c>"name": value</c> for each parameter into the object the writer is inside.</summary>
+    public static void WriteParameters(Utf8JsonWriter writer, IReadOnlyDictionary<string, object> parameters)
+    {
+        foreach ((string name, object value) in parameters)
+        {
+            writer.WritePropertyName(name);
+            switch (value)
+            {
+                case string s: writer.WriteStringValue(s); break;
+                case bool b: writer.WriteBooleanValue(b); break;
+                case int i: writer.WriteNumberValue(i); break;
+                case long l: writer.WriteNumberValue(l); break;
+                case double d: writer.WriteNumberValue(d); break;
+                case decimal m: writer.WriteNumberValue(m); break;
+                case Guid g: writer.WriteStringValue(g.ToString("D")); break;
+                default: throw new InvalidOperationException("Unreachable: parameters are validated on construction.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The escaped GET query string, with its leading <c>?</c>, or empty when nothing is set: <c>q</c> (ad-hoc only),
+    /// <c>ehr_id</c>, <c>offset</c>, <c>fetch</c>, then each parameter.
+    /// </summary>
+    /// <param name="paramName">The argument the caller blames when a parameter collides with a reserved field.</param>
+    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, which GET cannot carry apart.</exception>
+    public static string ToQueryString(string? q, string? ehrId, int? offset, int? fetch, IReadOnlyDictionary<string, object> parameters, string paramName)
+    {
+        var builder = new StringBuilder();
+        Append(builder, "q", q);
+        Append(builder, "ehr_id", ehrId);
+        Append(builder, "offset", offset?.ToString(CultureInfo.InvariantCulture));
+        Append(builder, "fetch", fetch?.ToString(CultureInfo.InvariantCulture));
+        foreach ((string name, object value) in parameters)
+        {
+            if (ReservedGetNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"Parameter '{name}' collides with a reserved query field; send this request with POST.", paramName);
+            }
+
+            Append(builder, name, value switch
+            {
+                bool b => b ? "true" : "false",
+                double d => d.ToString("R", CultureInfo.InvariantCulture),
+                Guid g => g.ToString("D"),
+                IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+                _ => (string)value,
+            });
+        }
+
+        if (builder.Length > 0)
+        {
+            builder[0] = '?';
+        }
+
+        return builder.ToString();
+    }
+
+    private static void Append(StringBuilder builder, string name, string? value)
+    {
+        if (value is not null)
+        {
+            builder.Append('&').Append(Uri.EscapeDataString(name)).Append('=').Append(Uri.EscapeDataString(value));
+        }
+    }
+}

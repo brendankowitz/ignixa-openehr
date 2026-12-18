@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
 /// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions,
-/// contributions and ad-hoc AQL.
+/// contributions, ad-hoc AQL and stored queries.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -68,6 +68,7 @@ public sealed class OpenEhrClient(
     private static readonly HttpStatusCode[] Created = [HttpStatusCode.Created];
     private static readonly HttpStatusCode[] NoContent = [HttpStatusCode.NoContent];
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
@@ -260,21 +261,118 @@ public sealed class OpenEhrClient(
     {
         ArgumentNullException.ThrowIfNull(query);
         HttpRequestMessage request = Request(HttpMethod.Post, "query/aql", Json);
-        if (query.EhrId is not null)
-        {
-            request.Headers.TryAddWithoutValidation("openehr-ehr-id", query.EhrId);
-        }
-
+        EhrIdHeader(request, query.EhrId);
         request.Content = JsonContent(query.WriteTo);
         return ReadAsync(request, Ok, OpenEhrResultSet.Parse, cancellationToken);
     }
 
     /// <summary><c>GET /query/aql</c>: runs an ad-hoc query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlWithGetAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         return ReadAsync(Request(HttpMethod.Get, "query/aql" + query.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>PUT /definition/query/{name}[/{version}]?query_type=AQL</c>: stores <paramref name="aql"/> as a stored query, sent as
+    /// UTF-8 <c>text/plain</c>. The server answers a bodyless 200 whose <c>Location</c> names the version it assigned, which is
+    /// the given <paramref name="version"/>, or the next one when that is null or partial; a version that exists is a 409.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="OpenEhrResponse.Location"/> is exposed on this 200. <see cref="OpenEhrStoredQueryVersion"/> names the assigned
+    /// version only when that <c>Location</c>, resolved against the request URI, is this client's own
+    /// <c>{address}definition/query/{name}/{version}</c> with exactly one segment after the name; otherwise its properties are null.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="qualifiedName"/> or <paramref name="version"/> is blank, <c>.</c> or <c>..</c>, or <paramref name="aql"/>
+    /// is blank or cannot be encoded as UTF-8 (an unpaired surrogate). Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrResponse<OpenEhrStoredQueryVersion>> StoreQueryAsync(string qualifiedName, string aql, string? version = null, CancellationToken cancellationToken = default)
+    {
+        string path = "definition/query/" + PathSegment.EscapeNonBlank(qualifiedName, nameof(qualifiedName));
+        if (version is not null)
+        {
+            path += "/" + PathSegment.EscapeNonBlank(version, nameof(version));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(aql);
+        byte[] body;
+        try
+        {
+            body = StrictUtf8.GetBytes(aql);
+        }
+        catch (EncoderFallbackException)
+        {
+            // Not quoted: the query text can carry patient identifiers.
+            throw new ArgumentException("The query is not valid Unicode: it holds an unpaired surrogate.", nameof(aql));
+        }
+
+        HttpRequestMessage request = Request(HttpMethod.Put, path + "?query_type=AQL", Json);
+        request.Content = new ByteArrayContent(body);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("text/plain") { CharSet = "utf-8" };
+        return SendAsync(
+            request,
+            Ok,
+            (metadata, _, _) => new OpenEhrResponse<OpenEhrStoredQueryVersion>(metadata, OpenEhrStoredQueryVersion.FromLocation(metadata.Location, _address.BaseUri, qualifiedName)),
+            cancellationToken,
+            locationOnOk: true);
+    }
+
+    /// <summary>
+    /// <c>GET /definition/query[/{name_pattern}]</c>: every stored version, or those the server matches to
+    /// <paramref name="namePattern"/>, sent as one path segment.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="namePattern"/> is blank, <c>.</c> or <c>..</c>.</exception>
+    public Task<OpenEhrResponse<IReadOnlyList<OpenEhrStoredQuery>>> ListStoredQueriesAsync(string? namePattern = null, CancellationToken cancellationToken = default)
+        => ReadAsync(
+            Request(HttpMethod.Get, "definition/query" + (namePattern is null ? string.Empty : "/" + PathSegment.EscapeNonBlank(namePattern, nameof(namePattern))), Json),
+            Ok,
+            OpenEhrStoredQuery.ParseList,
+            cancellationToken);
+
+    /// <summary>
+    /// <c>GET /definition/query/{name}/{version}</c>: one definition. A partial <paramref name="version"/> (<c>1</c>, <c>1.2</c>)
+    /// resolves to the highest match, and <see cref="OpenEhrStoredQuery.Version"/> names the one found.
+    /// </summary>
+    /// <exception cref="ArgumentException">An argument is blank, <c>.</c> or <c>..</c>.</exception>
+    public Task<OpenEhrResponse<OpenEhrStoredQuery>> GetStoredQueryAsync(string qualifiedName, string version, CancellationToken cancellationToken = default)
+        => ReadAsync(
+            Request(HttpMethod.Get, "definition/query/" + PathSegment.EscapeNonBlank(qualifiedName, nameof(qualifiedName)) + "/" + PathSegment.EscapeNonBlank(version, nameof(version)), Json),
+            Ok,
+            OpenEhrStoredQuery.Parse,
+            cancellationToken);
+
+    /// <summary>
+    /// <c>POST /query/{name}[/{version}]</c>: runs a stored query, scoped by the <c>openehr-ehr-id</c> header when
+    /// <see cref="OpenEhrStoredQueryRequest.EhrId"/> is set. The server requires <c>offset</c>, <c>fetch</c> and
+    /// <c>query_parameters</c>, so an unset offset is sent as 0 and no parameters as an empty object.
+    /// </summary>
+    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set; use GET to leave it to the server.</exception>
+    public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ByteArrayContent content = JsonContent(request.WriteTo);
+        HttpRequestMessage message = Request(HttpMethod.Post, request.Path, Json);
+        EhrIdHeader(message, request.EhrId);
+        message.Content = content;
+        return ReadAsync(message, Ok, OpenEhrResultSet.Parse, cancellationToken);
+    }
+
+    /// <summary><c>GET /query/{name}[/{version}]</c>: runs a stored query with everything in the query string.</summary>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case.</exception>
+    public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryWithGetAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return ReadAsync(Request(HttpMethod.Get, request.Path + request.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
+    }
+
+    private static void EhrIdHeader(HttpRequestMessage request, string? ehrId)
+    {
+        if (ehrId is not null)
+        {
+            request.Headers.TryAddWithoutValidation("openehr-ehr-id", ehrId);
+        }
     }
 
     private static string EhrPath(string ehrId) => "ehr/" + Segment(ehrId, nameof(ehrId));
@@ -282,18 +380,8 @@ public sealed class OpenEhrClient(
     private static string VersionedCompositionPath(string ehrId, string versionedObjectUid)
         => EhrPath(ehrId) + "/versioned_composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid));
 
-    // An escaped single path segment. Dot segments survive escaping and would be collapsed by URI normalisation,
-    // silently addressing a different resource, so they are refused.
-    private static string Segment(string value, string paramName)
-    {
-        ArgumentNullException.ThrowIfNull(value, paramName);
-        if (value.Length == 0 || value is "." or "..")
-        {
-            throw new ArgumentException("The value cannot be empty or a dot segment.", paramName);
-        }
-
-        return Uri.EscapeDataString(value);
-    }
+    // An escaped single path segment; dot segments are refused (see PathSegment).
+    private static string Segment(string value, string paramName) => PathSegment.Escape(value, paramName);
 
     private static string VersionAtTime(DateTimeOffset? versionAtTime)
         => versionAtTime is { } time ? "?version_at_time=" + Uri.EscapeDataString(time.ToString(VersionAtTimeFormat, CultureInfo.InvariantCulture)) : string.Empty;
@@ -431,7 +519,8 @@ public sealed class OpenEhrClient(
         HttpRequestMessage request,
         HttpStatusCode[] expected,
         Func<OpenEhrResponse, byte[], MediaTypeHeaderValue?, TResult> complete,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool locationOnOk = false)
     {
         using (request)
         {
@@ -457,7 +546,7 @@ public sealed class OpenEhrClient(
             }
 
             // A body too large to read still has one.
-            var metadata = new OpenEhrResponse(response, request.RequestUri!, hasBody: body is not { Length: 0 });
+            var metadata = new OpenEhrResponse(response, request.RequestUri!, hasBody: body is not { Length: 0 }, locationOnOk);
             if (body is null)
             {
                 throw OpenEhrApiException.BodyTooLarge(request.Method, metadata);

@@ -11,11 +11,11 @@ namespace Ignixa.OpenEhr.Client;
 /// <summary>The status and openEHR metadata headers of a successful response.</summary>
 public class OpenEhrResponse
 {
-    internal OpenEhrResponse(HttpResponseMessage response, Uri requestUri, bool hasBody)
+    internal OpenEhrResponse(HttpResponseMessage response, Uri requestUri, bool hasBody, bool locationOnOk = false)
     {
         StatusCode = response.StatusCode;
         ETag = ReadETag(response.Headers);
-        Location = response.StatusCode == HttpStatusCode.Created && response.Headers.Location is { } location
+        Location = (response.StatusCode == HttpStatusCode.Created || (locationOnOk && response.StatusCode == HttpStatusCode.OK)) && response.Headers.Location is { } location
             ? (location.IsAbsoluteUri ? location : new Uri(requestUri, location))
             : null;
         LastModified = response.Content.Headers.LastModified;
@@ -47,7 +47,10 @@ public class OpenEhrResponse
     /// </summary>
     public string? ETag { get; }
 
-    /// <summary>The absolute URI of the created resource; only set for 201 Created, the one status that defines it.</summary>
+    /// <summary>
+    /// The absolute URI of the created resource: set for 201 Created and for the stored-query PUT's 200 (see
+    /// <see cref="OpenEhrClient.StoreQueryAsync"/>), the statuses where the specification defines it; null otherwise.
+    /// </summary>
     public Uri? Location { get; }
 
     public DateTimeOffset? LastModified { get; }
