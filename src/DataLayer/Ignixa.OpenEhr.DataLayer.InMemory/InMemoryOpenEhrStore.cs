@@ -465,6 +465,17 @@ public sealed class InMemoryOpenEhrStore :
             cancellationToken);
 
     /// <summary>
+    /// Returns, for <paramref name="tenantId"/>, the receipts the purges' owner discovery examined (summed over purges) and
+    /// the number of sources the last purge's owner tracking held. For tests: a purge with no candidate source examines no
+    /// receipt, and owner tracking holds the purge's candidate sources only, never the tenant's.
+    /// </summary>
+    internal (int ReceiptsVisited, int TrackedSources) PurgeOwnerDiscovery(TenantId tenantId)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        return (_tenants.GetValueOrDefault(tenantId) ?? NoData).PurgeOwnerDiscovery();
+    }
+
+    /// <summary>
     /// Returns how often a tombstone lookup of <paramref name="tenantId"/> walked the stored digests. For tests: a lookup
     /// probes by membership only, so this stays zero however many digests are kept.
     /// </summary>

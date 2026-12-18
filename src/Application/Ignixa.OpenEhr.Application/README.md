@@ -551,7 +551,10 @@ answers 501 for it. Before it may:
 - keep the tombstones (tenant, target kind, EHR id, composition uid, time, actor, reason) and their digests of both kinds
   (tenant, key id, HMAC, kind; indexed for the lookup by tenant, key id and HMAC, so a lookup costs one indexed seek per
   digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
-  transaction for the purge's candidate sources only, and the reserved ids (tenant, EHR id or versioned object
+  transaction for the purge's candidate sources only, by indexed seeks (receipts and associations by tenant and source
+  resource, subject links by subject key). The in-memory store keeps no receipt index by source, so its owner discovery
+  scans every receipt of the tenant under the lock whenever a candidate stays unowned (that is, whenever the purge writes a
+  resource digest), and none when the purge has no candidate, and the reserved ids (tenant, EHR id or versioned object
   uid) that `CommitAsync`'s existence checks consult, answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
 - take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so

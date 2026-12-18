@@ -10,7 +10,7 @@
     <PackageReference Include="Autofac" />
   </ItemGroup>
 
-  <!-- ProtectionOwners, TaggedTargets and TombstoneDigestEnumerations: tests assert what no port shows (no entry left behind; no digest scan). -->
+  <!-- ProtectionOwners, TaggedTargets, TombstoneDigestEnumerations and PurgeOwnerDiscovery: tests assert what no port shows (no entry left behind; no digest scan). -->
   <ItemGroup>
     <InternalsVisibleTo Include="Ignixa.OpenEhr.DataLayer.InMemory.Tests" />
     <InternalsVisibleTo Include="Ignixa.OpenEhr.Application.Tests" />

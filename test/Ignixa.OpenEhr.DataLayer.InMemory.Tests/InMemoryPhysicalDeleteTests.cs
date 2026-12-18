@@ -104,6 +104,50 @@ public sealed class InMemoryPhysicalDeleteTests
         store.TombstoneDigestEnumerations(Tenant).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task GivenManyReceiptsAndAPurgeWithNoCandidateSource_WhenItRuns_ThenOwnerDiscoveryVisitsNoReceiptAndTracksNothing()
+    {
+        var store = new InMemoryOpenEhrStore(new HmacSourceKeyDigester(new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey)), TimeProvider.System);
+        Guid ehrId = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+        for (int i = 0; i < 10; i++)
+        {
+            await CommitAsyncWithSource(store, ehrId, Guid.NewGuid(), OpenEhrTestWrites.SourceVersion($"obs-{i}", "1"));
+        }
+
+        var unsourced = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.CreateComposition(ehrId, unsourced, OpenEhrTestRm.At(1)));
+        Guid bareEhr = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(bareEhr, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+
+        (await store.PurgeAsync(Tenant, PurgeTarget.Composition(ehrId, unsourced), Audit, 100, CancellationToken.None)).ShouldBeOfType<PurgeResult.Purged>();
+        store.PurgeOwnerDiscovery(Tenant).ShouldBe((ReceiptsVisited: 0, TrackedSources: 0));
+        (await store.PurgeAsync(Tenant, PurgeTarget.Ehr(bareEhr), Audit, 100, CancellationToken.None)).ShouldBeOfType<PurgeResult.Purged>();
+        store.PurgeOwnerDiscovery(Tenant).ShouldBe((ReceiptsVisited: 0, TrackedSources: 0));
+    }
+
+    [Fact]
+    public async Task GivenManyUnrelatedReceipts_WhenAPurgedSourceIsOwnedByAnotherReceipt_ThenOwnerTrackingHoldsOnlyThatCandidate()
+    {
+        var store = new InMemoryOpenEhrStore(new HmacSourceKeyDigester(new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey)), TimeProvider.System);
+        Guid ehrId = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+        for (int i = 0; i < 10; i++)
+        {
+            await CommitAsyncWithSource(store, ehrId, Guid.NewGuid(), OpenEhrTestWrites.SourceVersion($"unrelated-{i}", "1"));
+        }
+
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        await CommitAsyncWithSource(store, ehrId, first, OpenEhrTestWrites.SourceVersion("obs-1", "1"));
+        await CommitAsyncWithSource(store, ehrId, second, OpenEhrTestWrites.SourceVersion("obs-1", "2"));
+
+        PurgeTombstone tombstone = (await store.PurgeAsync(Tenant, PurgeTarget.Composition(ehrId, second), Audit, 100, CancellationToken.None))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        tombstone.SourceKeys.ShouldBeEmpty();
+        store.PurgeOwnerDiscovery(Tenant).TrackedSources.ShouldBe(1);
+    }
+
     private static async Task CommitAsyncWithSource(InMemoryOpenEhrStore store, Guid ehrId, Guid composition, SourceVersionKey source) =>
         (await store.CommitAsync(
             Tenant,

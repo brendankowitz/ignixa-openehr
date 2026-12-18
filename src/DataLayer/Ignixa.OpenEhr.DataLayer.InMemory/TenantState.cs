@@ -70,6 +70,11 @@ internal sealed class TenantState
     private readonly Dictionary<Guid, (Guid EhrId, VersionedObjectKind Kind, PurgeTombstone Tombstone)> _purgedObjects = [];
     private readonly TombstoneDigestIndex _tombstoneDigests = new();
 
+    // For tests (PurgeOwnerDiscovery): the receipts the owner discovery examined, summed over the tenant's purges, and the
+    // sources the last purge's owner tracking held.
+    private int _ownerScanReceiptsVisited;
+    private int _lastOwnerTrackingSize;
+
     public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
     {
         lock (_gate)
@@ -696,6 +701,15 @@ internal sealed class TenantState
         }
     }
 
+    // The owner discovery's receipts examined (summed over purges) and the last purge's tracked sources (for tests).
+    public (int ReceiptsVisited, int TrackedSources) PurgeOwnerDiscovery()
+    {
+        lock (_gate)
+        {
+            return (_ownerScanReceiptsVisited, _lastOwnerTrackingSize);
+        }
+    }
+
     // How often a lookup walked the stored digests (for tests: never).
     public int TombstoneDigestEnumerations()
     {
@@ -803,10 +817,16 @@ internal sealed class TenantState
     // whose committed receipts it removes, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a
     // surviving owner (an association or a committed receipt the purge does not remove, or, for a Patient, a subject link
     // that survives the purge) is not erased: its digest would make ingestion refuse the source for the data that survives.
-    // The candidates come first; ownership is then looked up for them alone (nothing when there are none), so the cost
-    // follows the purge's own sources, not the tenant's.
+    // The candidates come first, and ownership is tracked for them alone. With no candidate, nothing is looked up and no
+    // receipt is visited. Otherwise each candidate's association and subject link are looked up directly, and when some
+    // candidate is still unowned the tenant's receipts are scanned (the in-memory store keeps no index of receipts by
+    // source resource) until every candidate is found owned. So the scan visits every receipt of the tenant, under the
+    // lock, whenever at least one candidate stays unowned, that is whenever the purge writes a resource digest; it stops
+    // early only when the last unowned candidate is found owned. (PlanPurge's receipt selection and the pending check
+    // visit every receipt too; a SQL store answers all three with indexed seeks.)
     private SourceResourceKey[] ErasedSources(PurgeTarget target, StoredVersionedObject[] objects, PurgePlan plan)
     {
+        _lastOwnerTrackingSize = 0;
         HashSet<SourceResourceKey> candidates =
         [
             .. plan.Associations,
@@ -834,6 +854,7 @@ internal sealed class TenantState
                 break;
             }
 
+            _ownerScanReceiptsVisited++;
             if (receipt.State == ReceiptState.Committed
                 && candidates.Contains(receipt.Key.Resource)
                 && !removedReceipts.Contains(receipt.Key))
@@ -842,6 +863,7 @@ internal sealed class TenantState
             }
         }
 
+        _lastOwnerTrackingSize = owned.Count;
         return [.. candidates.Where(key => !owned.Contains(key))];
     }
 
