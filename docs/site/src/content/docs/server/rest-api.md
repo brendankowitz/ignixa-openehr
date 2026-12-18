@@ -44,6 +44,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Implemented |
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
@@ -54,7 +55,7 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 - `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
 - `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
 
-Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, physical delete and the demographic API.
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, physical delete and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
@@ -374,7 +375,7 @@ gives the reasons.
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
-| Tags and directory | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. `/directory` is not mapped. |
+| Tags | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |

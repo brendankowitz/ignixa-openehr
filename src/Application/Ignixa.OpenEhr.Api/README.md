@@ -479,7 +479,9 @@ accepts no body and does not check `Accept`.
 POST and PUT return the committed version's weak `ETag`, `Last-Modified`, and a `Location` under the requested base
 pointing to the exact version. A 200 GET uses the selected directory version's `ETag` and `Last-Modified`, even for a
 subfolder, and has no `Location`. An absent, empty or `/` path selects the root; otherwise use slash-separated folder
-names matched case-sensitively. A repeated `path` is 400; a missing EHR, directory, version or path is 404.
+names matched case-sensitively. The decoded `path` is limited to 1024 UTF-8 bytes and
+`OpenEhr:Application:DirectoryGuardrails:MaxDepth` segments (excluding one optional slash at each end).
+A repeated or over-limit `path` is 400; a missing EHR, directory, version or path is 404.
 
 PUT and DELETE require a single version UID in `If-Match` (400 if missing or malformed). A stale or wrong-object value
 returns 412 with the latest weak `ETag` and no `Location`. DELETE of an already deleted directory is 400; PUT with the

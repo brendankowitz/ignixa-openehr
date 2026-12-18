@@ -382,6 +382,37 @@ public sealed class DirectoryEndpointsTests
         (await duplicate.ShouldBeOpenEhrErrorAsync(409)).ShouldBe("The EHR already has a directory.");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenDirectoryPathLimits_WhenReading_ThenOnlyOverLimitPathsAreRejectedBeforeDispatch(bool exact)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests))
+            .WithSetting("OpenEhr:Application:DirectoryGuardrails:MaxDepth", "2");
+        using HttpClient client = factory.CreateClient();
+        string uri = await NewDirectoryUriAsync(client);
+        using HttpResponseMessage created = await client.SendJsonAsync(HttpMethod.Post, uri, Root);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        string target = exact ? $"{uri}/{created.ETagUid()}" : uri;
+
+        foreach (string path in new[] { "/a/b/", new string('\u00e9', 512) })
+        {
+            using HttpResponseMessage atLimit = await client.GetAsync($"{target}?path={Uri.EscapeDataString(path)}");
+            (await atLimit.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The directory has no folder at this path.");
+        }
+
+        requests.Clear();
+        foreach (string path in new[] { "/a//b/", new string('\u00e9', 513) })
+        {
+            using HttpResponseMessage overLimit = await client.GetAsync($"{target}?path={Uri.EscapeDataString(path)}");
+            (await overLimit.ShouldBeOpenEhrErrorAsync(400)).ShouldBe("The path parameter exceeds the directory path limits.");
+        }
+
+        requests.ShouldBeEmpty();
+    }
+
     private static async Task CheckReadAsync(HttpClient client, string uri, string name, string uid, DateTimeOffset committed)
     {
         using HttpResponseMessage read = await client.GetAsync(uri);

@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
@@ -27,6 +28,7 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 internal static class DirectoryEndpoints
 {
     private const string DirectorySegment = "directory";
+    private const int MaxPathUtf8Bytes = 1024;
     private const string Json = OpenEhrMediaTypes.Json;
     private const string Xml = OpenEhrMediaTypes.Xml;
     private const OpenEhrProblemContext WriteContext = OpenEhrProblemContext.DirectoryChange | OpenEhrProblemContext.UnprocessableAsBadRequest;
@@ -156,8 +158,9 @@ internal static class DirectoryEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        [FromServices] DirectoryGuardrailOptions guardrails,
         CancellationToken cancellationToken) =>
-        GetAsync(ehrIdText, null, context, tenant, mediator, cancellationToken);
+        GetAsync(ehrIdText, null, context, tenant, mediator, guardrails, cancellationToken);
 
     private static Task<IResult> GetExactAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
@@ -165,8 +168,9 @@ internal static class DirectoryEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        [FromServices] DirectoryGuardrailOptions guardrails,
         CancellationToken cancellationToken) =>
-        GetAsync(ehrIdText, versionUidText, context, tenant, mediator, cancellationToken);
+        GetAsync(ehrIdText, versionUidText, context, tenant, mediator, guardrails, cancellationToken);
 
     private static async Task<IResult> GetAsync(
         string ehrIdText,
@@ -174,6 +178,7 @@ internal static class DirectoryEndpoints
         HttpContext context,
         TenantContext tenant,
         IMediator mediator,
+        DirectoryGuardrailOptions guardrails,
         CancellationToken cancellationToken)
     {
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
@@ -205,8 +210,14 @@ internal static class DirectoryEndpoints
             return OpenEhrErrorResult.Of(StatusCodes.Status400BadRequest, "The path parameter must occur at most once.");
         }
 
+        string? pathText = path.Count == 0 ? null : path[0];
+        if (pathText is not null && ExceedsPathLimits(pathText, guardrails.MaxDepth))
+        {
+            return OpenEhrErrorResult.Of(StatusCodes.Status400BadRequest, "The path parameter exceeds the directory path limits.");
+        }
+
         OpenEhrResult<DirectoryView> result = await mediator.SendAsync(
-            new GetDirectoryQuery(tenant.TenantId, ehrId.Value, versionUidText, atTime, path.Count == 0 ? null : path[0]),
+            new GetDirectoryQuery(tenant.TenantId, ehrId.Value, versionUidText, atTime, pathText),
             cancellationToken);
         if (!result.IsSuccess)
         {
@@ -217,6 +228,20 @@ internal static class DirectoryEndpoints
         return selected.IsDeleted
             ? TypedResults.NoContent()
             : VersionResults.Read(context, selected.Version, selected.Folder ?? throw new InvalidOperationException("The selected directory version has no folder."));
+    }
+
+    private static bool ExceedsPathLimits(string path, int maxDepth)
+    {
+        if (path.Length > MaxPathUtf8Bytes || Encoding.UTF8.GetByteCount(path) > MaxPathUtf8Bytes)
+        {
+            return true;
+        }
+
+        // Match the lookup's optional outer slashes without normalizing the path sent to Application.
+        ReadOnlySpan<char> relative = path.AsSpan();
+        relative = !relative.IsEmpty && relative[0] == '/' ? relative[1..] : relative;
+        relative = !relative.IsEmpty && relative[^1] == '/' ? relative[..^1] : relative;
+        return !relative.IsEmpty && relative.Count('/') >= maxDepth;
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem, OpenEhrProblemContext context = OpenEhrProblemContext.None) =>
