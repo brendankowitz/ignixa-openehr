@@ -1101,13 +1101,16 @@ In order:
    tenant, the `templateId` and the conversion), with nothing read or written.
 7. Physical delete (**Admin: physical delete**, *Ingestion of an erased source*): a store that keeps tombstones refuses
    a source a purge erased, by its version or resource digest, and a new EHR for an erased Patient; the answer is 409
-   with a fixed text that names no source, nothing written, never planned again. A root with a logical id but no version
-   id states its resource key (`ContributionWrite.IngestedSource`), so the store checks it too. A purge between an
-   attempt's reads and its commit (an EHR, composition, association or receipt gone) never throws: the attempt is
-   planned again (within the 3 attempts, then the 409 for contention; an association naming another EHR than the one
-   the subject lookup found is read again, and is the 422 only while it still stands as read), a replay whose receipt went with the purge goes on
-   as for no receipt, and a composition purged right after its commit is answered by the replan when the commit recorded
-   a receipt and with a fixed 404 when it did not (committing it again would re-create the erased data).
+   with a fixed text that names no source, nothing written, never planned again. A root with a logical id but no
+   version id states its resource key (`ContributionWrite.IngestedSource`), so the store checks it too. A purge
+   between an attempt's reads and its commit (an EHR, composition, association or receipt gone) never throws: the
+   attempt is planned again (within the 3 attempts, then the 409 for contention; an association naming another EHR
+   than the one the subject lookup found is read again, and is the 422 only while it still stands as read), a replay
+   whose receipt went with the purge goes on as for no receipt (the receipt is read again after the version it would
+   return, and a replay is answered only while it is still committed to the same contribution, so a contribution a
+   purge trimmed to one surviving composition is never replayed under the receipt that went with the trim), and a
+   composition purged right after its commit is answered by the replan when the commit recorded a receipt and with a
+   fixed 404 when it did not (committing it again would re-create the erased data).
 
 An admitted conversion that maps nothing (a composition without content) is not refused: when the normal commit checks
 pass, `$commit` persists it as an empty composition (201 when it creates the composition, 200 when it updates or

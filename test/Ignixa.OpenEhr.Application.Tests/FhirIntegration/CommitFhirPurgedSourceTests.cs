@@ -10,6 +10,7 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 using static Ignixa.OpenEhr.Application.Tests.FhirIntegration.FhirIntegrationHarness;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
@@ -211,6 +212,35 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenAReceiptWithTwoCompositionsOneOfThemPurgedAfterTheReceiptRead_WhenReplayed_ThenTheSurvivorIsNotReplayedAndItIsAnsweredAsPurged()
+    {
+        // One receipt-bearing contribution created two compositions for the Patient (the storage contract allows it; it is
+        // not replayable as such). A purge of one of them after the replay read the receipt trims the contribution to the
+        // other and removes the receipt with it: the survivor now looks like a replayable shape, but the receipt it would be
+        // attributed to is gone, so the commit goes on as for a source without one and the store refuses the erased version.
+        Guid ehrId = await CreatePatientEhrAsync();
+        var purged = Guid.NewGuid();
+        var survivor = Guid.NewGuid();
+        DateTimeOffset time = _harness.Time.GetUtcNow();
+        (await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.Contribution(
+                ehrId,
+                time,
+                [ForPatient(OpenEhrTestWrites.CreateCompositionVersion(purged, time)), ForPatient(OpenEhrTestWrites.CreateCompositionVersion(survivor, time))]),
+            new IngestionWrite(Receipt("2"), null, checkpoint: null),
+            CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+        _ingestion.AfterNextReceiptRead(() => PurgeCompositionAsync(ehrId, purged));
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body());
+
+        result.IsSuccess.ShouldBeFalse($"the survivor must not be replayed as the receipt's, but was answered {(result.IsSuccess ? result.Value.Outcome : null)}");
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
+        (await _harness.Store.GetReceiptAsync(Tenant, Receipt("2"), CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.GetLatestVersionAsync(Tenant, ehrId, survivor, CancellationToken.None)).ShouldNotBeNull("the survivor's data stays");
+    }
+
+    [Fact]
     public async Task GivenAReceiptCommittedConcurrentlyAndThenPurged_WhenTheCommitMeetsItAndReplays_ThenItIsReplannedAndAnsweredAsPurged()
     {
         // Another writer commits the very version after this commit's association read, so the store answers the receipt
@@ -293,6 +323,13 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
     private static SourceVersionKey Receipt(string versionId) => new(ResourceKey, versionId);
 
     private static Guid ObjectUid(CommitFhirView view) => Guid.Parse(view.VersionUid.ObjectIdPart);
+
+    // The composition's feeder audit names this source's version 2 and the Patient, as $commit's own would.
+    private static VersionWrite ForPatient(VersionWrite version)
+    {
+        ((Composition)version.Data!).FeederAudit = FhirSourceFeederAudit.Create(SourceBaseUrl, ResourceKey.ResourceType, LogicalId, "2", Patient);
+        return version;
+    }
 
     private CommitFhirHandler Handler(IVersionedObjectStore versionedObjects)
     {
