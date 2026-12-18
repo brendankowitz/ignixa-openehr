@@ -15,11 +15,12 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Construction;
 /// Keeps a whole-occurrence fragment on its template routes (design section 6, canonical fragments: "no escape from
 /// ... extra unmatched structure"). Every element of an attribute a child route passes is matched as the emitter
 /// matches fields (<see cref="SdtRouteMatch"/>): an occurrence of one child node or a level the template collapses;
-/// every LOCATABLE matched keeps its route's node id and admits only archetype details that keep the route's identity;
-/// and no LOCATABLE sits in an attribute no route passes or matches no route. Unlike the emitter it does not require
-/// what only fields need (list order, derived names of collapsed levels, every member accounted): that is what the
-/// fragment carries. Values and other non-locatable members are the fragment's own; their constraints are template
-/// validation's. Iterative, each element and attribute charged as work.
+/// every LOCATABLE matched keeps its route's node id and admits only archetype details that keep the route's identity.
+/// A LOCATABLE no route reaches is admitted only where the operational template itself admits it, an attribute it
+/// leaves open or a child constraint of its node id (the web template retains only what fields can address); what
+/// lies below such an object is template validation's. Unlike the emitter it does not require what only fields need
+/// (list order, derived names of collapsed levels, every member accounted): that is what the fragment carries. Values
+/// and other non-locatable members are the fragment's own. Iterative, each element and attribute charged as work.
 /// </summary>
 internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate source, SdtLedger ledger)
 {
@@ -86,7 +87,7 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
                             children.Add(next);
                         }
                     }
-                    else if (element is null or Locatable)
+                    else if (element is null || (element is Locatable unmatched && !Permits(frame.Step, group.Key, unmatched)))
                     {
                         throw Off(elementPath);
                     }
@@ -96,7 +97,7 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
             ledger.ChargeWork(info.Attributes.Count);
             foreach (RmAttributeInfo attribute in info.Attributes)
             {
-                if (!routed.Contains(attribute.Name) && FirstLocatable(attribute.Get(frame.Value)) is { } at)
+                if (!routed.Contains(attribute.Name) && Forbidden(frame.Value, frame.Step, attribute) is { } at)
                 {
                     throw Off(frame.Path.Then(attribute.Name, attribute.IsContainer ? at : null));
                 }
@@ -154,18 +155,21 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
     private static List<(WebTemplateNode Node, int Step)> Routes(WebTemplateNode node) =>
         node.Kind == WebTemplateNodeKind.ElementValue ? [] : [.. node.Children.Select(child => (child, 0))];
 
-    /// <summary>The list position of the first LOCATABLE in <paramref name="member"/> (0 for a single one), or <see langword="null"/>.</summary>
-    private int? FirstLocatable(object? member)
+    /// <summary>
+    /// The list position (0 for a single value) of the first LOCATABLE in an attribute no route passes that the template
+    /// does not permit there (see <see cref="Permits"/>), or <see langword="null"/>.
+    /// </summary>
+    private int? Forbidden(object value, WebTemplateRouteStep step, RmAttributeInfo attribute)
     {
-        switch (member)
+        switch (attribute.Get(value))
         {
-            case Locatable:
-                return 0;
+            case Locatable locatable:
+                return Permits(step, attribute.Name, locatable) ? null : 0;
             case IList list:
                 ledger.ChargeWork(list.Count);
                 for (int index = 0; index < list.Count; index++)
                 {
-                    if (list[index] is Locatable)
+                    if (list[index] is Locatable item && !Permits(step, attribute.Name, item))
                     {
                         return index;
                     }
@@ -176,6 +180,52 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
                 return null;
         }
     }
+
+    /// <summary>
+    /// True when the operational template admits <paramref name="locatable"/> in <paramref name="attribute"/> of the
+    /// object <paramref name="step"/> reaches although the web template gives it no route (the generator retains only
+    /// what fields can address): the owner's effective constraint leaves the attribute open (declares nothing for it),
+    /// or one of its child constraints admits it (an archetype slot, or the same node or archetype id and a conforming
+    /// RM type). A prohibited attribute (existence 0..0) admits none. What lies below an admitted object has no route to
+    /// check; template validation covers it.
+    /// </summary>
+    private bool Permits(WebTemplateRouteStep step, string attribute, Locatable locatable)
+    {
+        if (step.Effective is not { } owner)
+        {
+            return true;
+        }
+
+        IReadOnlyList<CAttribute> constraints = owner.FindAttributes(attribute);
+        if (constraints.Count == 0)
+        {
+            return true;
+        }
+
+        RmTypeRegistry.TryGetByClrType(locatable.GetType(), out RmTypeInfo? info);
+        foreach (CAttribute constraint in constraints)
+        {
+            ledger.ChargeWork(1 + constraint.Children.Count);
+            if (constraint.Existence.Upper is { } upper && (constraint.Existence.UpperIncluded ? upper : upper - 1) <= 0)
+            {
+                return false;
+            }
+
+            foreach (CObject child in constraint.Children)
+            {
+                bool sameNode = child.NodeId == locatable.ArchetypeNodeId || (child is CArchetypeRoot root && root.ArchetypeId == locatable.ArchetypeNodeId);
+                if (child is ArchetypeSlot || (sameNode && info is not null && Conforms(info, child.RmTypeName)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Conforms(RmTypeInfo info, string rmType) =>
+        RmTypeRegistry.TryGet(rmType, out RmTypeInfo? declared) ? info.Conforms(declared.RmGenericName) : info.Conforms(rmType);
 
     private static SdtRefusalException Mismatch(SdtRmPathNode path, int? ordinal) =>
         SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal, path.ToString());

@@ -29,7 +29,6 @@ public class CompositionFragmentRouteTests
         { "extra element", "/content[0]/data/events[0]/data/items[1]" },
         { "element node id", "/content[0]/data/events[0]/data/items[0]" },
         { "details below the root", "/content[0]/data/events[0]/data/items[0]/archetype_details" },
-        { "unrouted protocol", "/content[0]/protocol" },
     };
 
     [Theory]
@@ -56,9 +55,6 @@ public class CompositionFragmentRouteTests
                 break;
             case "details below the root":
                 element["archetype_details"] = JsonNode.Parse("""{ "_type": "ARCHETYPED", "archetype_id": { "_type": "ARCHETYPE_ID", "value": "openEHR-EHR-ELEMENT.evil.v1" }, "rm_version": "1.1.0" }""");
-                break;
-            case "unrouted protocol":
-                raw["protocol"] = JsonNode.Parse("""{ "_type": "ITEM_TREE", "archetype_node_id": "at9999", "name": { "_type": "DV_TEXT", "value": "Protocol" } }""");
                 break;
         }
 
@@ -88,6 +84,41 @@ public class CompositionFragmentRouteTests
         SdtIssue refusal = ReadFlat(nested, flat.ToJsonString()).Refused();
 
         (refusal.Code, refusal.Path).ShouldBe(("template-mismatch", "/content[0]/items[0]/activities[0]/description/items[1]/archetype_details"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenALocatableInAnAttributeTheOperationalTemplateLeavesOpen_WhenRoundTripped_ThenItsOwnerIsAFragment(bool structured)
+    {
+        // The section declares no attributes: its items are open, and the web template has no route into them.
+        WebTemplate template = Template(OptFixtures.ClinicalContentValidation);
+        Rm.Composition composition = Parse(Text("cnf-compositions/compositions/CANONICAL_JSON/clinical_content_validation__full.json"));
+        composition.Content = [composition.Content![0]];
+
+        string written = structured ? WriteStructured(template, composition) : WriteFlat(template, composition);
+
+        Canonical((structured ? ReadStructured(template, written) : ReadFlat(template, written)).Accepted()).ShouldBe(Canonical(composition));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAStructureTheOperationalTemplateConstrainsToAnotherNode_WhenWritten_ThenUnrepresentable(bool structured)
+    {
+        // The evaluation's data is constrained to at0001 with nothing below it, so the web template has no route into it.
+        WebTemplate template = Template(OptFixtures.ClinicalContentValidation);
+        Rm.Composition composition = Parse(Text("cnf-compositions/compositions/CANONICAL_JSON/clinical_content_validation__full.json"));
+        composition.Content = [composition.Content![1]];
+        string flat = WriteFlat(template, composition);
+        Canonical(ReadFlat(template, flat).Accepted()).ShouldBe(Canonical(composition));
+        ((Evaluation)composition.Content[0]).Data!.ArchetypeNodeId = "at9999";
+
+        WriteRefusal(template, composition, structured).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data"));
+        JsonObject document = JsonNode.Parse(flat)!.AsObject();
+        string fragment = document.Select(property => property.Key).Single(key => key.EndsWith("|raw", StringComparison.Ordinal) && !key.Contains("/_", StringComparison.Ordinal));
+        document[fragment]!["data"]!["archetype_node_id"] = "at9999";
+        (ReadFlat(template, document.ToJsonString()).Refused().Code, ReadFlat(template, document.ToJsonString()).Refused().Path).ShouldBe(("template-mismatch", "/content[0]/data"));
     }
 
     [Fact]
@@ -130,12 +161,16 @@ public class CompositionFragmentRouteTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void GivenAProtocolTheTemplateDoesNotRoute_WhenWritten_ThenUnrepresentableInsteadOfAFragment(bool structured)
+    public void GivenAProtocolTheOperationalTemplateLeavesOpen_WhenRoundTripped_ThenTheObservationIsAFragment(bool structured)
     {
+        // The observation declares no protocol: any is admitted, though no field route reaches it.
         Rm.Composition composition = Parse(CompositionReadTests.ObservationCanonical);
         ((Observation)composition.Content![0]).Protocol = new ItemTree { ArchetypeNodeId = "at9999", Name = new DvText { Value = "Protocol" } };
 
-        WriteRefusal(Observation, composition, structured).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/protocol"));
+        string written = structured ? WriteStructured(Observation, composition) : WriteFlat(Observation, composition);
+
+        written.ShouldContain("|raw", Case.Sensitive);
+        Canonical((structured ? ReadStructured(Observation, written) : ReadFlat(Observation, written)).Accepted()).ShouldBe(Canonical(composition));
     }
 
     /// <summary>The observation with a non-derived name on its hidden item tree, which only its whole fragment carries.</summary>
