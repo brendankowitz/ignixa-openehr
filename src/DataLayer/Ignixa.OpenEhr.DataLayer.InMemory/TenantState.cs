@@ -606,14 +606,18 @@ internal sealed class TenantState
         }
     }
 
-    // IPhysicalDelete. Every outcome is decided, everything to remove discovered, every digest made and the tombstone built
-    // before the first mutation (ApplyPurge), all under the lock commits take: a refusal or an exception (a digest without
-    // a key) leaves the state untouched, and no commit, tag write or other purge of the tenant can interleave.
+    // IPhysicalDelete. The tenant's current purge key id is taken first, before the target is looked at, as the one key
+    // every digest of this purge is made with (none is an exception, whatever the target). Every outcome is decided,
+    // everything to remove discovered, every digest made and the tombstone built before the first mutation (ApplyPurge),
+    // all under the lock commits take: a refusal or an exception (a key withdrawn meanwhile) leaves the state untouched,
+    // and no commit, tag write or other purge of the tenant can interleave.
     public PurgeResult Purge(
         TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, ISourceKeyDigester digester, TimeProvider timeProvider)
     {
         lock (_gate)
         {
+            string keyId = digester.CurrentKeyId(tenantId)
+                ?? throw new PurgeKeyUnavailableException("The tenant has no purge key configured.");
             if (FindTombstone(target) is { } existing)
             {
                 return new PurgeResult.AlreadyPurged(existing);
@@ -647,7 +651,7 @@ internal sealed class TenantState
                 return new PurgeResult.LimitExceeded(plan.Counts);
             }
 
-            SourceKeyDigest[] digests = [.. ErasedSources(target, objects, plan).Select(key => digester.Digest(tenantId, key))];
+            SourceKeyDigest[] digests = [.. ErasedSources(target, objects, plan).Select(key => digester.Digest(tenantId, key, keyId))];
             var tombstone = new PurgeTombstone(
                 tenantId, target, PurgeTombstone.DeletionTimeOf(timeProvider.GetUtcNow()), audit, digests);
             ApplyPurge(target, plan, tombstone);

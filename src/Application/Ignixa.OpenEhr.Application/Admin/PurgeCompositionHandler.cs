@@ -34,7 +34,7 @@ public sealed class PurgeCompositionHandler(IOpenEhrUnitOfWork unitOfWork, ISour
             return new OpenEhrProblem.NotSupported(PhysicalDelete.NoCapability);
         }
 
-        if (!_digester.IsConfigured(request.TenantId))
+        if (_digester.CurrentKeyId(request.TenantId) is null)
         {
             return new OpenEhrProblem.NotSupported(PhysicalDelete.NoPurgeKey);
         }

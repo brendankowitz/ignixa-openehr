@@ -53,7 +53,10 @@ namespace Ignixa.OpenEhr.Domain;
 /// for a surviving composition) is not erased and gets no digest, so the erasure never blocks ingestion for the data
 /// that survives; the last purge that removes its last owner tombstones it. No clinical content and no raw source
 /// identifier.
-/// A digest that cannot be made (<see cref="PurgeKeyUnavailableException"/>) throws before anything changes.
+/// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
+/// target is looked at, as the one key all the purge's digests are made with (<see cref="ISourceKeyDigester.CurrentKeyId"/>),
+/// and throws <see cref="PurgeKeyUnavailableException"/> without one, or when that key is withdrawn before the digests
+/// are made; nothing changes either way.
 /// </para>
 /// <para>
 /// <b>Reserved ids.</b> A purged EHR id, and the uid of every versioned object a purge removed (an EHR purge's included),
@@ -84,7 +87,7 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="target"/> or <paramref name="audit"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxRows"/> is zero or negative.</exception>
-    /// <exception cref="PurgeKeyUnavailableException">A source key digest is needed and the tenant has no current purge key; nothing changed.</exception>
+    /// <exception cref="PurgeKeyUnavailableException">The tenant has no current purge key (checked first, whatever the target), or it was withdrawn during the purge; nothing changed.</exception>
     Task<PurgeResult> PurgeAsync(
         TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, CancellationToken cancellationToken);
 

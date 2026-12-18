@@ -104,13 +104,13 @@ public sealed class HmacSourceKeyDigesterTests
     }
 
     [Fact]
-    public void GivenNoKeys_WhenAskedToDigest_ThenItIsNotConfiguredAndThrows()
+    public void GivenNoKeys_WhenAskedToDigest_ThenThereIsNoCurrentKeyIdAndItThrows()
     {
         var digester = new HmacSourceKeyDigester(NoPurgeKeys.Instance);
 
-        digester.IsConfigured(Tenant1).ShouldBeFalse();
+        digester.CurrentKeyId(Tenant1).ShouldBeNull();
         Should.Throw<PurgeKeyUnavailableException>(() => digester.Digest(Tenant1, Observation));
-        new HmacSourceKeyDigester(new Keys(Key1)).IsConfigured(Tenant1).ShouldBeTrue();
+        new HmacSourceKeyDigester(new Keys(Key1)).CurrentKeyId(Tenant1).ShouldBe("k1");
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public sealed class HmacSourceKeyDigesterTests
         SourceKeyDigest digest = digester.Digest(Tenant1, Observation);
 
         Should.Throw<ArgumentNullException>(() => new HmacSourceKeyDigester(null!));
-        Should.Throw<ArgumentException>(() => digester.IsConfigured(default));
+        Should.Throw<ArgumentException>(() => digester.CurrentKeyId(default));
         Should.Throw<ArgumentException>(() => digester.Digest(default, Observation));
         Should.Throw<ArgumentException>(() => digester.Digest(default, Observation, "k1"));
         Should.Throw<ArgumentException>(() => digester.Matches(default, Observation, digest));

@@ -17,6 +17,7 @@ public sealed class TestPurgeKeyProvider : IPurgeKeyProvider
     private readonly Lock _gate = new();
     private readonly Dictionary<string, PurgeKey> _retained = new(StringComparer.Ordinal);
     private PurgeKey? _current;
+    private PurgeKey? _alternate;
 
     /// <summary>Initializes a new instance of the <see cref="TestPurgeKeyProvider"/> class with <paramref name="current"/> as the current key.</summary>
     public TestPurgeKeyProvider(PurgeKey current)
@@ -41,6 +42,19 @@ public sealed class TestPurgeKeyProvider : IPurgeKeyProvider
         }
     }
 
+    /// <summary>
+    /// Makes each read of the current key alternate between the current key and <paramref name="other"/> (both retained),
+    /// as a provider rotating its key while a purge runs would.
+    /// </summary>
+    public void AlternateWith(PurgeKey other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        lock (_gate)
+        {
+            _retained[other.KeyId] = other;
+            _alternate = other;
+        }
+    }
     /// <summary>Drops the key <paramref name="keyId"/>: no longer retained, and no longer current if it was.</summary>
     public void Forget(string keyId)
     {
@@ -59,7 +73,13 @@ public sealed class TestPurgeKeyProvider : IPurgeKeyProvider
     {
         lock (_gate)
         {
-            return _current;
+            PurgeKey? current = _current;
+            if (_alternate is not null)
+            {
+                (_current, _alternate) = (_alternate, _current);
+            }
+
+            return current;
         }
     }
 

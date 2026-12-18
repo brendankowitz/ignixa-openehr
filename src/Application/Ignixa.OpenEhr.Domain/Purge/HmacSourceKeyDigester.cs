@@ -36,10 +36,10 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
     }
 
     /// <inheritdoc />
-    public bool IsConfigured(TenantId tenantId)
+    public string? CurrentKeyId(TenantId tenantId)
     {
         TenantId.ThrowIfDefault(tenantId);
-        return _keys.GetCurrentKey(tenantId) is not null;
+        return _keys.GetCurrentKey(tenantId)?.KeyId;
     }
 
     /// <inheritdoc />

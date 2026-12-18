@@ -34,7 +34,7 @@ public sealed class PurgeHandlersTests
     {
         IOpenEhrUnitOfWork unitOfWork = Substitute.For<IOpenEhrUnitOfWork>();
         ISourceKeyDigester digester = Substitute.For<ISourceKeyDigester>();
-        digester.IsConfigured(Arg.Any<TenantId>()).Returns(true);
+        digester.CurrentKeyId(Arg.Any<TenantId>()).Returns("k1");
         var ehrHandler = new PurgeEhrHandler(unitOfWork, digester, new PhysicalDeleteOptions());
         var compositionHandler = new PurgeCompositionHandler(unitOfWork, digester, new PhysicalDeleteOptions());
 
@@ -64,6 +64,26 @@ public sealed class PurgeHandlersTests
         ehr.Problem.ShouldBe(new OpenEhrProblem.NotSupported(NoKey));
         composition.Problem.ShouldBe(new OpenEhrProblem.NotSupported(NoKey));
         store.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenTheStoreFindsNoPurgeKeyWhenItPurges_WhenEitherPurgeRuns_ThenNotSupportedRatherThanAFailure()
+    {
+        IPhysicalDelete store = Substitute.For<IPhysicalDelete>();
+        store.PurgeAsync(default, null!, null!, default, default)
+            .ReturnsForAnyArgs(Task.FromException<PurgeResult>(new PurgeKeyUnavailableException()));
+        ISourceKeyDigester digester = Substitute.For<ISourceKeyDigester>();
+        digester.CurrentKeyId(Arg.Any<TenantId>()).Returns("k1");
+        var ehrHandler = new PurgeEhrHandler(store, digester, new PhysicalDeleteOptions());
+        var compositionHandler = new PurgeCompositionHandler(store, digester, new PhysicalDeleteOptions());
+
+        OpenEhrResult<PurgeView> ehr = await ehrHandler.HandleAsync(
+            new PurgeEhrCommand(TenantA, Guid.NewGuid(), "admin", PurgeReason.GdprErasure), CancellationToken.None);
+        OpenEhrResult<PurgeView> composition = await compositionHandler.HandleAsync(
+            new PurgeCompositionCommand(TenantA, Guid.NewGuid(), Guid.NewGuid().ToString("D"), "admin", PurgeReason.GdprErasure), CancellationToken.None);
+
+        ehr.Problem.ShouldBe(new OpenEhrProblem.NotSupported(NoKey));
+        composition.Problem.ShouldBe(new OpenEhrProblem.NotSupported(NoKey));
     }
 
     [Fact]

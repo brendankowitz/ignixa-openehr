@@ -655,31 +655,57 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     {
         _keys.Forget(TestPurgeKeyProvider.FirstKey.KeyId);
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
-        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
-        (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone.SourceKeys.ShouldBeEmpty();
+        await CreateEhrAsync(stores, Tenant1);
 
         (await Purge(stores).IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion().Resource, CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]
-    public async Task GivenNoCurrentPurgeKey_WhenAPurgeNeedsADigest_ThenItThrowsAndNothingChanges()
+    public async Task GivenNoCurrentPurgeKey_WhenAnyPurgeRuns_ThenItThrowsBeforeTheTargetIsLookedAtAndNothingChanges()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
-        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        EhrIds bare = await CreateEhrAsync(stores, Tenant1);
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectB);
         var composition = Guid.NewGuid();
         SourceVersionKey source = TestWrites.SourceVersion("obs-1", "1");
         await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, composition, TestRm.At(1)), TestWrites.Ingestion(source, ehr.EhrId, composition));
         _keys.Forget(TestPurgeKeyProvider.FirstKey.KeyId);
 
+        // Every purge needs the key, also one with nothing to digest and one whose target does not exist.
         await Should.ThrowAsync<PurgeKeyUnavailableException>(() => PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId)));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(bare.EhrId)));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(Guid.NewGuid())));
 
         (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldNotBeNull();
+        (await stores.Ehrs.GetAsync(Tenant1, bare.EhrId, CancellationToken.None)).ShouldNotBeNull();
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, composition, CancellationToken.None)).Count.ShouldBe(1);
         (await stores.Ingestion.GetAssociationAsync(Tenant1, source.Resource, CancellationToken.None)).ShouldNotBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, source, CancellationToken.None)).ShouldNotBeNull();
         (await Purge(stores).GetTombstoneAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), CancellationToken.None)).ShouldBeNull();
     }
 
+    [Fact]
+    public async Task GivenAKeyThatRotatesWhileAPurgeDigests_WhenThePurgeRuns_ThenEveryDigestOfItIsUnderOneKey()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        for (int i = 1; i <= 3; i++)
+        {
+            var composition = Guid.NewGuid();
+            await CommitAsync(
+                stores,
+                Tenant1,
+                TestWrites.CreateComposition(ehr.EhrId, composition, TestRm.At(i)),
+                TestWrites.Ingestion(TestWrites.SourceVersion($"obs-{i}", "1"), ehr.EhrId, composition));
+        }
+
+        _keys.AlternateWith(TestPurgeKeyProvider.SecondKey);
+
+        PurgeTombstone tombstone = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        tombstone.SourceKeys.Count.ShouldBe(3);
+        tombstone.SourceKeys.Select(key => key.KeyId).Distinct().ShouldHaveSingleItem();
+    }
     [Fact]
     public async Task GivenARotatedKey_WhenAPurgedSourceIsChecked_ThenItStaysTombstonedAndAForgottenKeyFailsClosed()
     {

@@ -16,9 +16,14 @@ namespace Ignixa.OpenEhr.Domain.Purge;
 /// </summary>
 public interface ISourceKeyDigester
 {
-    /// <summary>Gets a value indicating whether the tenant has a current purge key, so <see cref="Digest(TenantId, SourceResourceKey)"/> answers.</summary>
+    /// <summary>
+    /// Returns the id of the tenant's current purge key, or null when the tenant has none. A store takes it once per
+    /// physical delete, as the key snapshot every digest of that delete is made with
+    /// (<see cref="Digest(TenantId, SourceResourceKey, string)"/>), so a key rotation during the delete never splits its
+    /// digests across keys.
+    /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
-    bool IsConfigured(TenantId tenantId);
+    string? CurrentKeyId(TenantId tenantId);
 
     /// <summary>Digests <paramref name="key"/> with the tenant's current purge key.</summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>

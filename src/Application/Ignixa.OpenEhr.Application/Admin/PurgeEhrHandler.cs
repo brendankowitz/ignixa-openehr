@@ -32,7 +32,7 @@ public sealed class PurgeEhrHandler(IOpenEhrUnitOfWork unitOfWork, ISourceKeyDig
             return new OpenEhrProblem.NotSupported(PhysicalDelete.NoCapability);
         }
 
-        if (!_digester.IsConfigured(request.TenantId))
+        if (_digester.CurrentKeyId(request.TenantId) is null)
         {
             return new OpenEhrProblem.NotSupported(PhysicalDelete.NoPurgeKey);
         }

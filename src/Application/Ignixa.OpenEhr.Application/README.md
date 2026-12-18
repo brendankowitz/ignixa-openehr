@@ -447,7 +447,7 @@ No text names an id.
 | Purged now | (none) | 204 | |
 | Already purged (a repeat, or a composition its EHR's purge removed): the existing tombstone stands, nothing changes | (none) | 204 | |
 | The unit of work is not an `IPhysicalDelete` | `NotSupported` | 501 | `This server's storage does not support physical delete.` |
-| The tenant has no purge key (`ISourceKeyDigester.IsConfigured`) | `NotSupported` | 501 | `This server is not configured to tombstone purged data.` |
+| The tenant has no purge key (`ISourceKeyDigester.CurrentKeyId` is null, or the store finds none when it purges: `PurgeKeyUnavailableException`, nothing changed) | `NotSupported` | 501 | `This server is not configured to tombstone purged data.` |
 | `versioned_object_uid` is not a hyphenated UUID (composition) | `Invalid` | 400 | `versioned_object_uid is not a valid UUID.` |
 | The actor is not well formed | `Invalid` | 400 | `The purge actor is not valid.` |
 | The reason is not a defined `PurgeReason` | `Invalid` | 400 | `The purge reason is not valid.` |
@@ -457,8 +457,10 @@ No text names an id.
 | The purge would remove more rows than `PhysicalDeleteOptions.MaxRowsPerPurge` | `AlreadyExists` | 409 | `The purge exceeds this server's synchronous limit.` |
 
 ITS-REST lists no 409 for `DELETE /admin/ehr/{ehr_id}`; both 409s are refusals with nothing changed, which a client can
-retry (the receipt settles) or take to an operator (the bound). A store that throws (a purge key withdrawn between the
-check and the purge) has changed nothing; the exception propagates (500).
+retry (the receipt settles) or take to an operator (the bound). The store needs the tenant's current purge key for every purge
+(it takes the key id first, as the one key of all the purge's digests): a key withdrawn between the handler's check and the
+purge is `PurgeKeyUnavailableException`, nothing changed, which the handler answers with the same 501. Any other exception
+propagates (500).
 
 **Pending.** ADR 2613, decision 3: '"Pending" in C-DOMAIN@3 means a receipt in the Pending state for that EHR. The delete
 is refused until that receipt settles.' A receipt is attributed to a target through its source resource's association

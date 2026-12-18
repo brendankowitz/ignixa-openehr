@@ -45,8 +45,9 @@ internal static class PhysicalDelete
     }
 
     /// <summary>
-    /// Purges <paramref name="target"/> within the options' bound and maps the store's answer. A store that throws (a
-    /// purge key that went away since the capability check, say) changed nothing, and the exception propagates.
+    /// Purges <paramref name="target"/> within the options' bound and maps the store's answer. A store that finds no purge
+    /// key (one withdrawn since the handler's check) changed nothing and is answered as the check would have been,
+    /// <see cref="NoPurgeKey"/>; any other exception propagates.
     /// </summary>
     public static async Task<OpenEhrResult<PurgeView>> PurgeAsync(
         IPhysicalDelete store,
@@ -56,7 +57,16 @@ internal static class PhysicalDelete
         PhysicalDeleteOptions options,
         CancellationToken cancellationToken)
     {
-        PurgeResult result = await store.PurgeAsync(tenantId, target, audit, options.MaxRowsPerPurge, cancellationToken);
+        PurgeResult result;
+        try
+        {
+            result = await store.PurgeAsync(tenantId, target, audit, options.MaxRowsPerPurge, cancellationToken);
+        }
+        catch (PurgeKeyUnavailableException)
+        {
+            return new OpenEhrProblem.NotSupported(NoPurgeKey);
+        }
+
         return result switch
         {
             PurgeResult.Purged purged => PurgeView.Of(purged),
