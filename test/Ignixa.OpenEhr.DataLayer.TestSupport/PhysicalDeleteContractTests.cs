@@ -91,7 +91,7 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
 
         PurgeResult.Purged purged = result.ShouldBeOfType<PurgeResult.Purged>();
         purged.Counts.ShouldBe(new PurgeCounts(
-            Versions: 3, VersionedObjects: 1, ContributionsRemoved: 2, ContributionsTrimmed: 1, ItemTags: 3, Receipts: 2, Associations: 1));
+            Versions: 3, VersionedObjects: 1, ContributionsRemoved: 2, ContributionsTrimmed: 1, ItemTags: 3, Receipts: 2, Associations: 1, Ehrs: 0, DirectoryLinks: 0, SubjectLinks: 0));
         (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, target, CancellationToken.None)).ShouldBeNull();
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, target, CancellationToken.None)).ShouldBeEmpty();
         (await stores.VersionedObjects.GetVersionAsync(Tenant1, ehr.EhrId, TestRm.VersionId(target, 1), CancellationToken.None)).ShouldBeNull();
@@ -154,7 +154,7 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
 
         // A committed receipt is attributed by the contribution it committed: removed whole or trimmed of a purged version.
         purged.Counts.ShouldBe(new PurgeCounts(
-            Versions: 2, VersionedObjects: 1, ContributionsRemoved: 1, ContributionsTrimmed: 1, ItemTags: 0, Receipts: 2, Associations: 0));
+            Versions: 2, VersionedObjects: 1, ContributionsRemoved: 1, ContributionsTrimmed: 1, ItemTags: 0, Receipts: 2, Associations: 0, Ehrs: 0, DirectoryLinks: 0, SubjectLinks: 0));
         (await stores.Ingestion.GetReceiptAsync(Tenant1, whole, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, shared, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldBe(kept);
@@ -308,7 +308,7 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
 
         PurgeResult.Purged purged = result.ShouldBeOfType<PurgeResult.Purged>();
         purged.Counts.ShouldBe(new PurgeCounts(
-            Versions: 5, VersionedObjects: 4, ContributionsRemoved: 5, ContributionsTrimmed: 0, ItemTags: 2, Receipts: 2, Associations: 1));
+            Versions: 5, VersionedObjects: 4, ContributionsRemoved: 5, ContributionsTrimmed: 0, ItemTags: 2, Receipts: 2, Associations: 1, Ehrs: 1, DirectoryLinks: 1, SubjectLinks: 1));
         (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldBeNull();
         (await stores.Subjects.FindEhrIdAsync(Tenant1, Patient, CancellationToken.None)).ShouldBeNull();
         foreach (Guid uid in (Guid[])[ehr.StatusUid, composition, other, folder])
@@ -588,23 +588,46 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
-    public async Task GivenAPurgeOverItsBound_WhenPurged_ThenLimitExceededWithTheCountsAndNothingChangesWhileAtTheBoundItIsPurged()
+    public async Task GivenAnEhrWithASubjectAndADirectoryOverItsBound_WhenPurged_ThenLimitExceededWithTheFullClosureCountedAndAtTheBoundItIsPurged()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
-        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
-        var composition = Guid.NewGuid();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        Guid composition = Guid.NewGuid(), folder = Guid.NewGuid();
         await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, composition);
         await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, composition, 2, TestRm.At(2)));
-        var counts = new PurgeCounts(Versions: 3, VersionedObjects: 2, ContributionsRemoved: 3, ContributionsTrimmed: 0, ItemTags: 0, Receipts: 0, Associations: 0);
-        counts.Rows.ShouldBe(8);
+        await CommitAsync(stores, Tenant1, TestWrites.CreateFolder(ehr.EhrId, folder, TestRm.At(3)));
+
+        // The EHR record, its directory link and its subject link are rows of the closure too: one each.
+        var counts = new PurgeCounts(
+            Versions: 4, VersionedObjects: 3, ContributionsRemoved: 4, ContributionsTrimmed: 0, ItemTags: 0, Receipts: 0, Associations: 0,
+            Ehrs: 1, DirectoryLinks: 1, SubjectLinks: 1);
+        counts.Rows.ShouldBe(14);
         IPhysicalDelete purge = Purge(stores);
 
-        (await purge.PurgeAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), Audit, 7, CancellationToken.None)).ShouldBe(new PurgeResult.LimitExceeded(counts));
+        (await purge.PurgeAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), Audit, 13, CancellationToken.None)).ShouldBe(new PurgeResult.LimitExceeded(counts));
 
         (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldNotBeNull();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, SubjectA, CancellationToken.None)).ShouldBe(ehr.EhrId);
+        (await stores.Folders.ShouldNotBeNull().GetDirectoryUidAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldBe(folder);
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, composition, CancellationToken.None)).Count.ShouldBe(2);
         (await purge.GetTombstoneAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), CancellationToken.None)).ShouldBeNull();
-        (await purge.PurgeAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), Audit, 8, CancellationToken.None))
+        (await purge.PurgeAsync(Tenant1, PurgeTarget.Ehr(ehr.EhrId), Audit, 14, CancellationToken.None))
+            .ShouldBeOfType<PurgeResult.Purged>().Counts.ShouldBe(counts);
+    }
+
+    [Fact]
+    public async Task GivenACompositionOverItsBound_WhenPurged_ThenLimitExceededCountsNoEhrRowsAndAtTheBoundItIsPurged()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1, SubjectA);
+        var composition = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, composition);
+        var counts = new PurgeCounts(1, 1, 1, 0, 0, 0, 0, Ehrs: 0, DirectoryLinks: 0, SubjectLinks: 0);
+        IPhysicalDelete purge = Purge(stores);
+
+        (await purge.PurgeAsync(Tenant1, PurgeTarget.Composition(ehr.EhrId, composition), Audit, 2, CancellationToken.None))
+            .ShouldBe(new PurgeResult.LimitExceeded(counts));
+        (await purge.PurgeAsync(Tenant1, PurgeTarget.Composition(ehr.EhrId, composition), Audit, 3, CancellationToken.None))
             .ShouldBeOfType<PurgeResult.Purged>().Counts.ShouldBe(counts);
     }
 

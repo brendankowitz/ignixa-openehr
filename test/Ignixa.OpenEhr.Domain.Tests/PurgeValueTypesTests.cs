@@ -215,19 +215,20 @@ public sealed class PurgeValueTypesTests
     [Fact]
     public void GivenCounts_WhenTheirRowsAreRead_ThenTheyAreTheSumOfEveryCount()
     {
-        new PurgeCounts(1, 2, 3, 4, 5, 6, 7).Rows.ShouldBe(28);
-        new PurgeCounts(int.MaxValue, int.MaxValue, 0, 0, 0, 0, 0).Rows.ShouldBe(2L * int.MaxValue);
+        new PurgeCounts(1, 2, 3, 4, 5, 6, 7, 8, 9, 10).Rows.ShouldBe(55);
+        new PurgeCounts(int.MaxValue, int.MaxValue, 0, 0, 0, 0, 0, 0, 0, 0).Rows.ShouldBe(2L * int.MaxValue);
     }
 
     [Fact]
     public void GivenANegativeCount_WhenCountsAreBuilt_ThenItThrows()
     {
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(-1, 0, 0, 0, 0, 0, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, -1, 0, 0, 0, 0, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, 0, -1, 0, 0, 0, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, 0, 0, -1, 0, 0, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, 0, 0, 0, -1, 0, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, 0, 0, 0, 0, -1, 0));
-        Should.Throw<ArgumentOutOfRangeException>(() => new PurgeCounts(0, 0, 0, 0, 0, 0, -1));
+        for (int negative = 0; negative < 10; negative++)
+        {
+            int[] values = new int[10];
+            values[negative] = -1;
+            Should.Throw<ArgumentOutOfRangeException>(
+                () => new PurgeCounts(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9]),
+                negative.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
     }
 }

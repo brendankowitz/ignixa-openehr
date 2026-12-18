@@ -205,12 +205,12 @@ public sealed class PurgeHandlersTests
     {
         Guid ehrId = await _harness.CreateEhrAsync(TenantA);
         await _harness.CreateCompositionAsync(TenantA, ehrId);
-        _harness.Options.MaxRowsPerPurge = 5;
+        _harness.Options.MaxRowsPerPurge = 6;
 
         (await _harness.PurgeEhrAsync(TenantA, ehrId)).Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(OverLimit));
 
         (await _harness.Store.GetAsync(TenantA, ehrId, CancellationToken.None)).ShouldNotBeNull();
-        _harness.Options.MaxRowsPerPurge = 6;
+        _harness.Options.MaxRowsPerPurge = 7;
         (await _harness.PurgeEhrAsync(TenantA, ehrId)).IsSuccess.ShouldBeTrue();
     }
 
@@ -224,7 +224,7 @@ public sealed class PurgeHandlersTests
         PurgeView second = (await _harness.PurgeEhrAsync(TenantA, ehrId, "admin-10")).Value;
 
         first.ShouldBe(new PurgeView(
-            false, _harness.Time.GetUtcNow(), new PurgeCounts(2, 2, 2, 0, 0, 1, 1)));
+            false, _harness.Time.GetUtcNow(), new PurgeCounts(2, 2, 2, 0, 0, 1, 1, Ehrs: 1, DirectoryLinks: 0, SubjectLinks: 0)));
         second.ShouldBe(new PurgeView(true, _harness.Time.GetUtcNow(), null));
         (await _harness.Store.GetAsync(TenantA, ehrId, CancellationToken.None)).ShouldBeNull();
         PurgeTombstone tombstone = (await _harness.Store.GetTombstoneAsync(TenantA, PurgeTarget.Ehr(ehrId), CancellationToken.None)).ShouldNotBeNull();
@@ -242,7 +242,7 @@ public sealed class PurgeHandlersTests
         PurgeView again = (await _harness.PurgeCompositionAsync(TenantA, ehrId, composition.ToString("D"))).Value;
 
         purged.AlreadyPurged.ShouldBeFalse();
-        purged.Counts.ShouldBe(new PurgeCounts(1, 1, 1, 0, 0, 0, 0));
+        purged.Counts.ShouldBe(new PurgeCounts(1, 1, 1, 0, 0, 0, 0, Ehrs: 0, DirectoryLinks: 0, SubjectLinks: 0));
         again.AlreadyPurged.ShouldBeTrue();
         again.Counts.ShouldBeNull();
         (await _harness.Store.GetVersionsAsync(TenantA, ehrId, composition, CancellationToken.None)).ShouldBeEmpty();

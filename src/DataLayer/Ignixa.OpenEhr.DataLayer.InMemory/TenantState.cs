@@ -772,7 +772,10 @@ internal sealed class TenantState
             trimmed.Count,
             tagTargets.Sum(tagTarget => _itemTags[tagTarget].Length),
             receipts.Length,
-            sources.Count);
+            sources.Count,
+            Ehrs: target.IsEhr ? 1 : 0,
+            DirectoryLinks: target.IsEhr && _directoryByEhr.ContainsKey(target.EhrId) ? 1 : 0,
+            SubjectLinks: target.IsEhr && _subjectByEhr.ContainsKey(target.EhrId) ? 1 : 0);
         return new PurgePlan(objects, removed, trimmed, tagTargets, receipts, [.. sources], templateReferences, counts);
     }
 

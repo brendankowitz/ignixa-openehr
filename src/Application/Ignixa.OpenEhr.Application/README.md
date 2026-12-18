@@ -469,8 +469,12 @@ association, or one pointing elsewhere, never blocks, and the tenant is never bl
 not block; it is removed with the target.
 
 **Bound (`PhysicalDeleteOptions`).** `MaxRowsPerPurge` (default 10000, a positive integer validated when set, read per
-request) bounds the rows one synchronous purge removes, as `PurgeCounts.Rows` counts them (versions, versioned objects,
-contributions removed and trimmed, item tags, receipts, associations). The store counts before it removes anything. The
+request) bounds the rows one synchronous purge removes, as `PurgeCounts.Rows` counts them: every row of the closure, one
+logical row per record whatever the store's layout (versions, versioned objects, contributions removed and trimmed, item
+tags, receipts, associations, and for an EHR its record, its directory link and its subject link, one each). Rows a store
+derives from versions (the SQL node index, a path-index side table, the in-memory template reference counts) are not
+counted: they follow from the versions counted, so the bound means the same on every store. The store counts before it
+removes anything. The
 module registers the options unless the host registered its own; they are not bound from configuration yet.
 
 **Closure.** The store removes, in one lock or transaction with the tombstone write, everything listed in the Domain
@@ -519,7 +523,8 @@ answers 501 for it. Before it may:
 
 - run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
   (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending
-  receipt check, the row counts (`SELECT COUNT` per class, compared with the bound before any `DELETE`), the tombstone
+  receipt check, the row counts (`SELECT COUNT` per `PurgeCounts` class, the logical rows only, never the derived node-index
+  or path-index rows; compared with the bound before any `DELETE`), the tombstone
   insert and every delete; a refusal or an exception rolls everything back;
 - delete, in that transaction, every row class of the closure, including the node index rows the commit derives per
   COMPOSITION version and any later derived per-version table (the AQL path-index side table): a derived row never

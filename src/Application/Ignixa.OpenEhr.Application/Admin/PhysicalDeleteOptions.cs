@@ -14,8 +14,9 @@ namespace Ignixa.OpenEhr.Application.Admin;
 public sealed class PhysicalDeleteOptions
 {
     /// <summary>
-    /// Gets or sets the most rows one purge may remove (<c>PurgeCounts.Rows</c>: versions, versioned objects,
-    /// contributions removed and trimmed, item tags, receipts and associations). Default 10000.
+    /// Gets or sets the most rows one purge may remove (<c>PurgeCounts.Rows</c>: the logical rows of its closure, versions,
+    /// versioned objects, contributions removed and trimmed, item tags, receipts, associations, and for an EHR its record,
+    /// directory link and subject link; derived rows such as a node index are not counted). Default 10000.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value set is zero or negative.</exception>
     public int MaxRowsPerPurge

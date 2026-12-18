@@ -16,7 +16,7 @@ public sealed class PurgeResultTests
         new PurgeAudit("admin-1", PurgeReason.GdprErasure),
         []);
 
-    private static readonly PurgeCounts Counts = new(1, 1, 1, 0, 0, 0, 0);
+    private static readonly PurgeCounts Counts = new(1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
 
     [Fact]
     public void GivenTheHierarchy_WhenItsSubtypesAreListed_ThenOnlyTheNestedOutcomesDeriveFromIt()

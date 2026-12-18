@@ -76,7 +76,8 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// with the uid (<see cref="PurgeResult.CompositionNotFound"/>; another kind's uid included); a receipt in the Pending
     /// state exists for a source resource whose association points into the target (<see cref="PurgeResult.PendingReceipt"/>;
     /// a receipt whose source has no association, or one into another target, never blocks); the rows the purge would
-    /// remove (<see cref="PurgeCounts.Rows"/>) exceed <paramref name="maxRows"/> (<see cref="PurgeResult.LimitExceeded"/>);
+    /// remove (<see cref="PurgeCounts.Rows"/>: every logical row of the closure, the EHR record, directory link and subject
+/// link included, derived per-version rows excluded) exceed <paramref name="maxRows"/> (<see cref="PurgeResult.LimitExceeded"/>);
     /// otherwise <see cref="PurgeResult.Purged"/>.
     /// </summary>
     /// <param name="tenantId">The tenant whose data it is.</param>
