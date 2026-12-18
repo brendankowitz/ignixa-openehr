@@ -48,7 +48,7 @@ public sealed class UpdateDirectoryHandler(
 
         ArgumentNullException.ThrowIfNull(request.IfMatchVersionUid);
 
-        // The link never changes once set, until a physical delete (not implemented) removes it, so the directory read here
+        // The link never changes once set; only a physical delete of the EHR removes it, with the EHR, so the directory read here
         // is the one the commit targets.
         Guid? directoryUid = await _folders.GetDirectoryUidAsync(request.TenantId, request.EhrId, cancellationToken);
         OpenEhrResult<VersionPlan> plan = VersionPlan.FolderUpdate(

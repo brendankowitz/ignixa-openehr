@@ -24,6 +24,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
 /// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
 /// tag endpoints, the DIRECTORY endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
+/// physical deletes (<c>PurgeEhrCommand</c>, <c>PurgeCompositionCommand</c>), the
 /// FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
@@ -540,6 +541,19 @@ namespace Ignixa.OpenEhr.Application;
 /// file or mapping is refused; the engine in place is kept): 400.
 /// </description>
 /// </item>
+/// <item>
+/// <term><c>DELETE /admin/ehr/{ehr_id}</c> (<c>PurgeEhrCommand</c>) and <c>DELETE /admin/ehr/{ehr_id}/composition/{versioned_object_uid}</c>
+/// (<c>PurgeCompositionCommand</c>), admin routes</term>
+/// <description>
+/// 204, also when an earlier physical delete already removed the target (<c>PurgeView.AlreadyPurged</c>).
+/// <see cref="NotSupported"/> (the unit of work is not an <c>IPhysicalDelete</c>, or the tenant has no purge key): 501,
+/// before the request is looked at or anything is read. <see cref="Invalid"/> (a <c>versioned_object_uid</c> that is not a
+/// hyphenated UUID, an actor that is not well formed, an undefined reason; each a fixed sentence): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// <see cref="AlreadyExists"/> (a FHIR ingestion receipt for the target is pending, or the purge exceeds the server's
+/// synchronous bound; nothing changed): 409.
+/// </description>
+/// </item>
 /// </list>
 /// </remarks>
 public abstract record OpenEhrProblem
@@ -562,7 +576,8 @@ public abstract record OpenEhrProblem
     /// versioned object exists, the EHR already has a directory, the tenant already has a template with the template id (or one stored compositions use,
     /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
     /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
-    /// it cannot replay. HTTP 409 on every endpoint.
+    /// it cannot replay, or a physical delete is refused while a FHIR ingestion receipt for its target is pending or because
+    /// it exceeds the server's synchronous bound. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 
@@ -642,7 +657,8 @@ public abstract record OpenEhrProblem
     /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests when the storage
     /// does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
     /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
-    /// <c>IEnforcesTemplateRevisions</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// <c>IEnforcesTemplateRevisions</c>; the physical deletes when the unit of work does not implement <c>IPhysicalDelete</c>
+    /// or the tenant has no purge key; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
     /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement
