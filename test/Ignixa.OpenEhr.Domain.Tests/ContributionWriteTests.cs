@@ -143,6 +143,27 @@ public sealed class ContributionWriteTests
     public void GivenAWriteWithoutExpectedTemplates_WhenRead_ThenTheyAreNotStated()
     {
         Contribution([CompositionCreate(Guid.NewGuid())]).ExpectedTemplates.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenContributionWithAFolderVersion_WhenConstructed_ThenItRequiresAModifiableEhr()
+    {
+        // is_modifiable governs everything in the EHR but its EHR_STATUS, the directory included.
+        ContributionWrite created = Contribution([FolderVersion(Guid.NewGuid(), VersionOperation.Create)]);
+        ContributionWrite deleted = Contribution([FolderVersion(Guid.NewGuid(), VersionOperation.Delete)]);
+        ContributionWrite withStatus = Contribution([EhrStatusUpdate(Guid.NewGuid()), FolderVersion(Guid.NewGuid(), VersionOperation.Update)]);
+
+        created.RequiresModifiableEhr.ShouldBeTrue();
+        deleted.RequiresModifiableEhr.ShouldBeTrue();
+        withStatus.RequiresModifiableEhr.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void GivenTwoFolderVersions_WhenConstructed_ThenThrowsBecauseAnEhrHasOneDirectory()
+    {
+        Should.Throw<ArgumentException>(
+                () => Contribution([FolderVersion(Guid.NewGuid(), VersionOperation.Create), FolderVersion(Guid.NewGuid(), VersionOperation.Update)]))
+            .ParamName.ShouldBe("versions");
         (Contribution([CompositionCreate(Guid.NewGuid())]) with { ExpectedTemplates = null }).ExpectedTemplates.ShouldBeNull();
     }
 
@@ -248,4 +269,20 @@ public sealed class ContributionWriteTests
             OpenEhrTerms.Complete,
             Time,
             new EhrStatus());
+
+    private static VersionWrite FolderVersion(Guid objectUid, VersionOperation operation)
+    {
+        bool isCreate = operation == VersionOperation.Create;
+        bool isDelete = operation == VersionOperation.Delete;
+        return new(
+            VersionedObjectKind.Folder,
+            objectUid,
+            operation,
+            ObjectVersionId.Create(objectUid.ToString("D"), "sys", isCreate ? 1 : 2),
+            isCreate ? null : ObjectVersionId.Create(objectUid.ToString("D"), "sys", 1),
+            new AuditDetails(),
+            isDelete ? OpenEhrTerms.LifecycleDeleted : OpenEhrTerms.Complete,
+            Time,
+            isDelete ? null : new Folder());
+    }
 }

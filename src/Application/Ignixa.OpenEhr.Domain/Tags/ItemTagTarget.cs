@@ -20,18 +20,19 @@ namespace Ignixa.OpenEhr.Domain.Tags;
 public sealed record ItemTagTarget
 {
     /// <summary>Initializes a new instance of the <see cref="ItemTagTarget"/> class.</summary>
-    /// <param name="kind">The kind of the versioned object.</param>
+    /// <param name="kind">The kind of the versioned object: <see cref="VersionedObjectKind.Composition"/> or <see cref="VersionedObjectKind.EhrStatus"/>.</param>
     /// <param name="versionedObjectUid">The versioned object uid.</param>
     /// <param name="versionUid">The version uid text, or null to name the versioned object itself.</param>
     /// <exception cref="ArgumentException">
-    /// <paramref name="kind"/> is not defined; or <paramref name="versionUid"/> is not a trunk OBJECT_VERSION_ID whose
+    /// <paramref name="kind"/> is neither a composition nor an EHR_STATUS (the tag API tags no other kind, a FOLDER
+    /// included); or <paramref name="versionUid"/> is not a trunk OBJECT_VERSION_ID whose
     /// object id is <paramref name="versionedObjectUid"/> in lower-case <c>D</c> form.
     /// </exception>
     public ItemTagTarget(VersionedObjectKind kind, Guid versionedObjectUid, string? versionUid = null)
     {
-        if (!Enum.IsDefined(kind))
+        if (kind is not (VersionedObjectKind.Composition or VersionedObjectKind.EhrStatus))
         {
-            throw new ArgumentException("The kind is not a known versioned object kind.", nameof(kind));
+            throw new ArgumentException("The kind is not a taggable versioned object kind (a composition or an EHR_STATUS).", nameof(kind));
         }
 
         if (versionUid is not null

@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Application;
 /// collision of a server-generated uid (EHR id, versioned object uid, contribution uid) with an existing one, which is
 /// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
 /// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
-/// tag endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
+/// tag endpoints, the DIRECTORY endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
 /// FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
@@ -200,9 +200,10 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
-/// uid, a create or update with no content (a delete's content is ignored), an EHR_STATUS version without a
+/// uid, a create or update with no content (a delete's content is ignored, except FOLDER content, which is refused), an EHR_STATUS version without a
 /// <c>subject</c>, a duplicate target, content of the wrong
-/// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
+/// kind for the operation as the request shows it, a FOLDER included, since a contribution does not carry VERSION&lt;FOLDER&gt;
+/// yet): 400, listing the detected request errors of the audit and the
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
 /// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
 /// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
@@ -216,7 +217,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
 /// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
-/// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS): 400; <see cref="VersionConflict"/>
+/// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS or of the directory): 400; <see cref="VersionConflict"/>
 /// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
 /// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
 /// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Also
@@ -297,6 +298,48 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the specified EHR_STATUS VERSION. <see cref="Invalid"/> (malformed version uid): 400.
 /// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR's status has no such version, including a version
 /// uid belonging to another object or EHR): 404.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>POST /ehr/{ehr_id}/directory</c> (<c>CreateDirectoryCommand</c>)</term>
+/// <description>
+/// 201. <see cref="NotSupported"/> (the storage has no directory capability): 501, before anything is read.
+/// <see cref="Invalid"/> (invalid audit input): 400. <see cref="Unprocessable"/> (the FOLDER breaks a bound, an RM rule or
+/// a directory rule): 422, which the Api answers 400 on the DIRECTORY routes (<c>UnprocessableAsBadRequest</c>: their
+/// ITS-REST response sets list no 422). <see cref="EhrNotFound"/>: 404. <see cref="NotModifiable"/>: 409.
+/// <see cref="AlreadyExists"/> (the EHR already has a directory, also a deleted one): 409.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>PUT /ehr/{ehr_id}/directory</c> (<c>If-Match</c>, <c>UpdateDirectoryCommand</c>)</term>
+/// <description>
+/// 200 (or 204, as the Api renders <c>Prefer</c>); a deleted directory is restored. <see cref="NotSupported"/>: 501, before
+/// anything is read. <see cref="Invalid"/> (a malformed <c>If-Match</c>, invalid audit input, a FOLDER uid naming another
+/// object, or the <c>If-Match</c> version is the latest and numbered <c>int.MaxValue</c>): 400. <see cref="Unprocessable"/>
+/// (as for <c>POST</c>): 400 on this route. <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no
+/// directory): 404. <see cref="NotModifiable"/>: 409. <see cref="VersionConflict"/> (stale <c>If-Match</c>, or a version of
+/// another object): 412, <c>ETag</c> = latest version uid.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>DELETE /ehr/{ehr_id}/directory</c> (<c>If-Match</c>, <c>DeleteDirectoryCommand</c>)</term>
+/// <description>
+/// 204. <see cref="NotSupported"/>: 501, before anything is read. <see cref="Invalid"/> (a malformed <c>If-Match</c>,
+/// invalid audit input, the latest version is already a deletion, or it is numbered <c>int.MaxValue</c>): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no directory): 404. <see cref="NotModifiable"/>: 409.
+/// <see cref="VersionConflict"/> (stale <c>If-Match</c>, or a version of another object): 412, <c>ETag</c> = latest version
+/// uid; never <see cref="NotLatest"/>, unlike the composition delete.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>GET /ehr/{ehr_id}/directory[?version_at_time=...&amp;path=...]</c>, <c>GET /ehr/{ehr_id}/directory/{version_uid}[?path=...]</c>
+/// (<c>GetDirectoryQuery</c>)</term>
+/// <description>
+/// 200 with the FOLDER at the path. A latest or at-time version that is a deletion is not a problem: it is answered 204
+/// with no body (<c>DirectoryView.IsDeleted</c>), whatever the path. <see cref="NotSupported"/>: 501, before anything is
+/// read. <see cref="Invalid"/> (a malformed version uid, or one together with a time): 400. <see cref="EhrNotFound"/>: 404.
+/// <see cref="NotFound"/> (the EHR has no directory, no version with the uid, the uid names a deletion, no version at the
+/// time, or no folder at the path): 404.
 /// </description>
 /// </item>
 /// <item>
@@ -509,14 +552,14 @@ public abstract record OpenEhrProblem
     public sealed record EhrNotFound(Guid EhrId) : OpenEhrProblem;
 
     /// <summary>
-    /// A composition, version, contribution, versioned object, subject's EHR or template does not exist. HTTP 404 on every
-    /// endpoint.
+    /// A composition, version, contribution, versioned object, subject's EHR, template, EHR directory or folder at a
+    /// directory path does not exist. HTTP 404 on every endpoint.
     /// </summary>
     public sealed record NotFound(string Message) : OpenEhrProblem;
 
     /// <summary>
     /// The EHR id is taken, the subject already has an EHR, the contribution uid is already used in the tenant, the
-    /// versioned object exists, the tenant already has a template with the template id (or one stored compositions use,
+    /// versioned object exists, the EHR already has a directory, the tenant already has a template with the template id (or one stored compositions use,
     /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
     /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
     /// it cannot replay. HTTP 409 on every endpoint.
@@ -526,8 +569,9 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// An update's preceding version is not the latest. <paramref name="LatestVersionUid"/> is the latest version. On a
     /// direct update with <c>If-Match</c> (<c>PUT .../composition/{versioned_object_uid}</c>,
-    /// <c>PUT .../ehr_status</c>): HTTP 412 with the <c>ETag</c> set to <paramref name="LatestVersionUid"/>. On a
-    /// contribution POST, which has no <c>If-Match</c>: HTTP 409.
+    /// <c>PUT .../ehr_status</c>, <c>PUT .../directory</c>) and on the directory delete (<c>DELETE .../directory</c>): HTTP
+    /// 412 with the <c>ETag</c> set to <paramref name="LatestVersionUid"/>. On a contribution POST, which has no
+    /// <c>If-Match</c>: HTTP 409.
     /// </summary>
     public sealed record VersionConflict(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
 
@@ -539,8 +583,8 @@ public abstract record OpenEhrProblem
     public sealed record NotLatest(ObjectVersionId LatestVersionUid, string Message) : OpenEhrProblem;
 
     /// <summary>
-    /// The EHR's EHR_STATUS has <c>is_modifiable</c> false, so its compositions cannot change (its EHR_STATUS still can).
-    /// HTTP 409 on every endpoint that writes a composition.
+    /// The EHR's EHR_STATUS has <c>is_modifiable</c> false, so its compositions and its directory cannot change (its
+    /// EHR_STATUS still can). HTTP 409 on every endpoint that writes a composition or the directory.
     /// </summary>
     public sealed record NotModifiable(Guid EhrId) : OpenEhrProblem;
 
@@ -567,14 +611,16 @@ public abstract record OpenEhrProblem
     public sealed record Invalid(IReadOnlyList<string> Errors) : OpenEhrProblem;
 
     /// <summary>
-    /// The request is well formed, but its content (a COMPOSITION or EHR_STATUS body) is not acceptable openEHR: it
+    /// The request is well formed, but its content (a COMPOSITION, EHR_STATUS or directory FOLDER body) is not acceptable openEHR: it
     /// decoded, but breaks an RM rule (a missing mandatory attribute or a violated invariant, see
     /// <see cref="RmValidator.Validate"/>), names its EHR_STATUS subject with an incomplete external reference, is not of a
     /// registered RM type, or has no canonical JSON form; or a COMPOSITION does not conform to its operational template (it
     /// names no template, the tenant has not provisioned the one it names, or the template validator reports a finding,
-    /// an unsupported constraint included). HTTP 422 on every endpoint that takes content, except the routes whose
-    /// ITS-REST response set lists no 422 (<c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c>, <c>PUT /ehr/{ehr_id}/ehr_status</c>
-    /// and <c>POST /ehr/{ehr_id}/contribution</c>), where the Api answers 400 with the same message and errors;
+    /// an unsupported constraint included); or a directory FOLDER breaks a bound or a directory rule (a <c>/</c> in a
+    /// folder name, two sibling folders of one name). HTTP 422 on every endpoint that takes content, except the routes whose
+    /// ITS-REST response set lists no 422 (<c>POST /ehr</c>, <c>PUT /ehr/{ehr_id}</c>, <c>PUT /ehr/{ehr_id}/ehr_status</c>,
+    /// <c>POST /ehr/{ehr_id}/contribution</c> and the DIRECTORY writes, whose FOLDER breaks a directory bound or rule too),
+    /// where the Api answers 400 with the same message and errors;
     /// <paramref name="Errors"/> become the body's <c>errors</c>, by path and rule, never the value: a template finding
     /// reads <c>{path}: {message} ({code})</c>, its message a fixed sentence chosen by its code (never the validator's
     /// text, which can quote the uploaded OPT), its path rendered from RM vocabulary alone (every predicate dropped, and
@@ -593,7 +639,8 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all; the
     /// stored query requests (definition and execution) when the storage does not implement <c>IStoredQueryStore</c>; the
-    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the template replacement and deletion
+    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests when the storage
+    /// does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
     /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
     /// <c>IEnforcesTemplateRevisions</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the

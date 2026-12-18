@@ -54,6 +54,13 @@ public sealed class ItemTagTargetTests
     }
 
     [Fact]
+    public void GivenTheFolderKind_WhenConstructed_ThenItThrowsArgumentExceptionSinceOnlyCompositionsAndEhrStatusesAreTagged()
+    {
+        Should.Throw<ArgumentException>(() => new ItemTagTarget(VersionedObjectKind.Folder, Uid))
+            .ParamName.ShouldBe("kind");
+    }
+
+    [Fact]
     public void GivenTwoTargetsWithTheSameValues_WhenCompared_ThenTheyAreEqualAndShareAHashCode()
     {
         var one = new ItemTagTarget(VersionedObjectKind.Composition, Uid, $"{Uid:D}::sys::2");
