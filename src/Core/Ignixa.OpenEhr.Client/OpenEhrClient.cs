@@ -157,11 +157,14 @@ public sealed class OpenEhrClient(
         => GetRmAsync<Ehr>(EhrPath(ehrId), cancellationToken);
 
     /// <summary><c>GET /ehr?subject_id=&amp;subject_namespace=</c>: the EHR of a subject.</summary>
+    /// <exception cref="ArgumentException">An argument holds an unpaired surrogate, which escaping would send as U+FFFD. Nothing is sent.</exception>
     public Task<OpenEhrResponse<Ehr>> GetEhrBySubjectAsync(string subjectId, string subjectNamespace, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(subjectId);
         ArgumentNullException.ThrowIfNull(subjectNamespace);
-        return GetRmAsync<Ehr>($"ehr?subject_id={Uri.EscapeDataString(subjectId)}&subject_namespace={Uri.EscapeDataString(subjectNamespace)}", cancellationToken);
+        string id = Uri.EscapeDataString(Utf8Text.RequireValid(subjectId, nameof(subjectId)));
+        string ns = Uri.EscapeDataString(Utf8Text.RequireValid(subjectNamespace, nameof(subjectNamespace)));
+        return GetRmAsync<Ehr>($"ehr?subject_id={id}&subject_namespace={ns}", cancellationToken);
     }
 
     /// <summary><c>GET /ehr/{ehr_id}/ehr_status</c>: the latest EHR_STATUS, or the one current at <paramref name="versionAtTime"/>.</summary>
@@ -284,7 +287,7 @@ public sealed class OpenEhrClient(
         => GetRmAsync<Contribution>(EhrPath(ehrId) + "/contribution/" + Segment(contributionUid, nameof(contributionUid)), cancellationToken);
 
     /// <summary><c>POST /query/aql</c>: runs an ad-hoc query, scoped by the <c>openehr-ehr-id</c> header when <see cref="OpenEhrAqlQuery.EhrId"/> is set.</summary>
-    /// <exception cref="ArgumentException">A parameter has an empty name, which the server refuses. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException">A parameter name or string value holds an unpaired surrogate, or a parameter has an empty name. Nothing is sent.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -295,7 +298,7 @@ public sealed class OpenEhrClient(
     }
 
     /// <summary><c>GET /query/aql</c>: runs an ad-hoc query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case, or a name or string value holds an unpaired surrogate.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlWithGetAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -376,7 +379,7 @@ public sealed class OpenEhrClient(
     /// <see cref="OpenEhrStoredQueryRequest.EhrId"/> is set. The server requires <c>offset</c>, <c>fetch</c> and
     /// <c>query_parameters</c>, so an unset offset is sent as 0 and no parameters as an empty object.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set, a parameter has an empty name, or the name is <c>aql</c> without a version; use GET to leave fetch to the server.</exception>
+    /// <exception cref="ArgumentException">The <see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set, a parameter has an empty name, a parameter name or string value holds an unpaired surrogate, or the name is <c>aql</c> without a version; use GET to leave fetch to the server.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -388,7 +391,7 @@ public sealed class OpenEhrClient(
     }
 
     /// <summary><c>GET /query/{name}[/{version}]</c>: runs a stored query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case, or the name is <c>aql</c> without a version.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case, a name or string value holds an unpaired surrogate, or the name is <c>aql</c> without a version.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryWithGetAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);

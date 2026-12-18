@@ -58,8 +58,8 @@ internal static class AqlFields
     /// Writes <c>"name": value</c> for each parameter into the object the writer is inside. Names stay case-sensitive: the server reads
     /// them as distinct JSON members, so <c>a</c> and <c>A</c> are two parameters here (unlike on GET).
     /// </summary>
-    /// <param name="paramName">The argument the caller blames when a parameter has an empty name, which the server refuses.</param>
-    /// <exception cref="ArgumentException">A parameter has an empty name.</exception>
+    /// <param name="paramName">The argument the caller blames when a parameter has an empty name, which the server refuses, or a name or string value that is not valid Unicode.</param>
+    /// <exception cref="ArgumentException">A parameter has an empty name, or a name or string value holds an unpaired surrogate (the writer would send U+FFFD).</exception>
     public static void WriteParameters(Utf8JsonWriter writer, IReadOnlyDictionary<string, object> parameters, string paramName)
     {
         foreach ((string name, object value) in parameters)
@@ -68,7 +68,7 @@ internal static class AqlFields
             writer.WritePropertyName(name);
             switch (value)
             {
-                case string s: writer.WriteStringValue(s); break;
+                case string s: writer.WriteStringValue(Utf8Text.RequireValid(s, paramName)); break;
                 case bool b: writer.WriteBooleanValue(b); break;
                 case int i: writer.WriteNumberValue(i); break;
                 case long l: writer.WriteNumberValue(l); break;
@@ -88,7 +88,9 @@ internal static class AqlFields
     /// <exception cref="ArgumentException">
     /// A parameter is named like one of the reserved fields, has an empty name, or has a name that differs from another's only by case.
     /// GET cannot carry the first and third apart (the server compares query keys case-insensitively and combines equal ones, which
-    /// it refuses), and it refuses the second.
+    /// it refuses), and it refuses the second. A parameter name or string value holding an unpaired surrogate is refused too, because
+    /// escaping would send U+FFFD. <paramref name="q"/> is checked by the ad-hoc query's constructor and <paramref name="ehrId"/> by
+    /// <see cref="CheckEhrId"/>.
     /// </exception>
     public static string ToQueryString(string? q, string? ehrId, int? offset, int? fetch, IReadOnlyDictionary<string, object> parameters, string paramName)
     {
@@ -117,7 +119,7 @@ internal static class AqlFields
                 double d => d.ToString("R", CultureInfo.InvariantCulture),
                 Guid g => g.ToString("D"),
                 IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
-                _ => (string)value,
+                _ => Utf8Text.RequireValid((string)value, paramName),
             });
         }
 
@@ -135,6 +137,8 @@ internal static class AqlFields
         {
             throw new ArgumentException("A parameter has an empty name, which the server refuses.", paramName);
         }
+
+        Utf8Text.RequireValid(name, paramName);
     }
 
     private static void Append(StringBuilder builder, string name, string? value)

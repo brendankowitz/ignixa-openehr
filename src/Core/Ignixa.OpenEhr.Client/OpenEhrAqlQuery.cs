@@ -16,11 +16,11 @@ public sealed class OpenEhrAqlQuery
     private readonly int? _fetch;
     private readonly IReadOnlyDictionary<string, object> _parameters = AqlFields.NoParameters;
 
-    /// <exception cref="ArgumentException"><paramref name="query"/> is null, empty or white space.</exception>
+    /// <exception cref="ArgumentException"><paramref name="query"/> is null, empty or white space, or holds an unpaired surrogate.</exception>
     public OpenEhrAqlQuery(string query)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
-        Query = query;
+        Query = Utf8Text.RequireValid(query, nameof(query));
     }
 
     public string Query { get; }
