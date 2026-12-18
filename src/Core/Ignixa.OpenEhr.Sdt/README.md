@@ -568,14 +568,17 @@ reader's limits.
 | `MaxIndex`, `MaxArrayLength` | 99,999 (0 allows index 0 only), 100,000 items | `index-limit`, `array-limit` |
 | `MaxDepth` | 128 (at most 256) for JSON, RM graph and routes separately | `depth-limit` |
 | `MaxValueBytes` | 8 MiB per primitive or whole fragment | `value-limit` |
-| `MaxNodes`, `MaxTextCharacters` | 200,000 staged objects; 32 Mi UTF-16 units | `node-limit`, `text-limit` |
+| `MaxNodes`, `MaxTextCharacters` | 200,000 staged objects, the objects materialized from them and every canonical fragment object; 32 Mi UTF-16 units | `node-limit`, `text-limit` |
 | `MaxWorkUnits`, `MaxIssues` | 4,000,000 units; 1,024 issues including the reserved last | `work-limit`, `diagnostic-limit` |
 | `MaxOutputBytes` | 64 MiB of written UTF-8 JSON | `output-limit` |
 
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
 hash, comparison or copy. Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
-checked before it is accumulated. The RM depth of a read counts every object a field reaches, its value sub-path
+checked before it is accumulated. A canonical fragment (`|raw`, whole-occurrence, value or `_archetype_details`) is
+walked once before it is decoded: one unit per JSON value and one node per JSON object, the most RM objects the
+canonical reader can allocate for it (its root included, which is then not charged again as a built object), so a
+fragment over `MaxNodes` is refused unread. The RM depth of a read counts every object a field reaches, its value sub-path
 included (each thumbnail, range, bound or mapping is one more level), as the writer's graph walk does. Output is
 bounded token by token: a string whose least encoded size (one byte per UTF-16 unit) does not fit the rest of the
 document is refused unwritten, and a long string is written in bounded segments, so a small `MaxOutputBytes` never

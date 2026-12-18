@@ -73,7 +73,12 @@ internal sealed class SdtMaterializer
 
     private object Build(SdtStagedObject staged, RmAttributeInfo attribute, WebTemplateNode retained, string path, int enclosing)
     {
-        _ledger.ChargeNode();
+        // A whole fragment pays for every RM object it decodes, its root included (SdtRawFragment), before decoding.
+        if (!IsWholeFragment(staged))
+        {
+            _ledger.ChargeNode();
+        }
+
         bool structural = staged.Role == SdtStagedObjectRole.Level
             || (staged.Role == SdtStagedObjectRole.Occurrence && staged.Node!.Kind != WebTemplateNodeKind.ElementChoice && SdtRmAttributes.IsStructural(staged.RmType));
         if (!structural)

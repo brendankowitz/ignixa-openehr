@@ -78,7 +78,10 @@ public sealed record SdtFormatOptions
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive or not below <see cref="Array.MaxLength"/>.</exception>
     public int MaxValueBytes { get; init => field = InRange(value, 1, ByteBufferCeiling); } = 8 * 1024 * 1024;
 
-    /// <summary>Maximum staged occurrences and RM objects (<c>node-limit</c>). Default 200,000.</summary>
+    /// <summary>
+    /// Maximum staged occurrences and RM objects (<c>node-limit</c>), every object a canonical fragment decodes included,
+    /// charged before it is decoded. Default 200,000.
+    /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
     public int MaxNodes { get; init => field = InRange(value, 1, int.MaxValue); } = 200_000;
 

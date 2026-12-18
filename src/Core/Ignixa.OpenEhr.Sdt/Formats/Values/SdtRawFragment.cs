@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// <summary>
 /// Typed canonical fragments (<c>|raw</c>, design section 6) at a resolved RM object slot. A fragment is an object with
 /// exactly one string <c>_type</c> at its top level that conforms to the slot's logical type; it is read with
-/// <see cref="OpenEhrJson"/> as the slot's storage closure once its size and nesting are bounded, and a widened storage
+/// <see cref="OpenEhrJson"/> as the slot's storage closure once its size and nesting are bounded and every RM object it
+/// can decode (one per JSON object) is charged as a node, and a widened storage
 /// closure is checked against the logical type member by member. Errors are fixed issues: an
 /// <see cref="OpenEhrJsonException"/>'s message and JSON path, which may quote the input, are never surfaced.
 /// </summary>
@@ -34,7 +35,8 @@ internal static class SdtRawFragment
     /// <c>_type</c> that does not conform to the slot; <c>invalid-raw</c> for a primitive slot, a missing, repeated or
     /// non-string <c>_type</c>, or content the serializer refuses or whose bounds do not have the slot's logical type
     /// (nested content is the fragment's, so it is invalid rather than of the wrong type); <c>depth-limit</c> when the
-    /// fragment and the levels enclosing the slot exceed the serializer's ceiling.
+    /// fragment and the levels enclosing the slot exceed the serializer's ceiling; <c>node-limit</c> or <c>work-limit</c>
+    /// when its objects and values do not fit the budget, before any of it is decoded.
     /// </summary>
     public static object Read(SdtValueInput input, SdtStagedField field, SdtValueSlot slot, SdtValueScope scope)
     {
@@ -50,7 +52,7 @@ internal static class SdtRawFragment
             throw input.WrongType(field.Ordinal);
         }
 
-        CheckDepth(fragment, input.Depth, field.Ordinal, scope);
+        Admit(fragment, input.Depth, field.Ordinal, scope);
         int length = JsonMarshal.GetRawUtf8Value(fragment).Length;
         scope.Ledger.ChargeText(length, field.Ordinal);
         scope.Ledger.ChargeWork(SdtLedger.ScanUnits(length), field.Ordinal);
@@ -122,39 +124,57 @@ internal static class SdtRawFragment
     }
 
     /// <summary>
-    /// Refuses a fragment that would nest deeper than the serializer's ceiling below the containers enclosing its slot.
-    /// Field reading already bounded it by <see cref="SdtFormatOptions.MaxDepth"/>, so the walk is needed only when that
-    /// bound and the enclosing depth could together exceed the ceiling; it stops at the first level beyond the allowance.
+    /// Walks the fragment once, before anything of it is decoded or copied: one work unit per JSON value, one node
+    /// (<see cref="SdtFormatOptions.MaxNodes"/>) per JSON object, and <c>depth-limit</c> for nesting that the enclosing
+    /// containers and the fragment together take past the serializer's ceiling. The canonical reader allocates one RM
+    /// object per JSON object at most (the root included; the caller charges no node of its own for a fragment), so the
+    /// node count is an upper bound on what decoding allocates. A container is charged before it is queued, so a refusal
+    /// ends the walk having held no more entries than were paid for.
     /// </summary>
-    private static void CheckDepth(JsonElement fragment, int enclosing, int ordinal, SdtValueScope scope)
+    private static void Admit(JsonElement fragment, int enclosing, int ordinal, SdtValueScope scope)
     {
         int allowance = SerializerCeiling - enclosing;
-        if (scope.Options.MaxDepth <= allowance)
+        var pending = new Stack<(JsonElement Value, int Depth)>();
+        Visit(fragment, 1, allowance, pending, scope.Ledger, ordinal);
+        while (pending.TryPop(out (JsonElement Value, int Depth) current))
+        {
+            if (current.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty property in current.Value.EnumerateObject())
+                {
+                    Visit(property.Value, current.Depth + 1, allowance, pending, scope.Ledger, ordinal);
+                }
+            }
+            else
+            {
+                foreach (JsonElement item in current.Value.EnumerateArray())
+                {
+                    Visit(item, current.Depth + 1, allowance, pending, scope.Ledger, ordinal);
+                }
+            }
+        }
+    }
+
+    /// <summary>Charges one JSON value of a fragment at container depth <paramref name="depth"/> and queues it when it is a container.</summary>
+    private static void Visit(JsonElement value, int depth, int allowance, Stack<(JsonElement Value, int Depth)> pending, SdtLedger ledger, int ordinal)
+    {
+        ledger.ChargeWork(1, ordinal);
+        if (value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
         {
             return;
         }
 
-        var pending = new Stack<(JsonElement Value, int Depth)>();
-        pending.Push((fragment, 1));
-        while (pending.TryPop(out (JsonElement Value, int Depth) current))
+        if (depth > allowance)
         {
-            scope.Ledger.ChargeWork(1, ordinal);
-            if (current.Depth > allowance)
-            {
-                throw SdtLedger.Exceeded(SdtIssueCodes.DepthLimit, ordinal);
-            }
-
-            IEnumerable<JsonElement> members = current.Value.ValueKind == JsonValueKind.Object
-                ? current.Value.EnumerateObject().Select(property => property.Value)
-                : current.Value.EnumerateArray();
-            foreach (JsonElement member in members)
-            {
-                if (member.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                {
-                    pending.Push((member, current.Depth + 1));
-                }
-            }
+            throw SdtLedger.Exceeded(SdtIssueCodes.DepthLimit, ordinal);
         }
+
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            ledger.ChargeNode(ordinal);
+        }
+
+        pending.Push((value, depth));
     }
 
     private static SdtRefusalException Unrepresentable(string path) =>
