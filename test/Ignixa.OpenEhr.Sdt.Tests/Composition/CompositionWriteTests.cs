@@ -135,6 +135,28 @@ public class CompositionWriteTests
     }
 
     [Fact]
+    public void GivenOccurrencesAtGrowingDepth_WhenWritten_ThenAllocationGrowsLinearlyWithOccurrencesTimesDepth()
+    {
+        long shallow = Allocation(depth: 4, leaves: 1000);
+        long deep = Allocation(depth: 32, leaves: 1000);
+        long wide = Allocation(depth: 32, leaves: 2000);
+
+        ((double)wide / deep).ShouldBeLessThan(2.1, "linear in occurrences");
+        ((deep - shallow) / (28.0 * 1000)).ShouldBeLessThan(220, "bytes per level per occurrence: RM paths are not rendered for every element");
+
+        static long Allocation(int depth, int leaves)
+        {
+            WebTemplate template = NestedClusters.Template(depth);
+            Rm.Composition composition = NestedClusters.Composition(template, leaves);
+            var options = new SdtFormatOptions { MaxWorkUnits = int.MaxValue };
+            Flat.Write(composition, template, Options(options));
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Flat.Write(composition, template, Options(options));
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+    }
+
+    [Fact]
     public void GivenAMissingMandatoryAttribute_WhenWritten_ThenMissingRequiredAtItsRmPath()
     {
         Rm.Composition composition = ObservationComposition;

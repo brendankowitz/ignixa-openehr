@@ -5,7 +5,6 @@
 
 using System.Collections;
 using System.Collections.Immutable;
-using System.Text;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using Ignixa.OpenEhr.Sdt.Formats.Construction;
@@ -43,7 +42,7 @@ internal sealed class SdtEmitter
     private readonly string _language;
     private readonly List<SdtEmittedField> _fields = [];
     private readonly Dictionary<WebTemplateNode, Dictionary<WebTemplateNode, int>> _positions = new(ReferenceEqualityComparer.Instance);
-    private string? _failure;
+    private SdtRmPathNode? _failure;
 
     private SdtEmitter(WebTemplate template, string language, SdtLedger ledger)
     {
@@ -68,9 +67,9 @@ internal sealed class SdtEmitter
     {
         var emitter = new SdtEmitter(template, composition.Language?.CodeString ?? template.DefaultLanguage, ledger);
         RmTypeInfo info = Info(composition);
-        if (!emitter.Structure(composition, info, template.Tree, step: null, [], SdtIssueCodes.RootPath))
+        if (!emitter.Structure(composition, info, template.Tree, step: null, [], SdtRmPathNode.Root))
         {
-            throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null, emitter._failure ?? SdtIssueCodes.RootPath);
+            throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null, emitter._failure?.ToString() ?? SdtIssueCodes.RootPath);
         }
 
         return emitter;
@@ -81,7 +80,7 @@ internal sealed class SdtEmitter
     /// its identity, its children's occurrences in template order and its allowlisted attributes. False, with nothing
     /// emitted, when a member cannot be carried.
     /// </summary>
-    private bool Structure(object value, RmTypeInfo info, WebTemplateNode node, WebTemplateRouteStep? step, ImmutableArray<SdtValueStep> at, string path)
+    private bool Structure(object value, RmTypeInfo info, WebTemplateNode node, WebTemplateRouteStep? step, ImmutableArray<SdtValueStep> at, SdtRmPathNode path)
     {
         int mark = _fields.Count;
         var accounted = new HashSet<string>(StringComparer.Ordinal);
@@ -94,7 +93,7 @@ internal sealed class SdtEmitter
         if (isElement)
         {
             accounted.Add(ValueAttribute);
-            if (((Element)value).Value is { } elementValue && !ElementValue(elementValue, node, at, Append(path, ValueAttribute, null)))
+            if (((Element)value).Value is { } elementValue && !ElementValue(elementValue, node, at, path.Then(ValueAttribute)))
             {
                 return Rewind(mark);
             }
@@ -129,9 +128,9 @@ internal sealed class SdtEmitter
                 continue;
             }
 
-            if (SdtRmAttributes.SpellingOf(attribute.Name, info.RmName) is not { } spelling || !Attribute(member, attribute, spelling, at, Append(path, attribute.Name, null)))
+            if (SdtRmAttributes.SpellingOf(attribute.Name, info.RmName) is not { } spelling || !Attribute(member, attribute, spelling, at, path.Then(attribute.Name)))
             {
-                return Fail(mark, Append(path, attribute.Name, null));
+                return Fail(mark, path.Then(attribute.Name));
             }
         }
 
@@ -143,7 +142,7 @@ internal sealed class SdtEmitter
     /// another is written as <c>_name</c>; archetype details equal to the derived ones are re-derived, others are written
     /// as <c>_archetype_details|raw</c> at an archetype root if they keep its archetype and template identity.
     /// </summary>
-    private bool Identity(Locatable locatable, WebTemplateNode node, WebTemplateRouteStep? step, ImmutableArray<SdtValueStep> at, string path, HashSet<string> accounted)
+    private bool Identity(Locatable locatable, WebTemplateNode node, WebTemplateRouteStep? step, ImmutableArray<SdtValueStep> at, SdtRmPathNode path, HashSet<string> accounted)
     {
         accounted.UnionWith([ArchetypeNodeIdAttribute, NameAttribute, ArchetypeDetails]);
         if (locatable.ArchetypeNodeId != SdtLocatableIdentity.NodeId(_source, step))
@@ -157,7 +156,7 @@ internal sealed class SdtEmitter
             RmAttributeInfo name = Info(locatable).FindAttribute(NameAttribute)!;
             if (locatable.Name is null || !Value(at.Then(NameAttribute, true), locatable.Name, SdtValueSlot.Of(name, "DV_TEXT")! with { AcceptsCodedText = true }))
             {
-                return Fail(_fields.Count, Append(path, NameAttribute, null));
+                return Fail(_fields.Count, path.Then(NameAttribute));
             }
         }
 
@@ -166,7 +165,7 @@ internal sealed class SdtEmitter
         {
             if (details is null || locatable.ArchetypeDetails is not { } actual || !KeepsIdentity(actual, details, step is null))
             {
-                return Fail(_fields.Count, Append(path, ArchetypeDetails, null));
+                return Fail(_fields.Count, path.Then(ArchetypeDetails));
             }
 
             Add(at.Then(ArchetypeDetails, true), "raw", SdtValueToken.Raw(actual));
@@ -189,7 +188,7 @@ internal sealed class SdtEmitter
     /// (template order, then occurrence), a collapsed level occurs once, and nothing unmatched may remain.
     /// </summary>
     private bool Level(
-        object owner, RmTypeInfo ownerInfo, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, HashSet<string> accounted, List<Match> matches, ref HistoryMatch? origin, string path)
+        object owner, RmTypeInfo ownerInfo, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, HashSet<string> accounted, List<Match> matches, ref HistoryMatch? origin, SdtRmPathNode path)
     {
         foreach (IGrouping<string, (WebTemplateNode Node, int Step)> group in routes.GroupBy(route => route.Node.Route[route.Step].Attribute, StringComparer.Ordinal))
         {
@@ -212,7 +211,7 @@ internal sealed class SdtEmitter
             foreach (object? element in elements)
             {
                 _ledger.ChargeWork(1 + candidates.Length);
-                string elementPath = Append(path, group.Key, attribute.IsContainer ? position++ : null);
+                SdtRmPathNode elementPath = path.Then(group.Key, attribute.IsContainer ? position++ : null);
                 if (element is null)
                 {
                     return Fail(_fields.Count, elementPath);
@@ -267,7 +266,7 @@ internal sealed class SdtEmitter
     /// the routes below it.
     /// </summary>
     private bool Hidden(
-        object element, RmTypeInfo info, WebTemplateRouteStep step, object owner, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, List<Match> matches, ref HistoryMatch? origin, string path)
+        object element, RmTypeInfo info, WebTemplateRouteStep step, object owner, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, List<Match> matches, ref HistoryMatch? origin, SdtRmPathNode path)
     {
         _ledger.ChargeNode();
         var accounted = new HashSet<string>(StringComparer.Ordinal);
@@ -284,7 +283,7 @@ internal sealed class SdtEmitter
         if (step.Attribute == "data" && owner is Observation && element is History<ItemStructure> history && origin is null)
         {
             accounted.Add("origin");
-            origin = history.Origin is { } time ? new HistoryMatch(time, Append(path, "origin", null)) : null;
+            origin = history.Origin is { } time ? new HistoryMatch(time, path.Then("origin")) : null;
         }
 
         if (!Level(element, info, retained, routes, accounted, matches, ref origin, path))
@@ -297,7 +296,7 @@ internal sealed class SdtEmitter
             _ledger.ChargeWork(1);
             if (!accounted.Contains(attribute.Name) && attribute.Get(element) is { } member && IsPopulated(member))
             {
-                return Fail(_fields.Count, Append(path, attribute.Name, null));
+                return Fail(_fields.Count, path.Then(attribute.Name));
             }
         }
 
@@ -409,7 +408,7 @@ internal sealed class SdtEmitter
         && Value(at.Then(NameAttribute, true), name, SdtValueSlot.Of(Info(locatable).FindAttribute(NameAttribute)!, "DV_TEXT")! with { AcceptsCodedText = true });
 
     /// <summary>Emits an element's value with the descriptor of its template branch; a value of no branch cannot be carried.</summary>
-    private bool ElementValue(object value, WebTemplateNode node, ImmutableArray<SdtValueStep> at, string path)
+    private bool ElementValue(object value, WebTemplateNode node, ImmutableArray<SdtValueStep> at, SdtRmPathNode path)
     {
         RmTypeInfo info = Info(value);
         WebTemplateRouteStep? branch = node.ValueBranches.FirstOrDefault(candidate => candidate.RmType == info.RmName)
@@ -424,7 +423,7 @@ internal sealed class SdtEmitter
     }
 
     /// <summary>Emits an allowlisted attribute (each list position) with its descriptor, or as its own fragment when a leaf's fields would need a sub-path.</summary>
-    private bool Attribute(object member, RmAttributeInfo attribute, string spelling, ImmutableArray<SdtValueStep> at, string path)
+    private bool Attribute(object member, RmAttributeInfo attribute, string spelling, ImmutableArray<SdtValueStep> at, SdtRmPathNode path)
     {
         SdtValueSlot? slot = spelling == SdtRmAttributes.NullFlavour
             ? SdtValueSlot.Of(attribute, "DV_CODED_TEXT") is { } coded ? coded with { Node = SdtNullFlavours.Node } : null
@@ -679,7 +678,7 @@ internal sealed class SdtEmitter
     }
 
     /// <summary>Records <paramref name="path"/> as the innermost member that cannot be carried, then rewinds; false.</summary>
-    private bool Fail(int mark, string path)
+    private bool Fail(int mark, SdtRmPathNode path)
     {
         _failure ??= path;
         return Rewind(mark);
@@ -694,16 +693,9 @@ internal sealed class SdtEmitter
     private static RmTypeInfo Info(object value) =>
         RmTypeRegistry.TryGetByClrType(value.GetType(), out RmTypeInfo? info) ? info : throw new InvalidOperationException("Preflight admits registered types only.");
 
-    private static string Append(string path, string attribute, int? index)
-    {
-        var builder = new StringBuilder(path == SdtIssueCodes.RootPath ? string.Empty : path);
-        SdtRmPath.Append(builder, attribute, index);
-        return builder.ToString();
-    }
-
     /// <summary>An element of a populated attribute matched to the child node it is an occurrence of.</summary>
-    private sealed record Match(WebTemplateNode Node, object Value, RmAttributeInfo Attribute, string Path);
+    private sealed record Match(WebTemplateNode Node, object Value, RmAttributeInfo Attribute, SdtRmPathNode Path);
 
     /// <summary>The origin of an observation's collapsed data history, written as <c>history_origin</c>.</summary>
-    private sealed record HistoryMatch(DvDateTime Time, string Path);
+    private sealed record HistoryMatch(DvDateTime Time, SdtRmPathNode Path);
 }
