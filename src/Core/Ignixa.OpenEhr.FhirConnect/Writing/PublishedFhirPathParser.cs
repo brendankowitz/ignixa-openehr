@@ -9,6 +9,7 @@ using System.Globalization;
 using Ignixa.FhirPath.Expressions;
 using Ignixa.FhirPath.Parser;
 using Ignixa.OpenEhr.FhirConnect.Reading;
+using Superpower.Model;
 using IgnixaFhirPathParser = Ignixa.FhirPath.Parser.FhirPathParser;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
@@ -20,12 +21,13 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The text is tokenized once by the published tokenizer. Each token is cut to the longest prefix the dialect spells
-/// (ASCII letter-led names, runs of spaces, ASCII digits, a single-quoted string up to its closing quote); the first
-/// token that is cut short, or text the tokenizer refuses, ends the token stream there. The steps are matched over
-/// those tokens by kind alone, which also decides where a refusal is positioned. Each matched step's own source span is
-/// then parsed once by the published parser and lowered from its tree; a tree of any other shape is an invariant
-/// failure (<see cref="UnreachableException"/>), never a fallback reading.
+/// The text is tokenized once by the published tokenizer, and once more up to the offset where it refuses the text.
+/// Each token is cut to the longest prefix the dialect spells (ASCII letter-led names, runs of spaces, ASCII digits, a
+/// single-quoted string up to its closing quote); the first token that is cut short, or text the tokenizer refuses,
+/// ends the token stream there. The steps are matched over those tokens by kind alone, which also decides where a
+/// refusal is positioned. Each matched step's own source span is then parsed once by the published parser and lowered
+/// from its tree; a tree of any other shape, or a tokenizer result that contradicts that recovery, is an invariant
+/// failure (<see cref="UnreachableException"/> with fixed text), never a fallback reading.
 /// </para>
 /// <para>
 /// A refused <c>where()</c> literal is diagnosed by scanning it with the legacy literal rules, which only words the
@@ -60,10 +62,10 @@ internal sealed class PublishedFhirPathParser
     private readonly IgnixaFhirPathParser _parser = new(preserveTrivia: false);
     private int _index;
 
-    private PublishedFhirPathParser(string text, int start)
+    private PublishedFhirPathParser(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
     {
         _text = text;
-        _lexemes = Lex(text, start);
+        _lexemes = Lex(text, start, tokenize);
     }
 
     private Lexeme Current => _lexemes[_index];
@@ -72,73 +74,96 @@ internal sealed class PublishedFhirPathParser
 
     public static bool TryParse(string text, [NotNullWhen(true)] out IReadOnlyList<PathStep>? steps, [NotNullWhen(false)] out string? error)
     {
-        var (parsed, refusal) = Run(text, 0, chunks: null);
+        var (parsed, refusal) = Run(text, 0, chunks: null, PublishedTokenizer());
         steps = refusal is null ? parsed : null;
         error = refusal;
         return refusal is null;
     }
 
     /// <summary>Parse the suffix after a mapping anchor, retaining each element and its qualifiers as one writer operation.</summary>
-    public static IReadOnlyList<FhirPathChunk>? ParseChunks(string text, int start, out IReadOnlyList<PathStep> steps, out string? error)
+    public static IReadOnlyList<FhirPathChunk>? ParseChunks(string text, int start, out IReadOnlyList<PathStep> steps, out string? error) =>
+        ParseChunks(text, start, PublishedTokenizer(), out steps, out error);
+
+    /// <summary>
+    /// <see cref="ParseChunks(string, int, out IReadOnlyList{PathStep}, out string?)"/> over the given tokenizer, called
+    /// with the text from <paramref name="start"/>: at most once, and once more up to the offset of a failure it reports.
+    /// </summary>
+    internal static IReadOnlyList<FhirPathChunk>? ParseChunks(
+        string text,
+        int start,
+        Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize,
+        out IReadOnlyList<PathStep> steps,
+        out string? error)
     {
         List<FhirPathChunk> chunks = [];
-        (var parsed, error) = Run(text, start, chunks);
+        (var parsed, error) = Run(text, start, chunks, tokenize);
         steps = parsed;
         return error is null ? chunks : null;
     }
 
     // On a refused write target, a bad suffix must not hide a preceding meta.security selection: the steps completed
     // before the refusal, including one appended before a refused second cast or a filter without an element.
-    public static IReadOnlyList<PathStep> ParsedPrefix(string text) => Run(text, 0, chunks: null).Steps;
+    public static IReadOnlyList<PathStep> ParsedPrefix(string text) => Run(text, 0, chunks: null, PublishedTokenizer()).Steps;
 
-    private static (List<PathStep> Steps, string? Error) Run(string text, int start, List<FhirPathChunk>? chunks) =>
+    // One tokenizer per call: the published tokenizer with trivia, so spaces are tokens the dialect can position.
+    private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() => FhirPathTokenizer.CreateWithTrivia().TryTokenize;
+
+    private static (List<PathStep> Steps, string? Error) Run(
+        string text,
+        int start,
+        List<FhirPathChunk>? chunks,
+        Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) =>
         CultureNeutral.Run(() =>
         {
             List<PathStep> steps = [];
-            var error = text.Length == 0 ? null : new PublishedFhirPathParser(text, start).ParseSteps(steps, chunks);
+            var error = text.Length == 0 ? null : new PublishedFhirPathParser(text, start, tokenize).ParseSteps(steps, chunks);
             return (steps, error);
         });
 
     // The dialect's lexemes over the published tokens: contiguous from the start, then at most one lexeme without a
-    // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text.
-    private static List<Lexeme> Lex(string text, int start)
+    // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text. The
+    // tokenizer refuses a text at the first offset it cannot read, so the text before that offset tokenizes; one
+    // tokenization of it recovers every token the dialect can use. Any other result is an invariant failure.
+    private static List<Lexeme> Lex(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
     {
-        List<Lexeme> lexemes = [];
-        var position = start;
-        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
-        for (var end = text.Length; end > start;)
+        var source = text[start..];
+        var result = tokenize(source);
+        if (!result.HasValue)
         {
-            var result = tokenizer.TryTokenize(text[start..end]);
+            var offset = result.ErrorPosition.HasValue ? result.ErrorPosition.Absolute : -1;
+            if (offset < 0 || offset >= source.Length)
+            {
+                throw new UnreachableException("The published tokenizer refused the text without an offset inside it.");
+            }
+
+            result = tokenize(source[..offset]);
             if (!result.HasValue)
             {
-                // Tokenize again up to the failure; it moves strictly earlier each time, so this ends.
-                var failure = result.ErrorPosition.HasValue ? start + result.ErrorPosition.Absolute : start;
-                end = failure < end ? failure : start;
-                continue;
+                throw new UnreachableException("The published tokenizer refused the text before the offset it reported.");
             }
+        }
 
-            foreach (var token in result.Value)
+        List<Lexeme> lexemes = [];
+        var position = start;
+        foreach (var token in result.Value)
+        {
+            var tokenStart = start + token.Span.Position.Absolute;
+            var tokenEnd = tokenStart + token.Span.Length;
+            if (tokenStart != position)
             {
-                var tokenStart = start + token.Span.Position.Absolute;
-                var tokenEnd = tokenStart + token.Span.Length;
-                if (tokenStart != position)
-                {
-                    break;
-                }
-
-                position = DialectEnd(text, token.Kind, tokenStart, tokenEnd);
-                if (position > tokenStart)
-                {
-                    lexemes.Add(new(token.Kind, tokenStart, position));
-                }
-
-                if (position != tokenEnd)
-                {
-                    break;
-                }
+                break;
             }
 
-            break;
+            position = DialectEnd(text, token.Kind, tokenStart, tokenEnd);
+            if (position > tokenStart)
+            {
+                lexemes.Add(new(token.Kind, tokenStart, position));
+            }
+
+            if (position != tokenEnd)
+            {
+                break;
+            }
         }
 
         if (position < text.Length)
