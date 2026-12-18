@@ -31,6 +31,7 @@ public sealed class ResponseMediaTypeTests
         "<composition xmlns=\"http://schemas.openehr.org/v2\"/>",
         "<ehr_status xmlns=\"http://schemas.openehr.org/v2\"><unknown/></ehr_status>",
     };
+
     [Theory]
     [InlineData("application/json", "application/json")]
     [InlineData("application/json; charset=utf-8", "application/json")]
@@ -164,6 +165,15 @@ public sealed class ResponseMediaTypeTests
         await ShouldBeUnreadable(() => TestClient.CreateXml(handler).GetEhrStatusAsync(Fixtures.EhrId));
     }
 
+    // .NET knows UTF-7 but refuses it with NotSupportedException rather than ArgumentException.
+    [Fact]
+    public async Task GivenUtf7Charset_WhenGetEhrStatus_ThenThrowsUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().RespondBytes(HttpStatusCode.OK, Encoding.UTF8.GetBytes(Fixtures.EhrStatusXml(V2)), "application/xml; charset=utf-7");
+
+        await ShouldBeUnreadable(() => TestClient.Create(handler).GetEhrStatusAsync(Fixtures.EhrId));
+    }
+
     [Theory]
     [InlineData("text/plain")]
     [InlineData("text/html")]
@@ -196,7 +206,6 @@ public sealed class ResponseMediaTypeTests
         await ShouldBeUnreadable(() => TestClient.CreateXml(handler).GetEhrStatusAsync(Fixtures.EhrId));
     }
 
-
     [Fact]
     public async Task GivenXmlMediaTypeOnJsonOnlyShape_WhenExecuteAql_ThenThrowsUnreadableBody()
     {
@@ -213,8 +222,9 @@ public sealed class ResponseMediaTypeTests
         await ShouldBeUnreadable(() => TestClient.Create(handler).GetSystemOptionsAsync());
     }
 
+    // The byte limit trips before any XML is read; the XML reader's own budget is only a backstop behind it.
     [Fact]
-    public async Task GivenOversizeXmlBody_WhenGetEhrStatus_ThenThrowsBodyTooLarge()
+    public async Task GivenXmlBodyOverByteLimit_WhenGetEhrStatus_ThenThrowsBodyTooLarge()
     {
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Fixtures.EhrStatusXml(V2), "application/xml");
         var httpClient = new HttpClient(handler) { MaxResponseContentBufferSize = 64 };

@@ -103,7 +103,8 @@ internal static class XmlText
         {
             return Encoding.GetEncoding(charset.Trim('"'), EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
         }
-        catch (ArgumentException)
+        // UTF-7 is a known name that .NET refuses with NotSupportedException rather than ArgumentException.
+        catch (Exception e) when (e is ArgumentException or NotSupportedException)
         {
             throw new JsonException("The XML body declares a charset this runtime does not support.");
         }

@@ -212,6 +212,19 @@ public sealed class SystemAndTemplateEndpointTests
         exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
     }
 
+    // .NET knows UTF-7 but refuses it with NotSupportedException rather than ArgumentException.
+    [Fact]
+    public async Task GivenUtf7Charset_WhenGetTemplate_ThenThrowsUnreadableBody()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, configure: WithBytes(Encoding.UTF8.GetBytes(TemplateXml), "application/xml; charset=utf-7"));
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).GetTemplateAsync("IDCR - Vital Signs.v1"));
+
+        exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+        exception.StatusCode.ShouldBe(HttpStatusCode.OK);
+        exception.InnerException.ShouldBeNull();
+    }
+
     [Fact]
     public async Task GivenDeclaredLatin1Charset_WhenUploadTemplateWithRepresentation_ThenDecodesWithIt()
     {

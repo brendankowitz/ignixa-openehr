@@ -18,8 +18,9 @@ internal static class ResponseBody
 {
     /// <summary>An RM object in canonical JSON or canonical XML, in either XML namespace.</summary>
     /// <param name="maxDocumentSize">
-    /// The XML reader's size budget, in decoded characters: the client's body limit in bytes, which no decoding of that many
-    /// bytes can exceed. DTDs are refused and nothing is resolved (<see cref="OpenEhrXml"/>).
+    /// The XML reader's size budget, in decoded characters: the client's body limit in bytes. It is a backstop the byte limit
+    /// already enforces: the body was refused as too large before it got here, and no decoding of that many bytes yields more
+    /// characters, so this budget is never the one that trips. DTDs are refused and nothing is resolved (<see cref="OpenEhrXml"/>).
     /// </param>
     public static T ReadRm<T>(byte[] body, MediaTypeHeaderValue? contentType, long maxDocumentSize)
         where T : class

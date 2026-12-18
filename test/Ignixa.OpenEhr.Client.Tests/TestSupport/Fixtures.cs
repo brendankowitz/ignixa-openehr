@@ -53,6 +53,13 @@ internal static class Fixtures
     public static string CompositionXml(string namespaceUri) =>
         $"""<?xml version="1.0" encoding="utf-8"?><composition xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="COMPOSITION" archetype_node_id="openEHR-EHR-COMPOSITION.encounter.v1"><name><value>Vitals</value></name><language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language><territory><terminology_id><value>ISO_3166-1</value></terminology_id><code_string>GB</code_string></territory><category><value>event</value><defining_code><terminology_id><value>openehr</value></terminology_id><code_string>433</code_string></defining_code></category><composer xsi:type="PARTY_SELF"/></composition>""";
 
+    /// <summary>
+    /// <see cref="EhrJson"/> as canonical XML in <paramref name="namespaceUri"/>, written by hand; no child carries
+    /// <c>xsi:type</c> because each value is of its declared type.
+    /// </summary>
+    public static string EhrXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><ehr xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="EHR"><system_id><value>openEHRSys.example.com</value></system_id><ehr_id><value>7d44b88c-4199-4bad-97dc-d78268e01398</value></ehr_id><time_created><value>2024-01-15T10:30:00Z</value></time_created></ehr>""";
+
     public static EhrStatus EhrStatus() => new()
     {
         Name = new DvText { Value = "EHR Status" },

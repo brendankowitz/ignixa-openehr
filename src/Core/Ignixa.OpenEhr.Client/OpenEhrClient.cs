@@ -109,10 +109,18 @@ public sealed class OpenEhrClient(
             cancellationToken);
 
     /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
     public Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
         => CreateEhrAsync(HttpMethod.Post, "ehr", ehrStatus, returnPreference, cancellationToken);
 
     /// <summary><c>PUT /ehr/{ehr_id}</c>: creates an EHR with a client-chosen id.</summary>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
     public Task<OpenEhrWriteResponse<Ehr>> CreateEhrWithIdAsync(string ehrId, EhrStatus? ehrStatus = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
         => CreateEhrAsync(HttpMethod.Put, EhrPath(ehrId), ehrStatus, returnPreference, cancellationToken);
 
@@ -138,6 +146,10 @@ public sealed class OpenEhrClient(
 
     /// <summary><c>PUT /ehr/{ehr_id}/ehr_status</c> with <c>If-Match: "{precedingVersionUid}"</c>.</summary>
     /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
     public Task<OpenEhrWriteResponse<EhrStatus>> UpdateEhrStatusAsync(string ehrId, string precedingVersionUid, EhrStatus ehrStatus, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ehrStatus);
@@ -165,6 +177,10 @@ public sealed class OpenEhrClient(
         => GetRmAsync<Version<EhrStatus>>(EhrPath(ehrId) + "/versioned_ehr_status/version/" + Segment(versionUid, nameof(versionUid)), cancellationToken);
 
     /// <summary><c>POST /ehr/{ehr_id}/composition</c>.</summary>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="composition"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
     public Task<OpenEhrWriteResponse<Composition>> CreateCompositionAsync(string ehrId, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
@@ -188,6 +204,10 @@ public sealed class OpenEhrClient(
 
     /// <summary><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> with <c>If-Match: "{precedingVersionUid}"</c>.</summary>
     /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    /// <exception cref="OpenEhrXmlException">
+    /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="composition"/> cannot be written as canonical XML, for example
+    /// because a string holds a control character or an unpaired surrogate, which JSON can carry. Nothing is sent.
+    /// </exception>
     public Task<OpenEhrWriteResponse<Composition>> UpdateCompositionAsync(string ehrId, string versionedObjectUid, string precedingVersionUid, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);

@@ -6,6 +6,7 @@
 using System.Net;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Client.Tests;
 
@@ -18,6 +19,10 @@ public sealed class CompositionEndpointTests
 
     private const string RevisionHistoryJson =
         """{"_type":"REVISION_HISTORY","items":[{"_type":"REVISION_HISTORY_ITEM","version_id":{"_type":"OBJECT_VERSION_ID","value":"8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1"}},{"_type":"REVISION_HISTORY_ITEM","version_id":{"_type":"OBJECT_VERSION_ID","value":"8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::2"}}]}""";
+
+    /// <summary><see cref="RevisionHistoryJson"/> as canonical XML, written by hand: one <c>items</c> element per item, in order.</summary>
+    private static string RevisionHistoryXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><revision_history xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="REVISION_HISTORY"><items><version_id><value>8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1</value></version_id></items><items><version_id><value>8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::2</value></version_id></items></revision_history>""";
 
     private const string OriginalVersionJson =
         """{"_type":"ORIGINAL_VERSION","uid":{"_type":"OBJECT_VERSION_ID","value":"8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1"},"lifecycle_state":{"_type":"DV_CODED_TEXT","value":"complete","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"532"}},"data":"""
@@ -198,6 +203,21 @@ public sealed class CompositionEndpointTests
         handler.SingleRequest.Uri.ShouldBe($"{EhrPath}/versioned_composition/{Fixtures.VersionedObjectUid}/revision_history");
         response.Value.Items.ShouldNotBeNull().Select(i => i.VersionId!.Value)
             .ShouldBe([Fixtures.CompositionVersionUid, Fixtures.NextCompositionVersionUid]);
+    }
+
+    [Theory]
+    [InlineData(OpenEhrXml.V1NamespaceUri)]
+    [InlineData(OpenEhrXml.V2NamespaceUri)]
+    public async Task GivenCanonicalXml_WhenGetCompositionRevisionHistory_ThenDecodesItemsInOrder(string namespaceUri)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, RevisionHistoryXml(namespaceUri), "application/xml");
+
+        OpenEhrResponse<RevisionHistory> response = await TestClient.CreateXml(handler).GetCompositionRevisionHistoryAsync(Fixtures.EhrId, Fixtures.VersionedObjectUid);
+
+        // The same values RevisionHistoryJson decodes to. The JSON itself is not compared: XML cannot tell an absent
+        // repeated element from an empty one, so each item's (required) audits decode as an empty list, not as absent.
+        response.Value.Items.ShouldNotBeNull().Select(i => i.VersionId!.Value).ShouldBe(
+            ["8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1", "8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::2"]);
     }
 
     [Fact]
