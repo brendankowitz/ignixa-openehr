@@ -389,7 +389,7 @@ internal sealed class SdtEmitter
             SdtValueSlot? slot = SdtValueSlot.Of(match.Attribute, node.RmType);
             if (slot?.Logical is { } logical && SdtLogicalTypes.Conforms(value, logical, _ledger))
             {
-                _routes.Check(value, node, node.Route[SdtRmPath.ObjectStep(node)], match.Path, SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null);
+                _routes.Check(value, node, node.Route[SdtRmPath.ObjectStep(node)], match.Path, reading: false, ordinal: null);
                 SdtRmPathNode innermost = _failure ?? match.Path;
                 _failure = pending;
                 Add(at, "raw", SdtValueToken.Raw(value), innermost);

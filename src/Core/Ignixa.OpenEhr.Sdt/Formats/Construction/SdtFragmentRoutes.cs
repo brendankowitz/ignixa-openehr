@@ -28,18 +28,31 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
 
     /// <summary>
     /// Checks <paramref name="fragment"/>, an occurrence of <paramref name="node"/> reached by <paramref name="step"/> at
-    /// <paramref name="path"/>. An identity change is refused <c>template-mismatch</c>; a LOCATABLE off the routes is
-    /// refused with <paramref name="offRouteCode"/> (reading: <c>template-mismatch</c>; writing: <c>unrepresentable</c>),
-    /// each at the RM path of the offending member.
+    /// <paramref name="path"/>, each refusal at the RM path of the offending member. An identity change is refused
+    /// <c>template-mismatch</c>. A LOCATABLE off the routes is refused <c>template-mismatch</c> when
+    /// <paramref name="reading"/>, else <c>unrepresentable</c>. An ELEMENT null flavour outside the openEHR null flavours
+    /// (<see cref="SdtNullFlavours"/>), which its <c>_null_flavour</c> field would refuse, is refused <c>invalid-value</c>
+    /// when reading, else <c>unrepresentable</c>: a fragment is no way around a field's check.
     /// </summary>
-    public void Check(object fragment, WebTemplateNode node, WebTemplateRouteStep step, SdtRmPathNode path, string offRouteCode, string offRouteMessage, int? ordinal)
+    public void Check(object fragment, WebTemplateNode node, WebTemplateRouteStep step, SdtRmPathNode path, bool reading, int? ordinal)
     {
+        (string offRouteCode, string offRouteMessage) = reading
+            ? (SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage)
+            : (SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage);
+        (string flavourCode, string flavourMessage) = reading
+            ? (SdtIssueCodes.InvalidValue, SdtIssueCodes.InvalidValueMessage)
+            : (SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage);
         var pending = new Stack<Frame>();
         pending.Push(new Frame(fragment, Routes(node), step, path));
         var children = new List<Frame>();
         while (pending.TryPop(out Frame? frame))
         {
             ledger.ChargeWork(1);
+            if (frame.Value is Element { NullFlavour: { } flavour } && !SdtNullFlavours.IsFlavour(flavour))
+            {
+                throw SdtRefusals.Refuse(flavourCode, flavourMessage, ordinal, frame.Path.Then(SdtRmAttributes.NullFlavour).ToString());
+            }
+
             if (frame.Value is Locatable locatable)
             {
                 if (locatable.ArchetypeNodeId != SdtLocatableIdentity.NodeId(source, frame.Step))

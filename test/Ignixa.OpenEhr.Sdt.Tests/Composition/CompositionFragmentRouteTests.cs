@@ -173,6 +173,55 @@ public class CompositionFragmentRouteTests
         Canonical((structured ? ReadStructured(Observation, written) : ReadFlat(Observation, written)).Accepted()).ShouldBe(Canonical(composition));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAForeignNullFlavourInsideAnOccurrenceFragment_WhenWritten_ThenUnrepresentableAtTheFlavour(bool structured)
+    {
+        // The tree's name forces the observation's whole fragment before the element's attributes are reached.
+        Rm.Composition composition = FragmentComposition();
+        Element element = (Element)Tree(composition).Items![0];
+        element.Value = null;
+        element.NullFlavour = Foreign();
+
+        WriteRefusal(Observation, composition, structured)
+            .ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/events[0]/data/items[0]/null_flavour"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAForeignNullFlavourInsideAnOccurrenceFragment_WhenRead_ThenInvalidValueAtTheFlavour(bool structured)
+    {
+        JsonObject document = JsonNode.Parse(structured ? WriteStructured(Observation, FragmentComposition()) : WriteFlat(Observation, FragmentComposition()))!.AsObject();
+        JsonObject element = RawFragment(document)["data"]!["events"]![0]!["data"]!["items"]![0]!.AsObject();
+        element.Remove("value");
+        element["null_flavour"] = JsonNode.Parse(
+            """{ "_type": "DV_CODED_TEXT", "value": "zz", "defining_code": { "_type": "CODE_PHRASE", "terminology_id": { "_type": "TERMINOLOGY_ID", "value": "local" }, "code_string": "zz" } }""");
+
+        SdtIssue refusal = (structured ? ReadStructured(Observation, document.ToJsonString()) : ReadFlat(Observation, document.ToJsonString())).Refused();
+
+        (refusal.Code, refusal.Path).ShouldBe(("invalid-value", "/content[0]/data/events[0]/data/items[0]/null_flavour"));
+    }
+
+    /// <summary>A null flavour coded outside the openEHR terminology's null flavour group.</summary>
+    private static DvCodedText Foreign() => new()
+    {
+        Value = "zz",
+        DefiningCode = new Rm.CodePhrase { TerminologyId = new TerminologyId { Value = "local" }, CodeString = "zz" },
+    };
+
+    /// <summary>The one whole-occurrence fragment of a written FLAT or STRUCTURED document.</summary>
+    private static JsonObject RawFragment(JsonNode node) => TryRawFragment(node) ?? throw new ShouldAssertException("No fragment.");
+
+    private static JsonObject? TryRawFragment(JsonNode node) => node switch
+    {
+        JsonObject obj => obj.FirstOrDefault(property => property.Key.EndsWith("|raw", StringComparison.Ordinal) && property.Value is JsonObject).Value?.AsObject()
+            ?? obj.Select(property => property.Value is null ? null : TryRawFragment(property.Value)).FirstOrDefault(found => found is not null),
+        JsonArray array => array.Select(item => item is null ? null : TryRawFragment(item)).FirstOrDefault(found => found is not null),
+        _ => null,
+    };
+
     /// <summary>The observation with a non-derived name on its hidden item tree, which only its whole fragment carries.</summary>
     private static Rm.Composition FragmentComposition()
     {

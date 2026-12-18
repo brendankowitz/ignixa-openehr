@@ -163,7 +163,7 @@ internal sealed class SdtMaterializer
         }
 
         WebTemplateNode node = staged.Node!;
-        _routes.Check(value, node, staged.Step, SdtRmPathNode.Under(path), SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged));
+        _routes.Check(value, node, staged.Step, SdtRmPathNode.Under(path), reading: true, MaxOrdinal(staged));
         if (value is Locatable locatable && IsDiscriminated(node, retained)
             && locatable.Name?.Value != SdtLocatableIdentity.NodeName(_template, node, _plan.Language)?.Value)
         {
