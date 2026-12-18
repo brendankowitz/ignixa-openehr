@@ -85,6 +85,34 @@ public class SdtFieldLimitTests
     }
 
     [Fact]
+    public void GivenStructuredArrayPositionsAtAndAboveMaxIndex_WhenStaged_ThenRefusedBeforeEnteringTheArray()
+    {
+        Structured(Box, BoxStructured, new SdtFormatOptions { MaxIndex = 2 }).Accepted();
+        StructuredRefusal(Box, BoxStructured, new SdtFormatOptions { MaxIndex = 1 }).ShouldBe(Limit("index-limit", ordinal: 2, span: (5, 0)));
+    }
+
+    [Fact]
+    public void GivenStructuredContextArrayPositionsAboveMaxIndex_WhenStaged_ThenIndexLimit()
+    {
+        const string json = """{"sdt_inline.v1":{"box":[{"one":["c"]}]},"ctx":{"participation_name":["A","B"]}}""";
+
+        Structured(Box, json, new SdtFormatOptions { MaxIndex = 1 }).Accepted();
+        StructuredRefusal(Box, json, new SdtFormatOptions { MaxIndex = 0 }).ShouldBe(Limit("index-limit", ordinal: 4, span: (18, 0)));
+    }
+
+    [Fact]
+    public void GivenTheSecondOccurrenceUnderMaxIndexZero_WhenStagedFromEitherShape_ThenBothAreIndexLimit()
+    {
+        var options = new SdtFormatOptions { MaxIndex = 0 };
+
+        SdtIssue flat = FlatRefusal(Box, """{"sdt_inline.v1/box/three:0":"a","sdt_inline.v1/box/three:1":"b"}""", options);
+        SdtIssue structured = StructuredRefusal(Box, """{"sdt_inline.v1":{"box":[{"three":["a","b"]}]}}""", options);
+
+        flat.ShouldBe(Limit("index-limit", ordinal: 1, span: (24, 1)));
+        (structured.Code, structured.Kind).ShouldBe((flat.Code, flat.Kind));
+    }
+
+    [Fact]
     public void GivenFlatKeyAtAndAboveMaxKeyLength_WhenStaged_ThenTheParserRefusesIt()
     {
         const string json = """{"sdt_inline.v1/box/one":"c"}""";

@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Fields;
 /// single-occurrence node has no index); an explicitly indexed property (<c>id:i</c>) holds exactly one item, and one
 /// node spelled both ways in one object is refused. Empty objects and arrays, nested arrays, nulls and repeated decoded
 /// member names are refused. Depth counts actual objects and arrays from the document object (1); each container is
-/// checked against the depth, property, array and key budgets before it is entered.
+/// checked against the depth, property, array, index and key budgets before it is entered.
 /// </remarks>
 internal static class StructuredFieldReader
 {
@@ -187,7 +187,7 @@ internal static class StructuredFieldReader
         };
     }
 
-    /// <summary>Checks a segment's array before it is entered: non-empty, within the array and depth limits, one item when indexed.</summary>
+    /// <summary>Checks a segment's array before it is entered: non-empty, within the array, index and depth limits, one item when indexed.</summary>
     private static StructuredFrame Items(JsonElement value, StructuredFrameKind kind, StructuredPath? path, FlatSegment segment, int depth, SdtContext context, int ordinal)
     {
         if (value.ValueKind != JsonValueKind.Array)
@@ -204,6 +204,12 @@ internal static class StructuredFieldReader
         if (length == 0 || (segment.Index is not null && length != 1))
         {
             throw SdtRefusals.Shape(ordinal);
+        }
+
+        // Array positions are the indices of an unindexed segment: the last must be within MaxIndex as an explicit `:i` would.
+        if (segment.Index is null && length - 1 > context.Options.MaxIndex)
+        {
+            throw SdtLedger.Exceeded(SdtIssueCodes.IndexLimit, ordinal, new SdtSpan(segment.Span.End, 0));
         }
 
         CheckDepth(depth, context, ordinal);
