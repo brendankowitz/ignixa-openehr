@@ -106,7 +106,9 @@ Allow hours and sufficient space for data, the atomic migration log and tempdb. 
 
 **Optional restart checkpoint (isolated SQL Server 2022 Linux container).** Use a dedicated empty host directory, not a database data directory. Set `IGNIXA_OPENEHR_BENCHMARK_SEED` to its absolute host path and bind-mount that directory at `/var/opt/ignixa-seed` when creating the container (`docker run --mount "type=bind,source=$env:IGNIXA_OPENEHR_BENCHMARK_SEED,target=/var/opt/ignixa-seed" ...`). The SQL service must be able to write to the mount. Leave `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` unset for the first run. Use the same benchmark command above.
 
-Before upgrading, the harness checks the v4 ledger, RCSI, fixture counts, independent Node reference and AQL visibility. It writes `v4.bak` with `COPY_ONLY`, compression and checksums, runs `RESTORE VERIFYONLY WITH CHECKSUM`, and records the host file's byte count and SHA-256 alongside the seed parameters in the report. Retain that report separately. For a retry, use a **new** output file, mount the same directory read-only, and set `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` to the **original verified digest**. Only use a trusted backup created by this harness. A mismatch fails before restore; no retry falls back to reseeding. Restore uses a fresh database name and new data/log paths, without `REPLACE`. The restored v4 fixture is checked again before the unchanged atomic deployment. The separately filtered `Category=BenchmarkSeed` smoke test exercises backup, wrong-hash rejection and restore with 30 compositions; give it its own empty mount, never the 1M seed directory.
+Before backup and again after restore, the harness requires a v4 ledger, neither numeric table nor the coverage column, SIMPLE recovery, compatibility 160 and RCSI ON. It verifies fixture counts, the independent Node reference and AQL visibility. It writes `v4.bak` with `COPY_ONLY`, compression and checksums, runs `RESTORE VERIFYONLY WITH CHECKSUM`, and records the host file's byte count and SHA-256 alongside the seed parameters in the report. Retain that report separately.
+
+For a retry, use a **new** output file, mount the same directory read-only, and set `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` to the **original verified digest**. Only use a trusted backup created by this harness. A mismatch fails before restore; no retry falls back to reseeding. Restore uses a fresh database name and new data/log paths, without `REPLACE`. The separately filtered `Category=BenchmarkSeed` smoke test exercises backup, wrong-hash rejection and restore with 30 compositions; give it its own empty mount, never the 1M seed directory.
 
 | Series, in order | Warm-ups | Samples | p95 gate |
 | --- | ---: | ---: | ---: |
@@ -116,7 +118,9 @@ Before upgrading, the harness checks the v4 ledger, RCSI, fixture counts, indepe
 | Production commit | 5 | 100 | < 200 ms |
 | Fact writes disabled | 5 | 100 | — |
 
-**Fixture and migration.** The harness enables and verifies `READ_COMMITTED_SNAPSHOT` on its disposable database. It bulk-loads schema 4 from a production-written template (100,000 queryable EHRs, ten live compositions each, 11 million Nodes), then times one real, atomic `SchemaDeployer` upgrade to 5. It reports allocated log bytes before and after, not peak used log space. No facts are bulk-copied. The check resolves the template's paths in the destination dictionary and compares anchor, leaf, version, path and magnitude against Node data: 1M covered compositions, 4M facts, zero unsupported markers. The AQL visibility count must also be 1M. See [Upgrading to schema version 5](#upgrading-to-schema-version-5) for quiescence and physical deletion requirements.
+**Fixture and migration.** The harness enables and verifies `READ_COMMITTED_SNAPSHOT` on its disposable database. It bulk-loads schema 4 from a production-written template (100,000 queryable EHRs, ten live compositions each, 11 million Nodes), then times one real, atomic `SchemaDeployer` upgrade to 5. No facts are bulk-copied. The check resolves the template's paths in the destination dictionary and compares anchor, leaf, version, path and magnitude against Node data: 1M covered compositions, 4M facts, zero unsupported markers. The AQL visibility count must also be 1M. See [Upgrading to schema version 5](#upgrading-to-schema-version-5) for quiescence and physical deletion requirements.
+
+**Migration log.** In addition to allocated bytes before and after, a separate connection samples allocated bytes, DMV total and used bytes, and the largest active user write transaction's ID, bytes used and bytes reserved. The probe runs before deployment and then at five-second intervals plus query time. The report records probe failures without stopping deployment. Peaks are sampled lower bounds; the combined transaction peak uses paired readings, not the sum of separate maxima. A short deployment can finish without a transaction sample (`unobserved`).
 
 **Reads.** A sample times one `ExecuteAsync` call, including compilation and materialization, not AQL parsing or verification. Scoped results must match all 20 ordered time/systolic pairs. On the same unchanged data, both population queries count blood-pressure observation anchors with any systolic magnitude ≥ 140: 901,098 of 2M events qualify, yielding 714,285 anchors. C# formulas, relational Node counts and indexed occurrences must agree. This is not evidence for coded-text, string or date/time indexing. Every warm-up and sample is checked. There is no slow-sample cutoff. AQL command timeout is five minutes (production default: 30 seconds); a timeout is not a latency. Incomplete series keep raw values but have no median or nearest-rank p95 and fail the trial.
 
@@ -130,7 +134,20 @@ Harness `65e5b6dc`, Debug .NET 10. Dedicated SQL Server 2022 Developer 16.0.4335
 
 The first attempt lost the connection during the v4 load. After Docker recovered, a new scratch run finished loading 1,000,000 compositions and updating v4 statistics in **1:29:56.095** (33,928 MB of data files). The log had **746,586,112 bytes allocated** before `SchemaDeployer.DeployAsync(..., 5, ...)`. After **36.597 s** the connection reset in `SqlNumericPathIndex.Backfill.WriteBatchAsync` (SQL client error 10054). The log-size probe failed (1225), and the Docker engine pipe was unavailable at cleanup. This is elapsed time to interruption, **not** a completed migration time. The client did not confirm commit, rollback or log growth. These failures do not establish a transaction-size limit.
 
-Post-upgrade fixture validation, all five timing series and full-size plan capture were not reached. There is no 1M structural scan cost, latency percentile, fallback proof or commit overhead result for this build. Small-fixture integration checks are not substitutes for the gates. Rerun on a stable, reserved SQL host before drawing performance conclusions.
+**Reserved retry with checkpoint (`a9fcb1cb`).** On the same hardware, loading v4 and updating statistics took **46:54.592**. With RCSI ON, the pre-upgrade checks confirmed 100,000 queryable EHRs, 1,000,000 visible live compositions, 11,000,000 Nodes, 901,098 hits and 714,285 qualifying compositions. The verified compressed v4 backup survived the failure (1,711,169,536 bytes; SHA-256 `62F19D15FC9ACABBEB49DFE9A16636C8C5C11AB930D61344A489B692219AED48`).
+
+The atomic upgrade lost its connection in `WriteBatchAsync` after **1:17:12.836** (10054; post-failure probe 1225; Docker engine pipe unavailable). An independent connection recorded 796 samples of the same transaction, averaging 5.82 seconds apart:
+
+| Log measurement | Observed bytes |
+|---|---:|
+| Allocated before deployment | 813,694,976 |
+| Highest sampled allocation | 2,625,634,304 |
+| Observed allocation growth | 1,811,939,328 |
+| Highest DMV total / used | 2,625,626,112 / 2,583,597,056 |
+| Highest transaction used / reserved | 822,816,028 / 1,468,342,473 |
+| Highest transaction used + reserved in one sample | 2,291,158,501 |
+
+These are lower bounds from an interrupted upgrade, not a completed migration time, log sizing recommendation or evidence of log exhaustion. Neither commit nor rollback was confirmed. Post-upgrade fixture validation, all five timing series and full-size plan capture were not reached. There is no 1M structural scan cost, latency percentile, fallback proof or commit overhead result. Small-fixture checks are not substitutes for the gates. Restore the pinned v4 backup into a fresh database on a stable, reserved SQL host before drawing performance conclusions.
 
 #### Historical pre-index environment
 

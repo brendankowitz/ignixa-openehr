@@ -17,6 +17,30 @@ internal sealed record AqlBenchmarkSeed(string DirectoryPath, string? ExpectedHa
     private const string ServerFile = "/var/opt/ignixa-seed/v4.bak";
     private string HostFile => Path.Combine(DirectoryPath, "v4.bak");
 
+    internal sealed record Schema(int Version, bool HasFacts, bool HasPaths, bool HasCoverage, string Recovery, int Compatibility, bool Rcsi)
+    {
+        public void Validate()
+        {
+            if (Version != 4 || HasFacts || HasPaths || HasCoverage || Recovery != "SIMPLE" || Compatibility != 160 || !Rcsi)
+            {
+                throw new InvalidDataException($"Expected a clean v4 seed, SIMPLE recovery, compatibility 160 and RCSI ON. Found {this}");
+            }
+        }
+    }
+
+    public static async Task VerifySchemaAsync(string database)
+    {
+        Schema schema = (await TestSql.QueryAsync(database, """
+            SELECT ISNULL((SELECT MAX(Version) FROM dbo.SchemaVersion), 0),
+                OBJECT_ID(N'dbo.NumericFact'), OBJECT_ID(N'dbo.NumericPath'),
+                COL_LENGTH(N'dbo.ObjectVersion', N'NumericFactsComplete'),
+                recovery_model_desc, compatibility_level, is_read_committed_snapshot_on
+            FROM sys.databases WHERE database_id = DB_ID();
+            """, r => new Schema(r.GetInt32(0), !r.IsDBNull(1), !r.IsDBNull(2), !r.IsDBNull(3),
+                r.GetString(4), r.GetByte(5), r.GetBoolean(6)))).Single();
+        schema.Validate();
+    }
+
     public static AqlBenchmarkSeed? FromEnvironment()
     {
         string? directory = Environment.GetEnvironmentVariable(DirectoryVariable);

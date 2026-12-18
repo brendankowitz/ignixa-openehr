@@ -8,6 +8,48 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class AqlBenchmarkHarnessTests
 {
     [Fact]
+    public async Task GivenUnavailableProbeConnection_WhenSampling_ThenReportFailureWithoutInventingLogUsage()
+    {
+        var report = new AqlBenchmarkReport();
+        var usage = new AqlBenchmarkLog(report.Note);
+        await usage.SampleAsync(string.Empty);
+        usage.Summary.ShouldContain("failed probes=1");
+        usage.Summary.ShouldContain("peak used=unobserved");
+        report.ToText().ShouldContain("unavailable");
+    }
+
+    [Fact]
+    public void GivenChangingReservations_WhenReporting_ThenTheCombinedPeakComesFromOneSample()
+    {
+        var report = new AqlBenchmarkReport();
+        var usage = new AqlBenchmarkLog(report.Note);
+        usage.Record(800, 790, 100, 0, 0, 0);
+        usage.Summary.ShouldContain("peak transaction used+reserved=unobserved");
+        usage.Record(800, 790, 600, 42, 100, 410);
+        usage.Record(900, 890, 580, 42, 300, 90);
+        usage.Summary.ShouldContain("peak allocated=900");
+        usage.Summary.ShouldContain("peak used=600");
+        usage.Summary.ShouldContain("peak transaction used+reserved=510");
+        report.ToText().ShouldContain("transaction=42 used=100 reserved=410");
+    }
+
+    [Fact]
+    public void GivenAV4Ledger_WhenCheckingTheSeed_ThenSchemaAndDatabaseOptionsMustAlsoMatch()
+    {
+        var valid = new AqlBenchmarkSeed.Schema(4, false, false, false, "SIMPLE", 160, true);
+        valid.Validate();
+        foreach (var invalid in new[]
+        {
+            valid with { Version = 5 }, valid with { HasFacts = true }, valid with { HasPaths = true },
+            valid with { HasCoverage = true }, valid with { Recovery = "FULL" }, valid with { Compatibility = 150 },
+            valid with { Rcsi = false },
+        })
+        {
+            Should.Throw<InvalidDataException>(invalid.Validate);
+        }
+    }
+
+    [Fact]
     public async Task GivenSlowControl_WhenMeasuring_ThenEveryResultIsVerified()
     {
         var series = new AqlBenchmarkSeries("control", 0, 1, 3, gates: false);

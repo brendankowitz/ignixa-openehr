@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Domain;
+using Microsoft.Data.SqlClient;
 using Xunit.Abstractions;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
 
@@ -12,6 +13,39 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 [Trait("Category", "Integration")]
 public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, ITestOutputHelper output) : IClassFixture<SqlServerTestDatabases>
 {
+    [SqlServerFact]
+    public async Task GivenActiveWrite_WhenSamplingFromAnotherConnection_ThenReportTheWritersTransaction()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await TestSql.ExecuteAsync(database, "CREATE TABLE dbo.LogProbe (Id int);");
+        await using var writer = new SqlConnection(database);
+        await writer.OpenAsync();
+        await using var transaction = (SqlTransaction)await writer.BeginTransactionAsync();
+        await using var insert = new SqlCommand("INSERT dbo.LogProbe VALUES (1); SELECT CURRENT_TRANSACTION_ID();", writer, transaction);
+        long id = (long)(await insert.ExecuteScalarAsync())!;
+        var report = new AqlBenchmarkReport();
+        var usage = new AqlBenchmarkLog(report.Note);
+        await usage.SampleAsync(database);
+        report.ToText().ShouldContain(FormattableString.Invariant($"transaction={id} used="));
+        usage.Summary.ShouldNotContain("unobserved");
+        usage.Summary.ShouldContain("failed probes=0");
+    }
+
+    [SqlServerFact]
+    public async Task GivenWrongSeedShapeOrDatabaseOptions_WhenValidating_ThenUpgradeIsRefused()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON; ALTER DATABASE CURRENT SET RECOVERY SIMPLE;");
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        await AqlBenchmarkSeed.VerifySchemaAsync(database);
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET RECOVERY FULL;");
+        await Should.ThrowAsync<InvalidDataException>(() => AqlBenchmarkSeed.VerifySchemaAsync(database));
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET RECOVERY SIMPLE; ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 150;");
+        await Should.ThrowAsync<InvalidDataException>(() => AqlBenchmarkSeed.VerifySchemaAsync(database));
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 160; CREATE TABLE dbo.NumericFact (Id int);");
+        await Should.ThrowAsync<InvalidDataException>(() => AqlBenchmarkSeed.VerifySchemaAsync(database));
+    }
+
     [SqlServerFact]
     public async Task GivenMatchedCommits_WhenMeasuring_ThenBothSeriesRecordActualWritesAndLogDeltas()
     {
@@ -37,7 +71,11 @@ public sealed class AqlBenchmarkFixtureTests(SqlServerTestDatabases databases, I
     [SqlServerFact]
     public async Task GivenBulkNodes_WhenDeploying_ThenAllMagnitudeOccurrencesAreIndexedUnderRcsi()
     {
-        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, output.WriteLine, CancellationToken.None, ehrs: 3);
+        var report = new AqlBenchmarkReport();
+        AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, report.Note, CancellationToken.None, ehrs: 3);
+        output.WriteLine(report.ToText());
+        report.ToText().ShouldContain("log sample");
+        report.ToText().ShouldContain("peak transaction used+reserved");
         (await dataset.CountAsync(CancellationToken.None)).ShouldBe(new AqlBenchmarkDataset.Counts(3, 30, 3, 330));
         (await TestSql.ScalarAsync<int>(dataset.Database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(120);
         (await TestSql.ScalarAsync<int>(dataset.Database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1;")).ShouldBe(30);

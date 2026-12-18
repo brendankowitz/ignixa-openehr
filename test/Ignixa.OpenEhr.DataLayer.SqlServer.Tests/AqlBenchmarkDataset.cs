@@ -99,7 +99,8 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
 
     private async Task VerifySeedAsync(int ehrs, Action<string> log, CancellationToken cancellationToken)
     {
-        (await TestSql.ScalarAsync<int>(Database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
+        await AqlBenchmarkSeed.VerifySchemaAsync(Database);
+        log("v4 schema verified: no numeric tables or coverage column; SIMPLE recovery, compatibility 160, RCSI ON");
         long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
         Counts counts = await CountAsync(cancellationToken);
         counts.ShouldBe(new Counts(ehrs, total, ehrs, 11 * total));
@@ -158,8 +159,12 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
 
     private static async Task UpgradeAsync(string database, Action<string> log, CancellationToken cancellationToken)
     {
-        long before = await TestSql.ScalarAsync<long>(database, AqlBenchmarkSql.LogSize);
+        var usage = new AqlBenchmarkLog(log);
+        await usage.SampleAsync(database);
+        long? before = await ReadLogSizeAsync(database, log);
         log(FormattableString.Invariant($"starting atomic v5 deployment; allocated log bytes={before}"));
+        using var stop = new CancellationTokenSource();
+        Task sampling = usage.ObserveAsync(database, stop.Token);
         var deployment = Stopwatch.StartNew();
         bool committed = false;
         try
@@ -170,16 +175,30 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
         finally
         {
             deployment.Stop();
+            // Join the sole report writer before adding the outcome. No probe wait is inside the timing.
+            await stop.CancelAsync();
+            await sampling;
             log(FormattableString.Invariant($"atomic v5 deployment committed={committed}; wall={deployment.Elapsed}"));
-            try
+            log(usage.Summary);
+            long? after = await ReadLogSizeAsync(database, log);
+            if (before.HasValue && after.HasValue)
             {
-                long after = await TestSql.ScalarAsync<long>(database, AqlBenchmarkSql.LogSize);
                 log(FormattableString.Invariant($"allocated log bytes after={after}; growth={after - before}"));
             }
-            catch (SqlException ex) when (!committed)
-            {
-                log($"post-failure log size unavailable (SQL {ex.Number}); preserving deployment failure");
-            }
+        }
+    }
+
+    private static async Task<long?> ReadLogSizeAsync(string database, Action<string> log)
+    {
+        try
+        {
+            return await TestSql.ScalarAsync<long>(database, AqlBenchmarkSql.LogSize);
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException or InvalidCastException)
+        {
+            string reason = ex is SqlException sql ? $"SQL {sql.Number}" : ex.GetType().Name;
+            log($"allocated log size unavailable ({reason})");
+            return null;
         }
     }
 
