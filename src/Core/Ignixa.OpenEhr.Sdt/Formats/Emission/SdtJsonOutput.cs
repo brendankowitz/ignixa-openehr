@@ -22,6 +22,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 /// <remarks>
 /// A written document must be one the reader accepts with the same options (design section 7, "check emitted shapes
 /// against read-side limits too"), so each read-side field limit is checked here, before the part it bounds is written:
+/// the whole document's size (<c>output-limit</c> at the smaller of <see cref="SdtFormatOptions.MaxOutputBytes"/> and
+/// <see cref="SdtFormatOptions.MaxInputBytes"/>);
 /// property visits and leaves (<c>key-limit</c>, counted before anything is written); each key's equivalent full length
 /// (<c>key-length-limit</c>), segments (<c>segment-limit</c>) and indices (<c>index-limit</c>); each STRUCTURED container's
 /// depth (<c>depth-limit</c>); each value's encoded size, a string's lower bound before it is written and every value's
@@ -38,7 +40,8 @@ internal static class SdtJsonOutput
     {
         // Generous enough for a fragment the serializer itself bounds; the output's own depth is checked against MaxDepth.
         int depth = ledger.Options.MaxDepth * 2 + SdtFormatOptions.MaxNestingCeiling + 4;
-        var buffer = new BoundedBufferWriter(ledger.Options.MaxOutputBytes);
+        // The whole document is bounded by what the reader would accept as input as well as by the output limit.
+        var buffer = new BoundedBufferWriter(Math.Min(ledger.Options.MaxOutputBytes, ledger.Options.MaxInputBytes));
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = depth, SkipValidation = false }))

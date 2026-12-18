@@ -234,6 +234,24 @@ public class CompositionWriteTests
             .ShouldBe(new SdtIssue("/", "output-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenTheInputLimit_WhenExactlyTheDocumentsSize_ThenWrittenAndReadBackAndWhenOneByteLess_ThenOutputLimit(bool structured)
+    {
+        // A written document must be one the reader accepts with the same options, its size included.
+        string written = structured ? WriteStructured(Observation, ObservationComposition) : WriteFlat(Observation, ObservationComposition);
+        int need = Encoding.UTF8.GetByteCount(written);
+        var exact = new SdtFormatOptions { MaxInputBytes = need };
+
+        string atLimit = structured ? WriteStructured(Observation, ObservationComposition, exact) : WriteFlat(Observation, ObservationComposition, exact);
+
+        atLimit.ShouldBe(written);
+        Canonical((structured ? ReadStructured(Observation, atLimit, exact) : ReadFlat(Observation, atLimit, exact)).Accepted()).ShouldBe(Canonical(ObservationComposition));
+        WriteRefusal(Observation, ObservationComposition, structured, new SdtFormatOptions { MaxInputBytes = need - 1 })
+            .ShouldBe(new SdtIssue("/", "output-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
+    }
+
     [Fact]
     public void GivenAnEmptySection_WhenWritten_ThenItsNameMarksItPresentAndReadingRestoresIt()
     {

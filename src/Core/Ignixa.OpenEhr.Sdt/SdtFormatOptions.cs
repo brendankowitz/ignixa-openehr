@@ -104,7 +104,10 @@ public sealed record SdtFormatOptions
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
     public int MaxIssues { get; init => field = InRange(value, 1, int.MaxValue); } = 1024;
 
-    /// <summary>Maximum UTF-8 bytes of the written JSON (<c>output-limit</c>). Default 64 MiB; below <see cref="Array.MaxLength"/>.</summary>
+    /// <summary>
+    /// Maximum UTF-8 bytes of the written JSON (<c>output-limit</c>), which must also fit <see cref="MaxInputBytes"/> so
+    /// the reader accepts it. Default 64 MiB; below <see cref="Array.MaxLength"/>.
+    /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is not positive or not below <see cref="Array.MaxLength"/>.</exception>
     public int MaxOutputBytes { get; init => field = InRange(value, 1, ByteBufferCeiling); } = 64 * 1024 * 1024;
 

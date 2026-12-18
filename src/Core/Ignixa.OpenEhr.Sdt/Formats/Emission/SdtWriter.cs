@@ -14,8 +14,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 /// <summary>
 /// The write pipeline of both shapes: preflight the graph (template identity, registered types, cycles, depth,
 /// mandatory attributes, an event composition's context), plan its fields, and write them as FLAT or STRUCTURED into a
-/// buffer bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/>. Only a complete document is returned, as an
-/// independent value; any refusal throws <see cref="SdtWriteException"/> and nothing is returned.
+/// buffer bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/> and <see cref="SdtFormatOptions.MaxInputBytes"/>.
+/// Only a complete document is returned, as an independent value; any refusal throws <see cref="SdtWriteException"/>
+/// and nothing is returned.
 /// </summary>
 internal static class SdtWriter
 {
