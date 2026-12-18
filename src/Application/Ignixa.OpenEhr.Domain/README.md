@@ -54,10 +54,55 @@ every directory request 501 first), so it keeps its behaviour.
 | `IFolderStore : IVersionedObjectStore, IOpenEhrUnitOfWork` | The optional capability, found by type check on the versioned object store (reads) and the unit of work too (writes). The store keeps each EHR's directory link, set atomically with the FOLDER create, at most one per EHR, never removed by a logical delete (an update after the deletion restores the same object). |
 | `IFolderStore.GetDirectoryUidAsync` | The EHR's directory uid, or null when the EHR has none or does not exist (callers check the EHR first). |
 
-A physical delete (not implemented) must remove the directory's link, versions and contributions in one lock or
-transaction, and a physical delete of an EHR must remove that EHR's link in the same lock or transaction (else an EHR
-created again with the same id inherits a dangling link). Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
+A physical delete of the EHR (`IPhysicalDelete`, below) removes the directory's versions and the EHR's link in the same
+lock or transaction; a physical delete of the directory alone is not offered. Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
 Contract suite: `DirectoryStoreContractTests` (the link, restore after delete, versioned reads, tenant isolation, the
 modifiability lock, and the races of two creates, two updates, an update and a delete, two deletes, two restores, and a
 write and an EHR_STATUS lock); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the
 Application README, "EHR directory").
+
+## C-DOMAIN@3 (physical delete)
+
+Additive: a store that does not implement it answers 501 for every physical delete (the application refuses first and
+reads nothing), so it keeps its behaviour. ADR 2613 Goals M1.4 and decision 3.
+
+| Member | Contract |
+| --- | --- |
+| `IPhysicalDelete : IOpenEhrUnitOfWork` | The optional capability and the store's capability marker (ADR 2613: "each store declares its capability with a marker, as `IEnforces*` does"), found by type check on the unit of work, as `IFolderStore` is. The store is constructed with the shared `ISourceKeyDigester` and a clock; no secret crosses the port. |
+| `IPhysicalDelete.PurgeAsync(tenant, target, audit, maxRows)` | Removes the target with its closure (below) and writes its tombstone, all or nothing, under one tenant lock or serialisable transaction. Outcomes in order: `AlreadyPurged` (a tombstone covers the target; for a composition, also its EHR's tombstone when that purge removed it), `EhrNotFound`, `CompositionNotFound` (no COMPOSITION with the uid in that EHR), `PendingReceipt`, `LimitExceeded` (the rows, `PurgeCounts.Rows`, exceed `maxRows`), `Purged`; every outcome but `Purged` changed nothing. |
+| `IPhysicalDelete.GetTombstoneAsync` | The tombstone that covers a target, as `AlreadyPurged` names it, or null. Admin-only: no request exposes it in M1. |
+| `IPhysicalDelete.IsSourceTombstonedAsync` | Whether a tombstone of the tenant holds the digest of a source resource (any version), matched under the key id of every digest kept, so a key rotation never lets a purged source back in. With no digest kept it answers false without a key; a kept digest whose key the provider no longer has throws `PurgeKeyUnavailableException` (fail closed). FHIR ingestion uses it to refuse a re-ingest visibly. |
+| `PurgeTarget(EhrId, CompositionUid?)` | The EHR (`CompositionUid` null) or one composition of it. |
+| `PurgeAudit(ActorId, Reason)` | The actor (not blank, at most 256 UTF-16 code units, no control character, no unpaired surrogate; `IsValidActorId`) and a `PurgeReason` (`GdprErasure` = 1, `AdministrativeCorrection` = 2). |
+| `PurgeTombstone(TenantId, Target, DeletedAt, Audit, SourceKeys)` | The M1 audit record of the delete: no clinical content, no raw source identifier. `DeletedAt` is UTC, whole milliseconds (`DeletionTimeOf`); `SourceKeys` an immutable, distinct, ordered copy; equal when every part is. |
+| `SourceKeyDigest(KeyId, Hmac)` | A keyed digest: the purge key id (`PurgeKey.IsValidKeyId`: 1 to 64 of ASCII letters, digits, `.`, `_`, `-`, `:`) and 64 lower-case hex digits. |
+| `PurgeCounts` | The rows removed by class (versions, versioned objects, contributions removed and trimmed, item tags, receipts, associations); `Rows` is their sum, the bound's measure. |
+| `PurgeResult` | Closed: `Purged(Tombstone, Counts)`, `AlreadyPurged(Tombstone)`, `EhrNotFound`, `CompositionNotFound`, `PendingReceipt`, `LimitExceeded(Counts)`. |
+| `ISourceKeyDigester` / `HmacSourceKeyDigester` | The one digest definition: HMAC-SHA256 with the tenant's `PurgeKey` over the length-prefixed (32-bit big-endian byte count) strict UTF-8 parts `ignixa-openehr/purge-source-key/v1`, the tenant number, the source endpoint, the resource type and the logical id; the version is excluded. `IsConfigured` (a current key), `Digest` (current key, or a named retained key), `Matches` (under the digest's own key id). A missing key is `PurgeKeyUnavailableException`. |
+| `IPurgeKeyProvider` / `PurgeKey` / `NoPurgeKeys` | The host-owned key source: each tenant's current key and its retained keys by id. `PurgeKey` holds at least 32 bytes, copied, never printed. `NoPurgeKeys` (no key for any tenant) is the default, so a purge fails closed until the host supplies keys. |
+| `SubjectLinkIdentity.FhirPatientSource` | A FHIR Patient link (scheme `fhir`, party type `PERSON`) as the source key ingestion uses for that Patient: the namespace as endpoint, `Patient`, the id value. |
+
+**Physical-delete closure.** A COMPOSITION purge removes the versioned object and all its versions (logical deletions
+included); the item tags on the object and on each version; its references from every contribution (a contribution
+left with other references keeps its uid, audit, time and the order of the rest; one left empty is removed); the
+associations pointing at it; the receipts attributable to it (every receipt of a source resource whose association
+points at it, and every committed receipt whose contribution the purge removes); one template reference per removed
+COMPOSITION version naming a template; and any data the store derives per version (a node index, a path-index side
+table), in the same transaction. The EHR stays. An EHR purge removes every versioned object of the EHR (compositions,
+EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the directory link, the subject link
+(both directions) and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, and
+every other EHR's data. The tombstone keeps the digests of the source resources whose associations were removed, and for
+an EHR purge the EHR's FHIR Patient (`FhirPatientSource`) when its subject link is one.
+
+**Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
+resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,
+or one pointing elsewhere, never blocks; neither does a Failed receipt (it is removed with the target).
+
+**Reserved ids.** A purged EHR id and the uid of every versioned object a purge removed are never created again in the
+tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`, so a commit planned before the purge never
+resurrects the target. Contribution uids are not reserved (a replay of one fails on its EHR or objects).
+
+Contract suite: `PhysicalDeleteContractTests` (the closure, the tombstone, idempotence, reserved ids, the refusals, tenant
+isolation, and the races of a purge with a stale commit, another purge, a re-create, an item tag write and a directory
+write); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the Application README,
+"Admin: physical delete").
