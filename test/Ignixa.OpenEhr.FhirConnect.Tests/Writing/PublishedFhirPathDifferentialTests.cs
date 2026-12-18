@@ -22,17 +22,30 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
     private static readonly (string Text, int? Start)[] Directed =
     [
         ("a.where(b=2147483648)", null), ("a.where(b=-2147483648)", null), ("a.where(b=-2147483649)", null),
+        ("a.where(b=-02147483648)", null), ("a.where(b=02147483648)", null),
         ("a.where(b=99999999999999999999999999999999).c", null), ("$resource.a.where(b=2147483648)", 10),
         ("a.where(b=100000000000000000000000000000.5)", null), ("a.where(b=-100000000000000000000000000000.5).c", null),
         ("a.and.b", null), ("a.or", null), ("xor.a", null), ("a.implies", null), ("a.div", null), ("a.mod", null),
         ("true", null), ("true.a", null), ("a.false", null), ("a.where(b.div='x')", null), ("a.where(true='x')", null),
         ("a.ofType(as)", null), ("a.as(in)", null), ("a.ofType(contains)", null), ("a.ofType(is)", null),
-        ("a.ofType(FHIR.true)", null), ("$fhirRoot.and", 10),
+        ("a.ofType(FHIR.true)", null), ("$fhirRoot.and", 10), ("a.as(true)", null), ("a.as(FHIR.and)", null),
+        ("impliesas(in)ofType(X.Y)", 7), ("$fhirRoot.ofType(FHIR.contains)", 10), ("or\u0663", null), ("a.where(or\u0663='x')", null),
+        ("a.ofType(FHIR.is)", null), ("a.as(FHIR.contains)", null), ("a.ofType(FHIR.in)", null), ("a.as(FHIR.false)", null),
+        ("a.where(b.true='x')", null), ("a.where(b.c.implies=1)", null), ("a.True.AND.And.FALSE", null),
         ("a.where(b='\\uD83D\\uDE00')", null), ("a.where(b='x\\udc00')", null), ("a.where(b='\\uDBFF')", null),
+        ("a.where(b='\\uD800')", null), ("a.where(b='\\uD83Dx\\uDE00')", null), ("a.where(b='\\uDE00\\uD83D')", null),
+        ("a.where(b='\\uD83D\\uD83D\\uDE00')", null), ("a.where(b='\\\\uD800')", null),
         ($"a.where({string.Join(".", Enumerable.Repeat("b", 65))}='x')", null),
         ($"a.where({string.Join(".", Enumerable.Repeat("b", 64))}='x')", null),
+        ($"a.where({string.Join(".", Enumerable.Repeat("b", 63))}='x')", null),
+        ($"{string.Join(".", Enumerable.Repeat("b", 65))}", null),
         ("a.ofType(X).as(Y).b", null), ("where(b='x').c", null), ("a.", null), ("a", 1), ("a.foo(x)", null),
         ("a.where(b='x", null), ("a.where(b='x\\", null), ("$resource.a.secret(x)", 10), ("a.where(b='x')", 14),
+        ("a.where(b='x\\q')", null), ("a.where(b='\\u12')", null), ("a.where(b='\\u12G4')", null),
+        ("a.where(b='l1\nl2\r\u2028\uffff\u0001')", null), ("a.where(b='\uD83D\uDE00')", null),
+        ("a.where(b=1.5.2)", null), ("a.where(b=.5)", null), ("a.where(b=1..2)", null), ("a.where(b=-)", null),
+        ("a.where(b=-'x')", null), ("a.where(b=--1)", null), ("a.where(b=- 1)", null), ("a.where(b=1 )", null),
+        ("a.where(b=\u0661)", null), ("a.where(b=1\u0661)", null),
         ("a.`b`", null), ("a.ofType(FHIR.`Quantity`)", null), ("a .b", null), ("a.where(b\t='x')", null),
         ("a.where(b=\u00a0'x')", null), ("a.where(b=1L)", null), ("a.where(b=1e5)", null), ("a.where(b=1.)", null),
         ("a.where(b=+1)", null), ("a.where(b=1\u066300000000000000000000000000.5)", null), ("a.where(b=1.\u0663)", null),
@@ -47,8 +60,9 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
 
     private static readonly FhirPathDivergence[] Approved =
     [
-        FhirPathDivergence.Reworded, FhirPathDivergence.Int32Overflow, FhirPathDivergence.DecimalOutOfRange,
-        FhirPathDivergence.ReservedName, FhirPathDivergence.EscapedSurrogate, FhirPathDivergence.WherePathBound,
+        FhirPathDivergence.Reworded, FhirPathDivergence.Int32Overflow, FhirPathDivergence.Int32Minimum,
+        FhirPathDivergence.DecimalOutOfRange, FhirPathDivergence.ReservedName, FhirPathDivergence.EscapedSurrogatePair,
+        FhirPathDivergence.LoneEscapedSurrogate, FhirPathDivergence.WherePathBound,
     ];
 
     [Fact]
@@ -70,6 +84,15 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
             .Where(@case => !FhirPathOutcome.Legacy(@case.Input, @case.Start).Equals(@case.Legacy))
             .Select(@case => FhirPathOutcome.Printable(@case.Input))
             .ShouldBeEmpty();
+
+        // Q2: the prefix evidence the classifier will rely on after retirement is what live legacy completes there.
+        fixture.Cases.Count(@case => @case.DivergenceOffset is not null).ShouldBeGreaterThan(0);
+        fixture.Cases
+            .Where(@case => (@case.DivergenceOffset is null) != (@case.LegacyPrefixSteps is null)
+                || (@case.DivergenceOffset is { } offset
+                    && !FhirPathOutcome.Legacy(@case.Input[..offset], @case.Start).Steps.SequenceEqual(@case.LegacyPrefixSteps!)))
+            .Select(@case => FhirPathOutcome.Printable(@case.Input))
+            .ShouldBeEmpty();
     }
 
     [Fact]
@@ -79,7 +102,8 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
         var directed = new HashSet<FhirPathDivergence>();
         var tally = Tally(fixture.Cases.Select(@case =>
         {
-            var divergence = FhirPathDivergenceClassifier.Classify(@case.Input, @case.Legacy, FhirPathOutcome.Candidate(@case.Input, @case.Start));
+            var divergence = FhirPathDivergenceClassifier.Classify(
+                @case.Input, @case.Legacy, FhirPathOutcome.Candidate(@case.Input, @case.Start), @case.RecordedLegacyPrefix);
             if (@case.Origin == LegacyFhirPathFixture.DirectedOrigin)
             {
                 directed.Add(divergence);
@@ -105,7 +129,8 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
         var tally = Tally(FhirPathCorpus.Fuzz(FuzzSeed, FuzzCount, seeds).Select(input =>
         {
             var legacy = FhirPathOutcome.Legacy(input.Text, input.Start);
-            return (input.Text, input.Start, legacy, FhirPathDivergenceClassifier.Classify(input.Text, legacy, FhirPathOutcome.Candidate(input.Text, input.Start)));
+            var candidate = FhirPathOutcome.Candidate(input.Text, input.Start);
+            return (input.Text, input.Start, legacy, FhirPathDivergenceClassifier.Classify(input.Text, legacy, candidate, LiveLegacyPrefix(input.Text, input.Start)));
         }));
 
         Report($"fuzz seed={FuzzSeed} count={FuzzCount}", tally);
@@ -121,12 +146,20 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
     [Theory]
     [InlineData("a.b", null, "the name at position 2 is a reserved FHIRPath keyword", "a")]
     [InlineData("a.and", null, "the name at position 2 is a reserved FHIRPath keyword")]
+    [InlineData("a.as", null, "the name at position 2 is a reserved FHIRPath keyword", "a")]
+    [InlineData("a.where(as='x')", null, "the name at position 8 is a reserved FHIRPath keyword", "a")]
     [InlineData("a.where(b=5)", null, "where() compares with an integer outside the 32-bit range at position 10", "a")]
+    [InlineData("a.where(b=-2147483648)", null, "where() compares with an integer outside the 32-bit range at position 10", "a")]
+    [InlineData("a.where(b=-2147483647)", null, "where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position 10", "a")]
+    [InlineData("a.where(b=2147483648)", null, "where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position 10", "a")]
     [InlineData("a.where(b=1.5)", null, "where() compares with a decimal outside the supported range at position 10", "a")]
-    [InlineData("a.where(b='\\u00e9')", null, "where() compares with a string that escapes a UTF-16 surrogate at position 11", "a")]
+    [InlineData("a.where(b='\\u00e9')", null, "where() compares with a string that escapes a lone UTF-16 surrogate at position 11", "a")]
+    [InlineData("a.where(b='\\u00e9')", null, "where() compares with a string that escapes a UTF-16 surrogate pair at position 11", "a")]
+    [InlineData("a.where(b='\\uD83D\\uDE00')", null, "where() compares with a string that escapes a lone UTF-16 surrogate at position 11", "a")]
+    [InlineData("a.where(b='\\uD800')", null, "where() compares with a string that escapes a UTF-16 surrogate pair at position 11", "a")]
+    [InlineData("a.where(b='\\\\uD800')", null, "where() compares with a string that escapes a lone UTF-16 surrogate at position 12", "a")]
     [InlineData("a.", null, "the path ends with '.' at position 0", "a")]
     [InlineData("a.foo(x)", null, "the function at position 1 is not supported (only ofType, as and where are)", "a")]
-    [InlineData("a.b", null, "the published FHIRPath parser reads the step at position 2 differently", "a")]
     [InlineData("a.b", null, null, "a")]
     [InlineData("a.b", null, null, "a", "c")]
     [InlineData("a..b.and", null, "the name at position 5 is a reserved FHIRPath keyword", "a")]
@@ -134,8 +167,64 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
     {
         var tampered = new FhirPathOutcome(start, error, steps, null);
 
-        FhirPathDivergenceClassifier.Classify(text, FhirPathOutcome.Legacy(text, start), tampered).ShouldBe(FhirPathDivergence.Unexpected);
+        FhirPathDivergenceClassifier.Classify(text, FhirPathOutcome.Legacy(text, start), tampered, LiveLegacyPrefix(text, start))
+            .ShouldBe(FhirPathDivergence.Unexpected);
     }
+
+    // Q1: the bound class needs an actual where( call followed by exactly 64 earlier names, so the bound message on
+    // plain navigation, or one name early or late, is not approved even with the exact legacy prefix steps.
+    [Theory]
+    [InlineData("", 65, 65)]
+    [InlineData("where", 65, 64)]
+    [InlineData("where", 66, 66)]
+    [InlineData("nowhere", 65, 65)]
+    [InlineData("exists", 65, 65)]
+    public void GivenTheBoundMessageAwayFromThe65thWhereName_WhenClassifying_ThenItIsUnexpected(string call, int names, int refusedName)
+    {
+        var path = string.Join(".", Enumerable.Repeat("b", names));
+        var prefix = call.Length == 0 ? string.Empty : $"a.{call}(";
+        var text = call.Length == 0 ? path : $"{prefix}{path}='x')";
+        var position = prefix.Length + ((refusedName - 1) * 2);
+        var legacy = FhirPathOutcome.Legacy(text);
+        var tampered = new FhirPathOutcome(
+            null,
+            $"where() has more than 64 names in its path at position {position}",
+            FhirPathOutcome.Legacy(text[..position]).Steps,
+            null);
+
+        FhirPathDivergenceClassifier.Classify(text, legacy, tampered, LiveLegacyPrefix(text, null)).ShouldBe(FhirPathDivergence.Unexpected);
+    }
+
+    [Fact]
+    public void GivenThe65thWhereName_WhenClassifying_ThenItIsTheBound()
+    {
+        var text = $"a.where({string.Join(".", Enumerable.Repeat("b", 65))}='x')";
+
+        FhirPathDivergenceClassifier.Classify(text, FhirPathOutcome.Legacy(text), FhirPathOutcome.Candidate(text), LiveLegacyPrefix(text, null))
+            .ShouldBe(FhirPathDivergence.WherePathBound);
+    }
+
+    // Q2: after retirement the fixture offers legacy prefix steps only at the offset it recorded; a candidate that
+    // moves its refusal, or a fixture whose recorded steps disagree, cannot be approved.
+    [Fact]
+    public void GivenRecordedPrefixEvidence_WhenTheCandidateRefusesElsewhereOrTheStepsDiffer_ThenItIsUnexpected()
+    {
+        const string text = "a.b.and";
+        var legacy = FhirPathOutcome.Legacy(text);
+        var candidate = new FhirPathOutcome(null, "the name at position 4 is a reserved FHIRPath keyword", ["a", "b"], null);
+        static LegacyFhirPathFixture.Case Recorded(int offset, params string[] steps) =>
+            new(LegacyFhirPathFixture.DirectedOrigin, text, null, null, ["a", "b", "and"], null, offset, steps);
+
+        FhirPathDivergenceClassifier.Classify(text, legacy, candidate, Recorded(4, "a", "b").RecordedLegacyPrefix)
+            .ShouldBe(FhirPathDivergence.ReservedName);
+        FhirPathDivergenceClassifier.Classify(text, legacy, candidate, Recorded(2, "a").RecordedLegacyPrefix)
+            .ShouldBe(FhirPathDivergence.Unexpected);
+        FhirPathDivergenceClassifier.Classify(text, legacy, candidate, Recorded(4, "a").RecordedLegacyPrefix)
+            .ShouldBe(FhirPathDivergence.Unexpected);
+    }
+
+    private static Func<int, IReadOnlyList<string>?> LiveLegacyPrefix(string text, int? start) =>
+        offset => FhirPathOutcome.Legacy(text[..offset], start).Steps;
 
     private static List<(string Origin, string Text, int? Start)> FixtureInputs() =>
     [

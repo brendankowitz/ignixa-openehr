@@ -42,13 +42,14 @@ internal sealed record LegacyFhirPathFixture(LegacyFhirPathFixture.Source Proven
         JsonSerializer.Deserialize<LegacyFhirPathFixture>(File.ReadAllText(RepoRoot.Combine(RelativePath)), JsonOptions)
         ?? throw new InvalidDataException($"{RelativePath} is empty");
 
-    /// <summary>Records the live legacy outcome of every input and writes the fixture, LF-terminated.</summary>
+    /// <summary>
+    /// Records the live legacy outcome of every input and writes the fixture, LF-terminated. Where the candidate
+    /// diverges with a positioned refusal, it also records that offset and the steps legacy completes on the text
+    /// before it, which is the evidence the classifier checks a narrowing against once the legacy parser is gone.
+    /// </summary>
     public static void Regenerate(IEnumerable<(string Origin, string Text, int? Start)> inputs)
     {
-        var cases = inputs
-            .Select(input => (input.Origin, input.Text, input.Start, Outcome: FhirPathOutcome.Legacy(input.Text, input.Start)))
-            .Select(input => new Case(input.Origin, FhirPathOutcome.Printable(input.Text), input.Start, input.Outcome.Error, input.Outcome.Steps, input.Outcome.Chunks))
-            .ToList();
+        var cases = inputs.Select(input => Record(input.Origin, input.Text, input.Start)).ToList();
         var provenance = new Source(
             Generator: $"{typeof(PublishedFhirPathDifferentialTests).FullName} with {RegenerateVariable}=1",
             GeneratedFromCommit: Git("rev-parse", "HEAD"),
@@ -64,6 +65,26 @@ internal sealed record LegacyFhirPathFixture(LegacyFhirPathFixture.Source Proven
     {
         var source = File.ReadAllText(RepoRoot.Combine(LegacySourcePath)).Replace("\r\n", "\n", StringComparison.Ordinal);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+    }
+
+    private static Case Record(string origin, string text, int? start)
+    {
+        var legacy = FhirPathOutcome.Legacy(text, start);
+        var candidate = FhirPathOutcome.Candidate(text, start);
+        var offset = candidate.Equals(legacy) || candidate.Error is null
+            ? null
+            : FhirPathDivergenceClassifier.MessagePosition(candidate.Error) is { } position && position >= (start ?? 0) && position <= text.Length
+                ? position
+                : (int?)null;
+        return new Case(
+            origin,
+            FhirPathOutcome.Printable(text),
+            start,
+            legacy.Error,
+            legacy.Steps,
+            legacy.Chunks,
+            offset,
+            offset is { } at ? FhirPathOutcome.Legacy(text[..at], start).Steps : null);
     }
 
     private static string Git(params string[] arguments)
@@ -89,13 +110,27 @@ internal sealed record LegacyFhirPathFixture(LegacyFhirPathFixture.Source Proven
         string LegacySourceSha256,
         IReadOnlyList<string> CorpusRoots);
 
-    /// <summary>One input and the legacy outcome recorded for it.</summary>
-    public sealed record Case(string Origin, string Text, int? Start, string? Error, IReadOnlyList<string> Steps, IReadOnlyList<string>? Chunks)
+    /// <summary>
+    /// One input, the legacy outcome recorded for it and, where the candidate diverged with a positioned refusal at
+    /// regeneration, that offset and the steps legacy completed on <c>Text[..DivergenceOffset]</c>.
+    /// </summary>
+    public sealed record Case(
+        string Origin,
+        string Text,
+        int? Start,
+        string? Error,
+        IReadOnlyList<string> Steps,
+        IReadOnlyList<string>? Chunks,
+        int? DivergenceOffset,
+        IReadOnlyList<string>? LegacyPrefixSteps)
     {
         [JsonIgnore]
         public string Input => FhirPathOutcome.FromPrintable(Text);
 
         [JsonIgnore]
         public FhirPathOutcome Legacy => new(Start, Error, Steps, Chunks);
+
+        /// <summary>The recorded legacy prefix, offered only at the recorded offset; any other offset is unknown.</summary>
+        public IReadOnlyList<string>? RecordedLegacyPrefix(int offset) => offset == DivergenceOffset ? LegacyPrefixSteps : null;
     }
 }

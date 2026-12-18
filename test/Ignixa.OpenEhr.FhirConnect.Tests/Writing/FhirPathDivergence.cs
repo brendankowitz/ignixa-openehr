@@ -14,8 +14,14 @@ internal enum FhirPathDivergence
     /// <summary>Both refuse after the same steps; an unpositioned or input-echoing legacy message gained a fixed, positioned wording.</summary>
     Reworded,
 
-    /// <summary>Approved: a where() integer outside Int32 (either sign).</summary>
+    /// <summary>Approved: a where() integer whose magnitude is outside Int32 (either sign), other than <see cref="Int32Minimum"/>.</summary>
     Int32Overflow,
+
+    /// <summary>
+    /// Approved: the where() integer -2147483648 (any leading zeros). The published parser reads the unsigned magnitude
+    /// 2147483648 before applying the sign, and that magnitude is not an Int32 literal.
+    /// </summary>
+    Int32Minimum,
 
     /// <summary>Approved: a where() decimal outside System.Decimal.</summary>
     DecimalOutOfRange,
@@ -23,10 +29,13 @@ internal enum FhirPathDivergence
     /// <summary>Approved: a name the published grammar reserves (and, or, xor, implies, div, mod, true, false; as, is, in, contains as type names).</summary>
     ReservedName,
 
-    /// <summary>Approved: a where() string escaping a UTF-16 surrogate unit.</summary>
-    EscapedSurrogate,
+    /// <summary>Approved: a where() string whose first escaped surrogate is a high unit immediately followed by an escaped low unit.</summary>
+    EscapedSurrogatePair,
 
-    /// <summary>Planned bound, reported for review: a where() path longer than the writer's depth budget.</summary>
+    /// <summary>Approved: a where() string whose first escaped surrogate is not the start of an escaped pair.</summary>
+    LoneEscapedSurrogate,
+
+    /// <summary>Approved parse-time rule (e): a where() path with more than 64 names, refused at the 65th.</summary>
     WherePathBound,
 
     /// <summary>Anything else: a defect.</summary>

@@ -16,6 +16,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// </summary>
 public class PublishedFhirPathParserTests
 {
+    private const string Int32MinimumAt10 =
+        "where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position 10";
+
     [Fact]
     public void GivenDottedPathWithCastAndFilter_WhenParsing_ThenStepsComeFromTheSourceSpellings()
     {
@@ -101,6 +104,9 @@ public class PublishedFhirPathParserTests
     [InlineData("a.where(b=-\u0663)")]
     [InlineData("a.where(b='it''')")]
     [InlineData("a.where(b='''x')")]
+    [InlineData("a.where(b.true\u0663='x')")]
+    [InlineData("a.as(in\u0663)")]
+    [InlineData("a.ofType(FHIR.and\u0663)")]
     public void GivenLegacyPositionedRefusal_WhenParsing_ThenTheCandidateRefusesIdentically(string text)
     {
         var legacy = FhirPathOutcome.Legacy(text);
@@ -193,11 +199,45 @@ public class PublishedFhirPathParserTests
         FhirPathOutcome.Candidate(text).ShouldBe(legacy);
     }
 
+    // The candidate relies on the published tokenizer to validate string escapes, which holds only because its escape
+    // set is exactly the legacy one; this pins that for every printable ASCII escape and the \u forms.
+    [Fact]
+    public void GivenEveryEscapeSpelling_WhenParsing_ThenTheCandidateMatchesTheLegacyParser()
+    {
+        var escapes = Enumerable.Range(' ', '~' - ' ' + 1).Select(code => $"\\{(char)code}")
+            .Concat(["\\u", "\\u0", "\\u00", "\\u004", "\\u0041", "\\u00e9", "\\uABCD", "\\u12G4", "\\U0041", "\\u+041", "\\u 041"]);
+
+        foreach (var escape in escapes)
+        {
+            foreach (var text in new[] { $"a.where(b='{escape}')", $"a.where(b='x{escape}y').c" })
+            {
+                FhirPathOutcome.Candidate(text).ShouldBe(FhirPathOutcome.Legacy(text), text);
+            }
+        }
+    }
+
+    // Names are checked left to right, so a reserved name before the 65th where() name is refused at its own position.
+    [Fact]
+    public void GivenReservedNameBeforeTheWhereBound_WhenParsing_ThenTheReservedNameIsRefusedFirst()
+    {
+        var text = $"a.where(b.and.{string.Join(".", Enumerable.Repeat("b", 70))}='x')";
+
+        var outcome = FhirPathOutcome.Candidate(text);
+
+        outcome.Error.ShouldBe("the name at position 10 is a reserved FHIRPath keyword");
+        outcome.Steps.ShouldBe(["a"]);
+    }
+
     // The approved narrowings: the legacy parser accepts each, the published parser refuses (or misreads) it, and the
     // candidate refuses it with a fixed, positioned message before calling upstream.
     [Theory]
     [InlineData("a.where(b=2147483648)", "where() compares with an integer outside the 32-bit range at position 10")]
-    [InlineData("a.where(b=-2147483648)", "where() compares with an integer outside the 32-bit range at position 10")]
+    [InlineData("a.where(b=-2147483649)", "where() compares with an integer outside the 32-bit range at position 10")]
+    [InlineData("a.where(b=-02147483649)", "where() compares with an integer outside the 32-bit range at position 10")]
+    [InlineData("a.where(b=02147483648)", "where() compares with an integer outside the 32-bit range at position 10")]
+    [InlineData("a.where(b=-2147483648)", Int32MinimumAt10)]
+    [InlineData("a.where(b=-02147483648)", Int32MinimumAt10)]
+    [InlineData("a.where(b=-0002147483648)", Int32MinimumAt10)]
     [InlineData("a.where(b=99999999999999999999999999999999)", "where() compares with an integer outside the 32-bit range at position 10")]
     [InlineData("a.where(b=100000000000000000000000000000.5)", "where() compares with a decimal outside the supported range at position 10")]
     [InlineData("a.where(b=-100000000000000000000000000000.5)", "where() compares with a decimal outside the supported range at position 10")]
@@ -219,8 +259,13 @@ public class PublishedFhirPathParserTests
     [InlineData("a.ofType(and)", "the name at position 9 is a reserved FHIRPath keyword")]
     [InlineData("a.ofType(FHIR.true)", "the name at position 14 is a reserved FHIRPath keyword")]
     [InlineData("a.ofType(FHIR.as)", "the name at position 14 is a reserved FHIRPath keyword")]
-    [InlineData("a.where(b='\\uD83D\\uDE00')", "where() compares with a string that escapes a UTF-16 surrogate at position 11")]
-    [InlineData("a.where(b='x\\udc00')", "where() compares with a string that escapes a UTF-16 surrogate at position 12")]
+    [InlineData("a.where(b='\\uD83D\\uDE00')", "where() compares with a string that escapes a UTF-16 surrogate pair at position 11")]
+    [InlineData("a.where(b='x\\uDBFF\\uDFFF\\uD800')", "where() compares with a string that escapes a UTF-16 surrogate pair at position 12")]
+    [InlineData("a.where(b='x\\udc00')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 12")]
+    [InlineData("a.where(b='\\uD800')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 11")]
+    [InlineData("a.where(b='\\uD83Dx\\uDE00')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 11")]
+    [InlineData("a.where(b='\\uDE00\\uD83D')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 11")]
+    [InlineData("a.where(b='\\uD83D\\uD83D\\uDE00')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 11")]
     public void GivenApprovedNarrowing_WhenParsing_ThenTheCandidateRefusesWithThePinnedMessage(string text, string error)
     {
         var legacy = FhirPathOutcome.Legacy(text);
@@ -230,6 +275,67 @@ public class PublishedFhirPathParserTests
         candidate.Error.ShouldBe(error);
         candidate.Steps.Count.ShouldBeLessThan(legacy.Steps.Count);
         legacy.Steps.Take(candidate.Steps.Count).ShouldBe(candidate.Steps);
+    }
+
+    // A token the published tokenizer reads past the dialect (here a name running into an Arabic-Indic digit) is cut to
+    // the dialect's name; the cut spelling, not the longer token's kind, decides that the element name is reserved.
+    [Theory]
+    [InlineData("or\u0663", 0, 2)]
+    [InlineData("a.div\u0663.b", 2, 5)]
+    public void GivenReservedElementNameCutFromALongerToken_WhenParsing_ThenItIsRefusedBeforeTheLegacyRefusal(string text, int reserved, int legacyPosition)
+    {
+        var legacy = FhirPathOutcome.Legacy(text);
+        var candidate = FhirPathOutcome.Candidate(text);
+
+        legacy.Error.ShouldBe($"unsupported construct at position {legacyPosition}");
+        candidate.Error.ShouldBe($"the name at position {reserved} is a reserved FHIRPath keyword");
+        legacy.Steps.Take(candidate.Steps.Count).ShouldBe(candidate.Steps);
+        candidate.Steps.Count.ShouldBe(legacy.Steps.Count - 1);
+    }
+
+    // S5: every reserved spelling in every position the dialect reads a name. The operator keywords and the boolean
+    // literals are refused everywhere; as/is/in/contains only as a type name, because the published grammar reads them
+    // as ordinary names in element and where() positions.
+    public static TheoryData<string, string?> ReservedNameMatrix()
+    {
+        var data = new TheoryData<string, string?>();
+        foreach (var name in new[] { "and", "or", "xor", "implies", "div", "mod", "true", "false", "as", "is", "in", "contains" })
+        {
+            var operatorOrLiteral = name is not ("as" or "is" or "in" or "contains");
+            data.Add(name, operatorOrLiteral ? Reserved(0) : null);
+            data.Add($"a.{name}", operatorOrLiteral ? Reserved(2) : null);
+            data.Add($"{name}.a", operatorOrLiteral ? Reserved(0) : null);
+            data.Add($"a.where({name}='x')", operatorOrLiteral ? Reserved(8) : null);
+            data.Add($"a.where(b.{name}='x')", operatorOrLiteral ? Reserved(10) : null);
+            data.Add($"a.where(b.c.{name}=1)", operatorOrLiteral ? Reserved(12) : null);
+            data.Add($"a.ofType({name})", Reserved(9));
+            data.Add($"a.ofType(FHIR.{name})", Reserved(14));
+            data.Add($"a.as({name})", Reserved(5));
+            data.Add($"a.as(FHIR.{name})", Reserved(10));
+        }
+
+        return data;
+
+        static string Reserved(int position) => $"the name at position {position} is a reserved FHIRPath keyword";
+    }
+
+    [Theory]
+    [MemberData(nameof(ReservedNameMatrix))]
+    public void GivenReservedSpellingInEveryNamePosition_WhenParsing_ThenOnlyTheGrammarReservedPositionsAreRefused(string text, string? error)
+    {
+        var legacy = FhirPathOutcome.Legacy(text);
+        var candidate = FhirPathOutcome.Candidate(text);
+
+        legacy.Error.ShouldBeNull();
+        if (error is null)
+        {
+            candidate.ShouldBe(legacy);
+            return;
+        }
+
+        candidate.Error.ShouldBe(error);
+        candidate.Steps.ShouldBe(legacy.Steps.Take(candidate.Steps.Count));
+        candidate.Steps.Count.ShouldBeLessThan(legacy.Steps.Count);
     }
 
     [Fact]
@@ -243,6 +349,7 @@ public class PublishedFhirPathParserTests
     [Theory]
     [InlineData("where(b=2147483648)")]
     [InlineData("where(b=-2147483648)")]
+    [InlineData("where(b=-02147483648)")]
     [InlineData("where(b=100000000000000000000000000000.5)")]
     [InlineData("and")]
     [InlineData("a.and")]
@@ -252,6 +359,10 @@ public class PublishedFhirPathParserTests
     [InlineData("ofType(FHIR.true)")]
     [InlineData("where(b='\\uD83D\\uDE00')")]
     [InlineData("where(b='x\\udc00')")]
+    [InlineData("where(b='\\uD800')")]
+    [InlineData("ofType(FHIR.contains)")]
+    [InlineData("as(FHIR.is)")]
+    [InlineData("where(b.true='x')")]
     public void GivenApprovedNarrowingStep_WhenThePublishedParserReadsIt_ThenItRefuses(string step)
     {
         Invariant(() => new IgnixaFhirPathParser(preserveTrivia: false).TryParse(step, out _, out _)).ShouldBeFalse();
@@ -278,8 +389,9 @@ public class PublishedFhirPathParserTests
         tree.ShouldBeOfType<PropertyAccessExpression>().PropertyName.ShouldBe(step);
     }
 
-    // The published parser recurses once per dotted name of a where() path and overflows the stack on long ones, so
-    // the candidate refuses a path longer than the writer's depth budget (which refuses it downstream anyway) first.
+    // Parse-time rule (e): a where() path is capped at 64 names, refused at the 65th, independent of the writer. The cap
+    // bounds the one published parse of the step (a dotted path is a nested Child chain upstream); the writer's
+    // remaining depth budget is a separate, later rule and governs paths within the cap.
     [Fact]
     public void GivenWherePathAtTheBound_WhenParsing_ThenTheCandidateMatchesTheLegacyParser()
     {

@@ -12,12 +12,21 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// <summary>
 /// Decides how a candidate outcome relates to the legacy outcome for the same input. A divergence is approved only
 /// when the candidate's message is one of the fixed templates, the source text at its position independently shows
-/// the cause, and the candidate kept exactly the steps the live legacy parser completes before that position;
-/// anything else is <see cref="FhirPathDivergence.Unexpected"/>.
+/// the cause, and the candidate kept exactly the steps legacy completes on the text before that position; anything
+/// else is <see cref="FhirPathDivergence.Unexpected"/>.
 /// </summary>
 internal static partial class FhirPathDivergenceClassifier
 {
-    public static FhirPathDivergence Classify(string text, FhirPathOutcome legacy, FhirPathOutcome candidate)
+    /// <param name="text">The input both parsers read.</param>
+    /// <param name="legacy">The legacy outcome (live, or recorded in the fixture).</param>
+    /// <param name="candidate">The candidate outcome.</param>
+    /// <param name="legacyPrefixSteps">
+    /// The steps legacy completes on <c>text[..offset]</c> (from <c>legacy.Start</c> when set), or null when that is
+    /// unknown. The fuzz passes the live legacy parser; the fixture replays the steps it recorded at the divergence
+    /// offset, so classification never needs the legacy parser once it is retired.
+    /// </param>
+    public static FhirPathDivergence Classify(
+        string text, FhirPathOutcome legacy, FhirPathOutcome candidate, Func<int, IReadOnlyList<string>?> legacyPrefixSteps)
     {
         if (candidate.Equals(legacy))
         {
@@ -29,14 +38,12 @@ internal static partial class FhirPathDivergenceClassifier
             return FhirPathDivergence.Unexpected;
         }
 
-        var match = CandidateMessage().Match(candidate.Error);
-        if (!match.Success || match.NextMatch().Success)
+        if (MessagePosition(candidate.Error) is not { } position)
         {
             return FhirPathDivergence.Unexpected;
         }
 
         var origin = candidate.Start ?? 0;
-        var position = int.Parse(match.Groups["position"].Value, NumberStyles.None, CultureInfo.InvariantCulture);
         if (position < origin || position > text.Length)
         {
             return FhirPathDivergence.Unexpected;
@@ -52,12 +59,21 @@ internal static partial class FhirPathDivergenceClassifier
 
         var narrowing = Narrowing(text, origin, position, candidate.Error);
         return narrowing != FhirPathDivergence.Unexpected
-            && candidate.Steps.SequenceEqual(FhirPathOutcome.Legacy(text[..position], legacy.Start).Steps)
+            && legacyPrefixSteps(position) is { } prefix && candidate.Steps.SequenceEqual(prefix)
             && (legacy.Error is not null || candidate.Steps.Count < legacy.Steps.Count)
             && !(legacy.Error is not null && CandidateMessage().Match(legacy.Error) is { Success: true } legacyAt
                  && int.Parse(legacyAt.Groups["position"].Value, NumberStyles.None, CultureInfo.InvariantCulture) < position)
             ? narrowing
             : FhirPathDivergence.Unexpected;
+    }
+
+    /// <summary>The single position a candidate message carries, or null when it carries none or several.</summary>
+    public static int? MessagePosition(string error)
+    {
+        var match = CandidateMessage().Match(error);
+        return match.Success && !match.NextMatch().Success
+            ? int.Parse(match.Groups["position"].Value, NumberStyles.None, CultureInfo.InvariantCulture)
+            : null;
     }
 
     // The legacy message a positioned rewording replaces, when the text at the position is what that message describes.
@@ -89,9 +105,17 @@ internal static partial class FhirPathDivergenceClassifier
         if (error == $"where() compares with an integer outside the 32-bit range at position {position}")
         {
             var integer = IntegerLiteral().Match(text, position);
-            return integer.Success && integer.Index == position
+            return integer.Success && integer.Index == position && !IsInt32Minimum(integer)
                 && !int.TryParse(integer.Groups["digits"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out _)
                 ? FhirPathDivergence.Int32Overflow
+                : FhirPathDivergence.Unexpected;
+        }
+
+        if (error == $"where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position {position}")
+        {
+            var integer = IntegerLiteral().Match(text, position);
+            return integer.Success && integer.Index == position && IsInt32Minimum(integer)
+                ? FhirPathDivergence.Int32Minimum
                 : FhirPathDivergence.Unexpected;
         }
 
@@ -109,23 +133,57 @@ internal static partial class FhirPathDivergenceClassifier
             return NameAt(text, origin, position) switch
             {
                 "and" or "or" or "xor" or "implies" or "div" or "mod" or "true" or "false" => FhirPathDivergence.ReservedName,
-                "as" or "is" or "in" or "contains" when TypeArgumentOpens(text, position) => FhirPathDivergence.ReservedName,
+                "as" or "is" or "in" or "contains" when TypeArgumentOpens(text, origin, position) => FhirPathDivergence.ReservedName,
                 _ => FhirPathDivergence.Unexpected,
             };
         }
 
-        if (error == $"where() compares with a string that escapes a UTF-16 surrogate at position {position}")
+        if (error == $"where() compares with a string that escapes a UTF-16 surrogate pair at position {position}")
         {
-            var escape = SurrogateEscape().Match(text, position);
-            return escape.Success && escape.Index == position && char.IsSurrogate((char)Convert.ToInt32(escape.Groups["unit"].Value, 16))
-                ? FhirPathDivergence.EscapedSurrogate
+            return EscapedUnitAt(text, position) is { } high && char.IsHighSurrogate(high)
+                && EscapedUnitAt(text, position + 6) is { } low && char.IsLowSurrogate(low)
+                ? FhirPathDivergence.EscapedSurrogatePair
                 : FhirPathDivergence.Unexpected;
         }
 
+        if (error == $"where() compares with a string that escapes a lone UTF-16 surrogate at position {position}")
+        {
+            return EscapedUnitAt(text, position) is { } unit && char.IsSurrogate(unit)
+                && !(char.IsHighSurrogate(unit) && EscapedUnitAt(text, position + 6) is { } next && char.IsLowSurrogate(next))
+                ? FhirPathDivergence.LoneEscapedSurrogate
+                : FhirPathDivergence.Unexpected;
+        }
+
+        // Rule (e): the refused name must be the 65th of a where() path, i.e. the source between the parse origin and
+        // the position must end with an actual where( call followed by exactly 64 dotted names.
         return error == $"where() has more than {PublishedFhirPathParser.MaxWherePathNames} names in its path at position {position}"
-            && position > 0 && text[position - 1] == '.' && NameAt(text, origin, position) is not null
+            && WherePathBeforeBound().IsMatch(text.AsSpan(origin, position - origin))
+            && NameAt(text, origin, position) is not null
             ? FhirPathDivergence.WherePathBound
             : FhirPathDivergence.Unexpected;
+    }
+
+    private static bool IsInt32Minimum(Match integer) =>
+        integer.Value.StartsWith('-') && integer.Groups["digits"].Value.TrimStart('0') == "2147483648";
+
+    // The UTF-16 unit a \uXXXX escape at the position denotes, when the backslash there is not itself escaped.
+    private static char? EscapedUnitAt(string text, int position)
+    {
+        var escape = UnitEscape().Match(text, position);
+        if (!escape.Success || escape.Index != position)
+        {
+            return null;
+        }
+
+        var backslashesBefore = 0;
+        while (position - backslashesBefore > 0 && text[position - backslashesBefore - 1] == '\\')
+        {
+            backslashesBefore++;
+        }
+
+        return backslashesBefore % 2 == 0
+            ? (char)int.Parse(escape.Groups["unit"].ValueSpan, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)
+            : null;
     }
 
     // A legacy name (ASCII letter, then ASCII letters, digits and '_') starting exactly at a name boundary; the parse
@@ -141,16 +199,9 @@ internal static partial class FhirPathDivergenceClassifier
         return name.Success && name.Index == position ? name.Value : null;
     }
 
-    private static bool TypeArgumentOpens(string text, int position)
-    {
-        var before = text.AsSpan(0, position);
-        if (before.EndsWith("FHIR."))
-        {
-            before = before[..^"FHIR.".Length];
-        }
-
-        return before.EndsWith("ofType(") || before.EndsWith("as(");
-    }
+    // A type argument opening at the position, read from the parse origin (a chunk suffix starts a step there).
+    private static bool TypeArgumentOpens(string text, int origin, int position) =>
+        TypeArgumentBefore().IsMatch(text.AsSpan(origin, position - origin));
 
     // Every candidate message carries exactly one position; the templates themselves are compared exactly below.
     [GeneratedRegex(@"\bat position (?<position>[0-9]+)\b")]
@@ -163,7 +214,13 @@ internal static partial class FhirPathDivergenceClassifier
     private static partial Regex DecimalLiteral();
 
     [GeneratedRegex(@"\G\\u(?<unit>[0-9A-Fa-f]{4})")]
-    private static partial Regex SurrogateEscape();
+    private static partial Regex UnitEscape();
+
+    [GeneratedRegex(@"(?:^|\.)(?:ofType|as)\((?:FHIR\.)?\z")]
+    private static partial Regex TypeArgumentBefore();
+
+    [GeneratedRegex(@"(?:^|\.)where\( *(?:[A-Za-z][A-Za-z0-9_]*\.){64}\z")]
+    private static partial Regex WherePathBeforeBound();
 
     [GeneratedRegex(@"\G[A-Za-z][A-Za-z0-9_]*")]
     private static partial Regex LegacyName();

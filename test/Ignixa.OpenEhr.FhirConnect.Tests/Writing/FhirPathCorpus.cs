@@ -29,8 +29,8 @@ internal static class FhirPathCorpus
         "'x'", "''", "'it''s'", "'\\u00e9'", "'\\uD83D\\uDE00'", "'\\udc00'", "'\\q'", "'\\n'", "'\u00e9 \U0001F600'",
         "0", "1", "-1", "007", "1.5", "-0.25", "1.", ".5", "1e5", "1L", "2147483647", "2147483648", "-2147483648", "-2147483649",
         "79228162514264337593543950335", "79228162514264337593543950336", "100000000000000000000000000000.5", "\u0663",
-        "where(b='x')", "where(b.c=1)", "where(b=-2.5)", "where(b=2147483648)", "where(b=100000000000000000000000000000.5)",
-        "where(and='x')", "where(b='\\uD800')", "where(b='x' and c='y')", "ofType(X)", "ofType(FHIR.X)", "ofType(as)",
+        "where(b='x')", "where(b.c=1)", "where(b=-2.5)", "where(b=2147483648)", "where(b=-2147483648)", "where(b=100000000000000000000000000000.5)",
+        "where(and='x')", "where(b='\\uD800')", "where(b='\\uD83D\\uDE00')", "where(b='x' and c='y')", "ofType(X)", "ofType(FHIR.X)", "ofType(as)",
         "ofType(FHIR.true)", "ofType(X.Y)", "ofType(`X`)", "as(Y)", "as(in)", "`b`", "$resource", "$fhirRoot", "$this", "%resource",
     ];
 

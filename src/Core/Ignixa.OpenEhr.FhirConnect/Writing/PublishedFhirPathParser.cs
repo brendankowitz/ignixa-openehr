@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Ignixa.FhirPath.Expressions;
@@ -14,51 +15,60 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
 /// The writer's FHIR path subset (see <see cref="FhirPathParser"/>) read through the published Ignixa.FhirPath
-/// tokenizer and parser: the same entry points, steps, chunks, completed prefix and refusal positions, with the
-/// step values taken from the published syntax tree.
+/// tokenizer and parser: the same entry points, steps, chunks, completed prefix and refusal positions, with every step
+/// value taken from the published syntax tree.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The text is tokenized once; the recognizer then walks the tokens with the legacy parser's control flow, so a step is
-/// accepted only where both the dialect's layout (ASCII names, spaces only inside <c>where()</c>, no comments,
-/// backticks, operators or other literals) and the published token boundaries agree. Each accepted step's own source
-/// span is then parsed by the published parser and its tree must be exactly the expected shape; the
-/// <see cref="PathStep"/> is built from that tree. A step whose tree disagrees is refused at its position: there is no
-/// fallback reading.
+/// The text is tokenized once by the published tokenizer. Each token is cut to the longest prefix the dialect spells
+/// (ASCII letter-led names, runs of spaces, ASCII digits, a single-quoted string up to its closing quote); the first
+/// token that is cut short, or text the tokenizer refuses, ends the token stream there. The steps are matched over
+/// those tokens by kind alone, which also decides where a refusal is positioned. Each matched step's own source span is
+/// then parsed once by the published parser and lowered from its tree; a tree of any other shape is an invariant
+/// failure (<see cref="UnreachableException"/>), never a fallback reading.
 /// </para>
 /// <para>
-/// Before the published parser sees a step, the narrowings it would otherwise reject or misread are refused with fixed
-/// messages: a <c>where()</c> integer outside Int32 (the parser reads the digits before the sign, so also
-/// <c>-2147483648</c>), a decimal outside <see cref="decimal"/>, a name the grammar reserves (<c>and</c>, <c>or</c>,
-/// <c>xor</c>, <c>implies</c>, <c>div</c>, <c>mod</c>, <c>true</c>, <c>false</c>; as a type name also <c>as</c>,
-/// <c>is</c>, <c>in</c>, <c>contains</c>), a string escaping a UTF-16 surrogate, and a <c>where()</c> path longer than
-/// <see cref="MaxWherePathNames"/> (the parser recurses once per name; the writer refuses such a path as too deep anyway).
+/// A refused <c>where()</c> literal is diagnosed by scanning it with the legacy literal rules, which only words the
+/// refusal: the tokenizer refuses a bad string as a whole at its opening quote and folds non-ASCII digits into a number.
 /// </para>
 /// <para>
-/// Messages carry a position (source-relative, also for <see cref="ParseChunks"/>) and never the input text. Each call
+/// Before the published parser sees a matched step, the narrowings it would reject or misread are refused with fixed
+/// messages: a name the grammar reserves (<c>and</c>, <c>or</c>, <c>xor</c>, <c>implies</c>, <c>div</c>, <c>mod</c>,
+/// <c>true</c>, <c>false</c>; as a type name also <c>as</c>, <c>is</c>, <c>in</c>, <c>contains</c>), a
+/// <c>where()</c> integer outside Int32 or equal to its minimum (the parser reads the unsigned magnitude before the
+/// sign), a decimal outside <see cref="decimal"/>, a string escaping a UTF-16 surrogate (paired or lone), and parse-time
+/// rule (e): a <c>where()</c> path of more than <see cref="MaxWherePathNames"/> names.
+/// </para>
+/// <para>
+/// Messages carry a source-relative position (also for <see cref="ParseChunks"/>) and never the input text. Each call
 /// owns its tokens and parser and runs under <see cref="CultureNeutral"/>, so calls are independent and thread-safe.
 /// </para>
 /// </remarks>
 internal sealed class PublishedFhirPathParser
 {
-    /// <summary>The most dotted names a <c>where()</c> path may have; the writer's depth budget is the same.</summary>
+    /// <summary>
+    /// Parse-time rule (e): the most dotted names a <c>where()</c> path may have. The published parser reads a path as a
+    /// nested chain, so this bounds the one parse of the step; it is independent of the writer's remaining depth, which
+    /// governs paths within the cap later.
+    /// </summary>
     public const int MaxWherePathNames = 64;
 
     private const string FhirNamespace = "FHIR.";
 
     private readonly string _text;
-    private readonly Lexeme?[] _lexemes;
+    private readonly List<Lexeme> _lexemes;
     private readonly IgnixaFhirPathParser _parser = new(preserveTrivia: false);
-    private int _position;
+    private int _index;
 
     private PublishedFhirPathParser(string text, int start)
     {
         _text = text;
-        _position = start;
-        _lexemes = Tokenize(text, start);
+        _lexemes = Lex(text, start);
     }
 
-    private bool AtEnd => _position >= _text.Length;
+    private Lexeme Current => _lexemes[_index];
+
+    private bool AtEnd => Current.Start == _text.Length;
 
     public static bool TryParse(string text, [NotNullWhen(true)] out IReadOnlyList<PathStep>? steps, [NotNullWhen(false)] out string? error)
     {
@@ -85,47 +95,133 @@ internal sealed class PublishedFhirPathParser
         CultureNeutral.Run(() =>
         {
             List<PathStep> steps = [];
-            var error = new PublishedFhirPathParser(text, start).ParseSteps(steps, chunks);
+            var error = text.Length == 0 ? null : new PublishedFhirPathParser(text, start).ParseSteps(steps, chunks);
             return (steps, error);
         });
 
-    // The published tokens, indexed by the source position each starts at. Where tokenizing fails the tokens before the
-    // failure are kept (the text up to it is tokenized again) and later positions have none, so the recognizer refuses
-    // there, at the latest.
-    private static Lexeme?[] Tokenize(string text, int start)
+    // The dialect's lexemes over the published tokens: contiguous from the start, then at most one lexeme without a
+    // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text.
+    private static List<Lexeme> Lex(string text, int start)
     {
-        var lexemes = new Lexeme?[text.Length];
+        List<Lexeme> lexemes = [];
+        var position = start;
         var tokenizer = FhirPathTokenizer.CreateWithTrivia();
-        var end = text.Length;
-        while (start < end)
+        for (var end = text.Length; end > start;)
         {
-            var tokens = tokenizer.TryTokenize(text[start..end]);
-            if (tokens.HasValue)
+            var result = tokenizer.TryTokenize(text[start..end]);
+            if (!result.HasValue)
             {
-                foreach (var token in tokens.Value)
+                // Tokenize again up to the failure; it moves strictly earlier each time, so this ends.
+                var failure = result.ErrorPosition.HasValue ? start + result.ErrorPosition.Absolute : start;
+                end = failure < end ? failure : start;
+                continue;
+            }
+
+            foreach (var token in result.Value)
+            {
+                var tokenStart = start + token.Span.Position.Absolute;
+                var tokenEnd = tokenStart + token.Span.Length;
+                if (tokenStart != position)
                 {
-                    var position = start + token.Span.Position.Absolute;
-                    lexemes[position] = new(token.Kind, position + token.Span.Length);
+                    break;
                 }
 
-                break;
+                position = DialectEnd(text, token.Kind, tokenStart, tokenEnd);
+                if (position > tokenStart)
+                {
+                    lexemes.Add(new(token.Kind, tokenStart, position));
+                }
+
+                if (position != tokenEnd)
+                {
+                    break;
+                }
             }
 
-            var failure = start + tokens.ErrorPosition.Absolute;
-            if (failure >= end)
-            {
-                break;
-            }
-
-            end = failure;
+            break;
         }
 
+        if (position < text.Length)
+        {
+            lexemes.Add(new(null, position, text.Length));
+        }
+
+        lexemes.Add(new(null, text.Length, text.Length));
         return lexemes;
     }
 
-    private static bool IsReserved(string name, bool typeName) =>
-        name is "and" or "or" or "xor" or "implies" or "div" or "mod" or "true" or "false"
-        || (typeName && name is "as" or "is" or "in" or "contains");
+    // Where the dialect's spelling of a token of this kind ends: at most at the token's end.
+    private static int DialectEnd(string text, FhirPathTokenKind kind, int start, int end)
+    {
+        var position = start;
+        switch (kind)
+        {
+            case var name when IsName(name):
+                if (char.IsAsciiLetter(text[position]))
+                {
+                    do
+                    {
+                        position++;
+                    }
+                    while (position < end && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_'));
+                }
+
+                return position;
+            case FhirPathTokenKind.Whitespace:
+                while (position < end && text[position] == ' ')
+                {
+                    position++;
+                }
+
+                return position;
+            case FhirPathTokenKind.IntegerLiteral:
+                return Digits(text, position, end);
+            case FhirPathTokenKind.DecimalLiteral:
+                position = Digits(text, position, end);
+                if (position == start || position == end || text[position] != '.')
+                {
+                    return position;
+                }
+
+                var fraction = Digits(text, position + 1, end);
+                return fraction > position + 1 ? fraction : position;
+            case FhirPathTokenKind.StringLiteral when text[start] == '\'':
+                position++;
+                while (position < end && text[position] != '\'')
+                {
+                    position += text[position] == '\\' ? 2 : 1;
+                }
+
+                return position < end ? position + 1 : start;
+            case FhirPathTokenKind.StringLiteral:
+                return start;
+            default:
+                return end;
+        }
+
+        static int Digits(string text, int position, int end)
+        {
+            while (position < end && char.IsAsciiDigit(text[position]))
+            {
+                position++;
+            }
+
+            return position;
+        }
+    }
+
+    private static bool IsName(FhirPathTokenKind? kind) => kind is FhirPathTokenKind.Identifier
+        or FhirPathTokenKind.As or FhirPathTokenKind.Is or FhirPathTokenKind.In or FhirPathTokenKind.Contains
+        or FhirPathTokenKind.And or FhirPathTokenKind.Or or FhirPathTokenKind.Xor or FhirPathTokenKind.Implies
+        or FhirPathTokenKind.Div or FhirPathTokenKind.Mod or FhirPathTokenKind.BooleanLiteral;
+
+    // The grammar reserves the operator keywords and the boolean literals as names; as, is, in and contains only as a
+    // type. Read from the dialect's spelling: a longer token cut to a name (`or` from `or\u0663`) keeps its token kind.
+    private bool IsReserved(Lexeme name, bool typeName) =>
+        _text.AsSpan(name.Start, name.End - name.Start) is "and" or "or" or "xor" or "implies" or "div" or "mod" or "true" or "false"
+        || (typeName && _text.AsSpan(name.Start, name.End - name.Start) is "as" or "is" or "in" or "contains");
+
+    private static string Reserved(int position) => $"the name at position {position} is a reserved FHIRPath keyword";
 
     // A node is read as the kind its visitor dispatch reports (several node classes derive from FunctionCall).
     private static bool Is<T>(Expression? expression, PublishedExpressionKind kind, [NotNullWhen(true)] out T? node)
@@ -158,44 +254,14 @@ internal sealed class PublishedFhirPathParser
         return names;
     }
 
-    private static bool IsNumber(Expression expression, string lexeme, bool fraction)
-    {
-        var node = expression;
-        var digits = lexeme;
-        if (lexeme[0] == '-')
-        {
-            if (!Is<UnaryExpression>(node, PublishedExpressionKind.Unary, out var negation) || negation.Operator != "-")
-            {
-                return false;
-            }
-
-            node = negation.Operand;
-            digits = lexeme[1..];
-        }
-
-        return Is<ConstantExpression>(node, PublishedExpressionKind.Constant, out var constant) && (fraction
-            ? constant.Value is decimal value && value == decimal.Parse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)
-            : constant.Value is int whole && whole == int.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture));
-    }
-
-    private static string Reserved(int position) => $"the name at position {position} is a reserved FHIRPath keyword";
-
-    private static string Disagreement(int position) =>
-        $"the published FHIRPath parser reads the step at position {position} differently";
-
     private string? ParseSteps(List<PathStep> steps, List<FhirPathChunk>? chunks)
     {
-        if (_text.Length == 0)
-        {
-            return null;
-        }
-
-        var chunkStart = _position;
+        var chunkStart = Current.Start;
         string? element = null;
         var cast = false;
         while (true)
         {
-            var start = _position;
+            var start = Current.Start;
             var error = ParseStep(steps);
             if (error is not null)
             {
@@ -226,368 +292,379 @@ internal sealed class PublishedFhirPathParser
 
             if (AtEnd)
             {
-                chunks?.Add(new(element, _text[chunkStart.._position]));
+                chunks?.Add(new(element, _text[chunkStart..]));
                 return null;
             }
 
-            if (!TryConsume(FhirPathTokenKind.Dot))
+            var dot = Current.Start;
+            if (!TryTake(FhirPathTokenKind.Dot))
             {
                 return Unsupported();
             }
 
             if (AtEnd)
             {
-                return $"the path ends with '.' at position {_position - 1}";
+                return $"the path ends with '.' at position {dot}";
             }
         }
     }
 
     private string? ParseStep(List<PathStep> steps)
     {
-        var start = _position;
-        if (!TryReadName(out var name))
+        var name = Current;
+        if (!TryTakeName())
         {
             return Unsupported();
         }
 
-        if (!TryConsume(FhirPathTokenKind.LeftParen))
+        if (!TryTake(FhirPathTokenKind.LeftParen))
         {
-            return ParseElement(steps, start, name);
+            if (IsReserved(name, typeName: false))
+            {
+                return Reserved(name.Start);
+            }
+
+            steps.Add(LowerElement(name.Start, Current.Start));
+            return null;
         }
 
-        return name switch
+        return _text[name.Start..name.End] switch
         {
-            "ofType" or "as" => ParseTypeArgument(steps, start, name),
-            "where" => ParseWhereArgument(steps, start),
-            _ => $"the function at position {start} is not supported (only ofType, as and where are)",
+            var function when function is "ofType" or "as" => ParseType(steps, name.Start, function),
+            "where" => ParseWhere(steps, name.Start),
+            _ => $"the function at position {name.Start} is not supported (only ofType, as and where are)",
         };
     }
 
-    private string? ParseElement(List<PathStep> steps, int start, string name)
+    private string? ParseType(List<PathStep> steps, int start, string function)
     {
-        if (IsReserved(name, typeName: false))
+        var type = Current;
+        if (!TryTakeName())
         {
-            return Reserved(start);
+            return $"{function}() needs a type name at position {Current.Start}";
         }
 
-        if (!Is<PropertyAccessExpression>(ReadStep(start), PublishedExpressionKind.PropertyAccess, out var property) || property.Focus is not null || property.PropertyName != name)
-        {
-            return Disagreement(start);
-        }
-
-        steps.Add(PathStep.Element(property.PropertyName));
-        return null;
-    }
-
-    private string? ParseTypeArgument(List<PathStep> steps, int start, string function)
-    {
-        var nameStart = _position;
-        if (!TryReadName(out var type))
-        {
-            return $"{function}() needs a type name at position {_position}";
-        }
-
-        var qualified = type == "FHIR" && TryConsume(FhirPathTokenKind.Dot);
+        var qualified = _text.AsSpan(type.Start, type.End - type.Start) is "FHIR" && TryTake(FhirPathTokenKind.Dot);
         if (qualified)
         {
-            nameStart = _position;
-            if (!TryReadName(out type))
+            type = Current;
+            if (!TryTakeName())
             {
-                return $"{function}() needs a type name at position {_position}";
+                return $"{function}() needs a type name at position {Current.Start}";
             }
         }
 
-        if (!TryConsume(FhirPathTokenKind.RightParen))
+        if (!TryTake(FhirPathTokenKind.RightParen))
         {
-            return $"{function}() takes a single type name; expected ')' at position {_position}";
+            return $"{function}() takes a single type name; expected ')' at position {Current.Start}";
         }
 
         if (IsReserved(type, typeName: true))
         {
-            return Reserved(nameStart);
+            return Reserved(type.Start);
         }
 
-        var expected = qualified ? FhirNamespace + type : type;
-        if (!Is<FunctionCallExpression>(ReadStep(start), PublishedExpressionKind.FunctionCall, out var call)
+        steps.Add(LowerType(start, Current.Start, function, qualified));
+        return null;
+    }
+
+    private string? ParseWhere(List<PathStep> steps, int start)
+    {
+        SkipSpaces();
+        List<Lexeme> path = [];
+        do
+        {
+            var name = Current;
+            if (!TryTakeName())
+            {
+                return $"where() needs an element path at position {Current.Start}";
+            }
+
+            path.Add(name);
+        }
+        while (TryTake(FhirPathTokenKind.Dot));
+
+        SkipSpaces();
+        if (!TryTake(FhirPathTokenKind.Equals))
+        {
+            return $"where() supports only path = 'literal'; expected '=' at position {Current.Start}";
+        }
+
+        SkipSpaces();
+        var literalStart = Current.Start;
+        if (!TryTakeLiteral(out var literal))
+        {
+            return LiteralRefusal(literalStart);
+        }
+
+        SkipSpaces();
+        if (!TryTake(FhirPathTokenKind.RightParen))
+        {
+            return $"where() supports only path = 'literal'; expected ')' at position {Current.Start}";
+        }
+
+        var narrowing = WhereNarrowing(path, literalStart, literal);
+        if (narrowing is not null)
+        {
+            return narrowing;
+        }
+
+        steps.Add(LowerWhere(start, Current.Start));
+        return null;
+    }
+
+    // A string token, or an optional minus and a number token the dialect spells whole (not followed by '.' or by text
+    // the tokens stop agreeing on, where the legacy number rules decide instead).
+    private bool TryTakeLiteral(out Lexeme literal)
+    {
+        literal = Current;
+        if (TryTake(FhirPathTokenKind.StringLiteral))
+        {
+            return true;
+        }
+
+        var sign = _index;
+        TryTake(FhirPathTokenKind.Minus);
+        literal = Current;
+        if (literal.Kind is FhirPathTokenKind.IntegerLiteral or FhirPathTokenKind.DecimalLiteral
+            && _lexemes[_index + 1].Kind is not (null or FhirPathTokenKind.Dot))
+        {
+            _index++;
+            return true;
+        }
+
+        _index = sign;
+        return false;
+    }
+
+    private string? WhereNarrowing(List<Lexeme> path, int literalStart, Lexeme literal)
+    {
+        for (var i = 0; i < path.Count; i++)
+        {
+            if (i == MaxWherePathNames)
+            {
+                return $"where() has more than {MaxWherePathNames} names in its path at position {path[i].Start}";
+            }
+
+            if (IsReserved(path[i], typeName: false))
+            {
+                return Reserved(path[i].Start);
+            }
+        }
+
+        var spelling = _text.AsSpan(literal.Start, literal.End - literal.Start);
+        return literal.Kind switch
+        {
+            FhirPathTokenKind.StringLiteral => SurrogateEscape(literal.Start + 1, literal.End - 1),
+            FhirPathTokenKind.IntegerLiteral when int.TryParse(spelling, NumberStyles.None, CultureInfo.InvariantCulture, out _) => null,
+            FhirPathTokenKind.IntegerLiteral when literalStart != literal.Start && spelling.TrimStart('0') is "2147483648" =>
+                $"where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position {literalStart}",
+            FhirPathTokenKind.IntegerLiteral => $"where() compares with an integer outside the 32-bit range at position {literalStart}",
+            _ when decimal.TryParse(spelling, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _) => null,
+            _ => $"where() compares with a decimal outside the supported range at position {literalStart}",
+        };
+    }
+
+    // The published parser refuses any escaped UTF-16 surrogate; the first one is reported, as a pair when it is a high
+    // unit escaped immediately before an escaped low unit. The tokenizer has validated every escape in the span, so a
+    // \u escape there always has its four hex digits.
+    private string? SurrogateEscape(int start, int end)
+    {
+        for (var position = start; position < end; position++)
+        {
+            if (_text[position] != '\\' || _text[++position] != 'u')
+            {
+                continue;
+            }
+
+            var unit = Unit(position - 1);
+            if (!char.IsSurrogate(unit))
+            {
+                position += 4;
+                continue;
+            }
+
+            var next = position + 5;
+            return char.IsHighSurrogate(unit) && next + 1 < end && _text[next] == '\\' && _text[next + 1] == 'u' && char.IsLowSurrogate(Unit(next))
+                ? $"where() compares with a string that escapes a UTF-16 surrogate pair at position {position - 1}"
+                : $"where() compares with a string that escapes a lone UTF-16 surrogate at position {position - 1}";
+        }
+
+        return null;
+
+        char Unit(int escape) => (char)int.Parse(_text.AsSpan(escape + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+    }
+
+    // Words a refused where() literal as the legacy literal rules do. Only reached when the tokens refuse it; those rules
+    // accepting it instead would mean the two disagree, which the escape and number pins rule out.
+    private string LiteralRefusal(int start)
+    {
+        var position = start;
+        if (position < _text.Length && _text[position] == '\'')
+        {
+            position++;
+            while (position < _text.Length && _text[position] != '\'')
+            {
+                if (_text[position] != '\\')
+                {
+                    position++;
+                    continue;
+                }
+
+                var escape = position++;
+                if (position == _text.Length)
+                {
+                    return $"the string literal ends inside an escape at position {escape}";
+                }
+
+                var escaped = _text[position++];
+                if (escaped == 'u' && position + 4 <= _text.Length
+                    && int.TryParse(_text.AsSpan(position, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _))
+                {
+                    position += 4;
+                }
+                else if (escaped is not ('\'' or '"' or '`' or '\\' or '/' or 'f' or 'n' or 'r' or 't'))
+                {
+                    return $"unsupported escape at position {escape}";
+                }
+            }
+
+            if (position == _text.Length)
+            {
+                return $"the string literal is not terminated at position {start}";
+            }
+
+            position++;
+        }
+        else
+        {
+            position += position < _text.Length && _text[position] == '-' ? 1 : 0;
+            var digits = SkipAsciiDigits(position);
+            var number = digits > position;
+            position = digits;
+            if (number && position < _text.Length && _text[position] == '.')
+            {
+                position = SkipAsciiDigits(digits + 1);
+                number = position > digits + 1;
+            }
+
+            if (!number)
+            {
+                return $"where() needs a single-quoted string or number at position {start}";
+            }
+        }
+
+        while (position < _text.Length && _text[position] == ' ')
+        {
+            position++;
+        }
+
+        return position < _text.Length && _text[position] == ')'
+            ? throw new UnreachableException($"the tokens refuse the where() literal at position {start} that the dialect accepts")
+            : $"where() supports only path = 'literal'; expected ')' at position {position}";
+    }
+
+    private int SkipAsciiDigits(int position)
+    {
+        while (position < _text.Length && char.IsAsciiDigit(_text[position]))
+        {
+            position++;
+        }
+
+        return position;
+    }
+
+    private PathStep LowerElement(int start, int end) =>
+        Is<PropertyAccessExpression>(ReadStep(start, end), PublishedExpressionKind.PropertyAccess, out var property) && property.Focus is null
+            ? PathStep.Element(property.PropertyName)
+            : throw Mismatch(start);
+
+    private PathStep LowerType(int start, int end, string function, bool qualified)
+    {
+        if (!Is<FunctionCallExpression>(ReadStep(start, end), PublishedExpressionKind.FunctionCall, out var call)
             || call.FunctionName != function
             || !IsImplicitFocus(call.Focus)
             || call.Arguments is not [var argument]
             || !Is<IdentifierExpression>(argument, PublishedExpressionKind.Identifier, out var identifier)
-            || identifier.Name != expected)
+            || (qualified && !identifier.Name.StartsWith(FhirNamespace, StringComparison.Ordinal)))
         {
-            return Disagreement(start);
+            throw Mismatch(start);
         }
 
-        steps.Add(PathStep.Type(qualified ? identifier.Name[FhirNamespace.Length..] : identifier.Name));
-        return null;
+        return PathStep.Type(qualified ? identifier.Name[FhirNamespace.Length..] : identifier.Name);
     }
 
-    private string? ParseWhereArgument(List<PathStep> steps, int start)
+    private PathStep LowerWhere(int start, int end)
     {
-        SkipSpaces();
-        List<(string Name, int Start)> path = [];
-        do
-        {
-            var nameStart = _position;
-            if (!TryReadName(out var name))
-            {
-                return $"where() needs an element path at position {_position}";
-            }
-
-            path.Add((name, nameStart));
-        }
-        while (TryConsume(FhirPathTokenKind.Dot));
-
-        SkipSpaces();
-        if (!TryConsume(FhirPathTokenKind.Equals))
-        {
-            return $"where() supports only path = 'literal'; expected '=' at position {_position}";
-        }
-
-        SkipSpaces();
-        var literalStart = _position;
-        var quoted = !AtEnd && _text[_position] == '\'';
-        var surrogate = -1;
-        var fraction = false;
-        var error = quoted ? ReadStringLiteral(out surrogate) : ReadNumber(out fraction);
-        if (error is not null)
-        {
-            return error;
-        }
-
-        var lexeme = _text[literalStart.._position];
-        SkipSpaces();
-        if (!TryConsume(FhirPathTokenKind.RightParen))
-        {
-            return $"where() supports only path = 'literal'; expected ')' at position {_position}";
-        }
-
-        error = RefuseNarrowing(path, literalStart, quoted ? null : lexeme, fraction, surrogate);
-        if (error is not null)
-        {
-            return error;
-        }
-
-        if (!Is<FunctionCallExpression>(ReadStep(start), PublishedExpressionKind.FunctionCall, out var call)
+        if (!Is<FunctionCallExpression>(ReadStep(start, end), PublishedExpressionKind.FunctionCall, out var call)
             || call.FunctionName != "where"
             || !IsImplicitFocus(call.Focus)
             || call.Arguments is not [var argument]
             || !Is<BinaryExpression>(argument, PublishedExpressionKind.Binary, out var comparison)
             || comparison.Operator != "="
-            || ReadElementPath(comparison.Left) is not { } names
-            || !names.SequenceEqual(path.Select(name => name.Name), StringComparer.Ordinal))
+            || ReadElementPath(comparison.Left) is not { } names)
         {
-            return Disagreement(start);
+            throw Mismatch(start);
         }
 
-        // A number keeps its source spelling (the writer compares lexemes); the tree only confirms its value.
-        string literal;
-        if (quoted)
+        if (Is<ConstantExpression>(comparison.Right, PublishedExpressionKind.Constant, out var text) && text.Value is string value)
         {
-            if (!Is<ConstantExpression>(comparison.Right, PublishedExpressionKind.Constant, out var constant) || constant.Value is not string value)
-            {
-                return Disagreement(start);
-            }
-
-            literal = value;
-        }
-        else if (IsNumber(comparison.Right, lexeme, fraction))
-        {
-            literal = lexeme;
-        }
-        else
-        {
-            return Disagreement(start);
+            return PathStep.Where(names, value);
         }
 
-        steps.Add(PathStep.Where(names, literal));
-        return null;
+        // A number keeps its source spelling (the writer compares lexemes), located by the tree's own nodes.
+        var sign = Is<UnaryExpression>(comparison.Right, PublishedExpressionKind.Unary, out var negation) && negation.Operator == "-" ? negation : null;
+        if (!Is<ConstantExpression>(sign is null ? comparison.Right : sign.Operand, PublishedExpressionKind.Constant, out var number)
+            || number.Value is not (int or decimal)
+            || number.Location is not { } digits
+            || (sign is not null && sign.Location is null))
+        {
+            throw Mismatch(start);
+        }
+
+        var from = sign?.Location?.RawPosition ?? digits.RawPosition;
+        return PathStep.Where(names, _text[(start + from)..(start + digits.RawPosition + digits.Length)]);
     }
 
-    private static string? RefuseNarrowing(List<(string Name, int Start)> path, int literalStart, string? number, bool fraction, int surrogate)
+    private Expression? ReadStep(int start, int end) => _parser.TryParse(_text[start..end], out var tree, out _) ? tree : null;
+
+    private static UnreachableException Mismatch(int start) =>
+        new($"the published FHIRPath parser does not read the matched step at position {start} as its shape");
+
+    private bool TryTakeName()
     {
-        if (path.Count > MaxWherePathNames)
-        {
-            return $"where() has more than {MaxWherePathNames} names in its path at position {path[MaxWherePathNames].Start}";
-        }
-
-        foreach (var (name, start) in path)
-        {
-            if (IsReserved(name, typeName: false))
-            {
-                return Reserved(start);
-            }
-        }
-
-        var digits = number?.TrimStart('-');
-        if (digits is not null && !fraction && !int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out _))
-        {
-            return $"where() compares with an integer outside the 32-bit range at position {literalStart}";
-        }
-
-        if (digits is not null && fraction && !decimal.TryParse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _))
-        {
-            return $"where() compares with a decimal outside the supported range at position {literalStart}";
-        }
-
-        return surrogate >= 0 ? $"where() compares with a string that escapes a UTF-16 surrogate at position {surrogate}" : null;
-    }
-
-    // The legacy number grammar, -?[0-9]+(.[0-9]+)? over ASCII digits, is read from the source: the published tokenizer
-    // folds adjacent non-ASCII digits into the token and may stop inside it. A token reaching past the legacy number
-    // leaves no token boundary at its end, so the ')' check that follows refuses exactly where the legacy parser does;
-    // the parsed constant is checked against these digits once the step is read.
-    private string? ReadNumber(out bool fraction)
-    {
-        var start = _position;
-        fraction = false;
-        var position = start < _text.Length && _text[start] == '-' ? start + 1 : start;
-        var digits = CountDigits(position, _text.Length);
-        if (digits == 0)
-        {
-            return NotALiteral(start);
-        }
-
-        position += digits;
-        if (position < _text.Length && _text[position] == '.')
-        {
-            var fractionDigits = CountDigits(position + 1, _text.Length);
-            if (fractionDigits == 0)
-            {
-                return NotALiteral(start);
-            }
-
-            position += 1 + fractionDigits;
-            fraction = true;
-        }
-
-        _position = position;
-        return null;
-    }
-
-    // The literal is read with the legacy escape rules: the published tokenizer refuses some of their failures as a whole,
-    // without a position. Its value comes from the published tree once the step is read.
-    private string? ReadStringLiteral(out int surrogate)
-    {
-        surrogate = -1;
-        var quote = _position;
-        var position = quote + 1;
-        while (position < _text.Length && _text[position] != '\'')
-        {
-            if (_text[position] != '\\')
-            {
-                position++;
-                continue;
-            }
-
-            var escape = position++;
-            if (position >= _text.Length)
-            {
-                return $"the string literal ends inside an escape at position {escape}";
-            }
-
-            switch (_text[position++])
-            {
-                case '\'' or '"' or '`' or '\\' or '/' or 'f' or 'n' or 'r' or 't':
-                    break;
-                case 'u' when position + 4 <= _text.Length
-                    && int.TryParse(_text.AsSpan(position, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code):
-                    if (surrogate < 0 && char.IsSurrogate((char)code))
-                    {
-                        surrogate = escape;
-                    }
-
-                    position += 4;
-                    break;
-                default:
-                    return $"unsupported escape at position {escape}";
-            }
-        }
-
-        if (position >= _text.Length)
-        {
-            return $"the string literal is not terminated at position {quote}";
-        }
-
-        // The published tokenizer may read on past the legacy closing quote ('it''s' is one token there); ending at the
-        // legacy quote leaves no token boundary in that case, so the ')' check refuses where the legacy parser does.
-        _position = position + 1;
-        return null;
-    }
-
-    private Expression? ReadStep(int start) => _parser.TryParse(_text[start.._position], out var tree, out _) ? tree : null;
-
-    // A name is the ASCII letter-led prefix of a published name token; reserved spellings are refused by the caller.
-    private bool TryReadName(out string name)
-    {
-        name = string.Empty;
-        if (TokenAt(_position) is not { } token || !IsNameKind(token.Kind) || !char.IsAsciiLetter(_text[_position]))
+        if (!IsName(Current.Kind))
         {
             return false;
         }
 
-        var end = _position + 1;
-        while (end < token.End && (char.IsAsciiLetterOrDigit(_text[end]) || _text[end] == '_'))
-        {
-            end++;
-        }
-
-        name = _text[_position..end];
-        _position = end;
+        _index++;
         return true;
     }
 
-    private static bool IsNameKind(FhirPathTokenKind kind) => kind is FhirPathTokenKind.Identifier
-        or FhirPathTokenKind.As or FhirPathTokenKind.Is or FhirPathTokenKind.In or FhirPathTokenKind.Contains
-        or FhirPathTokenKind.And or FhirPathTokenKind.Or or FhirPathTokenKind.Xor or FhirPathTokenKind.Implies
-        or FhirPathTokenKind.Div or FhirPathTokenKind.Mod or FhirPathTokenKind.BooleanLiteral;
-
-    private int CountDigits(int from, int end)
+    private bool TryTake(FhirPathTokenKind kind)
     {
-        var position = from;
-        while (position < end && char.IsAsciiDigit(_text[position]))
-        {
-            position++;
-        }
-
-        return position - from;
-    }
-
-    private bool TryConsume(FhirPathTokenKind kind)
-    {
-        if (TokenAt(_position) is not { } token || token.Kind != kind)
+        if (Current.Kind != kind)
         {
             return false;
         }
 
-        _position = token.End;
+        _index++;
         return true;
     }
 
-    // Only ASCII spaces, as in the legacy dialect: a tab or other whitespace in the same token stops the skip.
+    // Only ASCII spaces, as in the legacy dialect: whitespace lexemes are cut to them.
     private void SkipSpaces()
     {
-        while (TokenAt(_position) is { Kind: FhirPathTokenKind.Whitespace } space)
+        while (TryTake(FhirPathTokenKind.Whitespace))
         {
-            var start = _position;
-            while (_position < space.End && _text[_position] == ' ')
-            {
-                _position++;
-            }
-
-            if (_position != space.End || _position == start)
-            {
-                return;
-            }
         }
     }
 
-    private Lexeme? TokenAt(int position) => position < _lexemes.Length ? _lexemes[position] : null;
-
     private string Unsupported() =>
-        AtEnd ? $"the path ends unexpectedly at position {_position}" : $"unsupported construct at position {_position}";
+        AtEnd ? $"the path ends unexpectedly at position {Current.Start}" : $"unsupported construct at position {Current.Start}";
 
-    private static string NotALiteral(int position) => $"where() needs a single-quoted string or number at position {position}";
-
-    private readonly record struct Lexeme(FhirPathTokenKind Kind, int End);
+    // A dialect lexeme: its token kind, or null where the dialect and the tokens stop agreeing (to the end of the text)
+    // and for the empty lexeme at the end of the text.
+    private readonly record struct Lexeme(FhirPathTokenKind? Kind, int Start, int End);
 }

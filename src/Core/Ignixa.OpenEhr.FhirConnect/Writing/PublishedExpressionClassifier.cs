@@ -45,5 +45,5 @@ internal sealed class PublishedExpressionClassifier : IFhirPathExpressionVisitor
 
     public PublishedExpressionKind VisitPropertyAccess(PropertyAccessExpression expression, object? context) => PublishedExpressionKind.PropertyAccess;
 
-        public PublishedExpressionKind VisitInstanceSelector(InstanceSelectorExpression expression, object? context) => PublishedExpressionKind.InstanceSelector;
+    public PublishedExpressionKind VisitInstanceSelector(InstanceSelectorExpression expression, object? context) => PublishedExpressionKind.InstanceSelector;
 }
