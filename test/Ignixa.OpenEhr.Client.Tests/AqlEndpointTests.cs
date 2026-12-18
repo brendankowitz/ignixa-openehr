@@ -172,6 +172,10 @@ public sealed class AqlEndpointTests
     [InlineData("ehr_id")]
     [InlineData("offset")]
     [InlineData("fetch")]
+    [InlineData("Q")]
+    [InlineData("EHR_ID")]
+    [InlineData("Offset")]
+    [InlineData("FETCH")]
     public async Task GivenParameterNamedLikeReservedQueryField_WhenExecuteAqlWithGet_ThenThrowsWithoutSending(string name)
     {
         var handler = new FakeHttpMessageHandler();

@@ -348,23 +348,23 @@ public sealed class OpenEhrClient(
     /// <see cref="OpenEhrStoredQueryRequest.EhrId"/> is set. The server requires <c>offset</c>, <c>fetch</c> and
     /// <c>query_parameters</c>, so an unset offset is sent as 0 and no parameters as an empty object.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set; use GET to leave it to the server.</exception>
+    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set, or the name is <c>aql</c> without a version; use GET to leave fetch to the server.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ByteArrayContent content = JsonContent(request.WriteTo);
-        HttpRequestMessage message = Request(HttpMethod.Post, request.Path, Json);
+        HttpRequestMessage message = Request(HttpMethod.Post, request.ToPath(), Json);
         EhrIdHeader(message, request.EhrId);
         message.Content = content;
         return ReadAsync(message, Ok, OpenEhrResultSet.Parse, cancellationToken);
     }
 
     /// <summary><c>GET /query/{name}[/{version}]</c>: runs a stored query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, or the name is <c>aql</c> without a version.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryWithGetAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ReadAsync(Request(HttpMethod.Get, request.Path + request.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
+        return ReadAsync(Request(HttpMethod.Get, request.ToPath() + request.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
     }
 
     private static void EhrIdHeader(HttpRequestMessage request, string? ehrId)

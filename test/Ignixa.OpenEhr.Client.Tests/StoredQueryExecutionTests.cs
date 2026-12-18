@@ -250,4 +250,42 @@ public sealed class StoredQueryExecutionTests
         handler.SingleRequest.Header("Accept").ShouldBe("application/json");
         handler.SingleRequest.Header("Content-Type").ShouldBe("application/json");
     }
+
+    [Fact]
+    public async Task GivenXmlClient_WhenExecuteStoredQueryWithGet_ThenStillAcceptsJson()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ResultSetJson);
+
+        await TestClient.CreateXml(handler).ExecuteStoredQueryWithGetAsync(new OpenEhrStoredQueryRequest(Name));
+
+        handler.SingleRequest.Header("Accept").ShouldBe("application/json");
+    }
+
+    [Theory]
+    [InlineData("aql")]
+    [InlineData("AQL")]
+    [InlineData("Aql")]
+    public async Task GivenNameAqlWithoutVersion_WhenExecutingStoredQuery_ThenThrowsWithoutSendingBecauseTheRouteIsAdHocAql(string name)
+    {
+        var handler = new FakeHttpMessageHandler();
+        OpenEhrClient client = TestClient.Create(handler);
+        var request = new OpenEhrStoredQueryRequest(name) { Fetch = 1 };
+
+        (await Should.ThrowAsync<ArgumentException>(() => client.ExecuteStoredQueryAsync(request))).ParamName.ShouldBe("request");
+        (await Should.ThrowAsync<ArgumentException>(() => client.ExecuteStoredQueryWithGetAsync(request))).ParamName.ShouldBe("request");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenNameAqlWithVersionOrNamespace_WhenExecutingStoredQuery_ThenSendsTheStoredRoute()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ResultSetJson).Respond(HttpStatusCode.OK, ResultSetJson);
+        OpenEhrClient client = TestClient.Create(handler);
+
+        await client.ExecuteStoredQueryWithGetAsync(new OpenEhrStoredQueryRequest("aql") { Version = "1" });
+        await client.ExecuteStoredQueryWithGetAsync(new OpenEhrStoredQueryRequest("org.example::aql"));
+
+        handler.Requests.Select(r => r.Uri).ShouldBe(
+            ["https://ehr.example.org/openehr/v1/query/aql/1", "https://ehr.example.org/openehr/v1/query/org.example%3A%3Aaql"]);
+    }
 }

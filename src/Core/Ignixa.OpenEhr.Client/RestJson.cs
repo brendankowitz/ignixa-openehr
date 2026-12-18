@@ -31,7 +31,10 @@ internal static class RestJson
         return value.ValueKind == JsonValueKind.String ? StringValue(value) : throw new JsonException($"Property '{name}' must be a string.");
     }
 
-    /// <summary>A required string property holding an ISO 8601 date-time with an offset.</summary>
+    /// <summary>
+    /// A required string property holding an RFC 3339 date-time. The offset is required (<c>Z</c> or <c>±hh:mm</c>): the parser
+    /// would otherwise fill in the machine's own offset, and the instant would depend on where the client runs.
+    /// </summary>
     public static DateTimeOffset RequiredDateTimeOffset(JsonElement obj, string name)
     {
         if (!obj.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
@@ -40,9 +43,15 @@ internal static class RestJson
         }
 
         // Check the string is valid Unicode first, so the date parser never meets a lone surrogate.
-        StringValue(value);
-        return value.TryGetDateTimeOffset(out DateTimeOffset time) ? time : throw new JsonException($"Property '{name}' must be a date-time.");
+        string text = StringValue(value);
+        return HasExplicitOffset(text) && value.TryGetDateTimeOffset(out DateTimeOffset time)
+            ? time
+            : throw new JsonException($"Property '{name}' must be a date-time with an offset.");
     }
+
+    // The parser has already limited the rest of the text to a valid date-time, so only the tail needs looking at.
+    private static bool HasExplicitOffset(string text)
+        => text.EndsWith('Z') || text.EndsWith('z') || (text.Length >= 6 && (text[^6] is '+' or '-') && text[^3] == ':');
 
     /// <summary>
     /// The value of a JSON string token. The reader accepts escapes that decode to invalid Unicode (an unpaired surrogate),

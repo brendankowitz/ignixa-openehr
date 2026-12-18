@@ -96,6 +96,8 @@ public sealed class StoredQueryDefinitionTests
     [InlineData("/openehr/v1/definition/query/org.openehr%3A%3Aehrs/1.0.0?x=1")]
     [InlineData("/openehr/v1/definition/query/org.openehr%3A%3Aehrs/1.0.0#frag")]
     [InlineData("/openehr/v1/definition/query//1.0.0")]
+    [InlineData("https://user@ehr.example.org/openehr/v1/definition/query/org.openehr%3A%3Aehrs/1.0.0")]
+    [InlineData("https://user:secret@ehr.example.org/openehr/v1/definition/query/org.openehr%3A%3Aehrs/1.0.0")]
     public async Task GivenLocationOutsideOwnDefinitionPrefix_WhenStoreQuery_ThenNameAndVersionAreNull(string location)
     {
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, configure: r => r.Headers.TryAddWithoutValidation("Location", location));
@@ -262,6 +264,9 @@ public sealed class StoredQueryDefinitionTests
     [InlineData("""{"type":"AQL","version":"1","saved":"2026-12-11T01:02:03Z","q":"x"}""")]
     [InlineData("""{"name":null,"type":"AQL","version":"1","saved":"2026-12-11T01:02:03Z","q":"x"}""")]
     [InlineData("""{"name":"n","type":"AQL","version":"1","saved":"yesterday","q":"x"}""")]
+    [InlineData("""{"name":"n","type":"AQL","version":"1","saved":"2026-12-11T01:02:03","q":"x"}""")]
+    [InlineData("""{"name":"n","type":"AQL","version":"1","saved":"2026-12-11T01:02:03.004","q":"x"}""")]
+    [InlineData("""{"name":"n","type":"AQL","version":"1","saved":"2026-12-11","q":"x"}""")]
     [InlineData("""{"name":"n","type":"AQL","version":"1","saved":20261211,"q":"x"}""")]
     [InlineData("""{"name":"n","type":"AQL","version":1,"saved":"2026-12-11T01:02:03Z","q":"x"}""")]
     [InlineData("""{"name":"n","type":"AQL","version":"1","saved":"2026-12-11T01:02:03Z","q":"\uD800"}""")]
@@ -276,6 +281,35 @@ public sealed class StoredQueryDefinitionTests
         exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
         exception.InnerException.ShouldBeNull();
         exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 200 (OK): the body could not be read as the expected representation.");
+    }
+
+    [Fact]
+    public async Task GivenOffsetsOtherThanZ_WhenGetStoredQuery_ThenSavedKeepsTheOffset()
+    {
+        var handler = new FakeHttpMessageHandler()
+            .Respond(HttpStatusCode.OK, DefinitionJson.Replace("2026-12-11T01:02:03.004Z", "2026-12-11T13:02:03+12:00", StringComparison.Ordinal))
+            .Respond(HttpStatusCode.OK, DefinitionJson.Replace("2026-12-11T01:02:03.004Z", "2026-12-11T01:02:03-05:30", StringComparison.Ordinal));
+        OpenEhrClient client = TestClient.Create(handler);
+
+        (await client.GetStoredQueryAsync(Name, "1")).Value.Saved.ShouldBe(new DateTimeOffset(2026, 12, 11, 13, 2, 3, TimeSpan.FromHours(12)));
+        (await client.GetStoredQueryAsync(Name, "1")).Value.Saved.Offset.ShouldBe(-new TimeSpan(5, 30, 0));
+    }
+
+    [Fact]
+    public async Task GivenXmlClient_WhenCallingDefinitionEndpoints_ThenEveryRequestAcceptsJson()
+    {
+        var handler = new FakeHttpMessageHandler()
+            .Respond(HttpStatusCode.OK)
+            .Respond(HttpStatusCode.OK, $"[{DefinitionJson}]")
+            .Respond(HttpStatusCode.OK, DefinitionJson);
+        OpenEhrClient client = TestClient.CreateXml(handler);
+
+        await client.StoreQueryAsync(Name, Aql, "1.0.0");
+        await client.ListStoredQueriesAsync();
+        await client.GetStoredQueryAsync(Name, "1");
+
+        handler.Requests.Count.ShouldBe(3);
+        handler.Requests.ShouldAllBe(r => r.Header("Accept") == "application/json");
     }
 
     [Fact]

@@ -77,8 +77,20 @@ public sealed class OpenEhrStoredQueryRequest
         init => _parameters = AqlFields.CopyParameters(value);
     }
 
-    /// <summary>The route under the openEHR base: <c>query/{name}</c>, then <c>/{version}</c> when set.</summary>
-    internal string Path => "query/" + Uri.EscapeDataString(QualifiedName) + (Version is null ? string.Empty : "/" + Uri.EscapeDataString(Version));
+    /// <summary>
+    /// The route under the openEHR base: <c>query/{name}</c>, then <c>/{version}</c> when set. The server reserves the name
+    /// <c>aql</c> (any case) for ad-hoc queries and routes <c>query/aql</c> there, so that name is refused without a version.
+    /// </summary>
+    /// <exception cref="ArgumentException">The name is <c>aql</c> and there is no <see cref="Version"/>.</exception>
+    internal string ToPath()
+    {
+        if (Version is null && string.Equals(QualifiedName, "aql", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("A stored query named 'aql' needs a Version: without one the route is the ad-hoc query endpoint.", "request");
+        }
+
+        return "query/" + Uri.EscapeDataString(QualifiedName) + (Version is null ? string.Empty : "/" + Uri.EscapeDataString(Version));
+    }
 
     /// <summary>
     /// Writes the POST body. The server requires <c>offset</c>, <c>fetch</c> and <c>query_parameters</c>, all non-null, and no
