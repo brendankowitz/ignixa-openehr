@@ -274,6 +274,25 @@ public sealed class ContributionXmlInputTests
         _requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
     }
 
+    // A DOCTYPE with no entities and no external reference is harmless, but a DTD is refused outright rather than parsed:
+    // the same envelope without it is committed, so the DOCTYPE is the only thing the 400 can be about.
+    [Fact]
+    public async Task GivenAValidContributionWithABareDoctype_WhenPostedAsXml_Then400WithAFixedMessageAndNothingIsCommitted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string xml = Contributions.Xml(Contributions.Body([Contributions.Create(Compositions.Evaluation)]));
+        string withDoctype = xml.Insert(xml.IndexOf("<contribution", StringComparison.Ordinal), "<!DOCTYPE contribution>");
+
+        using HttpResponseMessage response = await PostXmlAsync(client, ehrId, withDoctype, Xml);
+
+        await ShouldBeInvalidAsync(response, NotCanonical);
+        _requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
+        using HttpResponseMessage control = await PostXmlAsync(client, ehrId, xml, Xml);
+        control.StatusCode.ShouldBe(HttpStatusCode.Created, await control.Content.ReadAsStringAsync());
+    }
+
     // Bytes that are not UTF-8, and a declared encoding that is not supported.
     [Theory]
     [InlineData(false)]
