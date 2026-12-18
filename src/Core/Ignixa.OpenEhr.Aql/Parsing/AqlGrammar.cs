@@ -111,10 +111,14 @@ internal sealed partial class AqlGrammar
 
     private static bool IsCall(TokenList<K> input) => Current(input).Kind == K.Identifier && Peek(input).Kind == K.LeftParen;
 
+    private static bool IsScientificNumber(Lexeme token) => token.Kind == K.Number
+        && AqlNumberLiteral.HasExponent(token.Span.Source.AsSpan(token.Span.Position.Absolute, token.Span.Length));
+
     private static string Describe(Lexeme token) => token.Kind switch
     {
         K.End => "end of query",
         K.String => "a string",
+        K.Number when IsScientificNumber(token) => "a scientific number",
         _ when AqlTokenizer.IsInvalid(token.Kind) => $"'{AqlTokenizer.InvalidMessage(token)}'",
         _ => $"'{token.ToStringValue()}'",
     };

@@ -454,6 +454,33 @@ public class PublishedFhirPathParserTests
     }
 
     [Fact]
+    public void GivenAWarmedThread_WhenParsingSingleSteps_ThenGrammarConstructionDoesNotDominateAllocations()
+    {
+        const int iterations = 256;
+        // On published 0.6.108 this is ~10 KiB warmed versus ~224 KiB when rebuilding the grammars.
+        const int bytesPerParse = 16 * 1024;
+        const string text = "active";
+        for (var index = 0; index < iterations; index++)
+        {
+            PublishedFhirPathParser.TryParse(text, out _, out _).ShouldBeTrue();
+        }
+
+        var accepted = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < iterations; index++)
+        {
+            if (PublishedFhirPathParser.TryParse(text, out _, out _))
+            {
+                accepted++;
+            }
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        accepted.ShouldBe(iterations);
+        allocated.ShouldBeLessThan((long)iterations * bytesPerParse, $"{allocated / iterations} bytes per warmed parse");
+    }
+
+    [Fact]
     public void GivenConcurrentCalls_WhenParsing_ThenEachMatchesTheLegacyParser()
     {
         var texts = Enumerable.Range(0, 64)
