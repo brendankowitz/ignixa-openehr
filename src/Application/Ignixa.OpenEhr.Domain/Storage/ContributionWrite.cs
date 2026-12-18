@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 
@@ -164,6 +165,18 @@ public sealed record ContributionWrite
     /// such a change, so the application refuses the operations that rely on it with any other store.
     /// </remarks>
     public SubjectLinkIdentity? ExpectedSubjectLink { get; init; }
+
+    /// <summary>
+    /// Gets the FHIR source resource the contribution ingests when it carries no <see cref="IngestionWrite"/> (a source
+    /// without a version id gets no receipt), or null. A source with a receipt is named by the receipt instead. A store that
+    /// implements <see cref="IPhysicalDelete"/> refuses the contribution with <see cref="CommitResult.SourcePurged"/>,
+    /// applying nothing, when a tombstone keeps the source's resource digest; otherwise it keeps the key with the committed
+    /// contribution as the source's provenance, so a purge of the contribution's data finds the source, tombstones it once
+    /// nothing else owns it, and a surviving provenance owns it (see <see cref="IPhysicalDelete"/>). The provenance is
+    /// removed with the contribution, or cleared when a purge trims it. Any other store ignores it (it keeps no tombstones);
+    /// it never changes the contribution record a store returns.
+    /// </summary>
+    public SourceResourceKey? IngestedSource { get; init; }
 
     /// <summary>
     /// Gets the revision each template the writer validated the contribution's COMPOSITIONs against must still have for the

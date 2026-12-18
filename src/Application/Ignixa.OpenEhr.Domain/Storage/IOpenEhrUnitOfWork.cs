@@ -51,7 +51,9 @@ public interface IOpenEhrUnitOfWork
     /// <see cref="AuditTimeCommitted.Matches"/> itself rather than restating the rule, so that every store agrees on which
     /// <c>time_committed</c> names which <c>TimeCommitted</c>; the shared unit-of-work contract tests pin it. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
-    /// serialising the payloads) applies nothing either.
+    /// serialising the payloads) applies nothing either. A store that implements <see cref="IPhysicalDelete"/> refuses a
+    /// FHIR source a physical delete erased before every precondition (after the programmer-error checks made before them), as
+    /// <see cref="CommitResult.SourcePurged"/>; <see cref="IPhysicalDelete"/> defines which contributions it checks.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
@@ -70,6 +72,10 @@ public interface IOpenEhrUnitOfWork
     /// (checked by a store that declares <see cref="IEnforcesTemplateRevisions"/>, before any precondition). (A contribution
     /// uid already used in the tenant is the typed
     /// <see cref="CommitResult.ContributionAlreadyExists"/>, since a client may supply it.)
+    /// </exception>
+    /// <exception cref="Purge.PurgeKeyUnavailableException">
+    /// A store that implements <see cref="IPhysicalDelete"/> had to check an ingested source against a tenant that keeps a
+    /// digest whose key id has no key (fail closed); nothing was applied.
     /// </exception>
     Task<CommitResult> CommitAsync(
         TenantId tenantId,

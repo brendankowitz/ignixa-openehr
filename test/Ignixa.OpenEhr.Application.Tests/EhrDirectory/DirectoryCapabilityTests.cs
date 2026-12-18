@@ -101,10 +101,10 @@ public sealed class DirectoryCapabilityTests
         (await Should.ThrowAsync<ArgumentException>(() => committer.CreateEhrAsync(
             Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), folder, CancellationToken.None))).ParamName.ShouldBe("statusPlan");
         (await Should.ThrowAsync<ArgumentException>(() => committer.CommitIngestionAsync(
-            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, status, folder, null, null, CancellationToken.None)))
+            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, status, folder, null, null, null, CancellationToken.None)))
             .ParamName.ShouldBe("composition");
         (await Should.ThrowAsync<ArgumentException>(() => committer.CommitIngestionAsync(
-            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, null, folder, null, null, CancellationToken.None)))
+            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, null, folder, null, null, null, CancellationToken.None)))
             .ParamName.ShouldBe("composition");
 
         folderUnitOfWork.ReceivedCalls().ShouldBeEmpty();
