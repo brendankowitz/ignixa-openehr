@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using Autofac;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Errors;
@@ -140,6 +141,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
         private bool _ready;
         private bool _closing;
         private int _admitted;
+        private int _lossShutdownStarted;
 
         internal bool TryAdmit()
         {
@@ -188,9 +190,11 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             }
         }
 
+        [SuppressMessage("Reliability", "CA2025:Ensure tasks using IDisposable instances complete before the instances are disposed",
+            Justification = "The finally joins both cancellation observers with Task.WhenAll before disposing their shared source.")]
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            using var running = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lifetime.ApplicationStopping);
+            var running = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lifetime.ApplicationStopping);
             CancellationToken cancellationToken = running.Token;
             Task monitor = Task.CompletedTask;
             Task expiry = Task.CompletedTask;
@@ -203,8 +207,8 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 await started.Task.WaitAsync(cancellationToken);
 
                 await AcquireAsync(cancellationToken);
-                stopOnLoss = StopOnLossAsync(cancellationToken);
-                monitor = MonitorAsync(cancellationToken);
+                stopOnLoss = StopOnLossAsync(running);
+                monitor = MonitorAsync(running);
                 expiry = WatchExpiryAsync(cancellationToken);
                 var served = tenancy.Value.Tenants
                     .Where(tenant => tenants.IsKnown(tenant.TenantId))
@@ -240,11 +244,18 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             finally
             {
                 CloseAdmission();
-                await running.CancelAsync();
-                await Task.WhenAll(monitor, expiry, stopOnLoss);
-                if (syncStarted)
+                try
                 {
-                    await sync.StopAsync(CancellationToken.None);
+                    await Task.WhenAll(running.CancelAsync(), monitor, expiry, stopOnLoss);
+                    if (syncStarted)
+                    {
+                        await sync.StopAsync(CancellationToken.None);
+                    }
+                }
+                finally
+                {
+                    // The loss observer can request local cancellation, so join it before disposing the source.
+                    running.Dispose();
                 }
                 // The container disposes the physical session after hosted services, including HTTP, have stopped.
             }
@@ -328,8 +339,9 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             }
         }
 
-        private async Task MonitorAsync(CancellationToken cancellationToken)
+        private async Task MonitorAsync(CancellationTokenSource running)
         {
+            CancellationToken cancellationToken = running.Token;
             try
             {
                 using var timer = new PeriodicTimer(authority.RenewalInterval);
@@ -349,7 +361,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             }
             catch (Exception)
             {
-                StopWithDiagnostic(AuthorityLost);
+                await StopForLossAsync(running);
             }
         }
 
@@ -364,8 +376,9 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             }
         }
 
-        private async Task StopOnLossAsync(CancellationToken cancellationToken)
+        private async Task StopOnLossAsync(CancellationTokenSource running)
         {
+            CancellationToken cancellationToken = running.Token;
             try
             {
                 await authority.Lost.WaitAsync(cancellationToken);
@@ -375,7 +388,23 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
                 return;
             }
 
-            StopWithDiagnostic(AuthorityLost);
+            await StopForLossAsync(running);
+        }
+
+        private async Task StopForLossAsync(CancellationTokenSource running)
+        {
+            if (Interlocked.Exchange(ref _lossShutdownStarted, 1) != 0)
+            {
+                return;
+            }
+
+            CloseAdmission();
+            // Cancel SQL sync through its local linked token even if a host-stopping callback blocks.
+            Task canceled = running.CancelAsync();
+            // A synchronous sink may block indefinitely. Don't await it during loss handling or shutdown.
+            _ = Task.Run(() => ReportSafely(AuthorityLost));
+            lifetime.StopApplication();
+            await canceled;
         }
 
         private void StopWithDiagnostic(Action<ILogger> report)

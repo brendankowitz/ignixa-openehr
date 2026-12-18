@@ -12,9 +12,11 @@ using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Web.Composition;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Ignixa.OpenEhr.Web.Tests;
@@ -254,7 +256,110 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         }
     }
 
+    [SqlServerFact]
+    public async Task GivenTheLossDiagnosticBlocks_WhenAuthorityDies_ThenActiveSyncAndHostStoppingAreSignaled()
+    {
+        await CreateDatabaseAsync();
+        _folder.CopyBloodPressure(Tenant);
+        using var lossLog = new BlockingLossLogger();
+        var sourceStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sourceCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IFhirSourceClient source = Substitute.For<IFhirSourceClient>();
+        source.GetAsync(default, default!, default).ReturnsForAnyArgs(args => HoldSourceAsync(args.Arg<CancellationToken>()));
+        await using WebFactory factory = Host(applySchema: true)
+            .WithContainer(builder =>
+            {
+                builder.RegisterInstance(source).As<IFhirSourceClient>();
+                builder.RegisterInstance(lossLog).As<ILogger<OpenEhrServerModule.SqlAuthorityService>>().ExternallyOwned();
+            })
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:TenantId", "4")
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:Enabled", "true")
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:Interval", "01:00:00")
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:InitialStart", "2026-12-01T00:00:00Z")
+            .WithSetting("OpenEhr:FhirSync:Tenants:0:TemplateId", BootstrapFolder.BloodPressureTemplateId);
+        using HttpClient client = factory.CreateClient();
+        await WaitForReadyAsync(client);
+        await sourceStarted.Task.WaitAsync(Deadline);
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenRegistration onStopping = factory.Services.GetRequiredService<IHostApplicationLifetime>()
+            .ApplicationStopping.Register(() => stopping.TrySetResult());
+
+        try
+        {
+            (await ScalarAsync(
+                """
+                DECLARE @spid int = (SELECT request_session_id FROM sys.dm_tran_locks
+                    WHERE resource_database_id = DB_ID() AND resource_type = 'APPLICATION' AND request_owner_type = 'SESSION');
+                IF @spid IS NULL SELECT 0;
+                ELSE BEGIN
+                    DECLARE @kill nvarchar(40) = N'KILL ' + CONVERT(nvarchar(10), @spid);
+                    EXEC sys.sp_executesql @kill;
+                    SELECT 1;
+                END
+                """)).ShouldBe(1);
+            var diagnostic = await lossLog.Entered.Task.WaitAsync(Deadline);
+            await Task.WhenAll(sourceCanceled.Task, stopping.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            lossLog.Calls.ShouldBe(1);
+            diagnostic.Message.ShouldBe("SQL template authority was lost; admission is closed and the host is stopping.");
+            diagnostic.Exception.ShouldBeNull();
+        }
+        finally
+        {
+            lossLog.Release.Set();
+            if (lossLog.Entered.Task.IsCompletedSuccessfully)
+            {
+                await lossLog.Exited.Task.WaitAsync(Deadline);
+            }
+        }
+
+        async Task<FhirSourceRead> HoldSourceAsync(CancellationToken cancellationToken)
+        {
+            sourceStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new InvalidOperationException("The delay should only finish by cancellation.");
+            }
+            finally
+            {
+                sourceCanceled.TrySetResult();
+            }
+        }
+    }
+
     public Task InitializeAsync() => Task.CompletedTask;
+
+    private sealed class BlockingLossLogger : ILogger<OpenEhrServerModule.SqlAuthorityService>, IDisposable
+    {
+        private int _calls;
+
+        internal TaskCompletionSource<(string Message, Exception? Exception)> Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal ManualResetEventSlim Release { get; } = new();
+
+        internal TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal int Calls => Volatile.Read(ref _calls);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Name == "AuthorityLost")
+            {
+                Interlocked.Increment(ref _calls);
+                Entered.TrySetResult((formatter(state, exception), exception));
+                Release.Wait(Deadline);
+                Exited.TrySetResult();
+            }
+        }
+
+        public void Dispose() => Release.Dispose();
+    }
 
     public async Task DisposeAsync()
     {
