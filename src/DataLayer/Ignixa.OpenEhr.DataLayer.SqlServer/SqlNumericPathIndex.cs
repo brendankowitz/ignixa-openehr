@@ -43,7 +43,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// The same batch marks the version's <c>NumericFactsComplete</c>, also when it has no facts, so a version is
-/// complete exactly when its facts were written in a committed transaction. Versions written otherwise keep the
+/// complete exactly when its facts were written in a committed transaction. It marks only after the payload proved
+/// whole (both arrays present with the serialised counts, every fact inserted) and only a version with live data and
+/// a root node; otherwise it raises <see cref="PayloadContractError"/>. Versions written otherwise keep the
 /// default, incomplete.
 /// </para>
 /// </remarks>
@@ -52,53 +54,99 @@ internal static class SqlNumericPathIndex
     /// <summary>The <c>_type</c> of an anchor.</summary>
     internal const string AnchorType = "OBSERVATION";
 
-    // One batch: check the lock, resolve or add every path, insert every fact, then mark the version complete. The
-    // paths of one version are distinct. The top-level arrays are read lax because SQL Server refuses 'strict' on an
-    // empty array (error 13611); FactSet.Serialize always writes both, and each element is still read strictly.
-    private static readonly string InsertSql =
+    /// <summary>The error number the batch raises when its payload or version breaks the contract of <see cref="FactSet.Payload"/>.</summary>
+    internal const int PayloadContractError = 50102;
+
+    // One batch: check the lock and the payload, resolve or add every path, insert every fact, then mark the version
+    // complete. The checks THROW, and the row-count checks after the fact INSERT and the mark already stop every
+    // statement error reachable today (a failed INSERT counts fewer rows); the CATCH, which rethrows any error, keeps a
+    // statement added later from letting the batch run on to the mark, since the session does not set XACT_ABORT. So
+    // a version is never marked from a payload that was not stored whole; the caller must roll back what was written.
+    // The payload must be exactly {"facts":[...],"paths":[...]} with the counts FactSet.Payload recorded: the
+    // top-level arrays are then read lax, because SQL Server refuses 'strict' on an empty array (error 13611), and
+    // each element strictly.
+    // Internal so the batch's own checks can be run with payloads FactSet.Payload never holds.
+    internal static readonly string InsertSql =
         $"""
-        {SqlTenantWriteLock.RequireHeldSql}
+        BEGIN TRY
+            {SqlTenantWriteLock.RequireHeldSql}
 
-        DECLARE @paths TABLE (
-            Ordinal  int           NOT NULL PRIMARY KEY,
-            Path     nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
-            PathHash binary(32)    NOT NULL,
-            PathId   int           NULL);
+            IF ISNULL(ISJSON(@facts), 0) = 0
+                THROW {PayloadContractError}, N'The numeric fact payload is not a JSON object.', 1;
 
-        INSERT INTO @paths (Ordinal, Path, PathHash)
-        SELECT CONVERT(int, p.[key]), p.[value], HASHBYTES('SHA2_256', p.[value])
-        FROM OPENJSON(@facts, '$.paths') AS p;
+            IF (SELECT COUNT(*) FROM OPENJSON(@facts)) <> 2
+                OR NOT EXISTS (SELECT 1 FROM OPENJSON(@facts) WHERE [key] = N'facts' AND [type] = 4)
+                OR NOT EXISTS (SELECT 1 FROM OPENJSON(@facts) WHERE [key] = N'paths' AND [type] = 4)
+                THROW {PayloadContractError}, N'The numeric fact payload is not exactly the arrays "facts" and "paths".', 1;
 
-        -- BIN2 equality ignores trailing spaces, so equal lengths are required too.
-        UPDATE p SET PathId = d.PathId
-        FROM @paths AS p
-        JOIN dbo.NumericPath AS d
-            ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path);
+            IF (SELECT COUNT(*) FROM OPENJSON(@facts, '$.paths')) <> @pathCount
+                OR (SELECT COUNT(*) FROM OPENJSON(@facts, '$.facts')) <> @factCount
+                THROW {PayloadContractError}, N'The numeric fact payload does not hold the serialised number of paths and facts.', 1;
 
-        INSERT INTO dbo.NumericPath (TenantId, Path, PathHash)
-        SELECT @tenantId, p.Path, p.PathHash
-        FROM @paths AS p
-        WHERE p.PathId IS NULL
-        ORDER BY p.Ordinal;
+            DECLARE @paths TABLE (
+                Ordinal  int           NOT NULL PRIMARY KEY,
+                Path     nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
+                PathHash binary(32)    NOT NULL,
+                PathId   int           NULL);
 
-        UPDATE p SET PathId = d.PathId
-        FROM @paths AS p
-        JOIN dbo.NumericPath AS d
-            ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path)
-        WHERE p.PathId IS NULL;
+            INSERT INTO @paths (Ordinal, Path, PathHash)
+            SELECT CONVERT(int, p.[key]), p.[value], HASHBYTES('SHA2_256', p.[value])
+            FROM OPENJSON(@facts, '$.paths') AS p
+            WHERE p.[type] = 1;
 
-        INSERT INTO dbo.NumericFact (TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId, ExactValue)
-        SELECT @tenantId, @ehrId, @objectUid, @trunkVersion, f.AnchorOrdinal, f.LeafOrdinal, p.PathId,
-               CASE WHEN {AqlSqlCompiler.ExactNumberLexeme("f.Lexeme")} THEN CONVERT({AqlSqlCompiler.ExactNumberType}, f.Lexeme) END
-        FROM OPENJSON(@facts, '$.facts') WITH (
-            PathOrdinal int 'strict $[0]',
-            AnchorOrdinal int 'strict $[1]',
-            LeafOrdinal int 'strict $[2]',
-            Lexeme nvarchar(max) 'strict $[3]') AS f
-        JOIN @paths AS p ON p.Ordinal = f.PathOrdinal;
+            -- BIN2 equality ignores trailing spaces, so equal lengths are required too.
+            IF (SELECT COUNT(*) FROM @paths) <> @pathCount
+                OR EXISTS (
+                    SELECT 1 FROM @paths AS a
+                    JOIN @paths AS b
+                        ON b.Ordinal > a.Ordinal AND b.PathHash = a.PathHash AND b.Path = a.Path AND DATALENGTH(b.Path) = DATALENGTH(a.Path))
+                THROW {PayloadContractError}, N'The numeric fact payload paths are not distinct strings.', 1;
 
-        UPDATE dbo.ObjectVersion SET NumericFactsComplete = 1
-        WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid AND TrunkVersion = @trunkVersion;
+            UPDATE p SET PathId = d.PathId
+            FROM @paths AS p
+            JOIN dbo.NumericPath AS d
+                ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path);
+
+            INSERT INTO dbo.NumericPath (TenantId, Path, PathHash)
+            SELECT @tenantId, p.Path, p.PathHash
+            FROM @paths AS p
+            WHERE p.PathId IS NULL
+            ORDER BY p.Ordinal;
+
+            UPDATE p SET PathId = d.PathId
+            FROM @paths AS p
+            JOIN dbo.NumericPath AS d
+                ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path)
+            WHERE p.PathId IS NULL;
+
+            INSERT INTO dbo.NumericFact (TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId, ExactValue)
+            SELECT @tenantId, @ehrId, @objectUid, @trunkVersion, f.AnchorOrdinal, f.LeafOrdinal, p.PathId,
+                   CASE WHEN {AqlSqlCompiler.ExactNumberLexeme("f.Lexeme")} THEN CONVERT({AqlSqlCompiler.ExactNumberType}, f.Lexeme) END
+            FROM OPENJSON(@facts, '$.facts') WITH (
+                PathOrdinal int 'strict $[0]',
+                AnchorOrdinal int 'strict $[1]',
+                LeafOrdinal int 'strict $[2]',
+                Lexeme nvarchar(max) 'strict $[3]') AS f
+            JOIN @paths AS p ON p.Ordinal = f.PathOrdinal;
+
+            IF @@ROWCOUNT <> @factCount
+                THROW {PayloadContractError}, N'A numeric fact names a path the payload does not hold.', 1;
+
+            UPDATE v SET NumericFactsComplete = 1
+            FROM dbo.ObjectVersion AS v
+            WHERE v.TenantId = @tenantId AND v.EhrId = @ehrId AND v.ObjectUid = @objectUid AND v.TrunkVersion = @trunkVersion
+                AND v.DataJson IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM dbo.Node AS n
+                    WHERE n.TenantId = v.TenantId AND n.EhrId = v.EhrId AND n.ObjectUid = v.ObjectUid
+                        AND n.TrunkVersion = v.TrunkVersion AND n.Ordinal = 0);
+
+            IF @@ROWCOUNT <> 1
+                THROW {PayloadContractError}, N'The version is not stored with live data and a root node, so its numeric facts are not complete.', 1;
+        END TRY
+        BEGIN CATCH
+            THROW;
+        END CATCH;
         """;
 
     /// <summary>
@@ -118,13 +166,15 @@ internal static class SqlNumericPathIndex
     }
 
     /// <summary>
-    /// Inserts the facts serialised by <see cref="FactSet.Serialize"/> for the version
-    /// <paramref name="objectUid"/>/<paramref name="trunkVersion"/>, whose <c>dbo.Node</c> rows must already exist in
+    /// Inserts <paramref name="facts"/> for the version <paramref name="objectUid"/>/<paramref name="trunkVersion"/>,
+    /// whose <c>dbo.Node</c> rows (at least its root) and live data must already exist in
     /// <paramref name="transaction"/>, and marks the version's facts complete.
     /// </summary>
     /// <exception cref="SqlException">
     /// <paramref name="transaction"/> does not hold <paramref name="tenantId"/>'s exclusive write lock
-    /// (<see cref="SqlTenantWriteLock.NotHeldError"/>); nothing is written.
+    /// (<see cref="SqlTenantWriteLock.NotHeldError"/>), the version has no live data or root node
+    /// (<see cref="PayloadContractError"/>), or a row is refused. The version is not marked complete, and the caller
+    /// must roll back what was written.
     /// </exception>
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled once from constants and the fixed lexeme classifier of AqlSqlCompiler; every value is a bound parameter.")]
     public static async Task InsertAsync(
@@ -134,7 +184,7 @@ internal static class SqlNumericPathIndex
         Guid ehrId,
         Guid objectUid,
         int trunkVersion,
-        string facts,
+        FactSet.Payload facts,
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(InsertSql, connection, transaction);
@@ -143,7 +193,9 @@ internal static class SqlNumericPathIndex
         command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
         command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
         command.Parameters.Add(SqlParameters.Int("@trunkVersion", trunkVersion));
-        command.Parameters.Add(SqlParameters.NVarCharMax("@facts", facts));
+        command.Parameters.Add(SqlParameters.NVarCharMax("@facts", facts.Json));
+        command.Parameters.Add(SqlParameters.Int("@pathCount", facts.PathCount));
+        command.Parameters.Add(SqlParameters.Int("@factCount", facts.FactCount));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -189,8 +241,8 @@ internal static class SqlNumericPathIndex
     }
 
     /// <summary>
-    /// The facts of one version, collected during the node walk and serialised before any SQL runs as
-    /// <c>{"facts":[[pathOrdinal,anchorOrdinal,leafOrdinal,"lexeme"],...],"paths":["path",...]}</c>.
+    /// The facts of one version, collected during the node walk and serialised by <see cref="Serialize"/> before any
+    /// SQL runs.
     /// </summary>
     internal sealed class FactSet
     {
@@ -217,52 +269,75 @@ internal static class SqlNumericPathIndex
             _minimumBytes += lexeme.Length + 8;
             if (_minimumBytes > SqlCompositionNodeIndex.MaxPayloadBytes)
             {
-                throw TooLarge();
+                throw Payload.TooLarge();
             }
         }
 
         /// <exception cref="InvalidOperationException">The serialised facts would exceed <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/>.</exception>
-        public string Serialize()
+        public Payload Serialize() => Payload.Of(this);
+
+        /// <summary>
+        /// A <see cref="FactSet"/> serialised as <c>{"facts":[[pathOrdinal,anchorOrdinal,leafOrdinal,"lexeme"],...],"paths":["path",...]}</c>
+        /// with its distinct path count and fact count, which the batch verifies before it marks the version complete.
+        /// Built only from a <see cref="FactSet"/>, so the counts always describe the JSON.
+        /// </summary>
+        internal sealed class Payload
         {
-            var buffer = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            private Payload(string json, int pathCount, int factCount)
             {
-                writer.WriteStartObject();
-                writer.WriteStartArray("facts");
-                foreach ((int path, int anchor, int leaf, string lexeme) in _facts)
-                {
-                    writer.WriteStartArray();
-                    writer.WriteNumberValue(path);
-                    writer.WriteNumberValue(anchor);
-                    writer.WriteNumberValue(leaf);
-                    writer.WriteStringValue(lexeme);
-                    writer.WriteEndArray();
-                }
+                Json = json;
+                PathCount = pathCount;
+                FactCount = factCount;
+            }
 
-                writer.WriteEndArray();
-                writer.WriteStartArray("paths");
-                foreach (string path in _paths)
+            public string Json { get; }
+
+            public int PathCount { get; }
+
+            public int FactCount { get; }
+
+            internal static Payload Of(FactSet set)
+            {
+                var buffer = new ArrayBufferWriter<byte>();
+                using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
                 {
-                    writer.WriteStringValue(path);
-                    if (writer.BytesCommitted + writer.BytesPending > SqlCompositionNodeIndex.MaxPayloadBytes)
+                    writer.WriteStartObject();
+                    writer.WriteStartArray("facts");
+                    foreach ((int path, int anchor, int leaf, string lexeme) in set._facts)
                     {
-                        throw TooLarge();
+                        writer.WriteStartArray();
+                        writer.WriteNumberValue(path);
+                        writer.WriteNumberValue(anchor);
+                        writer.WriteNumberValue(leaf);
+                        writer.WriteStringValue(lexeme);
+                        writer.WriteEndArray();
                     }
+
+                    writer.WriteEndArray();
+                    writer.WriteStartArray("paths");
+                    foreach (string path in set._paths)
+                    {
+                        writer.WriteStringValue(path);
+                        if (writer.BytesCommitted + writer.BytesPending > SqlCompositionNodeIndex.MaxPayloadBytes)
+                        {
+                            throw TooLarge();
+                        }
+                    }
+
+                    writer.WriteEndArray();
+                    writer.WriteEndObject();
                 }
 
-                writer.WriteEndArray();
-                writer.WriteEndObject();
+                if (buffer.WrittenCount > SqlCompositionNodeIndex.MaxPayloadBytes)
+                {
+                    throw TooLarge();
+                }
+
+                return new Payload(Encoding.UTF8.GetString(buffer.WrittenSpan), set._paths.Count, set._facts.Count);
             }
 
-            if (buffer.WrittenCount > SqlCompositionNodeIndex.MaxPayloadBytes)
-            {
-                throw TooLarge();
-            }
-
-            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+            internal static InvalidOperationException TooLarge() =>
+                new($"The numeric facts of this version would exceed the {SqlCompositionNodeIndex.MaxPayloadBytes}-byte limit; the data is too large to index.");
         }
-
-        private static InvalidOperationException TooLarge() =>
-            new($"The numeric facts of this version would exceed the {SqlCompositionNodeIndex.MaxPayloadBytes}-byte limit; the data is too large to index.");
     }
 }

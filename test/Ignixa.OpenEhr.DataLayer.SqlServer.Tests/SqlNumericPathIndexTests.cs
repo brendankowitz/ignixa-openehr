@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
 using Microsoft.Data.SqlClient;
@@ -23,6 +24,8 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
     private const string ObservationArchetype = "openEHR-EHR-OBSERVATION.test.v1";
     private const string QuantityPath =
         """["OBSERVATION","openEHR-EHR-OBSERVATION.test.v1",["/data[at0001]","/events[at0002]","/data[at0003]","/items[at0004]"],["value","magnitude"]]""";
+
+    private const string EmptyPayload = """{"facts":[],"paths":[]}""";
 
     private static readonly TenantId Tenant = new(TenantNumber);
 
@@ -339,14 +342,16 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
         var held = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
         var other = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
         await StorageRows.InsertFirstVersionAsync(database, TenantNumber, held.EhrId, held.ObjectUid);
+        await StorageRows.InsertNodeAsync(database, TenantNumber, held.EhrId, held.ObjectUid, 0, null, "/0/");
         await StorageRows.InsertFirstVersionAsync(database, OtherTenantNumber, other.EhrId, other.ObjectUid);
+        await StorageRows.InsertNodeAsync(database, OtherTenantNumber, other.EhrId, other.ObjectUid, 0, null, "/0/");
         string pathOnly = JsonSerializer.Serialize(new { facts = Array.Empty<object>(), paths = new[] { QuantityPath } });
 
         await using var holder = new SqlConnection(database);
         await holder.OpenAsync();
         await using SqlTransaction holding = (SqlTransaction)await holder.BeginTransactionAsync();
         await SqlTenantWriteLock.AcquireAsync(holding, Tenant, CancellationToken.None);
-        await SqlNumericPathIndex.InsertAsync(holder, holding, Tenant, held.EhrId, held.ObjectUid, 1, pathOnly, CancellationToken.None);
+        await RunBatchAsync(holding, Tenant, held, pathOnly, pathCount: 1, factCount: 0);
 
         await using var writer = new SqlConnection(database);
         await writer.OpenAsync();
@@ -359,7 +364,7 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
         await using (SqlTransaction writing = (SqlTransaction)await writer.BeginTransactionAsync())
         {
             await SqlTenantWriteLock.AcquireAsync(writing, otherTenant, CancellationToken.None);
-            await SqlNumericPathIndex.InsertAsync(writer, writing, otherTenant, other.EhrId, other.ObjectUid, 1, pathOnly, CancellationToken.None);
+            await RunBatchAsync(writing, otherTenant, other, pathOnly, pathCount: 1, factCount: 0);
             await writing.CommitAsync();
         }
 
@@ -414,6 +419,136 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
         }
 
         (await IsCompleteAsync(version)).ShouldBeFalse();
+    }
+
+    // The batch is run directly with payloads FactSet never produces. The transaction is committed after the refusal,
+    // so the version is not marked complete even by a caller that ignores the error.
+    [SqlServerTheory]
+    [InlineData("""{"facts":[]}""", 0, 0)]
+    [InlineData("""{"paths":[]}""", 0, 0)]
+    [InlineData("""{"facts":[],"paths":"p"}""", 0, 0)]
+    [InlineData("""{"facts":1,"paths":[]}""", 0, 0)]
+    [InlineData("""{"facts":[],"paths":[],"extra":[]}""", 0, 0)]
+    [InlineData("""{"facts":[],"facts":[]}""", 0, 0)]
+    [InlineData("""[]""", 0, 0)]
+    [InlineData("""not json""", 0, 0)]
+    [InlineData("""{"facts":[],"paths":["p"]}""", 0, 0)]
+    [InlineData("""{"facts":[[0,0,0,"1"]],"paths":["p"]}""", 1, 0)]
+    [InlineData("""{"facts":[],"paths":[1]}""", 1, 0)]
+    [InlineData("""{"facts":[],"paths":["p","p"]}""", 2, 0)]
+    [InlineData("""{"facts":[[1,0,0,"1"]],"paths":["p"]}""", 1, 1)]
+    public async Task GivenPayloadBreakingTheSerialisedContract_WhenTheBatchRuns_ThenItIsRefusedAndTheVersionStaysIncomplete(
+        string payload, int pathCount, int factCount)
+    {
+        StoredVersion version = await StoredVersionWithRootAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
+
+            SqlException refused = await Should.ThrowAsync<SqlException>(() => RunBatchAsync(transaction, Tenant, version, payload, pathCount, factCount));
+
+            refused.Number.ShouldBe(SqlNumericPathIndex.PayloadContractError);
+            await transaction.CommitAsync();
+        }
+
+        (await FactsAsync(version)).ShouldBeEmpty();
+        (await IsCompleteAsync(version)).ShouldBeFalse();
+    }
+
+    [SqlServerFact]
+    public async Task GivenFactTheDatabaseRejects_WhenTheBatchRuns_ThenTheErrorEndsItBeforeTheVersionIsMarkedComplete()
+    {
+        StoredVersion version = await StoredVersionWithRootAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
+
+            SqlException refused = await Should.ThrowAsync<SqlException>(
+                () => RunBatchAsync(transaction, Tenant, version, """{"facts":[[0,0,9,"1"]],"paths":["p"]}""", pathCount: 1, factCount: 1));
+
+            refused.Number.ShouldBe(547);
+            await transaction.CommitAsync();
+        }
+
+        (await IsCompleteAsync(version)).ShouldBeFalse();
+    }
+
+    [SqlServerTheory]
+    [InlineData("Nonexistent")]
+    [InlineData("RootMissing")]
+    [InlineData("Deleted")]
+    public async Task GivenVersionWithoutStoredLiveData_WhenAnEmptyPayloadRuns_ThenItIsRefusedAndNothingIsMarkedComplete(string state)
+    {
+        StoredVersion version = await StoredVersionAsync();
+        switch (state)
+        {
+            case "Nonexistent":
+                version = version with { ObjectUid = Guid.NewGuid() };
+                break;
+            case "Deleted":
+                await StorageRows.InsertNodeAsync(version.Database, TenantNumber, version.EhrId, version.ObjectUid, 0, null, "/0/");
+                await TestSql.ExecuteAsync(
+                    version.Database,
+                    "UPDATE dbo.ObjectVersion SET DataJson = NULL WHERE TenantId = @tenantId AND ObjectUid = @objectUid;",
+                    ("@tenantId", TenantNumber),
+                    ("@objectUid", version.ObjectUid));
+                break;
+        }
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
+
+            SqlException refused = await Should.ThrowAsync<SqlException>(
+                () => RunBatchAsync(transaction, Tenant, version, EmptyPayload, pathCount: 0, factCount: 0));
+
+            refused.Number.ShouldBe(SqlNumericPathIndex.PayloadContractError);
+            await transaction.CommitAsync();
+        }
+
+        (await TestSql.ScalarAsync<int>(
+            version.Database,
+            "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 1;")).ShouldBe(0);
+    }
+
+    [SqlServerFact]
+    public async Task GivenStoredLiveVersionWithRoot_WhenAnEmptyPayloadRuns_ThenItIsComplete()
+    {
+        StoredVersion version = await StoredVersionWithRootAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
+            await RunBatchAsync(transaction, Tenant, version, EmptyPayload, pathCount: 0, factCount: 0);
+            await transaction.CommitAsync();
+        }
+
+        (await IsCompleteAsync(version)).ShouldBeTrue();
+    }
+
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Runs the writer's own constant batch; every value is a bound parameter.")]
+    private static async Task RunBatchAsync(SqlTransaction transaction, TenantId tenant, StoredVersion version, string payload, int pathCount, int factCount)
+    {
+        await using var command = new SqlCommand(SqlNumericPathIndex.InsertSql, transaction.Connection, transaction);
+        command.Parameters.Add(SqlTenantWriteLock.ResourceParameter(tenant));
+        command.Parameters.Add(SqlParameters.Int("@tenantId", tenant.Value));
+        command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", version.EhrId));
+        command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", version.ObjectUid));
+        command.Parameters.Add(SqlParameters.Int("@trunkVersion", 1));
+        command.Parameters.Add(SqlParameters.NVarCharMax("@facts", payload));
+        command.Parameters.Add(SqlParameters.Int("@pathCount", pathCount));
+        command.Parameters.Add(SqlParameters.Int("@factCount", factCount));
+        await command.ExecuteNonQueryAsync();
     }
 
     private static string Composition(params string[] observations) =>
@@ -496,6 +631,13 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
         var version = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
         await StorageRows.InsertFirstVersionAsync(database, TenantNumber, version.EhrId, version.ObjectUid);
+        return version;
+    }
+
+    private async Task<StoredVersion> StoredVersionWithRootAsync()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        await StorageRows.InsertNodeAsync(version.Database, TenantNumber, version.EhrId, version.ObjectUid, 0, null, "/0/");
         return version;
     }
 

@@ -101,7 +101,7 @@ internal static class SqlCompositionNodeIndex
     /// <exception cref="InvalidOperationException"><paramref name="canonicalJson"/> is not canonical RM JSON of a LOCATABLE, or its node rows would exceed <see cref="MaxPayloadBytes"/>.</exception>
     /// <exception cref="JsonException"><paramref name="canonicalJson"/> is not JSON, or an object in it repeats a property name.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested; observed while the rows are built, before any SQL runs, and by the insert.</exception>
-    /// <exception cref="SqlException">The tenant's write lock is not held (<see cref="SqlTenantWriteLock.NotHeldError"/>); the caller must roll back the node rows already sent.</exception>
+    /// <exception cref="SqlException">The tenant's write lock is not held (<see cref="SqlTenantWriteLock.NotHeldError"/>), or the facts were not stored whole (<see cref="SqlNumericPathIndex.PayloadContractError"/>); the caller must roll back the node rows already sent.</exception>
     public static async Task InsertAsync(
         SqlConnection connection,
         SqlTransaction transaction,
@@ -119,7 +119,7 @@ internal static class SqlCompositionNodeIndex
 
         var facts = new SqlNumericPathIndex.FactSet();
         string nodes = SerializeNodes(canonicalJson, facts, cancellationToken);
-        string factPayload = facts.Serialize();
+        SqlNumericPathIndex.FactSet.Payload factPayload = facts.Serialize();
 
         await using (var command = new SqlCommand(InsertSql, connection, transaction))
         {
