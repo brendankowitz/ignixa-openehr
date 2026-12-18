@@ -89,6 +89,13 @@ internal sealed class SdtEmitter
     private bool Structure(object value, RmTypeInfo info, WebTemplateNode node, WebTemplateRouteStep? step, ImmutableArray<SdtValueStep> at, SdtRmPathNode path)
     {
         int mark = _fields.Count;
+        if (IsAbstractNonEvent(step))
+        {
+            // Reading builds a structure from fields only through a concrete route type (an abstract EVENT resolves by its
+            // facets) and refuses any other abstract one as wrong-type: only a typed fragment names the concrete type.
+            return Fail(mark, path);
+        }
+
         var accounted = new HashSet<string>(StringComparer.Ordinal);
         bool isElement = node.Kind == WebTemplateNodeKind.ElementValue;
         if (value is Locatable locatable && !Identity(locatable, node, step, at, path, accounted))
@@ -181,7 +188,7 @@ internal sealed class SdtEmitter
                 throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal: null, path.Then(ArchetypeDetails).ToString());
             }
 
-            Add(at.Then(ArchetypeDetails, true), "raw", SdtValueToken.Raw(actual));
+            Add(at.Then(ArchetypeDetails, true), "raw", SdtValueToken.Raw(actual), path.Then(ArchetypeDetails));
         }
 
         return true;
@@ -274,6 +281,11 @@ internal sealed class SdtEmitter
         object element, RmTypeInfo info, WebTemplateRouteStep step, object owner, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, List<Match> matches, ref HistoryMatch? origin, SdtRmPathNode path)
     {
         _ledger.ChargeNode();
+        if (IsAbstractNonEvent(step))
+        {
+            return Fail(_fields.Count, path);
+        }
+
         var accounted = new HashSet<string>(StringComparer.Ordinal);
         if (element is Locatable locatable)
         {
@@ -362,6 +374,7 @@ internal sealed class SdtEmitter
         if (node.Kind != WebTemplateNodeKind.ElementChoice && SdtRmAttributes.IsStructural(node.RmType) && info is not null)
         {
             int mark = _fields.Count;
+            SdtRmPathNode? pending = _failure;
             if (Structure(value, info, node, node.Route[SdtRmPath.ObjectStep(node)], at, match.Path))
             {
                 // An occurrence with nothing but derived identity (an empty section) would not be read back at all:
@@ -371,13 +384,15 @@ internal sealed class SdtEmitter
 
             // The smallest addressable fragment: this occurrence, as one complete object, which must stay on the
             // template's routes as reading requires; an ancestor's fragment would hold the same members, so off the
-            // routes the write is refused.
+            // routes the write is refused. The fragment keeps the innermost member its fields could not carry, where a
+            // fragment with no canonical form is refused; the failure state is what it was before this occurrence.
             SdtValueSlot? slot = SdtValueSlot.Of(match.Attribute, node.RmType);
             if (slot?.Logical is { } logical && SdtLogicalTypes.Conforms(value, logical, _ledger))
             {
                 _routes.Check(value, node, node.Route[SdtRmPath.ObjectStep(node)], match.Path, SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null);
-                _failure = null;
-                Add(at, "raw", SdtValueToken.Raw(value));
+                SdtRmPathNode innermost = _failure ?? match.Path;
+                _failure = pending;
+                Add(at, "raw", SdtValueToken.Raw(value), innermost);
                 return true;
             }
 
@@ -512,7 +527,7 @@ internal sealed class SdtEmitter
         foreach (SdtValueField field in fields)
         {
             _ledger.ChargeWork(1 + at.Length + field.Path.Length);
-            _fields.Add(new SdtEmittedField(at.AddRange(field.Path), field.Suffix, field.Value, field.Path.IsEmpty && field.Suffix is null ? slot.Descriptor : null));
+            _fields.Add(new SdtEmittedField(at.AddRange(field.Path), field.Suffix, field.Value, field.Suffix is null ? field.BareType ?? (field.Path.IsEmpty ? slot.Descriptor : null) : null));
         }
 
         return true;
@@ -625,10 +640,14 @@ internal sealed class SdtEmitter
 
     private static bool IsAbsent(object? member) => member is null or ICollection { Count: 0 };
 
-    private void Add(ImmutableArray<SdtValueStep> at, string? suffix, SdtValueToken value)
+    /// <summary>True when a route step's RM type is abstract and not <c>EVENT</c>, the one abstract type reading resolves from fields.</summary>
+    private static bool IsAbstractNonEvent(WebTemplateRouteStep? step) =>
+        step?.RmType is { } type && RmTypeRegistry.TryGet(type, out RmTypeInfo? info) && info.IsAbstract && info.RmGenericName != "EVENT";
+
+    private void Add(ImmutableArray<SdtValueStep> at, string? suffix, SdtValueToken value, SdtRmPathNode? path = null)
     {
         _ledger.ChargeWork(1 + at.Length);
-        _fields.Add(new SdtEmittedField(at, suffix, value));
+        _fields.Add(new SdtEmittedField(at, suffix, value, Path: path));
     }
 
     /// <summary>Discards everything emitted since <paramref name="mark"/>; false.</summary>

@@ -157,6 +157,58 @@ public class CompositionWriteTests
             .ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/events[0]/data/items[0]/null_flavour"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAFragmentWithNoCanonicalForm_WhenWritten_ThenUnrepresentableAtTheInnermostMemberItsFieldsCouldNotCarry(bool structured)
+    {
+        Rm.Composition composition = ObservationComposition;
+        Tree(composition).Name = new DvText { Value = "Tree \uD800" };
+
+        WriteRefusal(Observation, composition, structured)
+            .ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/events[0]/data"));
+    }
+
+    [Fact]
+    public void GivenAnIntervalBoundWithAStatus_WhenWrittenAsStructured_ThenItsBareValueTakesTheValueCarrierAndReadsBack()
+    {
+        WebTemplate allTypes = Template(OptFixtures.AllTypes);
+        Rm.Composition composition = Parse(Text("cnf-compositions/query/all_types.composition.json"));
+        DvCount lower = Reachable(composition).OfType<DvInterval<DvOrdered>>().Select(interval => interval.Lower).OfType<DvCount>().First();
+        lower.MagnitudeStatus = "<=";
+
+        string structured = WriteStructured(allTypes, composition);
+
+        structured.ShouldContain("\"lower\":[{\"|value\":", Case.Sensitive);
+        Canonical(ReadStructured(allTypes, structured).Accepted()).ShouldBe(Canonical(composition));
+        Canonical(ReadFlat(allTypes, WriteFlat(allTypes, composition)).Accepted()).ShouldBe(Canonical(composition));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnOccurrenceOfAnAbstractStructuralNode_WhenWritten_ThenItIsItsTypedFragmentNotFieldsReadingRefuses(bool structured)
+    {
+        WebTemplate template = WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+            "ADMIN_ENTRY",
+            "openEHR-EHR-ADMIN_ENTRY.sdt_abstract.v1",
+            OptXml.Single("data", OptXml.Complex("ITEM_TREE", "at0001", OptXml.Multiple("items", OptXml.Complex("ITEM", "at0002", upper: null)), lower: 1), 1, 1),
+            OptXml.Term("at0000", "Admin") + OptXml.Term("at0001", "Tree") + OptXml.Term("at0002", "Item")))));
+        string item = NestedClusters.Key(template, template.Tree.SelfAndDescendants().First(node => node.RmType == "ITEM"));
+        Rm.Composition composition = ReadFlat(template, $$"""
+            {
+              "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "Silvia Blake", "ctx/time": "2021-01-01T10:00:00Z",
+              "{{template.Tree.Id}}/category|code": "433", "{{template.Tree.Id}}/category|value": "event", "{{template.Tree.Id}}/category|terminology": "openehr",
+              "{{item}}|raw": { "_type": "ELEMENT", "archetype_node_id": "at0002", "name": { "_type": "DV_TEXT", "value": "Item" } }
+            }
+            """).Accepted();
+
+        string written = structured ? WriteStructured(template, composition) : WriteFlat(template, composition);
+
+        Canonical((structured ? ReadStructured(template, written) : ReadFlat(template, written)).Accepted()).ShouldBe(Canonical(composition));
+        written.ShouldContain("|raw", Case.Sensitive);
+    }
+
     [Fact]
     public void GivenAMissingMandatoryAttribute_WhenWritten_ThenMissingRequiredAtItsRmPath()
     {
@@ -231,4 +283,34 @@ public class CompositionWriteTests
     }
 
     private static ItemTree Tree(Rm.Composition composition) => (ItemTree)((Observation)composition.Content![0]).Data!.Events![0].Data!;
+
+    /// <summary>Every RM object reachable from <paramref name="root"/> through registered attributes.</summary>
+    private static IEnumerable<object> Reachable(object root)
+    {
+        var pending = new Stack<object>([root]);
+        while (pending.TryPop(out object? current))
+        {
+            yield return current;
+            if (!RmTypeRegistry.TryGetByClrType(current.GetType(), out RmTypeInfo? info))
+            {
+                continue;
+            }
+
+            foreach (RmAttributeInfo attribute in info.Attributes)
+            {
+                object? member = attribute.Get(current);
+                IEnumerable<object> items = member switch
+                {
+                    null or string => [],
+                    System.Collections.IList list => list.OfType<object>(),
+                    _ when member.GetType().IsValueType => [],
+                    _ => [member],
+                };
+                foreach (object item in items)
+                {
+                    pending.Push(item);
+                }
+            }
+        }
+    }
 }

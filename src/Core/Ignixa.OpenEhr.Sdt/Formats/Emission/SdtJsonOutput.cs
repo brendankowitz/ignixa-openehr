@@ -94,7 +94,7 @@ internal static class SdtJsonOutput
 
             sink.Ledger.ChargeText(key.Length);
             sink.Writer.WritePropertyName(key.ToString());
-            sink.Value(field.Value);
+            sink.Value(field);
         }
 
         sink.Writer.WriteEndObject();
@@ -161,7 +161,7 @@ internal static class SdtJsonOutput
 
             sink.CheckKey(rootLength, leaf, SdtShape.Structured, carrier);
             sink.Writer.WritePropertyName("|" + (leaf.Suffix ?? SdtValueCarriers.ValueSuffix));
-            sink.Value(leaf.Value);
+            sink.Value(leaf);
         }
 
         foreach ((string name, Occurrence child) in occurrence.Children)
@@ -171,7 +171,7 @@ internal static class SdtJsonOutput
             if (child.IsSoleBareValue)
             {
                 sink.CheckKey(rootLength, child.Leaves[0], SdtShape.Structured);
-                sink.Value(child.Leaves[0].Value);
+                sink.Value(child.Leaves[0]);
             }
             else
             {
@@ -264,12 +264,14 @@ internal static class SdtJsonOutput
         }
 
         /// <summary>
-        /// Writes a value within <see cref="SdtFormatOptions.MaxValueBytes"/> encoded (<c>value-limit</c>): a string whose
-        /// UTF-16 length and quotes already exceed it is refused unwritten; a fragment's nesting and arrays are then
-        /// scanned from its bytes against the depth and array limits.
+        /// Writes a field's value within <see cref="SdtFormatOptions.MaxValueBytes"/> encoded (<c>value-limit</c>): a string
+        /// whose UTF-16 length and quotes already exceed it is refused unwritten; a fragment with no canonical form is
+        /// refused at the field's innermost uncarried member, and its nesting and arrays are scanned from its bytes against
+        /// the depth and array limits.
         /// </summary>
-        public void Value(SdtValueToken value)
+        public void Value(SdtEmittedField field)
         {
+            SdtValueToken value = field.Value;
             if (value.Kind == SdtValueTokenKind.String && (long)value.Text!.Length + Quotes > Options.MaxValueBytes)
             {
                 throw SdtLedger.Exceeded(SdtIssueCodes.ValueLimit, ordinal: null);
@@ -286,7 +288,7 @@ internal static class SdtJsonOutput
             int depth = Writer.CurrentDepth;
             Writer.Flush();
             int from = buffer.WrittenSpan.Length;
-            value.WriteTo(Writer, SdtIssueCodes.RootPath);
+            value.WriteTo(Writer, field.Path?.ToString() ?? SdtIssueCodes.RootPath);
             Writer.Flush();
             ReadOnlySpan<byte> fragment = buffer.WrittenSpan[from..];
             CheckValueBytes(fragment.Length);

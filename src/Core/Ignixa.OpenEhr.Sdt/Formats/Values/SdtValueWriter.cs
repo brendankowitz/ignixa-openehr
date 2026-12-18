@@ -24,6 +24,10 @@ internal sealed class SdtValueWriter(SdtValueScope scope)
     private readonly ImmutableArray<SdtValueField>.Builder _fields = ImmutableArray.CreateBuilder<SdtValueField>();
     private int _failures;
 
+    // The RM type of the innermost value being written through Value, and its sub-path: a bare field there is its bare form.
+    private string? _valueType;
+    private ImmutableArray<SdtValueStep> _valueAt;
+
     public SdtValueScope Scope { get; } = scope;
 
     /// <summary>Gets the fields emitted so far.</summary>
@@ -161,10 +165,15 @@ internal sealed class SdtValueWriter(SdtValueScope scope)
             throw SdtLedger.Exceeded(SdtIssueCodes.DepthLimit, ordinal: null);
         }
 
+        string? enclosingType = _valueType;
+        ImmutableArray<SdtValueStep> enclosingAt = _valueAt;
+        (_valueType, _valueAt) = (slot.Descriptor, at);
         if (!SdtValueCodec.TryWrite(value, slot, this, at))
         {
             Fragment(at, value, slot);
         }
+
+        (_valueType, _valueAt) = (enclosingType, enclosingAt);
     }
 
     /// <summary>
@@ -211,6 +220,6 @@ internal sealed class SdtValueWriter(SdtValueScope scope)
     private void Add(ImmutableArray<SdtValueStep> at, string? suffix, SdtValueToken token)
     {
         Scope.Ledger.ChargeWork(1);
-        _fields.Add(new SdtValueField(at, suffix, token));
+        _fields.Add(new SdtValueField(at, suffix, token, suffix is null && at == _valueAt ? _valueType : null));
     }
 }

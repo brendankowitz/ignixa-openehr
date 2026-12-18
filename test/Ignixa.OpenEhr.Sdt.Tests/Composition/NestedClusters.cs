@@ -47,6 +47,16 @@ internal static class NestedClusters
         return key.ToString();
     }
 
+    /// <summary>The FLAT key of the first occurrence of <paramref name="target"/>: each node on the way at index 0 where it repeats.</summary>
+    public static string Key(WebTemplate template, WebTemplateNode target)
+    {
+        List<WebTemplateNode> chain = Chain(template.Tree, target) ?? throw new InvalidOperationException("The node is not in the template.");
+        return string.Join('/', chain.Select((node, position) => position == 0 || node.Max == 1 ? node.Id : node.Id + ":0"));
+
+        static List<WebTemplateNode>? Chain(WebTemplateNode from, WebTemplateNode to) =>
+            ReferenceEquals(from, to) ? [from] : from.Children.Select(child => Chain(child, to)).FirstOrDefault(found => found is not null) is { } below ? [from, .. below] : null;
+    }
+
     /// <summary>A FLAT document with <paramref name="leaves"/> leaf occurrences, each holding <paramref name="value"/>.</summary>
     public static string Flat(WebTemplate template, int leaves, string value = "x")
     {
