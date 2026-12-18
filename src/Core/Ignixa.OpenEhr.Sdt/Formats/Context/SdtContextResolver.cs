@@ -279,15 +279,26 @@ internal sealed class SdtContextResolver
     }
 
     /// <summary>
-    /// The observation's history origin and its events' times: an explicit origin, else <c>ctx/history_origin</c>, else
-    /// <c>ctx/time</c>, else the earliest explicit event time (incomparable times are refused), else the clock; then every
-    /// event without an explicit time takes the origin plus its template's minimum offset.
+    /// The observation's histories: its data history, staged or hidden, and its state history when one is staged (a state
+    /// history is optional, so none is created for a default). Each takes its origin and its events' times on its own,
+    /// with the same precedence: an explicit origin, else <c>ctx/history_origin</c>, else <c>ctx/time</c>, else the
+    /// earliest explicit time among its own events (incomparable times are refused), else the clock; then every event
+    /// without an explicit time takes that origin plus its template's minimum offset. A raw observation takes nothing.
     /// </summary>
     private void History(SdtStagedObject observation, string path, List<SdtContextDefault> defaults)
     {
         _fields.Use("history_origin", "time");
-        SdtStagedObject? history = observation.Children.FirstOrDefault(child => child.Step?.Attribute == "data" && Conforms(child, "HISTORY"));
-        string historyPath = history is null ? Join(path, ["data"]) : ChildPath(path, history);
+        HistoryTimes(observation, StagedHistory(observation, "data"), "data", path, defaults);
+        if (!IsRaw(observation) && StagedHistory(observation, "state") is { } state)
+        {
+            HistoryTimes(observation, state, "state", path, defaults);
+        }
+    }
+
+    /// <summary>The origin and event times of <paramref name="observation"/>'s history through <paramref name="attribute"/>, staged or (<see langword="null"/>) hidden.</summary>
+    private void HistoryTimes(SdtStagedObject observation, SdtStagedObject? history, string attribute, string path, List<SdtContextDefault> defaults)
+    {
+        string historyPath = history is null ? Join(path, [attribute]) : ChildPath(path, history);
         SdtStagedObject[] events = history is null ? [] : [.. history.Children.Where(child => child.Step?.Attribute == "events")];
         _ledger.ChargeWork(events.Length);
         string? origin;
@@ -298,7 +309,7 @@ internal sealed class SdtContextResolver
         }
         else
         {
-            origin = DerivedOrigin(history is null ? defaults : Nested(history), history is null ? path : historyPath, historyPath, history is null, events);
+            origin = DerivedOrigin(history is null ? defaults : Nested(history), history is null ? path : historyPath, historyPath, history is null ? [attribute, Origin] : [Origin], events);
         }
 
         foreach (SdtStagedObject staged in events.Where(staged => origin is not null && !Explicit(staged, Time)))
@@ -308,7 +319,7 @@ internal sealed class SdtContextResolver
         }
     }
 
-    private string DerivedOrigin(List<SdtContextDefault> target, string targetPath, string historyPath, bool throughData, SdtStagedObject[] events)
+    private string DerivedOrigin(List<SdtContextDefault> target, string targetPath, string historyPath, ImmutableArray<string> slot, SdtStagedObject[] events)
     {
         string? earliest = null;
         if (_values.HistoryOrigin is null && _values.Time is null)
@@ -319,7 +330,7 @@ internal sealed class SdtContextResolver
         }
 
         Offer(
-            target, false, "HISTORY.origin", targetPath, throughData ? ["data", Origin] : [Origin],
+            target, false, "HISTORY.origin", targetPath, slot,
             new Choice(["history_origin"], DateTime(_values.HistoryOrigin), SdtContextSource.Context),
             new Choice(["time"], DateTime(_values.Time), SdtContextSource.Context),
             new Choice(null, DateTime(earliest), SdtContextSource.Derived),
@@ -445,6 +456,9 @@ internal sealed class SdtContextResolver
     private static bool IsRaw(SdtStagedObject staged) => staged.Fields.Any(field => field.Address is { IsRaw: true, Prefix.Length: 0 });
 
     private static SdtStagedObject? Child(SdtStagedObject staged, string attribute) => staged.Children.FirstOrDefault(child => child.Step?.Attribute == attribute);
+
+    private static SdtStagedObject? StagedHistory(SdtStagedObject observation, string attribute) =>
+        observation.Children.FirstOrDefault(child => child.Step?.Attribute == attribute && Conforms(child, "HISTORY"));
 
     /// <summary>The child node of <paramref name="node"/> that its route reaches through <paramref name="attribute"/>.</summary>
     private static WebTemplateNode? Node(WebTemplateNode? node, string attribute) =>

@@ -34,14 +34,17 @@ internal static class ContextTemplates
     /// <param name="firstOffset">The <c>offset</c> attribute of the first event (see <see cref="Offset"/>), or empty.</param>
     /// <param name="secondOffset">The <c>offset</c> attribute of the second event, or empty.</param>
     /// <param name="unappliedFirstEvent">When true, the template's constraints override the first event without being applied.</param>
-    public static WebTemplate Events(string category = "433", string firstOffset = "", string secondOffset = "", bool unappliedFirstEvent = false) =>
+    /// <param name="state">When true, the observation also has a state history whose repeatable event <c>posture</c> holds an element <c>position</c>.</param>
+    public static WebTemplate Events(string category = "433", string firstOffset = "", string secondOffset = "", bool unappliedFirstEvent = false, bool state = false) =>
         WebTemplateGenerator.Generate(
             OptFixtures.Parse(Composition(
                 Root(
                     "OBSERVATION",
                     "openEHR-EHR-OBSERVATION.sdt_events.v1",
-                    Single("data", Complex("HISTORY", "at0001", Multiple("events", Event("at0002", firstOffset) + Event("at0005", secondOffset)), lower: 1), 1, 1),
-                    Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "First") + Term("at0003", "Tree") + Term("at0004", "Value") + Term("at0005", "Second")),
+                    Single("data", Complex("HISTORY", "at0001", Multiple("events", Event("at0002", firstOffset) + Event("at0005", secondOffset)), lower: 1), 1, 1)
+                    + (state ? Single("state", Complex("HISTORY", "at0006", Multiple("events", Event("at0007", string.Empty, "at0008", "at0009")), lower: 1), 0, 1) : string.Empty),
+                    Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "First") + Term("at0003", "Tree") + Term("at0004", "Value") + Term("at0005", "Second")
+                    + Term("at0006", "State history") + Term("at0007", "Posture") + Term("at0008", "State tree") + Term("at0009", "Position")),
                 Single("category", CodedText("openehr", category), 1, 1),
                 constraints: unappliedFirstEvent
                     ? $"<attributes><rm_attribute_name>events</rm_attribute_name><children><rm_type_name>POINT_EVENT</rm_type_name>{Occurrences(0, 1)}<node_id>at0002</node_id></children>"
@@ -76,6 +79,6 @@ internal static class ContextTemplates
     public static string UnreadableOffset() =>
         Single("offset", Complex("DV_DURATION", string.Empty, lower: 1), 1, 1);
 
-    private static string Event(string nodeId, string offset) =>
-        Complex("POINT_EVENT", nodeId, offset + Single("data", Complex("ITEM_TREE", "at0003", Multiple("items", Element("at0004")), lower: 1), 1, 1), lower: 0, upper: null);
+    private static string Event(string nodeId, string offset, string treeId = "at0003", string elementId = "at0004") =>
+        Complex("POINT_EVENT", nodeId, offset + Single("data", Complex("ITEM_TREE", treeId, Multiple("items", Element(elementId)), lower: 1), 1, 1), lower: 0, upper: null);
 }

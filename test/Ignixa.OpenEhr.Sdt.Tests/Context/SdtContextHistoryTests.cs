@@ -170,4 +170,42 @@ public class SdtContextHistoryTests
     public void GivenPersistentCompositionWithAnUnusedContextSetting_WhenResolved_ThenTheContextIsCreatedForIt() =>
         Resolve(Events("431"), $$"""{ {{Base}}, "ctx/setting": "238", {{First}} }""").Accepted()
             .ShouldContain("/ context/setting Context " + OtherCare);
+
+    [Fact]
+    public void GivenAStateHistory_WhenResolved_ThenItsOriginAndEventTimesFollowTheSamePrecedenceAsTheData()
+    {
+        ContextOutcome outcome = Resolve(Events(state: true), $$"""{ {{Base}}, "ctx/history_origin": "{{Origin}}", {{First}}, "sdt_inline.v1/obs/posture:0/position": "sitting" }""");
+
+        outcome.Accepted().Where(line => line.StartsWith("/content/", StringComparison.Ordinal)).ShouldBe(
+        [
+            "/content/data origin Context " + DateTime(Origin),
+            "/content/data/events[0] time Derived " + DateTime(Origin),
+            "/content/state origin Context " + DateTime(Origin),
+            "/content/state/events[0] time Derived " + DateTime(Origin),
+        ]);
+    }
+
+    [Fact]
+    public void GivenStateEventTimesWithoutAnyContextTime_WhenResolved_ThenEachHistoryTakesTheEarliestOfItsOwnEvents()
+    {
+        ContextOutcome outcome = Resolve(Events(state: true), $$"""
+            { {{Base}}, "ctx/end_time": "2021-02-01T00:00:00Z", {{FirstTime("2021-01-01T09:00:00Z")}}, "sdt_inline.v1/obs/posture:0/time": "2021-01-01T08:00:00Z", "sdt_inline.v1/obs/posture:0/position": "sitting" }
+            """);
+
+        outcome.Accepted().Where(line => line.StartsWith("/content/", StringComparison.Ordinal)).ShouldBe(
+        [
+            "/content/data origin Derived " + DateTime("2021-01-01T09:00:00Z"),
+            "/content/state origin Derived " + DateTime("2021-01-01T08:00:00Z"),
+        ]);
+        outcome.Warnings.ShouldContain("defaulted-time /content/data/origin -");
+    }
+
+    [Fact]
+    public void GivenOnlyAStateEvent_WhenResolved_ThenTheHiddenDataHistoryStillTakesItsOriginThroughTheObservation() =>
+        Resolve(Events(state: true), $$"""{ {{Base}}, "ctx/time": "{{Time}}", "sdt_inline.v1/obs/posture:0/position": "sitting" }""").Accepted()
+            .Where(line => line.StartsWith("/content", StringComparison.Ordinal) && line.Contains("origin", StringComparison.Ordinal)).ShouldBe(
+            [
+                "/content data/origin Context " + DateTime(Time),
+                "/content/state origin Context " + DateTime(Time),
+            ]);
 }
