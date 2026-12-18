@@ -5,6 +5,7 @@
 
 using System.Collections;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
@@ -273,7 +274,7 @@ internal sealed class SdtMaterializer
     private object ReadAttribute(
         SdtStagedObject staged, Dictionary<(string Attribute, int? Index), List<SdtStagedField>> attributes, object owner, string name, int? index, string path, int enclosing)
     {
-        RmAttributeInfo attribute = RmTypeRegistry.TryGetByClrType(owner.GetType(), out RmTypeInfo? info) ? info.FindAttribute(name)! : throw new InvalidOperationException();
+        RmAttributeInfo attribute = RmTypeRegistry.TryGetByClrType(owner.GetType(), out RmTypeInfo? info) ? info.FindAttribute(name)! : throw new UnreachableException("Materialized objects are created from registered RM types.");
         string attributePath = Append(path, name, index);
         SdtValueSlot slot = (name switch
         {
@@ -324,7 +325,7 @@ internal sealed class SdtMaterializer
             }
 
             owner = next;
-            ownerType = RmTypeRegistry.TryGetByClrType(owner.GetType(), out RmTypeInfo? info) ? info : throw new InvalidOperationException();
+            ownerType = RmTypeRegistry.TryGetByClrType(owner.GetType(), out RmTypeInfo? info) ? info : throw new UnreachableException("Materialized objects are created from registered RM types.");
         }
 
         string last = value.Path[^1];
