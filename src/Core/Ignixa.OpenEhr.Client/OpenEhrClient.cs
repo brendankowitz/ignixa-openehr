@@ -291,9 +291,10 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
+        ByteArrayContent content = JsonContent(query.WriteTo);
         HttpRequestMessage request = Request(HttpMethod.Post, "query/aql", Json);
         EhrIdHeader(request, query.EhrId);
-        request.Content = JsonContent(query.WriteTo);
+        request.Content = content;
         return ReadAsync(request, Ok, OpenEhrResultSet.Parse, cancellationToken);
     }
 

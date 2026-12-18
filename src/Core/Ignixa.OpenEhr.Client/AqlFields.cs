@@ -48,7 +48,7 @@ internal static class AqlFields
         {
             copy.Add(name, parameter is string or bool or int or long or decimal or Guid || parameter is double d && double.IsFinite(d)
                 ? parameter
-                : throw new ArgumentException($"Parameter '{name}' has an unsupported value; use a string, bool, int, long, finite double, decimal or Guid.", nameof(value)));
+                : throw new ArgumentException("A parameter has an unsupported value; use a string, bool, int, long, finite double, decimal or Guid.", nameof(value)));
         }
 
         return new ReadOnlyDictionary<string, object>(copy);
@@ -105,7 +105,7 @@ internal static class AqlFields
             RequireName(name, paramName);
             if (ReservedGetNames.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
-                throw new ArgumentException($"Parameter '{name}' collides with a reserved query field; send this request with POST.", paramName);
+                throw new ArgumentException("A parameter is named like a reserved query field (q, ehr_id, offset or fetch, in any case); send this request with POST.", paramName);
             }
 
             if (!seen.Add(name))

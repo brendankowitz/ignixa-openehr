@@ -204,6 +204,30 @@ public sealed class AqlEndpointTests
     }
 
     [Fact]
+    public async Task GivenReservedNameAndItsOtherCaseForm_WhenExecuteAqlWithGet_ThenTheReservedNameRefusalWinsOverTheDuplicateOne()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var query = new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { ["Q"] = "x", ["q"] = "y" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteAqlWithGetAsync(query));
+
+        exception.ParamName.ShouldBe("query");
+        exception.Message.ShouldStartWith("A parameter is named like a reserved query field (q, ehr_id, offset or fetch, in any case); send this request with POST.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenUnsupportedParameterValue_WhenCreatingQuery_ThenTheMessageDoesNotQuoteTheName()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => new OpenEhrAqlQuery("SELECT e FROM EHR e") { Parameters = new Dictionary<string, object> { ["secret" + '\uD800'] = new object() } });
+
+        exception.ParamName.ShouldBe("value");
+        exception.Message.ShouldStartWith("A parameter has an unsupported value; use a string, bool, int, long, finite double, decimal or Guid.");
+        exception.Message.ShouldNotContain("secret");
+    }
+
+    [Fact]
     public async Task GivenParameterWithEmptyName_WhenExecuteAqlWithGet_ThenThrowsWithoutSendingBecauseTheServerRefusesIt()
     {
         var handler = new FakeHttpMessageHandler();
