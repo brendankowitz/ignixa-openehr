@@ -54,4 +54,22 @@ public static class FlatKeyParser
             workUnits = tokenizer.WorkUnits + grammar.WorkUnits;
         }
     }
+
+    /// <summary>
+    /// Parses one STRUCTURED property name with the same tokenizer, productions and limits as a key; see
+    /// <see cref="Parsing.FlatKeyGrammar.ParseProperty"/>.
+    /// </summary>
+    /// <exception cref="FlatParseAbortedException">The name is malformed or over a limit; carries the one issue.</exception>
+    internal static StructuredPropertyName ParseProperty(string text, StructuredPropertyRole role, SdtFormatOptions options)
+    {
+        if (text.Length > options.MaxKeyLength)
+        {
+            var excess = new SdtSpan(options.MaxKeyLength, text.Length - options.MaxKeyLength);
+            throw new FlatParseAbortedException(SdtIssueCodes.LimitExceeded(SdtIssueCodes.KeyLengthLimit, excess));
+        }
+
+        var tokenizer = new FlatKeyTokenizer(options.MaxSegments, options.MaxSuffixes);
+        var grammar = new FlatKeyGrammar(text.Length, options.MaxIndex);
+        return grammar.ParseProperty(tokenizer.Tokenize(text), role);
+    }
 }

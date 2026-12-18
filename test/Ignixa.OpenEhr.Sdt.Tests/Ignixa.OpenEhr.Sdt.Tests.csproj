@@ -33,6 +33,8 @@
     <None Include="../../vendor/openfhir-fixtures/kds/laborbericht/KDS_Laborbericht.opt" Link="openfhir/KDS_Laborbericht.opt" CopyToOutputDirectory="PreserveNewest" />
     <!-- The EHRbase 2.39.0 web template captures and their upload log (vendor/ehrbase-oracle, evidence for the oracle comparison). -->
     <None Include="../../vendor/ehrbase-oracle/captures/templates/**/*.json" LinkBase="ehrbase-oracle/templates" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The EHRbase FLAT and STRUCTURED captures of the three combination templates whose second sibling EHRbase spells `minimal2` (sdt-second-id). -->
+    <None Include="../../vendor/ehrbase-oracle/captures/compositions/obs_*/flat.json;../../vendor/ehrbase-oracle/captures/compositions/obs_*/structured.json" LinkBase="ehrbase-oracle/compositions" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Divergences section of the Sdt README, which every oracle difference rule must name. -->
     <None Include="../../src/Core/Ignixa.OpenEhr.Sdt/README.md" Link="Oracle/Sdt.README.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- Original test content and golden snapshots authored in this repository (MIT). -->

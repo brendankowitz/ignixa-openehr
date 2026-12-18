@@ -72,6 +72,31 @@ internal sealed class FlatKeyGrammar
     /// <exception cref="FlatParseAbortedException">The key is malformed; carries the one issue.</exception>
     public FlatKeyExpression Parse(TokenList<K> tokens) => _key(tokens).Value;
 
+    /// <summary>
+    /// Parses one STRUCTURED property name to end of input: a root, a context field, or a path segment or tail of
+    /// suffixes (Simplified Formats 4.4). The same productions as a key; a <c>/</c> is never part of a property.
+    /// </summary>
+    /// <exception cref="FlatParseAbortedException">The name is malformed; carries the one issue.</exception>
+    public StructuredPropertyName ParseProperty(TokenList<K> tokens, StructuredPropertyRole role)
+    {
+        if (role == StructuredPropertyRole.Segment && Peek(tokens).Kind == K.Pipe)
+        {
+            TokenListParserResult<K, ImmutableArray<FlatSuffix>> tail = _tail(tokens);
+            AtEnd(tail.Remainder, afterSuffix: true);
+            return new StructuredPropertyName(null, tail.Value);
+        }
+
+        TokenListParser<K, FlatSegment> production = role switch
+        {
+            StructuredPropertyRole.Root => _root,
+            StructuredPropertyRole.ContextField => _contextField,
+            _ => _segment,
+        };
+        TokenListParserResult<K, FlatSegment> segment = production(tokens);
+        AtEnd(segment.Remainder, afterSuffix: false);
+        return new StructuredPropertyName(segment.Value, []);
+    }
+
     private TokenListParserResult<K, FlatKeyExpression> Key(TokenList<K> input) =>
         IsContextHead(input) ? ContextKey(input) : CompositionKey(input);
 
