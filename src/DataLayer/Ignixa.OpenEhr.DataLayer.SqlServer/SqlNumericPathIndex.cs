@@ -33,7 +33,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// accepts its lexeme, the same classifier the query's JSON fallback uses; otherwise it is NULL, a witness that the
 /// query must not answer from the facts. Only live versions are written, so a logical deletion has no facts; a
 /// superseded version keeps its own. A physical deletion must delete a version's facts before its nodes. Versions
-/// stored before the facts existed have none until backfilled.
+/// stored before the facts existed get theirs from migration 5's backfill (<see cref="BackfillAsync"/>).
 /// </para>
 /// <para>
 /// Paths are identified by exact binary text equality; their SHA-256 only narrows the lookup and is not trusted.
@@ -49,7 +49,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// default, incomplete.
 /// </para>
 /// </remarks>
-internal static class SqlNumericPathIndex
+internal static partial class SqlNumericPathIndex
 {
     /// <summary>The <c>_type</c> of an anchor.</summary>
     internal const string AnchorType = "OBSERVATION";

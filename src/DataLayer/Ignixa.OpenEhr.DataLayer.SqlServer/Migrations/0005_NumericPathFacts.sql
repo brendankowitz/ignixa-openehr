@@ -22,8 +22,10 @@
 --     and any other direct insert stay incomplete and observable rather than failing. The query
 --     must not use the facts while a latest live COMPOSITION version of the tenant is incomplete;
 --     IX_ObjectVersion_NumericFactsIncomplete finds those, and its key reaches VersionedObject's
---     key for the Kind check. No backfill here: a later migration reconciles old versions' facts
---     and marks them complete.
+--     key for the Kind check. The deployer backfills in the same transaction, after this script and
+--     before recording version 5 (SqlNumericPathIndex.BackfillAsync): every live COMPOSITION
+--     version gets its missing Node tree and its facts from its canonical data, is verified, and
+--     is marked complete, or the whole migration rolls back.
 --
 -- IX_ObjectVersion_LatestLive finds the latest live versions of a scope for the fact join.
 --

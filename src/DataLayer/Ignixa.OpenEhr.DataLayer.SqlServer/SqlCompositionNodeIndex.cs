@@ -117,9 +117,7 @@ internal static class SqlCompositionNodeIndex
         ArgumentNullException.ThrowIfNull(canonicalJson);
         TenantId.ThrowIfDefault(tenantId);
 
-        var facts = new SqlNumericPathIndex.FactSet();
-        string nodes = SerializeNodes(canonicalJson, facts, cancellationToken);
-        SqlNumericPathIndex.FactSet.Payload factPayload = facts.Serialize();
+        NodeIndexRows rows = DeriveRows(canonicalJson, cancellationToken);
 
         await using (var command = new SqlCommand(InsertSql, connection, transaction))
         {
@@ -127,22 +125,36 @@ internal static class SqlCompositionNodeIndex
             command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
             command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
             command.Parameters.Add(SqlParameters.Int("@trunkVersion", trunkVersion));
-            command.Parameters.Add(SqlParameters.NVarCharMax("@nodes", nodes));
+            command.Parameters.Add(SqlParameters.NVarCharMax("@nodes", rows.Nodes));
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // After the nodes: each fact references its anchor and leaf node. Run even without facts, because it also
         // records that the version's facts are complete.
-        await SqlNumericPathIndex.InsertAsync(connection, transaction, tenantId, ehrId, objectUid, trunkVersion, factPayload, cancellationToken);
+        await SqlNumericPathIndex.InsertAsync(connection, transaction, tenantId, ehrId, objectUid, trunkVersion, rows.Facts, cancellationToken);
     }
 
     /// <summary>
-    /// Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order, and adds the
-    /// version's numeric facts to <paramref name="facts"/>.
+    /// Derives the node rows and numeric facts of a version from its canonical JSON, before any SQL runs. This is the
+    /// one traversal both the contribution writer and the schema 5 backfill use, so their rows are identical.
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><paramref name="canonicalJson"/> is not canonical RM JSON of a LOCATABLE, or its node rows or facts would exceed <see cref="MaxPayloadBytes"/>.</exception>
+    /// <exception cref="JsonException"><paramref name="canonicalJson"/> is not JSON, or an object in it repeats a property name.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested while the rows were being built.</exception>
+    internal static NodeIndexRows DeriveRows(string canonicalJson, CancellationToken cancellationToken)
+    {
+        var facts = new SqlNumericPathIndex.FactSet();
+        (string nodes, string rootRmType) = SerializeNodes(canonicalJson, facts, cancellationToken);
+        return new NodeIndexRows(nodes, facts.Serialize(), rootRmType);
+    }
+
+    /// <summary>
+    /// Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order, with the
+    /// root's RM type, and adds the version's numeric facts to <paramref name="facts"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The encoded rows or facts would exceed <see cref="MaxPayloadBytes"/>.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested while the rows were being built.</exception>
-    private static string SerializeNodes(string canonicalJson, SqlNumericPathIndex.FactSet facts, CancellationToken cancellationToken)
+    private static (string Nodes, string RootRmType) SerializeNodes(string canonicalJson, SqlNumericPathIndex.FactSet facts, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -170,7 +182,7 @@ internal static class SqlCompositionNodeIndex
             writer.WriteEndArray();
         }
 
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return (Encoding.UTF8.GetString(buffer.WrittenSpan), rootType.RmName);
     }
 
     private static InvalidOperationException PayloadTooLarge() =>
@@ -410,4 +422,10 @@ internal static class SqlCompositionNodeIndex
             }
         }
     }
+
+    /// <summary>
+    /// The rows <see cref="DeriveRows"/> derived from one version: its node rows (see <see cref="SerializeNodes"/>),
+    /// its numeric facts, and its root's RM type.
+    /// </summary>
+    internal sealed record NodeIndexRows(string Nodes, SqlNumericPathIndex.FactSet.Payload Facts, string RootRmType);
 }

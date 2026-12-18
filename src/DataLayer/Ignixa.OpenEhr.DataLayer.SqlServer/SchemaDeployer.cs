@@ -25,6 +25,11 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// or none is.
 /// </para>
 /// <para>
+/// Migration 5 also backfills the node rows and numeric facts of every live composition version stored before it,
+/// before its ledger row; it requires every store writer to be stopped, and refuses (rolling back the whole
+/// deployment) when a version's data or node tree is invalid. See 'Upgrading to schema version 5' in the README.
+/// </para>
+/// <para>
 /// Commands and the lock wait have no timeout, whatever the connection string sets, including the compatibility check
 /// and the session setup; the caller's cancellation token bounds the deployment. The deployer sets
 /// <c>XACT_ABORT ON</c> for its session. Before it starts the transaction it requires the database to be at
@@ -39,6 +44,10 @@ public static class SchemaDeployer
     private const int MaxNameLength = 128;
     private const int MinimumCompatibilityLevel = 160;
 
+    // Migration 5 adds the numeric facts; every live composition version stored before it is backfilled and verified
+    // in the same transaction, before its ledger row (SqlNumericPathIndex.BackfillAsync).
+    private const int NumericPathFactsVersion = 5;
+
     // Every deployment command runs without a timeout, whatever the connection string sets; the caller's cancellation
     // token bounds the deployment.
     private const int NoTimeout = 0;
@@ -49,13 +58,13 @@ public static class SchemaDeployer
     public static int LatestVersion => Migrations[^1].Version;
 
     /// <summary>Deploys every embedded migration the database does not have yet.</summary>
-    /// <exception cref="InvalidOperationException">The database is at a newer schema version than this code, or below compatibility level 160.</exception>
+    /// <exception cref="InvalidOperationException">The database is at a newer schema version than this code, or below compatibility level 160, or migration 5 refused to backfill a stored version.</exception>
     public static Task DeployAsync(string connectionString, CancellationToken cancellationToken) =>
         DeployAsync(connectionString, LatestVersion, cancellationToken);
 
     /// <summary>Deploys the embedded migrations up to and including <paramref name="targetVersion"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="targetVersion"/> is not an embedded version.</exception>
-    /// <exception cref="InvalidOperationException">The database is already past <paramref name="targetVersion"/>, which downgrades do not support, or it is below compatibility level 160.</exception>
+    /// <exception cref="InvalidOperationException">The database is already past <paramref name="targetVersion"/>, which downgrades do not support, or it is below compatibility level 160, or migration 5 refused to backfill a stored version.</exception>
     public static async Task DeployAsync(string connectionString, int targetVersion, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -79,6 +88,12 @@ public static class SchemaDeployer
         foreach (SchemaMigration migration in Migrations.Where(m => m.Version > currentVersion && m.Version <= targetVersion))
         {
             await ExecuteNonQueryAsync(transaction, migration.Script, cancellationToken);
+            if (migration.Version == NumericPathFactsVersion)
+            {
+                // The backfill is code, not script, so it must keep working against exactly the version 5 schema.
+                await SqlNumericPathIndex.BackfillAsync(connection, transaction, cancellationToken);
+            }
+
             await ExecuteNonQueryAsync(
                 transaction,
                 "INSERT INTO dbo.SchemaVersion (Version, Name) VALUES (@version, @name);",

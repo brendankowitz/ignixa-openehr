@@ -37,7 +37,16 @@ internal static class SqlTenantWriteLock
     /// timeout and <paramref name="cancellationToken"/> allow. The lock is released when the transaction ends.
     /// </summary>
     /// <exception cref="InvalidOperationException"><c>sp_getapplock</c> did not grant the lock.</exception>
-    public static async Task AcquireAsync(SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken)
+    public static Task AcquireAsync(SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken) =>
+        AcquireAsync(transaction, tenantId, transaction.Connection!.CommandTimeout, cancellationToken);
+
+    /// <summary>
+    /// Takes <paramref name="tenantId"/>'s lock in <paramref name="transaction"/>, waiting up to
+    /// <paramref name="commandTimeout"/> seconds (0 waits indefinitely) and as long as
+    /// <paramref name="cancellationToken"/> allows. The lock is released when the transaction ends.
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><c>sp_getapplock</c> did not grant the lock.</exception>
+    public static async Task AcquireAsync(SqlTransaction transaction, TenantId tenantId, int commandTimeout, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
             """
@@ -47,7 +56,10 @@ internal static class SqlTenantWriteLock
             SELECT @result;
             """,
             transaction.Connection,
-            transaction);
+            transaction)
+        {
+            CommandTimeout = commandTimeout,
+        };
         command.Parameters.Add(ResourceParameter(tenantId));
 
         // 0 = granted, 1 = granted after waiting; negative values are timeout, cancel or deadlock.
