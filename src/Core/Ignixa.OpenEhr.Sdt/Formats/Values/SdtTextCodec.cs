@@ -10,13 +10,14 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
 /// <summary>
-/// The descriptors of text and codes (design section 4). <c>DV_TEXT</c> is its bare value (or <c>|value</c>), on a
-/// merged coded leaf its <c>|other</c>, with <c>|formatting</c>, <c>/_language</c>, <c>/_encoding</c> and
+/// The descriptors of text and codes (design section 4). <c>DV_TEXT</c> is its required bare value (or <c>|value</c>),
+/// on a merged coded leaf its <c>|other</c>, with <c>|formatting</c>, <c>/_language</c>, <c>/_encoding</c> and
 /// <c>/_mapping:i</c>; a hyperlink needs a fragment. <c>DV_CODED_TEXT</c> adds <c>|code</c>, <c>|terminology</c>,
 /// <c>|preferred_term</c> and its display <c>|value</c>: the code is required, and the terminology and display may be
 /// omitted only when the template lists the code as a local or openEHR code (with a label for the display). A
 /// <c>CODE_PHRASE</c> is <c>|code</c>, <c>|terminology</c> and <c>|preferred_term</c>; a <c>TERM_MAPPING</c> is
-/// <c>|match</c>, <c>/target</c> and <c>/purpose</c>. Writing always emits the full code triple.
+/// <c>|match</c> and <c>/target</c> (both required) and <c>/purpose</c>. Writing always emits the full code triple; a
+/// value lacking a part the reader requires needs a fragment.
 /// </summary>
 internal static class SdtTextCodec
 {
@@ -57,7 +58,7 @@ internal static class SdtTextCodec
         }
 
         input.Expect(slot.IsMergedText ? MergedTextShape : TextShape);
-        var text = new DvText { Value = slot.IsMergedText ? SdtScalars.String(input, Other, scope) : BareOrValue(input, scope) };
+        var text = new DvText { Value = (slot.IsMergedText ? SdtScalars.String(input, Other, scope) : BareOrValue(input, scope)) ?? throw input.Missing() };
         ReadMetadata(text, input, slot, scope);
         return text;
     }
@@ -91,14 +92,14 @@ internal static class SdtTextCodec
         return Phrase(terminology, code, SdtScalars.String(input, PreferredTerm, scope));
     }
 
-    /// <summary>Reads a term mapping; its match is required, being a Character that has no absent value.</summary>
+    /// <summary>Reads a term mapping; its match (a Character, which has no absent value) and its target are required.</summary>
     public static object ReadMapping(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(MappingShape);
         return new TermMapping
         {
             Match = SdtScalars.Character(input, Match, scope) ?? throw input.Missing(),
-            Target = input.Child(Target, "target") is { } target ? (CodePhrase)SdtValueCodec.Read(target, slot.Member("target", CodePhraseType), scope) : null,
+            Target = input.Child(Target, "target") is { } target ? (CodePhrase)SdtValueCodec.Read(target, slot.Member("target", CodePhraseType), scope) : throw input.Missing(),
             Purpose = input.Child(Purpose, "purpose") is { } purpose ? (DvCodedText)SdtValueCodec.Read(purpose, slot.Member("purpose", CodedTextType), scope) : null,
         };
     }
@@ -117,20 +118,12 @@ internal static class SdtTextCodec
         }
 
         var text = (DvText)value;
-        if (slot.IsMergedText)
+        if (text.Value is not { } content)
         {
-            // Without |other the fields would select the coded alternative.
-            if (text.Value is null)
-            {
-                return false;
-            }
+            return false;
+        }
 
-            writer.String(at, "other", text.Value);
-        }
-        else
-        {
-            writer.String(at, null, text.Value);
-        }
+        writer.String(at, slot.IsMergedText ? "other" : null, content);
 
         WriteMetadata(text, slot, writer, at);
         return true;
@@ -179,6 +172,11 @@ internal static class SdtTextCodec
         }
 
         var mapping = (TermMapping)value;
+        if (mapping.Target is null)
+        {
+            return false;
+        }
+
         writer.Character(at, "match", mapping.Match);
         writer.Value(at.Then(Target, false), mapping.Target, slot.Member("target", CodePhraseType));
         writer.Value(at.Then(Purpose, false), mapping.Purpose, slot.Member("purpose", CodedTextType));

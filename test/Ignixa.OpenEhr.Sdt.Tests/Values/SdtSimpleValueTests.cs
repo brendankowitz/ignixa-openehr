@@ -83,6 +83,18 @@ public class SdtSimpleValueTests
             .ShouldBe(["|id \"\"", "|type \" t \"", "|issuer \"i\""]);
 
     [Fact]
+    public void GivenIdentifierWithoutId_WhenRead_ThenMissingRequired() =>
+        Read("identifier", """{ "|type": "t", "|issuer": "i" }""").Refused().ShouldBe(Issue("missing-required", "Required field missing.", 1));
+
+    [Fact]
+    public void GivenIdentifierWithoutId_WhenWritten_ThenItNeedsAFragmentAndRoundTrips()
+    {
+        var identifier = new DvIdentifier { Type = "t" };
+        Write("identifier", identifier).RequiresFragment.ShouldBeTrue();
+        RoundTrip("identifier", identifier).ShouldBe(["|raw"]);
+    }
+
+    [Fact]
     public void GivenStringSlot_WhenReadAndRoundTripped_ThenTheTextIsKept()
     {
         WebTemplate allTypes = WebTemplateTrees.Generate(OptFixtures.AllTypes);

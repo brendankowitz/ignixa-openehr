@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
 /// <summary>
 /// The descriptors of dates, times, date-times and durations (design section 4, Temporal contract). The bare value is
-/// the ISO 8601 string, kept exactly as decoded (basic or extended form, reduced precision, comma or period, fraction
+/// the required ISO 8601 string, kept exactly as decoded (basic or extended form, reduced precision, comma or period, fraction
 /// digits, offset or none) and checked only lexically with the RM's ISO 8601 readers, never through a CLR date. A
 /// date, time or date-time takes the quantified extras and a duration accuracy at <c>/_accuracy</c>; a duration takes
 /// the amount extras, whose real accuracy is a different thing.
@@ -33,8 +33,8 @@ internal static class SdtTemporalCodec
     public static object Read(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(TemporalShape);
-        string? text = SdtScalars.String(input, SdtValueShape.Bare, scope);
-        if (text is not null && !IsLexical(slot.Descriptor, text, scope))
+        string text = SdtScalars.String(input, SdtValueShape.Bare, scope) ?? throw input.Missing();
+        if (!IsLexical(slot.Descriptor, text, scope))
         {
             throw input.Invalid(input.Field(SdtValueShape.Bare)!);
         }
@@ -58,8 +58,8 @@ internal static class SdtTemporalCodec
     public static object ReadDuration(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(DurationShape);
-        string? text = SdtScalars.String(input, SdtValueShape.Bare, scope);
-        if (text is not null && !IsLexical(DurationType, text, scope))
+        string text = SdtScalars.String(input, SdtValueShape.Bare, scope) ?? throw input.Missing();
+        if (!IsLexical(DurationType, text, scope))
         {
             throw input.Invalid(input.Field(SdtValueShape.Bare)!);
         }
@@ -69,7 +69,7 @@ internal static class SdtTemporalCodec
         return duration;
     }
 
-    /// <summary>Writes a temporal value whose string reads back lexically and whose accuracy is a duration; otherwise it needs a fragment.</summary>
+    /// <summary>Writes a temporal value that has a string that reads back lexically and whose accuracy is a duration; otherwise it needs a fragment.</summary>
     public static bool Write(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
         Type expected = slot.Descriptor switch
@@ -85,8 +85,7 @@ internal static class SdtTemporalCodec
         }
 
         var temporal = (DvTemporal)value;
-        string? text = Text(temporal);
-        if ((text is not null && !IsLexical(slot.Descriptor, text, writer.Scope)) || temporal.Accuracy is not (null or DvDuration))
+        if (Text(temporal) is not { } text || !IsLexical(slot.Descriptor, text, writer.Scope) || temporal.Accuracy is not (null or DvDuration))
         {
             return false;
         }
@@ -105,12 +104,12 @@ internal static class SdtTemporalCodec
         }
 
         var duration = (DvDuration)value;
-        if (duration.Value is { } text && !IsLexical(DurationType, text, writer.Scope))
+        if (duration.Value is not { } text || !IsLexical(DurationType, text, writer.Scope))
         {
             return false;
         }
 
-        writer.String(at, null, duration.Value);
+        writer.String(at, null, text);
         SdtOrderedExtras.WriteAmount(duration, slot, writer, at);
         return true;
     }

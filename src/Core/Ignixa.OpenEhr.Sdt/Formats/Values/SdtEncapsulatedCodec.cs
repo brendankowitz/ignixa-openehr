@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
 /// <summary>
 /// The descriptors of encapsulated data (design section 4). <c>DV_PARSABLE</c> is <c>|value</c> (or its bare value) and
-/// <c>|formalism</c>. <c>DV_MULTIMEDIA</c> is its bare URI, <c>|mediatype</c> (an <c>IANA_media-types</c> code),
+/// <c>|formalism</c>, both required. <c>DV_MULTIMEDIA</c> is its bare URI, <c>|mediatype</c> (an <c>IANA_media-types</c>
+/// code, required),
 /// <c>|size</c> (required, kept as supplied), <c>|alternatetext</c>, <c>|data</c> and <c>|integrity_check</c> (canonical
 /// base64), <c>|compression_algorithm</c> and <c>|integrity_check_algorithm</c> (openEHR codes) and
 /// <c>/_thumbnail</c>, itself a multimedia. Both take <c>/_charset</c> and <c>/_language</c>. A richer URI, another
@@ -59,7 +60,7 @@ internal static class SdtEncapsulatedCodec
     private static readonly FrozenSet<string> UriMembers = FrozenSet.Create(StringComparer.Ordinal, "value");
     private static readonly FrozenSet<string> CodeMembers = FrozenSet.Create(StringComparer.Ordinal, "terminology_id", "code_string");
 
-    /// <summary>Reads a parsable value; the bare value and <c>|value</c> are one slot (<c>conflict</c>).</summary>
+    /// <summary>Reads a parsable value; its value and formalism are required, and the bare value and <c>|value</c> are one slot (<c>conflict</c>).</summary>
     public static object ReadParsable(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         input.Expect(ParsableShape);
@@ -70,8 +71,8 @@ internal static class SdtEncapsulatedCodec
 
         var parsable = new DvParsable
         {
-            Value = SdtScalars.String(input, Value, scope) ?? SdtScalars.String(input, SdtValueShape.Bare, scope),
-            Formalism = SdtScalars.String(input, Formalism, scope),
+            Value = SdtScalars.String(input, Value, scope) ?? SdtScalars.String(input, SdtValueShape.Bare, scope) ?? throw input.Missing(),
+            Formalism = SdtScalars.String(input, Formalism, scope) ?? throw input.Missing(),
         };
         ReadEncapsulated(parsable, input, slot, scope);
         return parsable;
@@ -83,7 +84,7 @@ internal static class SdtEncapsulatedCodec
         var multimedia = new DvMultimedia
         {
             Uri = SdtScalars.String(input, SdtValueShape.Bare, scope) is { } uri ? new DvUri { Value = uri } : null,
-            MediaType = Code(MediaTypes, SdtScalars.String(input, MediaType, scope)),
+            MediaType = Code(MediaTypes, SdtScalars.String(input, MediaType, scope) ?? throw input.Missing()),
             Size = SdtScalars.Int32(input, Size, scope) ?? throw input.Missing(),
             AlternateText = SdtScalars.String(input, AlternateText, scope),
             Data = SdtScalars.Base64(input, Data, scope),
@@ -102,14 +103,16 @@ internal static class SdtEncapsulatedCodec
         return multimedia;
     }
 
+    /// <summary>Writes a parsable value; one without its value or formalism would be refused on reading, so it needs a fragment.</summary>
     public static bool WriteParsable(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
-        if (value.GetType() != typeof(DvParsable) || !writer.OnlyHandled(value, ParsableMembers))
+        if (value is not DvParsable { Value: not null, Formalism: not null } parsable
+            || value.GetType() != typeof(DvParsable)
+            || !writer.OnlyHandled(value, ParsableMembers))
         {
             return false;
         }
 
-        var parsable = (DvParsable)value;
         writer.String(at, "value", parsable.Value);
         writer.String(at, "formalism", parsable.Formalism);
         WriteEncapsulated(parsable, slot, writer, at);
@@ -117,8 +120,8 @@ internal static class SdtEncapsulatedCodec
     }
 
     /// <summary>
-    /// Writes a multimedia value whose URI is a plain <c>DV_URI</c> and whose codes are plain codes of their fixed
-    /// terminologies; the thumbnail is written by this descriptor again, its depth bounded by the writer.
+    /// Writes a multimedia value that has its media type, whose URI is a plain <c>DV_URI</c> and whose codes are plain
+    /// codes of their fixed terminologies; the thumbnail is written by this descriptor again, its depth bounded by the writer.
     /// </summary>
     public static bool WriteMultimedia(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
@@ -128,7 +131,8 @@ internal static class SdtEncapsulatedCodec
         }
 
         var multimedia = (DvMultimedia)value;
-        if (!IsPlainUri(multimedia.Uri, writer)
+        if (multimedia.MediaType is null
+            || !IsPlainUri(multimedia.Uri, writer)
             || !IsPlainCode(multimedia.MediaType, MediaTypes, writer)
             || !IsPlainCode(multimedia.CompressionAlgorithm, SdtTerms.OpenEhr, writer)
             || !IsPlainCode(multimedia.IntegrityCheckAlgorithm, SdtTerms.OpenEhr, writer))

@@ -30,6 +30,23 @@ public class SdtEncapsulatedValueTests
     public void GivenBareParsableAndValue_WhenStaged_ThenTheyAreOneSlot() =>
         Read("parsable", """{ "": "x", "|value": "y" }""").Refused().Code.ShouldBe("duplicate-field");
 
+    [Theory]
+    [InlineData("""{ "|formalism": "f" }""", 0)]
+    [InlineData("""{ "": "x" }""", 0)]
+    [InlineData("""{ "|value": "x", "/_language|code": "en", "/_language|terminology": "ISO_639-1" }""", 2)]
+    public void GivenParsableWithoutValueOrFormalism_WhenRead_ThenMissingRequired(string fields, int ordinal) =>
+        Read("parsable", fields).Refused().ShouldBe(Issue("missing-required", "Required field missing.", ordinal));
+
+    [Theory]
+    [MemberData(nameof(PartialParsables))]
+    public void GivenParsableWithoutValueOrFormalism_WhenWritten_ThenItNeedsAFragmentAndRoundTrips(DvParsable parsable)
+    {
+        Write("parsable", parsable).RequiresFragment.ShouldBeTrue();
+        RoundTrip("parsable", parsable).ShouldBe(["|raw"]);
+    }
+
+    public static TheoryData<DvParsable> PartialParsables() => [new DvParsable { Value = "x" }, new DvParsable { Formalism = "f" }];
+
     [Fact]
     public void GivenParsableWithLanguage_WhenRoundTripped_ThenValueFormalismAndLanguageAreEmitted() =>
         RoundTrip("parsable", new DvParsable { Value = "x", Formalism = "text/plain", Language = Phrase("ISO_639-1", "en") })
@@ -62,6 +79,18 @@ public class SdtEncapsulatedValueTests
     public void GivenMultimediaWithoutSize_WhenRead_ThenMissingRequired() =>
         Read("multimedia", """{ "|mediatype": "image/png" }""").Refused().ShouldBe(Issue("missing-required", "Required field missing.", 0));
 
+    [Fact]
+    public void GivenMultimediaWithoutMediaType_WhenRead_ThenMissingRequired() =>
+        Read("multimedia", """{ "": "http://x", "|size": 1 }""").Refused().ShouldBe(Issue("missing-required", "Required field missing.", 1));
+
+    [Fact]
+    public void GivenMultimediaWithoutMediaType_WhenWritten_ThenItNeedsAFragmentAndRoundTrips()
+    {
+        var multimedia = new DvMultimedia { Uri = new DvUri { Value = "http://x" }, Size = 1 };
+        Write("multimedia", multimedia).RequiresFragment.ShouldBeTrue();
+        RoundTrip("multimedia", multimedia).ShouldBe(["|raw"]);
+    }
+
     [Theory]
     [InlineData("QUJD RA==")]
     [InlineData("QUJDRA")]
@@ -71,11 +100,12 @@ public class SdtEncapsulatedValueTests
     [InlineData("====")]
     [InlineData("QUJD\nRA==")]
     public void GivenDataThatIsNotCanonicalBase64_WhenRead_ThenInvalidValue(string data) =>
-        Read("multimedia", $$"""{ "|size": 1, "|data": {{JsonSerializer.Serialize(data)}} }""").Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, 1));
+        Read("multimedia", $$"""{ "|size": 1, "|data": {{JsonSerializer.Serialize(data)}}, "|mediatype": "image/png" }""").Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, 1));
 
     [Fact]
     public void GivenBase64WithJsonEscapes_WhenRead_ThenTheDecodedTextIsChecked() =>
-        Read("multimedia", """{ "|size": 2, "|data": "AA\u0045=" }""").Json().ShouldContain("\"data\":\"AAE=\"");
+        Read("multimedia", """{ "|size": 2, "|data": "AA\u0045=", "|mediatype": "image/png" }""").Json()
+            .ShouldBe("""{"_type":"DV_MULTIMEDIA","data":"AAE=","media_type":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"IANA_media-types"},"code_string":"image/png"},"size":2}""");
 
     [Fact]
     public void GivenMultimediaWithThumbnailAndOctets_WhenRoundTripped_ThenBase64IsCanonical() =>
@@ -110,16 +140,16 @@ public class SdtEncapsulatedValueTests
 
     public static TheoryData<DvMultimedia> RicherMultimedia() =>
     [
-        new DvMultimedia { Size = 1, Uri = new DvEhrUri { Value = "ehr://x" } },
+        new DvMultimedia { Size = 1, MediaType = Phrase("IANA_media-types", "image/png"), Uri = new DvEhrUri { Value = "ehr://x" } },
         new DvMultimedia { Size = 1, MediaType = Phrase("other", "image/png") },
         new DvMultimedia { Size = 1, MediaType = Phrase("IANA_media-types", "image/png", "PNG") },
-        new DvMultimedia { Size = 1, CompressionAlgorithm = Phrase("local", "zip") },
+        new DvMultimedia { Size = 1, MediaType = Phrase("IANA_media-types", "image/png"), CompressionAlgorithm = Phrase("local", "zip") },
     ];
 
     [Fact]
     public void GivenThumbnailChainDeeperThanTheDepthLimit_WhenWritten_ThenDepthLimit()
     {
-        var multimedia = new DvMultimedia { Size = 1 };
+        var multimedia = new DvMultimedia { Size = 1, MediaType = Phrase("IANA_media-types", "image/png") };
         multimedia.Thumbnail = multimedia;
         Should.Throw<Formats.Fields.SdtRefusalException>(() => Write("multimedia", multimedia, options: new SdtFormatOptions { MaxDepth = 4 }))
             .Issue.ShouldBe(new SdtIssue("/", "depth-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
@@ -130,8 +160,8 @@ public class SdtEncapsulatedValueTests
     {
         string data = Convert.ToBase64String(new byte[300]);
         int need = data.Length + 2;
-        Read("multimedia", $$"""{ "|size": 300, "|data": "{{data}}" }""", new SdtFormatOptions { MaxValueBytes = need }).Issue.ShouldBeNull();
-        Read("multimedia", $$"""{ "|size": 300, "|data": "{{data}}" }""", new SdtFormatOptions { MaxValueBytes = need - 1 }).Refused()
+        Read("multimedia", $$"""{ "|size": 300, "|data": "{{data}}", "|mediatype": "image/png" }""", new SdtFormatOptions { MaxValueBytes = need }).Issue.ShouldBeNull();
+        Read("multimedia", $$"""{ "|size": 300, "|data": "{{data}}", "|mediatype": "image/png" }""", new SdtFormatOptions { MaxValueBytes = need - 1 }).Refused()
             .ShouldBe(new SdtIssue("/", "value-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit, null, 1));
     }
 
@@ -146,7 +176,7 @@ public class SdtEncapsulatedValueTests
 
     private static long RefusalAllocation(int length)
     {
-        string flat = $$"""{ "{{ValueBox.Root}}multimedia|size": 1, "{{ValueBox.Root}}multimedia|data": "{{new string('A', length - 4)}}AA!=" }""";
+        string flat = $$"""{ "{{ValueBox.Root}}multimedia|size": 1, "{{ValueBox.Root}}multimedia|data": "{{new string('A', length - 4)}}AA!=", "{{ValueBox.Root}}multimedia|mediatype": "image/png" }""";
         using JsonDocument document = JsonDocument.Parse(flat);
         _ = ReadParsed("multimedia", document.RootElement, null, null, ValueBox.Template, null, SdtStaging.Flat);
         long before = GC.GetAllocatedBytesForCurrentThread();

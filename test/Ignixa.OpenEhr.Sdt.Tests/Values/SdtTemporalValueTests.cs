@@ -116,4 +116,28 @@ public class SdtTemporalValueTests
     public void GivenDurationWithZeroAccuracyAndFalsePercent_WhenRoundTripped_ThenZeroAndFalseAreEmitted() =>
         RoundTrip("duration", new DvDuration { Value = "PT0S", Accuracy = 0.0, AccuracyIsPercent = false, NormalStatus = Phrase("openehr", "N") })
             .ShouldBe([" \"PT0S\"", "|normal_status \"N\"", "|accuracy 0", "|accuracy_is_percent false"]);
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("time")]
+    [InlineData("date_time")]
+    [InlineData("duration")]
+    public void GivenTemporalWithoutItsValue_WhenRead_ThenMissingRequired(string element) =>
+        Read(element, """{ "|magnitude_status": "=" }""").Refused().ShouldBe(Issue("missing-required", "Required field missing.", 0));
+
+    [Theory]
+    [MemberData(nameof(TemporalsWithoutValue))]
+    public void GivenTemporalWithoutItsValue_WhenWritten_ThenItNeedsAFragmentAndRoundTrips(string element, DvQuantified value)
+    {
+        Write(element, value).RequiresFragment.ShouldBeTrue();
+        RoundTrip(element, value).ShouldBe(["|raw"]);
+    }
+
+    public static TheoryData<string, DvQuantified> TemporalsWithoutValue() => new()
+    {
+        { "date", new DvDate { MagnitudeStatus = "=" } },
+        { "time", new DvTime { MagnitudeStatus = "=" } },
+        { "date_time", new DvDateTime { MagnitudeStatus = "=" } },
+        { "duration", new DvDuration { MagnitudeStatus = "=" } },
+    };
 }

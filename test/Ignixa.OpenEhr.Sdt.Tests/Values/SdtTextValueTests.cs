@@ -65,6 +65,30 @@ public class SdtTextValueTests
         Read("text", """{ "": "a", "/_mapping:0/target|code": "1", "/_mapping:0/target|terminology": "t" }""").Refused()
             .ShouldBe(Issue("missing-required", "Required field missing.", 2, "/value/mappings[0]"));
 
+    [Fact]
+    public void GivenMappingWithoutTarget_WhenRead_ThenMissingRequiredAtTheMapping() =>
+        Read("text", """{ "": "a", "/_mapping:0|match": "=" }""").Refused()
+            .ShouldBe(Issue("missing-required", "Required field missing.", 1, "/value/mappings[0]"));
+
+    [Fact]
+    public void GivenMappingWithoutTarget_WhenRoundTripped_ThenOnlyTheMappingIsAFragment() =>
+        RoundTrip("text", new DvText { Value = "a", Mappings = [new TermMapping { Match = '=' }] })
+            .ShouldBe([" \"a\"", """/_mapping:0|raw {"_type":"TERM_MAPPING","match":"="}"""]);
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("merged")]
+    public void GivenTextWithoutItsValue_WhenRead_ThenMissingRequired(string element) =>
+        Read(element, """{ "|formatting": "plain" }""").Refused().ShouldBe(Issue("missing-required", "Required field missing.", 0));
+
+    [Fact]
+    public void GivenTextWithoutItsValue_WhenWritten_ThenItNeedsAFragmentAndRoundTrips()
+    {
+        var text = new DvText { Formatting = "plain" };
+        Write("text", text).RequiresFragment.ShouldBeTrue();
+        RoundTrip("text", text).ShouldBe(["|raw"]);
+    }
+
     [Theory]
     [InlineData("\"==\"")]
     [InlineData("\"\"")]

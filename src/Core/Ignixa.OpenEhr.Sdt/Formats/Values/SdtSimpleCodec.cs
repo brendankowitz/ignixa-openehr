@@ -11,8 +11,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
 /// <summary>
 /// The descriptors of the bare scalars and the identifier (design section 4): <c>STRING</c>, <c>DV_BOOLEAN</c>,
-/// <c>DV_URI</c> and <c>DV_EHR_URI</c> are their bare value; <c>DV_IDENTIFIER</c> is <c>|id</c> (or a bare id on input),
-/// <c>|type</c>, <c>|issuer</c> and <c>|assigner</c>.
+/// <c>DV_URI</c> and <c>DV_EHR_URI</c> are their bare value; <c>DV_IDENTIFIER</c> is <c>|id</c> (or a bare id on input,
+/// required), <c>|type</c>, <c>|issuer</c> and <c>|assigner</c>.
 /// </summary>
 internal static class SdtSimpleCodec
 {
@@ -47,7 +47,7 @@ internal static class SdtSimpleCodec
         return slot.Descriptor == EhrUriType ? new DvEhrUri { Value = value } : new DvUri { Value = value };
     }
 
-    /// <summary>Reads an identifier; the id comes from <c>|id</c> or the bare value, not both (<c>conflict</c>).</summary>
+    /// <summary>Reads an identifier; its required id comes from <c>|id</c> or the bare value, not both (<c>conflict</c>).</summary>
     public static object ReadIdentifier(SdtValueInput input, SdtValueScope scope)
     {
         input.Expect(IdentifierShape);
@@ -58,7 +58,7 @@ internal static class SdtSimpleCodec
 
         return new DvIdentifier
         {
-            Id = SdtScalars.String(input, Id, scope) ?? SdtScalars.String(input, SdtValueShape.Bare, scope),
+            Id = SdtScalars.String(input, Id, scope) ?? SdtScalars.String(input, SdtValueShape.Bare, scope) ?? throw input.Missing(),
             Type = SdtScalars.String(input, "|type", scope),
             Issuer = SdtScalars.String(input, "|issuer", scope),
             Assigner = SdtScalars.String(input, "|assigner", scope),
@@ -100,14 +100,14 @@ internal static class SdtSimpleCodec
         return true;
     }
 
+    /// <summary>Writes an identifier; one without its id would be refused on reading, so it needs a fragment.</summary>
     public static bool WriteIdentifier(object value, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
-        if (value.GetType() != typeof(DvIdentifier) || !writer.OnlyHandled(value, IdentifierMembers))
+        if (value is not DvIdentifier { Id: not null } identifier || value.GetType() != typeof(DvIdentifier) || !writer.OnlyHandled(value, IdentifierMembers))
         {
             return false;
         }
 
-        var identifier = (DvIdentifier)value;
         writer.String(at, "id", identifier.Id);
         writer.String(at, "type", identifier.Type);
         writer.String(at, "issuer", identifier.Issuer);
