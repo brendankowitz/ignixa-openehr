@@ -26,6 +26,7 @@ public sealed class OpenEhrStoredQueryRequest
         QualifiedName = qualifiedName;
     }
 
+    /// <summary>The stored query's qualified name, as given to the constructor.</summary>
     public string QualifiedName { get; }
 
     /// <summary>A full or partial version (<c>1</c>, <c>1.2</c>); the server resolves a partial one to the highest match. Null runs the latest.</summary>

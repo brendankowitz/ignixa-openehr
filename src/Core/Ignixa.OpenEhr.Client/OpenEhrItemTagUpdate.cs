@@ -25,10 +25,13 @@ public sealed class OpenEhrItemTagUpdate
         TargetPath = targetPath is null ? null : Utf8Text.RequireValid(targetPath, nameof(targetPath));
     }
 
+    /// <summary>The tag's key.</summary>
     public string Key { get; }
 
+    /// <summary>The tag's value, or null when the tag has none.</summary>
     public string? Value { get; }
 
+    /// <summary>A path within the target, or null when the tag applies to the whole target.</summary>
     public string? TargetPath { get; }
 
     // The server refuses a null member, so an unset one is left out rather than written as null.

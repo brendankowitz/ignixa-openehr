@@ -24,6 +24,7 @@ public sealed class OpenEhrStoredQuery
     /// <summary>The query language, <c>AQL</c>.</summary>
     public string Type { get; }
 
+    /// <summary>The semantic version of this definition, for example <c>1.0.0</c>.</summary>
     public string Version { get; }
 
     /// <summary>When the version was stored.</summary>

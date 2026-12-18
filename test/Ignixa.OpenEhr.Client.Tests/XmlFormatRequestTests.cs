@@ -153,6 +153,22 @@ public sealed class XmlFormatRequestTests
     }
 
     [Theory]
+    [InlineData("CreateEhr")]
+    [InlineData("CreateEhrWithId")]
+    [InlineData("UpdateEhrStatus")]
+    [InlineData("CreateComposition")]
+    [InlineData("UpdateComposition")]
+    public async Task GivenXmlFormatAndControlCharacter_WhenWritingRm_ThenThrowsOpenEhrXmlExceptionAndSendsNothing(string call)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        string unrepresentable = "a" + (char)1; // U+0001 is not a legal XML 1.0 character
+
+        await Should.ThrowAsync<OpenEhrXmlException>(() => WriteUnrepresentable(TestClient.CreateXml(handler), call, unrepresentable));
+
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("CreateComposition", OpenEhrXmlNamespace.V2, OpenEhrXml.V2NamespaceUri)]
     [InlineData("CreateComposition", OpenEhrXmlNamespace.V1, OpenEhrXml.V1NamespaceUri)]
     [InlineData("UpdateComposition", OpenEhrXmlNamespace.V2, OpenEhrXml.V2NamespaceUri)]
@@ -260,6 +276,24 @@ public sealed class XmlFormatRequestTests
         "CreateContribution" => client.CreateContributionAsync(Fixtures.EhrId, NewContribution(), returnPreference),
         _ => throw new ArgumentOutOfRangeException(nameof(call)),
     };
+
+    private static Task WriteUnrepresentable(OpenEhrClient client, string call, string text)
+    {
+        EhrStatus status = Fixtures.EhrStatus();
+        status.Name = new DvText { Value = text };
+        Composition composition = Fixtures.Composition();
+        composition.Name = new DvText { Value = text };
+
+        return call switch
+        {
+            "CreateEhr" => client.CreateEhrAsync(status),
+            "CreateEhrWithId" => client.CreateEhrWithIdAsync(Fixtures.EhrId, status),
+            "UpdateEhrStatus" => client.UpdateEhrStatusAsync(Fixtures.EhrId, Fixtures.EhrStatusVersionUid, status),
+            "CreateComposition" => client.CreateCompositionAsync(Fixtures.EhrId, composition),
+            "UpdateComposition" => client.UpdateCompositionAsync(Fixtures.EhrId, Fixtures.VersionedObjectUid, Fixtures.CompositionVersionUid, composition),
+            _ => throw new ArgumentOutOfRangeException(nameof(call)),
+        };
+    }
 
     private static OpenEhrNewContribution NewContribution()
     {
