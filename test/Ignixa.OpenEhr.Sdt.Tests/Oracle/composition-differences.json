@@ -1,0 +1,60 @@
+{
+  "$comment": "Every canonical difference between a composition read (FlatFormat/StructuredFormat, public Read) from an EHRbase 2.39.0 FLAT or STRUCTURED readback and EHRbase's canonical JSON readback of the same case (vendor/ehrbase-oracle, stacks A and C) must be classified by exactly one rule. A rule's id is a bullet id of the Divergences section of src/Core/Ignixa.OpenEhr.Sdt/README.md. It covers the stacks, formats, changes ('ours-only', 'oracle-only', 'differs', 'order') and the member 'relativeMember' (registered RM attributes joined by '/') of an object of RM type 'ownerType'; the predicate in Oracle/CompositionOraclePredicates.cs must hold on both sides and on the wire. 'expectedHits' pins the number of differences the rule classifies per stack/format. 'ours' is this package's read, 'oracle' is EHRbase's canonical.",
+  "rules": [
+    {
+      "id": "sdt-rm-version",
+      "stacks": [ "A", "C" ],
+      "formats": [ "flat", "structured" ],
+      "ownerType": "ARCHETYPED",
+      "relativeMember": "rm_version",
+      "changes": [ "differs" ],
+      "predicate": "rm-version-derived",
+      "expectedHits": { "A/flat": 103, "A/structured": 103, "C/flat": 24, "C/structured": 24 },
+      "note": "Neither wire carries archetype details; ours derives rm_version 1.1.0 (RmRelease.Version), EHRbase's canonical keeps the source's release."
+    },
+    {
+      "id": "sdt-child-template",
+      "stacks": [ "A", "C" ],
+      "formats": [ "flat", "structured" ],
+      "ownerType": "ARCHETYPED",
+      "relativeMember": "template_id",
+      "changes": [ "oracle-only" ],
+      "predicate": "child-template-id-not-derived",
+      "expectedHits": { "A/flat": 57, "A/structured": 57, "C/flat": 12, "C/structured": 12 },
+      "note": "Below the root EHRbase's canonical repeats the case's template id on archetyped nodes; the wire carries none and ours derives one only from a nested OPT template id."
+    },
+    {
+      "id": "sdt-source-archetype",
+      "stacks": [ "A" ],
+      "formats": [ "flat", "structured" ],
+      "ownerType": "ARCHETYPED",
+      "relativeMember": "archetype_id/value",
+      "changes": [ "differs" ],
+      "predicate": "composition-archetype-on-entry",
+      "expectedHits": { "A/flat": 4, "A/structured": 4 },
+      "note": "The source declared the composition's archetype id in an entry's archetype details; the wire carries none and ours derives the entry's own (unchanged node id)."
+    },
+    {
+      "id": "sdt-history-origin",
+      "stacks": [ "A" ],
+      "formats": [ "flat", "structured" ],
+      "ownerType": "HISTORY",
+      "relativeMember": "origin/value",
+      "changes": [ "differs" ],
+      "predicate": "origin-from-earliest-event",
+      "expectedHits": { "A/flat": 17, "A/structured": 17 },
+      "note": "Neither wire carries the history origin; ours is the earliest event time (design section 5), EHRbase's canonical keeps the source's origin."
+    },
+    {
+      "id": "sdt-ordinal-term",
+      "stacks": [ "A" ],
+      "formats": [ "flat", "structured" ],
+      "ownerType": "DV_ORDINAL",
+      "relativeMember": "symbol/defining_code/terminology_id/value",
+      "changes": [ "differs" ],
+      "predicate": "ordinal-terminology-assumed-local",
+      "expectedHits": { "A/flat": 2, "A/structured": 2 },
+      "note": "The wire carries no ordinal symbol terminology; ours assumes local with an assumed-terminology warning, EHRbase's canonical keeps the source's external terminology."
+    }
+  ]
+}

@@ -85,6 +85,22 @@ internal static class OptXml
     public static string Slot(string rmType, string nodeId) =>
         $"""<children xsi:type="ARCHETYPE_SLOT"><rm_type_name>{rmType}</rm_type_name>{Occurrences(0, 1)}<node_id>{nodeId}</node_id></children>""";
 
+    /// <summary>
+    /// An archetype slot occurring 0..1 times whose assertions are <c>archetype_id/value matches {/pattern/}</c>, one per
+    /// pattern: <paramref name="includes"/>, then <paramref name="excludes"/>.
+    /// </summary>
+    public static string Slot(string rmType, string nodeId, string[] includes, string[] excludes) =>
+        $"""<children xsi:type="ARCHETYPE_SLOT"><rm_type_name>{rmType}</rm_type_name>{Occurrences(0, 1)}<node_id>{nodeId}</node_id>"""
+        + string.Concat(includes.Select(pattern => Assertion("includes", pattern)))
+        + string.Concat(excludes.Select(pattern => Assertion("excludes", pattern)))
+        + "</children>";
+
+    private static string Assertion(string element, string pattern) =>
+        $"""<{element}><expression xsi:type="EXPR_BINARY_OPERATOR"><type>Boolean</type><operator>2007</operator><precedence_overridden>false</precedence_overridden>"""
+        + """<left_operand xsi:type="EXPR_LEAF"><type>String</type><item xsi:type="xs:string" xmlns:xs="http://www.w3.org/2001/XMLSchema">archetype_id/value</item><reference_type>attribute</reference_type></left_operand>"""
+        + $"""<right_operand xsi:type="EXPR_LEAF"><type>String</type><item xsi:type="C_STRING"><pattern>{Escaped(pattern)}</pattern></item><reference_type>constraint</reference_type></right_operand>"""
+        + $"</expression></{element}>";
+
     /// <summary>An element whose value is the single <paramref name="valueRmType"/> object.</summary>
     public static string Element(string nodeId, string valueRmType = "DV_TEXT", string attributes = "", int lower = 0, int? upper = 1) =>
         Complex("ELEMENT", nodeId, attributes + Single("value", Complex(valueRmType, string.Empty, lower: 1)), lower, upper);
