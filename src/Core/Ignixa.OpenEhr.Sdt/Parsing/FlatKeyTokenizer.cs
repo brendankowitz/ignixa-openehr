@@ -13,7 +13,8 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 /// <summary>
 /// Superpower tokenizer for the FLAT field language. It reads each Unicode scalar once and never fails: a character
 /// that starts no token, text that is not well-formed UTF-16, or a separator past the segment or suffix limit becomes
-/// one terminal invalid token and tokenizing stops there, so no token is built beyond a limit.
+/// one terminal invalid token and tokenizing stops there, so no token is built beyond a limit. Tokenizing also stops
+/// after a <c>:</c> that follows a <c>:</c> or an index, which the grammar always refuses.
 /// <para>
 /// Segments are counted from 1 (the root or <c>ctx</c>); each <c>/</c> before the first <c>|</c> starts another.
 /// Each <c>|</c> starts a suffix. A <c>/</c> after a <c>|</c> is left to the grammar, which refuses it.
@@ -70,7 +71,9 @@ internal sealed class FlatKeyTokenizer(int maxSegments, int maxSuffixes) : Token
 
             WorkUnits++;
             yield return Result.Value(kind, Here(text, start), Here(text, offset));
-            if (IsInvalid(kind))
+
+            // A ':' straight after a ':' or an index is the grammar's refusal, wherever it sits, so nothing past it is read.
+            if (IsInvalid(kind) || (kind == FlatTokenKind.Colon && previous is FlatTokenKind.Colon or FlatTokenKind.Decimal))
             {
                 yield break;
             }

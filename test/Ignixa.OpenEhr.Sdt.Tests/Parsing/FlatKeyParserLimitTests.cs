@@ -125,6 +125,27 @@ public class FlatKeyParserLimitTests
     }
 
     [Fact]
+    public void GivenColonsFarPastWhatAKeyCanHold_WhenParsed_ThenAllocationDoesNotGrowWithTheExcess()
+    {
+        var options = new SdtFormatOptions { MaxKeyLength = 8 * 1024 * 1024 };
+        string[] runs = [":", ":0"];
+        foreach (string unit in runs)
+        {
+            string text = "a" + string.Concat(Enumerable.Repeat(unit, 1024 * 1024));
+            string doubled = "a" + string.Concat(Enumerable.Repeat(unit, 2 * 1024 * 1024));
+            FlatKeyParser.Parse(text, options);
+
+            long allocated = Allocated(() => FlatKeyParser.Parse(text, options));
+            long allocatedDoubled = Allocated(() => FlatKeyParser.Parse(doubled, options));
+
+            Refused(doubled, options).Code.ShouldBe("invalid-index");
+            allocated.ShouldBeLessThan(ColonRunEnvelope);
+            allocatedDoubled.ShouldBeLessThan(ColonRunEnvelope);
+            (allocatedDoubled - allocated).ShouldBeLessThan(256);
+        }
+    }
+
+    [Fact]
     public void GivenKeysFarPastTheSegmentLimit_WhenParsed_ThenAllocationDoesNotGrowWithTheExcess()
     {
         var options = new SdtFormatOptions { MaxKeyLength = 1024 * 1024 };
@@ -162,6 +183,9 @@ public class FlatKeyParserLimitTests
 
     /// <summary>Bytes of a refusal: the result and its issue, independent of the input size.</summary>
     internal const long RefusalEnvelope = 1024;
+
+    /// <summary>Bytes of a refusal reached through at most five tokens: the tokenizer, grammar, token list and exception.</summary>
+    private const long ColonRunEnvelope = 8 * 1024;
 
     /// <summary>Bytes of a refusal after at most 128 segments' tokens (about 50 KiB); the excess input would need several hundred KiB more.</summary>
     internal const long TokenListEnvelope = 128 * 1024;
