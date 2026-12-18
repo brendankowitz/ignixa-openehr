@@ -103,9 +103,14 @@ internal sealed class PublishedFhirPathParser
         return error is null ? chunks : null;
     }
 
-    // On a refused write target, a bad suffix must not hide a preceding meta.security selection: the steps completed
-    // before the refusal, including one appended before a refused second cast or a filter without an element.
-    public static IReadOnlyList<PathStep> ParsedPrefix(string text) => Run(text, 0, chunks: null, PublishedTokenizer()).Steps;
+    public static IReadOnlyList<PathStep> ParsedPrefix(string text) => ParsedPrefix(text, out _);
+
+    // Keep completed steps on a refusal so a malformed suffix does not hide a preceding resource Meta.
+    public static IReadOnlyList<PathStep> ParsedPrefix(string text, out string? error)
+    {
+        (var steps, error) = Run(text, 0, chunks: null, PublishedTokenizer());
+        return steps;
+    }
 
     // One tokenizer per call: the published tokenizer with trivia, so spaces are tokens the dialect can position.
     private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() => FhirPathTokenizer.CreateWithTrivia().TryTokenize;

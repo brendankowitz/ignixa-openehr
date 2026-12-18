@@ -115,6 +115,37 @@ public class SecurityLabelWriteTests
     }
 
     [Theory]
+    [InlineData("", "meta.unknown", true, FhirConnectIssueCodes.FhirSchema)]
+    [InlineData("", "meta.tag.unknown", true, FhirConnectIssueCodes.FhirSchema)]
+    [InlineData("meta", "unknown", true, FhirConnectIssueCodes.FhirSchema)]
+    [InlineData("", "meta.tag[0]", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "$resource.meta.tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "$fhirRoot.meta.tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "#bad.meta.tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "`meta`.tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "(meta).tag", true, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "$resource.metadata.tag", false, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "where(meta='x')", false, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("", "code.unknown", false, FhirConnectIssueCodes.FhirSchema)]
+    [InlineData("", "code.where(text='anything.meta')[0]", false, FhirConnectIssueCodes.FhirPath)]
+    [InlineData("code", "meta.unknown", false, FhirConnectIssueCodes.FhirSchema)]
+    public void GivenARefusedTarget_WhenResolving_ThenOnlyPossibleResourceMetaWithholdsTheOwner(
+        string parent, string path, bool withheld, string refusal)
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var start = parent.Length == 0 ? writer.Root : writer.Resolve(writer.Root, parent, false, LabelOrigin).ShouldNotBeNull();
+
+        writer.Resolve(start, path, false, LabelOrigin).ShouldBeNull();
+
+        _session.Issues.Select(issue => issue.Code).ShouldBe(withheld
+            ? [refusal, FhirConnectIssueCodes.ResourceWithheld]
+            : [refusal]);
+        _session.Issues.ShouldAllBe(issue => issue.MappingName == "label" && issue.Line == 11);
+        (writer.Build() is null).ShouldBe(withheld);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void GivenALabelNestedPastTheDepthBound_WhenWritten_ThenItIsRefusedAndTheBundleStillBuilds(bool alongPath)

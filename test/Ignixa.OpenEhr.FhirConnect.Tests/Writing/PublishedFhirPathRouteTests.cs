@@ -62,6 +62,23 @@ public sealed class PublishedFhirPathRouteTests
     }
 
     [Fact]
+    public void GivenAnAnchoredMetaPathWithAnUnknownMember_WhenResolvingMappingChunks_ThenTheWriterWithholdsTheResource()
+    {
+        var writer = _session.Create("Observation");
+        _session.Write(writer, writer.Root, "status", "final");
+        var spec = FhirPathSpec.Parse("$resource.meta.tag.unknown", out _).ShouldNotBeNull();
+
+        writer.ResolveMappingTarget(writer.Root, spec.Chunks, WriterSession.Origin, cache: null, referenceLeaf: false).ShouldBeNull();
+
+        _session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirSchema, "Observation.meta.tag.unknown"),
+            (FhirConnectIssueCodes.ResourceWithheld, "Observation.meta.tag.unknown"),
+        ]);
+        writer.Build().ShouldBeNull();
+    }
+
+    [Fact]
     public void GivenAnOverflowingLiteral_WhenKeyingAChunk_ThenTheTextIsTheKey()
     {
         new FhirPathChunk("a", "a.where(b=2147483647)").CacheKey(null).ShouldBe("a.where(b='2147483647')");
