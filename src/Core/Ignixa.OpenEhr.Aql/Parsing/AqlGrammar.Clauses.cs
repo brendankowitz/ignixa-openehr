@@ -166,8 +166,7 @@ internal sealed partial class AqlGrammar
     {
         Lexeme token = Current(input);
         Lexeme digits = token.Kind == K.Minus ? Peek(input) : token;
-        if (digits.Kind == K.Number
-            && AqlNumberLiteral.HasExponent(digits.Span.Source.AsSpan(digits.Span.Position.Absolute, digits.Span.Length)))
+        if (IsScientificNumber(digits))
         {
             throw Syntax($"{clause} takes an integer of at least {minimum}; scientific notation is not allowed.", token);
         }
