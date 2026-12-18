@@ -128,6 +128,24 @@ internal sealed class ContributionCommitter
     /// <see cref="IEnforcesTemplateRevisions"/>, and not otherwise (the store would ignore them). <paramref name="systemId"/>
     /// is the tenant's, read once for the command: the one the template check derived the version uids from.
     /// </summary>
+    public Task<OpenEhrResult<ContributionAttempt>> AttemptAsync(
+        TenantId tenantId,
+        string systemId,
+        Guid ehrId,
+        Guid? contributionUid,
+        ResolvedAudit contributionAudit,
+        IReadOnlyList<VersionPlan> plans,
+        IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
+        CancellationToken cancellationToken) =>
+        AttemptAsync(tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, expectedTemplates, beforeSubmit: null, cancellationToken);
+
+    /// <summary>
+    /// As the overload without <paramref name="beforeSubmit"/>, which runs once planning against the store has passed
+    /// (the EHR, its modifiability, every target and preceding version checked, the version uids assigned to the plans'
+    /// copies) and before the contribution is submitted: a problem it returns is the answer, with nothing submitted. So a
+    /// stale or missing target is answered as such, never masked by what the step finds. Null for none.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<ContributionAttempt>> AttemptAsync(
         TenantId tenantId,
         string systemId,
@@ -136,6 +154,7 @@ internal sealed class ContributionCommitter
         ResolvedAudit contributionAudit,
         IReadOnlyList<VersionPlan> plans,
         IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
+        Func<OpenEhrProblem?>? beforeSubmit,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expectedTemplates);
@@ -144,6 +163,11 @@ internal sealed class ContributionCommitter
         if (!contribution.IsSuccess)
         {
             return contribution.Problem;
+        }
+
+        if (beforeSubmit?.Invoke() is { } refused)
+        {
+            return refused;
         }
 
         ContributionWrite write = WithExpectedTemplates(contribution.Value, expectedTemplates);

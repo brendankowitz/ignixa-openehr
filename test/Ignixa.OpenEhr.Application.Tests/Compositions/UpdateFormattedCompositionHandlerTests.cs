@@ -74,6 +74,24 @@ public sealed class UpdateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenAStalePrecedingVersionAndAWriterThatRefuses_WhenUpdated_ThenVersionConflictWithTheLatestRatherThanNotAcceptable()
+    {
+        (EhrView ehr, VersionView first) = await CreateFirstAsync();
+        FormattedCompositionView second = (await UpdateAsync(ehr, first, FlatBody(FlatFields("Second")), new CompositionOutput.None())).Value;
+        var refusing = new RefusingWriteFlatFormat();
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.UpdateHandler(flat: refusing).HandleAsync(
+            new UpdateFormattedCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, FlatBody(FlatFields("Third")), AuditInput.Empty, new CompositionOutput.Flat()),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(second.Version.Uid.Value);
+        refusing.Writes.ShouldBe(0);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenABodyWhoseUidNamesAnotherObject_WhenUpdated_ThenInvalid()
     {
         (EhrView ehr, VersionView first) = await CreateFirstAsync();

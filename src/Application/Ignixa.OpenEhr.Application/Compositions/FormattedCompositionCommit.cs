@@ -18,8 +18,9 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 /// The commit of one composition from a simplified-format body, shared by the create and the update: the body is parsed
 /// once, and every attempt of the <see cref="TemplateCheckedCommit"/> decodes it with the web template of the template
 /// that attempt pinned, plans the composition (copy, uid checks, RM validation), has the template check validate it
-/// against the same pinned template, renders the requested representation from the plan's copy with the uid the commit
-/// assigns, and only then commits. The tenant's system id and one instant of the clock, the codecs' clock for every
+/// against the same pinned template, lets the committer check the EHR and the preceding version, renders the requested
+/// representation from the plan's copy with the uid the commit assigns, and only then submits. The tenant's system id
+/// and one instant of the clock, the codecs' clock for every
 /// attempt (not the commit's stamp), are read once for the command. A representation is answered only with a committed
 /// version, so a conversion failure is never reported after a commit. When the store finds the template changed, the
 /// retry decodes the original body again under the template as it is now: a body that now fails is refused as any body
@@ -120,12 +121,24 @@ internal sealed class FormattedCompositionCommit(
             },
             label: null,
             beforeCommit: null,
-            async (plans, revisions) =>
-            {
-                // The template check has given the plan's copy the uid the commit assigns, so the representation is of
-                // the composition as it will be stored.
-                if (output is not CompositionOutput.None)
+            (plans, revisions) => _committer.AttemptAsync(
+                tenantId,
+                systemId,
+                ehrId,
+                null,
+                plans[0].Audit.Audit,
+                plans,
+                revisions,
+                beforeSubmit: () =>
                 {
+                    // Rendered once the committer has found the EHR and the preceding version as the plan needs them, so a
+                    // missing EHR or a stale version is answered as such; and from the plan's copy with the uid the
+                    // commit assigns, so the representation is of the composition as it will be stored.
+                    if (output is CompositionOutput.None)
+                    {
+                        return null;
+                    }
+
                     OpenEhrResult<CompositionDocument> rendered = attempt!.Render((Composition)plans[0].Data!, webTemplate!, output, cancellationToken);
                     if (!rendered.IsSuccess)
                     {
@@ -133,11 +146,9 @@ internal sealed class FormattedCompositionCommit(
                     }
 
                     document = rendered.Value;
-                }
-
-                return await _committer.AttemptAsync(
-                    tenantId, systemId, ehrId, null, plans[0].Audit.Audit, plans, revisions, cancellationToken);
-            },
+                    return null;
+                },
+                cancellationToken),
             afterRefusedCommit: null,
             cancellationToken);
         return committed.Map(c => new FormattedCompositionView(VersionView.From(c.Writes[0], c.Record.Uid), document, attempt!.Warnings));

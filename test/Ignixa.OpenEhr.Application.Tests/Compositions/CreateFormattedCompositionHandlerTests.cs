@@ -330,6 +330,20 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenAnEhrThatDoesNotExistAndAWriterThatRefuses_WhenCreated_ThenEhrNotFoundAndNothingIsRendered()
+    {
+        _ = await _fixture.ProvisionAsync(OptXml);
+        var refusing = new RefusingWriteFlatFormat();
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(flat: refusing).HandleAsync(
+            new CreateFormattedCompositionCommand(Tenant, Guid.NewGuid(), FlatBody(FlatFields()), AuditInput.Empty, new CompositionOutput.Flat()),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.EhrNotFound>();
+        refusing.Writes.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task GivenTheCallersBytesChangedAfterTheCommandWasBuilt_WhenCreated_ThenTheBodyAsGivenIsCommitted()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -413,23 +427,6 @@ public sealed class CreateFormattedCompositionHandlerTests
         public DateTimeOffset First { get; } = first;
 
         public override DateTimeOffset GetUtcNow() => First + (step * _reads++);
-    }
-
-    /// <summary>Reads FLAT, but refuses every write as unrepresentable.</summary>
-    private sealed class RefusingWriteFlatFormat : IFlatFormat
-    {
-        private readonly FlatFormat _inner = new();
-
-        public int Writes { get; private set; }
-
-        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
-            _inner.Read(input, webTemplate, options);
-
-        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
-        {
-            Writes++;
-            throw new SdtWriteException(new SdtIssue("/", "unrepresentable", "No lossless field representation.", SdtIssueSeverity.Error));
-        }
     }
 
     /// <summary>Reads FLAT, then has the composition name another template, as a format that misreads the body could.</summary>

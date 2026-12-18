@@ -114,7 +114,7 @@ public sealed class FormattedCompositionFixture
             new StructuredFormat(),
             SdtOptions);
 
-    public UpdateFormattedCompositionHandler UpdateHandler(IOpenEhrUnitOfWork? unitOfWork = null) =>
+    public UpdateFormattedCompositionHandler UpdateHandler(IOpenEhrUnitOfWork? unitOfWork = null, IFlatFormat? flat = null) =>
         new(
             App.Store,
             App.Store,
@@ -124,7 +124,7 @@ public sealed class FormattedCompositionFixture
             App.Time,
             App.Templates,
             App.CodeMemberships,
-            new FlatFormat(),
+            flat ?? new FlatFormat(),
             new StructuredFormat(),
             SdtOptions);
 }

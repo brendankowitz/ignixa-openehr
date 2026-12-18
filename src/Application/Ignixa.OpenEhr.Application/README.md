@@ -877,7 +877,8 @@ their `Length` and copies (`ToArray`), so no caller can change them between atte
 `openEHR-TEMPLATE_ID` header value, compared ordinally. The body is parsed once (at most 64 MiB, depth 128); each attempt
 decodes it with the web template of its pinned template (generated and cached within the attempt only), plans and
 validates the composition as the canonical writes do, and renders the output from the copy carrying the uid the commit
-assigns before the commit, so a representation that cannot be produced is refused with nothing committed. The codecs'
+assigns once the committer has checked the EHR and the preceding version (so a missing EHR or a stale version is answered
+as such) and before the commit, so a representation that cannot be produced is refused with nothing committed. The codecs'
 clock is one read of the injected `TimeProvider` for the command, not the commit time.
 
 | Condition | Problem |
