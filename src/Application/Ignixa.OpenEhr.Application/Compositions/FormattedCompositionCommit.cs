@@ -24,8 +24,9 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 /// attempt (not the commit's stamp), are read once for the command. A representation is answered only with a committed
 /// version, so a conversion failure is never reported after a commit. When the store finds the template changed, the
 /// retry decodes the original body again under the template as it is now: a body that now fails is refused as any body
-/// is, and one that decodes to another composition (a different digest of its canonical JSON, taken before the server's
-/// uid) is <see cref="OpenEhrProblem.AlreadyExists"/> with <see cref="SdtRefusals.ChangedMeaning"/>. Holds no state beyond
+/// is, and one that decodes to another composition (a different digest of its canonical JSON, taken before planning and
+/// before the server's uid) is <see cref="OpenEhrProblem.AlreadyExists"/> with <see cref="SdtRefusals.ChangedMeaning"/>,
+/// whether or not planning would accept it. Holds no state beyond
 /// its dependencies.
 /// </summary>
 internal sealed class FormattedCompositionCommit(
@@ -97,23 +98,29 @@ internal sealed class FormattedCompositionCommit(
                     return decoded.Problem;
                 }
 
+                // A retry decodes the same body with the template as it is now; a body that now decodes to another
+                // composition is refused rather than committed with a meaning its client did not send. The meaning is
+                // compared before planning, which could refuse the other composition for a reason of its own.
+                cancellationToken.ThrowIfCancellationRequested();
+                OpenEhrResult<byte[]> meaning = MeaningOf(decoded.Value.Composition);
+                if (!meaning.IsSuccess)
+                {
+                    return meaning.Problem;
+                }
+
+                if (firstMeaning is null)
+                {
+                    firstMeaning = meaning.Value;
+                }
+                else if (!meaning.Value.AsSpan().SequenceEqual(firstMeaning))
+                {
+                    return new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning);
+                }
+
                 OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Composition);
                 if (!planned.IsSuccess)
                 {
                     return planned.Problem;
-                }
-
-                // A retry decodes the same body with the template as it is now; a body that now decodes to another
-                // composition is refused rather than committed with a meaning its client did not send.
-                cancellationToken.ThrowIfCancellationRequested();
-                byte[] meaning = MeaningOf(planned.Value);
-                if (firstMeaning is null)
-                {
-                    firstMeaning = meaning;
-                }
-                else if (!meaning.AsSpan().SequenceEqual(firstMeaning))
-                {
-                    return new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning);
                 }
 
                 (attempt, webTemplate) = (current, decoded.Value.WebTemplate);
@@ -154,8 +161,18 @@ internal sealed class FormattedCompositionCommit(
         return committed.Map(c => new FormattedCompositionView(VersionView.From(c.Writes[0], c.Record.Uid), document, attempt!.Warnings));
     }
 
-    // The SHA-256 of the canonical JSON of the plan's copy of the decoded composition, taken before the template check
-    // gives it the uid the commit assigns: a fixed-size digest of the clinical graph the body decoded to. The copy has a
-    // canonical JSON form (planning made it through one) and is bounded by the read's node and text limits.
-    private static byte[] MeaningOf(VersionPlan plan) => SHA256.HashData(OpenEhrJson.SerializeToUtf8Bytes(plan.Data!));
+    // The SHA-256 of the canonical JSON of the decoded composition, before planning and before the server gives it a uid: a
+    // fixed-size digest of the clinical graph the body decoded to, or the content refusal planning would give a graph
+    // without a canonical JSON form (the serializer's reason, which can quote the content, is not reported).
+    private static OpenEhrResult<byte[]> MeaningOf(Composition composition)
+    {
+        try
+        {
+            return SHA256.HashData(OpenEhrJson.SerializeToUtf8Bytes(composition));
+        }
+        catch (OpenEhrJsonException ex)
+        {
+            return new OpenEhrProblem.Unprocessable([$"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON."]);
+        }
+    }
 }

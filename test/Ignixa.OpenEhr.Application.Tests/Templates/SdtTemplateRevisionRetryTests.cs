@@ -175,6 +175,22 @@ public sealed class SdtTemplateRevisionRetryTests
     }
 
     [Fact]
+    public async Task GivenARetryWhoseDecodeHasAnotherMeaningThatPlanningRefuses_WhenCreating_ThenAConflictRatherThanTheContentRefusal()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        var changing = new SecondReadWithoutLanguageFlatFormat();
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(ReplacingOnce(recorded, Conforming), changing).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning));
+        VersionPlan.NewComposition(changing.SecondRead.ShouldNotBeNull(), AuditInput.Empty).Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>();
+        recorded.Commits.Count.ShouldBe(1);
+        await ShouldHaveStoredNothingAsync(recorded);
+    }
+
+    [Fact]
     public async Task GivenEveryPublicByteAccessorOfTheBodyWrittenOverBetweenAttempts_WhenCreating_ThenTheRetryDecodesTheBodyAsGiven()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);
@@ -298,6 +314,33 @@ public sealed class SdtTemplateRevisionRetryTests
                 (await App.Store.GetVersionedObjectAsync(Tenant, attempted.EhrId, version.VersionedObjectUid, CancellationToken.None)).ShouldBeNull();
             }
         }
+    }
+
+    /// <summary>
+    /// Reads FLAT, but the second read's composition has no language: another composition, which the RM refuses, as a
+    /// template under which a body decodes to an incomplete graph could give.
+    /// </summary>
+    private sealed class SecondReadWithoutLanguageFlatFormat : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+        private int _reads;
+
+        public Composition? SecondRead { get; private set; }
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            if (++_reads == 2)
+            {
+                SecondRead = read.Composition.ShouldNotBeNull();
+                SecondRead.Language = null;
+            }
+
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
     }
 
     /// <summary>
