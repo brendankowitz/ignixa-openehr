@@ -3,11 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using Autofac;
+using Ignixa.OpenEhr.Application.Tags;
 using Ignixa.OpenEhr.Domain.Storage;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,18 +128,49 @@ public sealed class ItemTagEndpointsTests
     }
 
     [Fact]
-    public async Task GivenOversizeChunkedJson_WhenPuttingTags_Then413()
+    public async Task GivenOversizeJsonWithNoContentLength_WhenPuttingTags_ThenFixed413WithoutReplacingTags()
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", "64");
         using HttpClient client = factory.CreateClient();
         (string ehr, string version) = await TargetAsync(client);
-        using var request = new HttpRequestMessage(HttpMethod.Put, TagsPath(ehr, "ehr_status", version))
+        string path = TagsPath(ehr, "ehr_status", version);
+        using HttpResponseMessage initial = await client.SendJsonAsync(HttpMethod.Put, path, """[{"key":"original"}]""");
+        initial.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        using var request = new HttpRequestMessage(HttpMethod.Put, path)
         {
-            Content = new StringContent("[]" + new string(' ', 63), Encoding.UTF8, "application/json"),
+            Content = new StreamContent(new UnknownLengthStream(Encoding.UTF8.GetBytes("[]" + new string(' ', 63)))),
         };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Content.Headers.ContentLength.ShouldBeNull();
         request.Headers.TransferEncodingChunked = true;
         using HttpResponseMessage response = await client.SendAsync(request);
-        response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        (await response.ShouldBeOpenEhrErrorAsync(413)).ShouldBe("Payload Too Large");
+        (await ReadTagsAsync(client, path))[0].GetProperty("key").GetString().ShouldBe("original");
+    }
+
+    [Theory]
+    [InlineData("literal%2Fkey", "literal%252Fkey")]
+    [InlineData("literal%2fkey", "literal%252fkey")]
+    public async Task GivenAnAmbiguousBoundDeleteKey_WhenDeleting_ThenFixed400WithoutDispatch(string key, string segment)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        (string ehr, string version) = await TargetAsync(client);
+        string path = TagsPath(ehr, "ehr_status", version);
+        using HttpResponseMessage put = await client.SendJsonAsync(HttpMethod.Put, path, $$"""[{"key":"{{key}}"},{"key":"plain"}]""");
+        put.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Delete, $"{path}/{segment}");
+        (_, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        errors.ShouldBe(["The tag key cannot be addressed as a single URL path segment."]);
+        requests.OfType<DeleteItemTagCommand>().ShouldBeEmpty();
+
+        using HttpResponseMessage control = await client.SendJsonAsync(HttpMethod.Delete, $"{path}/plain");
+        control.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        requests.OfType<DeleteItemTagCommand>().ShouldHaveSingleItem().Key.ShouldBe("plain");
+        (await ReadTagsAsync(client, path)).EnumerateArray().ShouldHaveSingleItem().GetProperty("key").GetString().ShouldBe(key);
     }
 
     [Fact]

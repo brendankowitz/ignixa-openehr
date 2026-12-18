@@ -142,6 +142,12 @@ internal static class ItemTagEndpoints
         IMediator mediator,
         CancellationToken cancellationToken)
     {
+        // Routing preserves encoded slashes, so the bound value can also look like a literal key.
+        if (key.Contains("%2F", StringComparison.OrdinalIgnoreCase))
+        {
+            return Problem(new OpenEhrProblem.Invalid(["The tag key cannot be addressed as a single URL path segment."]));
+        }
+
         OpenEhrResult<Guid> ehrId = route.Validate();
         if (!ehrId.IsSuccess)
         {

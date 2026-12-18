@@ -477,7 +477,9 @@ PUT accepts an array of up to 100 `UPDATE_ITEM_TAG` objects, each with a string 
 properties, nulls and wrong JSON types return 400; the server supplies `target` and `owner_id` in responses. Both are
 references in the `local` namespace. The target id identifies the container (`HIER_OBJECT_ID`) or version
 (`OBJECT_VERSION_ID`); the owner id is the EHR's `HIER_OBJECT_ID`. Absent `value` and `target_path` are omitted.
-Tag keys are case-sensitive. RM read/write tag headers are not part of this feature.
+Tag keys are case-sensitive. DELETE returns 400 if the bound key contains literal `%2F` (either case): routing
+preserves encoded slashes, so the key is ambiguous and is not decoded again. These tags can still be stored, replaced,
+or removed using whole-list PUT. RM read/write tag headers are not part of this feature.
 
 ### Representations
 
