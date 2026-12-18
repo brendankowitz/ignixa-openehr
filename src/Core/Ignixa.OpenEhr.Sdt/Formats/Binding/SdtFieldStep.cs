@@ -17,8 +17,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 /// <param name="Index">The index, explicit or from an array position.</param>
 /// <param name="IsIndexImplied">True when <paramref name="Index"/> came from a STRUCTURED array position, not <c>:i</c>.</param>
 /// <param name="Span">The segment in the decoded property name it came from.</param>
+/// <param name="IndexSpan">The <c>:i</c> index in that name, or an empty span at the segment's end when there is none.</param>
 /// <param name="Ordinal">The property visit it came from.</param>
-internal sealed record SdtFieldStep(string Name, bool IsRmAttribute, int? Index, bool IsIndexImplied, SdtSpan Span, int Ordinal)
+internal sealed record SdtFieldStep(string Name, bool IsRmAttribute, int? Index, bool IsIndexImplied, SdtSpan Span, SdtSpan IndexSpan, int Ordinal)
 {
     /// <summary>Returns the step as a key would spell it, with an implied index written like an explicit one.</summary>
     public override string ToString() =>

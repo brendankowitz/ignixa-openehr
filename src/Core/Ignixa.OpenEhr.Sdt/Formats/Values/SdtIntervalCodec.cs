@@ -1,0 +1,154 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Collections.Frozen;
+using System.Collections.Immutable;
+using Ignixa.OpenEhr.Rm;
+
+namespace Ignixa.OpenEhr.Sdt.Formats.Values;
+
+/// <summary>
+/// The descriptors of <c>DV_INTERVAL&lt;T&gt;</c> and <c>REFERENCE_RANGE&lt;T&gt;</c> (design section 4). The bounds
+/// <c>/lower</c> and <c>/upper</c> (a sub-path, or the interval's bound template nodes) are read by the descriptor of the
+/// logical <c>T</c>, which the slot fixes; the flags are <c>|lower_unbounded</c>, <c>|upper_unbounded</c>,
+/// <c>|lower_included</c> and <c>|upper_included</c>. A side is unbounded exactly when it has no bound: an unbounded side
+/// with a bound is a <c>conflict</c>, a bounded side without one is <c>missing-required</c>. A side's unbounded flag
+/// defaults to false, its included flag to true when bounded and false when unbounded (the RM requires an unbounded
+/// side not to be included), and only a deviation is written, false included. A reference range carries
+/// <c>/meaning</c> (text or coded) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
+/// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type.
+/// </summary>
+internal static class SdtIntervalCodec
+{
+    private const string LowerUnbounded = "|lower_unbounded";
+    private const string UpperUnbounded = "|upper_unbounded";
+    private const string LowerIncluded = "|lower_included";
+    private const string UpperIncluded = "|upper_included";
+    private const string Lower = "lower";
+    private const string Upper = "upper";
+    private const string Meaning = "meaning";
+    private const string Range = "range";
+
+    private static readonly SdtValueShape IntervalShape = new([LowerUnbounded, UpperUnbounded, LowerIncluded, UpperIncluded], [Lower, Upper]);
+    private static readonly SdtValueShape ReferenceRangeShape = IntervalShape.With([], [Meaning]);
+
+    private static readonly FrozenSet<string> IntervalMembers =
+        FrozenSet.Create(StringComparer.Ordinal, "lower", "upper", "lower_unbounded", "upper_unbounded", "lower_included", "upper_included");
+
+    private static readonly FrozenSet<string> ReferenceRangeMembers = FrozenSet.Create(StringComparer.Ordinal, "meaning", "range");
+
+    public static object ReadInterval(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
+    {
+        input.Expect(IntervalShape);
+        object interval = slot.Storage!.Create();
+        ReadBounds(interval, slot, input, levels: 1, scope);
+        return interval;
+    }
+
+    public static object ReadReferenceRange(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
+    {
+        input.Expect(ReferenceRangeShape);
+        object range = slot.Storage!.Create();
+        if (input.Child(Meaning, Meaning) is { } meaning)
+        {
+            SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
+            slot.Storage.FindAttribute(Meaning)!.Set(range, SdtValueCodec.Read(meaning, meaningSlot, scope));
+        }
+
+        SdtValueSlot intervalSlot = slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>");
+        object interval = intervalSlot.Storage!.Create();
+        ReadBounds(interval, intervalSlot, input, levels: 2, scope);
+        slot.Storage.FindAttribute(Range)!.Set(range, interval);
+        return range;
+    }
+
+    public static bool WriteInterval(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at) =>
+        IsGeneric(value, "DV_INTERVAL", out RmTypeInfo? info)
+        && writer.OnlyHandled(value, IntervalMembers)
+        && WriteBounds(value, info, slot, writer, at);
+
+    /// <summary>Writes a reference range; one without a range cannot be carried, since a read always creates it.</summary>
+    public static bool WriteReferenceRange(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
+    {
+        if (!IsGeneric(value, "REFERENCE_RANGE", out RmTypeInfo? info) || !writer.OnlyHandled(value, ReferenceRangeMembers)
+            || info.FindAttribute(Range)!.Get(value) is not { } interval
+            || !IsGeneric(interval, "DV_INTERVAL", out RmTypeInfo? intervalInfo) || !writer.OnlyHandled(interval, IntervalMembers))
+        {
+            return false;
+        }
+
+        SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
+        writer.Value(at.Then(Meaning, false), info.FindAttribute(Meaning)!.Get(value), meaningSlot);
+        return WriteBounds(interval, intervalInfo, slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>"), writer, at);
+    }
+
+    /// <summary>The logical type of the bounds: the slot's generic argument (<c>DV_QUANTITY</c> of <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>).</summary>
+    private static string BoundType(SdtValueSlot slot) => slot.LogicalType[(slot.LogicalType.IndexOf('<', StringComparison.Ordinal) + 1)..^1];
+
+    private static void ReadBounds(object interval, SdtValueSlot slot, SdtValueInput input, int levels, SdtValueScope scope)
+    {
+        RmTypeInfo storage = slot.Storage!;
+        ReadSide(interval, storage, slot, input, Lower, LowerUnbounded, LowerIncluded, levels, scope);
+        ReadSide(interval, storage, slot, input, Upper, UpperUnbounded, UpperIncluded, levels, scope);
+    }
+
+    private static void ReadSide(
+        object interval, RmTypeInfo storage, SdtValueSlot slot, SdtValueInput input, string side, string unboundedKey, string includedKey, int levels, SdtValueScope scope)
+    {
+        object? bound = null;
+        string attribute = levels == 2 ? Range + "/" + side : side;
+        if (input.Child(side, attribute, levels) is { } boundInput)
+        {
+            SdtValueSlot boundSlot = slot.Member(side, BoundType(slot)) with { Node = boundInput.Node, Constraint = boundInput.Constraint };
+            bound = SdtValueCodec.Read(boundInput, boundSlot, scope);
+        }
+
+        bool unbounded = SdtScalars.Boolean(input, unboundedKey, scope) ?? false;
+        if (unbounded && bound is not null)
+        {
+            throw input.Conflict(Math.Max(input.Field(unboundedKey)!.Ordinal, input.Child(side, attribute, levels)!.Ordinal));
+        }
+
+        if (!unbounded && bound is null)
+        {
+            throw input.Missing();
+        }
+
+        storage.FindAttribute(side)!.Set(interval, bound);
+        storage.FindAttribute(side + "_unbounded")!.Set(interval, unbounded);
+        storage.FindAttribute(side + "_included")!.Set(interval, SdtScalars.Boolean(input, includedKey, scope) ?? !unbounded);
+    }
+
+    /// <summary>Writes both sides; a side whose bound and unbounded flag disagree cannot be read back and needs a fragment.</summary>
+    private static bool WriteBounds(object interval, RmTypeInfo info, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at) =>
+        WriteSide(interval, info, slot, Lower, writer, at) && WriteSide(interval, info, slot, Upper, writer, at);
+
+    private static bool WriteSide(object interval, RmTypeInfo info, SdtValueSlot slot, string side, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
+    {
+        object? bound = info.FindAttribute(side)!.Get(interval);
+        bool unbounded = (bool)info.FindAttribute(side + "_unbounded")!.Get(interval)!;
+        bool included = (bool)info.FindAttribute(side + "_included")!.Get(interval)!;
+        if (unbounded != bound is null)
+        {
+            return false;
+        }
+
+        writer.Value(at.Then(side, false), bound, slot.Member(side, BoundType(slot)));
+        if (unbounded)
+        {
+            writer.Boolean(at, side + "_unbounded", true);
+        }
+
+        if (included == unbounded)
+        {
+            writer.Boolean(at, side + "_included", included);
+        }
+
+        return true;
+    }
+
+    private static bool IsGeneric(object value, string genericName, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out RmTypeInfo? info) =>
+        RmTypeRegistry.TryGetByClrType(value.GetType(), out info) && info.RmGenericName == genericName;
+}

@@ -329,7 +329,8 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
 
             bool implied = state.Field.IsIndexImplied(position);
             int? index = repeats ? Required(segment, at) : Prohibited(segment, implied, at);
-            tail.Add(new SdtFieldStep(segment.Name, segment.IsRmAttribute, index, implied, segment.Span, state.Field.OrdinalOf(position + 1)));
+            SdtSpan indexSpan = segment.IndexSpan ?? new SdtSpan(segment.Span.End, 0);
+            tail.Add(new SdtFieldStep(segment.Name, segment.IsRmAttribute, index, implied, segment.Span, indexSpan, state.Field.OrdinalOf(position + 1)));
             type = reached;
         }
 
