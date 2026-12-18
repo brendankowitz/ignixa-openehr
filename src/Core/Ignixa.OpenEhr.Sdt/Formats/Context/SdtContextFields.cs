@@ -22,6 +22,7 @@ internal sealed class SdtContextFields
     private static readonly SdtValueShape Bare = new([SdtValueShape.Bare], []);
 
     private readonly Dictionary<string, SortedDictionary<int, List<SdtStagedContextField>>> _families = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _lowest = new(StringComparer.Ordinal);
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
     private readonly SdtLedger _ledger;
 
@@ -33,15 +34,22 @@ internal sealed class SdtContextFields
         {
             SortedDictionary<int, List<SdtStagedContextField>> indices = _families.TryGetValue(field.Name, out var known) ? known : _families[field.Name] = [];
             (indices.TryGetValue(field.Index ?? Unindexed, out var members) ? members : indices[field.Index ?? Unindexed] = []).Add(field);
+            _lowest[field.Name] = _lowest.TryGetValue(field.Name, out int lowest) ? Math.Min(lowest, field.Ordinal) : field.Ordinal;
         }
     }
 
     /// <summary>Returns whether family <paramref name="name"/> was supplied.</summary>
     public bool Has(string name) => _families.ContainsKey(name);
 
-    /// <summary>Returns the lowest property visit of family <paramref name="name"/>, or <see langword="null"/> when it was not supplied.</summary>
-    public int? Ordinal(string name) =>
-        _families.TryGetValue(name, out var indices) ? indices.Values.SelectMany(fields => fields).Min(field => field.Ordinal) : null;
+    /// <summary>
+    /// Returns the lowest property visit of family <paramref name="name"/>, or <see langword="null"/> when it was not
+    /// supplied: one charged lookup, as every shadowed slot of every locatable asks for it.
+    /// </summary>
+    public int? Ordinal(string name)
+    {
+        _ledger.ChargeWork(1);
+        return _lowest.TryGetValue(name, out int lowest) ? lowest : null;
+    }
 
     /// <summary>Returns the indices any of <paramref name="names"/> was supplied at, ascending (staging checked they are dense).</summary>
     public IReadOnlyList<int> Indices(params string[] names) =>
