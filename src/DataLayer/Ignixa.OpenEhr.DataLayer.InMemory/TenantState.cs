@@ -64,10 +64,11 @@ internal sealed class TenantState
 
     // Physical delete (IPhysicalDelete). The tombstone of each purged EHR, by EHR id; every versioned object uid a purge
     // removed, with its EHR, its kind and the tombstone of the purge that removed it; both are reserved ids, never created
-    // again. And every source key digest a tombstone keeps. Tombstones are never removed, so these only grow.
+    // again. And the HMAC of every source key digest a tombstone keeps, indexed by the key id it was made with, so a lookup
+    // costs one HMAC and one set lookup per retained key id. Tombstones are never removed, so these only grow.
     private readonly Dictionary<Guid, PurgeTombstone> _purgedEhrs = [];
     private readonly Dictionary<Guid, (Guid EhrId, VersionedObjectKind Kind, PurgeTombstone Tombstone)> _purgedObjects = [];
-    private readonly HashSet<SourceKeyDigest> _tombstonedSources = [];
+    private readonly Dictionary<string, HashSet<string>> _tombstonedSources = new(StringComparer.Ordinal);
 
     public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
     {
@@ -673,9 +674,9 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            foreach (string keyId in _tombstonedSources.Select(digest => digest.KeyId).Distinct(StringComparer.Ordinal))
+            foreach ((string keyId, HashSet<string> hmacs) in _tombstonedSources)
             {
-                if (_tombstonedSources.Contains(digester.Digest(tenantId, key, keyId)))
+                if (hmacs.Contains(digester.Digest(tenantId, key, keyId).Hmac))
                 {
                     return true;
                 }
@@ -867,7 +868,16 @@ internal sealed class TenantState
             _associations.Remove(association);
         }
 
-        _tombstonedSources.UnionWith(tombstone.SourceKeys);
+        foreach (SourceKeyDigest digest in tombstone.SourceKeys)
+        {
+            if (!_tombstonedSources.TryGetValue(digest.KeyId, out HashSet<string>? hmacs))
+            {
+                hmacs = new HashSet<string>(StringComparer.Ordinal);
+                _tombstonedSources.Add(digest.KeyId, hmacs);
+            }
+
+            hmacs.Add(digest.Hmac);
+        }
         if (target.IsEhr)
         {
             _ehrs.Remove(target.EhrId);

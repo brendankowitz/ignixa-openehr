@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Tags;
 
@@ -44,10 +45,65 @@ public sealed class InMemoryPhysicalDeleteTests
         store.TaggedTargets(Tenant).ShouldBe([otherTarget]);
     }
 
+    [Fact]
+    public async Task GivenDigestsUnderTwoKeys_WhenASourceIsChecked_ThenItIsDigestedOncePerRetainedKeyId()
+    {
+        var keys = new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey);
+        var digester = new CountingDigester(new HmacSourceKeyDigester(keys));
+        var store = new InMemoryOpenEhrStore(digester, TimeProvider.System);
+        Guid ehrId = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+        for (int i = 0; i < 6; i++)
+        {
+            var composition = Guid.NewGuid();
+            await CommitAsyncWithSource(store, ehrId, composition, OpenEhrTestWrites.SourceVersion($"obs-{i}", "1"));
+            if (i == 3)
+            {
+                keys.Rotate(TestPurgeKeyProvider.SecondKey);
+            }
+
+            (await store.PurgeAsync(Tenant, PurgeTarget.Composition(ehrId, composition), Audit, 100, CancellationToken.None))
+                .ShouldBeOfType<PurgeResult.Purged>();
+        }
+
+        digester.KeyedDigests.Clear();
+
+        (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-99").Resource, CancellationToken.None)).ShouldBeFalse();
+
+        digester.KeyedDigests.Order(StringComparer.Ordinal).ShouldBe([TestPurgeKeyProvider.FirstKey.KeyId, TestPurgeKeyProvider.SecondKey.KeyId]);
+        (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-5").Resource, CancellationToken.None)).ShouldBeTrue();
+        (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-0").Resource, CancellationToken.None)).ShouldBeTrue();
+    }
+
+    private static async Task CommitAsyncWithSource(InMemoryOpenEhrStore store, Guid ehrId, Guid composition, SourceVersionKey source) =>
+        (await store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.CreateComposition(ehrId, composition, OpenEhrTestRm.At(1)),
+            OpenEhrTestWrites.Ingestion(source, ehrId, composition),
+            CancellationToken.None)).ShouldBeOfType<Domain.Storage.CommitResult.Committed>();
+
     private static async Task CommitAsync(InMemoryOpenEhrStore store, Domain.Storage.ContributionWrite contribution) =>
         (await store.CommitAsync(Tenant, contribution, null, CancellationToken.None)).ShouldBeOfType<Domain.Storage.CommitResult.Committed>();
 
     private static async Task TagAsync(InMemoryOpenEhrStore store, Guid ehrId, ItemTagTarget target) =>
         (await store.ReplaceAsync(Tenant, ehrId, target, [new ItemTag("k", "v", null)], CancellationToken.None))
             .ShouldBeOfType<ItemTagResult.TagList>();
+
+    // Records the key id of every keyed digest (the lookup's HMACs), passing every call on.
+    private sealed class CountingDigester(ISourceKeyDigester inner) : ISourceKeyDigester
+    {
+        public List<string> KeyedDigests { get; } = [];
+
+        public string? CurrentKeyId(TenantId tenantId) => inner.CurrentKeyId(tenantId);
+
+        public SourceKeyDigest Digest(TenantId tenantId, SourceResourceKey key) => inner.Digest(tenantId, key);
+
+        public SourceKeyDigest Digest(TenantId tenantId, SourceResourceKey key, string keyId)
+        {
+            KeyedDigests.Add(keyId);
+            return inner.Digest(tenantId, key, keyId);
+        }
+
+        public bool Matches(TenantId tenantId, SourceResourceKey key, SourceKeyDigest digest) => inner.Matches(tenantId, key, digest);
+    }
 }
