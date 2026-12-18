@@ -20,14 +20,15 @@ namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 /// <summary>
 /// Contract of the optional <see cref="IPhysicalDelete"/> capability: the physical-delete closure of an EHR or a
 /// composition, the tombstone, idempotence, reserved ids, the refusals (not found, a pending receipt, the bound), the
-/// purge keys, tenant isolation, and races with the writes that could resurrect or leak purged data. A DataLayer subscribes
+/// purge keys, tenant isolation, and races with the writes that could resurrect or leak purged data; and (the ingestion
+/// part of this class) the store's refusal to ingest an erased FHIR source again. A DataLayer subscribes
 /// (subclasses this suite) once its unit of work implements the capability, and every test then fails if it does not;
 /// the store must also implement the item tag and directory capabilities, whose rows the closure removes. The store is
 /// built over the suite's <see cref="TestPurgeKeyProvider"/> (<see cref="AllocateStoresAsync(IPurgeKeyProvider)"/>), which a
 /// test may rotate or empty. The race cases start two operations together, released by one barrier with a swept start
 /// offset, and assert the terminal state is one a serial order of the two would leave.
 /// </summary>
-public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
+public abstract partial class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
 {
     // Each race test runs this many independent races (fresh data each).
     private const int RaceIterations = 50;
@@ -1031,13 +1032,13 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
 
     // An EHR whose subject link is the FHIR Patient link ingestion writes (scheme fhir, party type PERSON, the source's
     // base URL as the namespace).
-    private static ContributionWrite PatientEhr(Guid ehrId, Guid statusUid) =>
+    private static ContributionWrite PatientEhr(Guid ehrId, Guid statusUid, SubjectKey? patient = null) =>
         TestWrites.Contribution(
             ehrId,
             TestRm.At(0),
             [
                 TestWrites.CreateEhrStatusVersion(
-                    statusUid, Patient, TestRm.At(0), scheme: SubjectLinkIdentity.FhirPatientScheme, partyType: SubjectLinkIdentity.FhirPatientPartyType),
+                    statusUid, patient ?? Patient, TestRm.At(0), scheme: SubjectLinkIdentity.FhirPatientScheme, partyType: SubjectLinkIdentity.FhirPatientPartyType),
             ],
             new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0)));
 

@@ -80,7 +80,7 @@ public sealed class InMemoryOpenEhrStore :
             state =>
             {
                 ArgumentNullException.ThrowIfNull(contribution);
-                return state.Commit(contribution, ingestion);
+                return state.Commit(tenantId, contribution, ingestion, _digester);
             },
             cancellationToken);
 
@@ -355,7 +355,7 @@ public sealed class InMemoryOpenEhrStore :
                 ArgumentNullException.ThrowIfNull(key);
                 ArgumentNullException.ThrowIfNull(errorMessage);
                 ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
-                return state.RecordFailure(key, errorMessage, maxAttempts);
+                return state.RecordFailure(tenantId, key, errorMessage, maxAttempts, _digester);
             },
             cancellationToken);
 

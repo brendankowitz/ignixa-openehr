@@ -75,7 +75,7 @@ internal sealed class TenantState
     private int _ownerScanReceiptsVisited;
     private int _lastOwnerTrackingSize;
 
-    public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
+    public CommitResult Commit(TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, ISourceKeyDigester digester)
     {
         lock (_gate)
         {
@@ -93,6 +93,14 @@ internal sealed class TenantState
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
             ValidateExpectedTemplates(contribution, versions);
+
+            // IPhysicalDelete: an erased FHIR source is refused before every precondition, so the refusal is terminal.
+            CommitResult? purged = CheckPurgedSource(tenantId, contribution, ingestion, versions, digester);
+            if (purged is not null)
+            {
+                return purged;
+            }
+
             // The SQL Server store's order. A commit that states a subject (ContributionWrite.ExpectedSubject, F165): the
             // EHR's existence, then the subject link, then the contribution uid. One that states none keeps the duplicate
             // contribution uid first, then the EHR's existence. Every other precondition follows.
@@ -539,10 +547,16 @@ internal sealed class TenantState
         }
     }
 
-    public SourceReceipt RecordFailure(SourceVersionKey key, string errorMessage, int maxAttempts)
+    // A failure of an erased source version is never recorded (IPhysicalDelete): no receipt brings its raw key back.
+    public SourceReceipt RecordFailure(TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, ISourceKeyDigester digester)
     {
         lock (_gate)
         {
+            if (MatchesVersion(tenantId, key, digester))
+            {
+                throw new SourcePurgedException();
+            }
+
             SourceReceipt? existing = _receipts.GetValueOrDefault(key);
             if (existing?.State == ReceiptState.Committed)
             {
@@ -680,24 +694,19 @@ internal sealed class TenantState
         }
     }
 
-    // The key is digested once per key id among the kept digests, so a digest kept from before a key rotation still
-    // matches; a key id the provider no longer has throws (fail closed). Without a kept digest, no key is needed.
     public bool IsSourceTombstoned(TenantId tenantId, SourceResourceKey key, ISourceKeyDigester digester)
     {
         lock (_gate)
         {
-            return _tombstoneDigests.Matches(keyId => [digester.Digest(tenantId, key, keyId).Hmac]);
+            return MatchesResource(tenantId, key, digester);
         }
     }
 
-    // The version digest or the resource digest, each made once per key id among the kept digests (the two kinds share the
-    // per-key-id sets: their HMAC inputs are domain-separated, so neither can match the other).
     public bool IsSourceVersionTombstoned(TenantId tenantId, SourceVersionKey key, ISourceKeyDigester digester)
     {
         lock (_gate)
         {
-            return _tombstoneDigests.Matches(
-                keyId => [digester.Digest(tenantId, key, keyId).Hmac, digester.Digest(tenantId, key.Resource, keyId).Hmac]);
+            return MatchesVersion(tenantId, key, digester);
         }
     }
 
@@ -1021,6 +1030,43 @@ internal sealed class TenantState
         order = order != 0 ? order : string.CompareOrdinal(x.Resource.LogicalId, y.Resource.LogicalId);
         return order != 0 ? order : string.CompareOrdinal(x.VersionId, y.VersionId);
     }
+
+    // IPhysicalDelete, ingestion enforcement, in its documented order: the receipt (its version or resource digest), the
+    // ingested source of a write without a receipt (its resource digest), then, for a FHIR writer's new EHR, the FHIR
+    // Patient its captured EHR_STATUS links (as the purge derives it). A contribution without those markers is not checked,
+    // so it needs no key.
+    private CommitResult? CheckPurgedSource(
+        TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, List<StoredVersion> versions, ISourceKeyDigester digester)
+    {
+        if (ingestion is not null && MatchesVersion(tenantId, ingestion.Receipt, digester))
+        {
+            return new CommitResult.SourcePurged(ingestion.Receipt.Resource);
+        }
+
+        if (contribution.IngestedSource is { } source && MatchesResource(tenantId, source, digester))
+        {
+            return new CommitResult.SourcePurged(source);
+        }
+
+        bool fromFhirWriter = ingestion is not null || contribution.IngestedSource is not null || contribution.ExpectedSubjectLink is not null;
+        return fromFhirWriter
+            && contribution.NewEhr is not null
+            && versions[NewEhrStatusIndex(contribution)].SubjectLink?.FhirPatientSource is { } patient
+            && MatchesResource(tenantId, patient, digester)
+                ? new CommitResult.SourcePurged(patient)
+                : null;
+    }
+
+    // The key is digested once per key id among the kept digests, so a digest kept from before a key rotation still
+    // matches; a key id the provider no longer has throws (fail closed). Without a kept digest, no key is needed.
+    private bool MatchesResource(TenantId tenantId, SourceResourceKey key, ISourceKeyDigester digester) =>
+        _tombstoneDigests.Matches(keyId => [digester.Digest(tenantId, key, keyId).Hmac]);
+
+    // The version digest or the resource digest, each made once per key id among the kept digests (the two kinds share the
+    // per-key-id sets: their HMAC inputs are domain-separated, so neither can match the other).
+    private bool MatchesVersion(TenantId tenantId, SourceVersionKey key, ISourceKeyDigester digester) =>
+        _tombstoneDigests.Matches(
+            keyId => [digester.Digest(tenantId, key, keyId).Hmac, digester.Digest(tenantId, key.Resource, keyId).Hmac]);
 
     // Programmer errors, so they throw before any precondition is looked at.
     private void ValidateAssociation(ContributionWrite contribution, IngestionWrite? ingestion)

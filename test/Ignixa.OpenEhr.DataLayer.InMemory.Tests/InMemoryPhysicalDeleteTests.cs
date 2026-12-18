@@ -105,6 +105,43 @@ public sealed class InMemoryPhysicalDeleteTests
     }
 
     [Fact]
+    public async Task GivenManyTombstoneDigests_WhenIngestionsAndFailuresAreChecked_ThenTheyAreDigestedOncePerKindAndKeyIdAndNoDigestIsEnumerated()
+    {
+        var keys = new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey);
+        var digester = new CountingDigester(new HmacSourceKeyDigester(keys));
+        var store = new InMemoryOpenEhrStore(digester, TimeProvider.System);
+        Guid ehrId = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+        for (int i = 0; i < 20; i++)
+        {
+            var composition = Guid.NewGuid();
+            await CommitAsyncWithSource(store, ehrId, composition, OpenEhrTestWrites.SourceVersion($"obs-{i}", "1"));
+            if (i == 10)
+            {
+                keys.Rotate(TestPurgeKeyProvider.SecondKey);
+            }
+
+            (await store.PurgeAsync(Tenant, PurgeTarget.Composition(ehrId, composition), Audit, 100, CancellationToken.None))
+                .ShouldBeOfType<PurgeResult.Purged>();
+        }
+
+        digester.KeyedDigests.Clear();
+        var fresh = Guid.NewGuid();
+        await CommitAsyncWithSource(store, ehrId, fresh, OpenEhrTestWrites.SourceVersion("obs-99", "1"));
+
+        // A receipt is checked by its version and resource digests under each of the two retained key ids.
+        digester.KeyedDigests.Count.ShouldBe(4);
+        (await store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.CreateComposition(ehrId, Guid.NewGuid(), OpenEhrTestRm.At(3)),
+            OpenEhrTestWrites.Ingestion(OpenEhrTestWrites.SourceVersion("obs-4", "2")),
+            CancellationToken.None)).ShouldBe(new Domain.Storage.CommitResult.SourcePurged(OpenEhrTestWrites.SourceVersion("obs-4").Resource));
+        await Should.ThrowAsync<SourcePurgedException>(
+            () => store.RecordFailureAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-15", "3"), "refused", 3, CancellationToken.None));
+        store.TombstoneDigestEnumerations(Tenant).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task GivenManyReceiptsAndAPurgeWithNoCandidateSource_WhenItRuns_ThenOwnerDiscoveryVisitsNoReceiptAndTracksNothing()
     {
         var store = new InMemoryOpenEhrStore(new HmacSourceKeyDigester(new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey)), TimeProvider.System);
@@ -177,7 +214,11 @@ public sealed class InMemoryPhysicalDeleteTests
             return inner.Digest(tenantId, key, keyId);
         }
 
-        public SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId) => inner.Digest(tenantId, key, keyId);
+        public SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId)
+        {
+            KeyedDigests.Add(keyId);
+            return inner.Digest(tenantId, key, keyId);
+        }
 
         public bool Matches(TenantId tenantId, SourceResourceKey key, SourceKeyDigest digest) => inner.Matches(tenantId, key, digest);
     }
