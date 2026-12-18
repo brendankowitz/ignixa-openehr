@@ -40,6 +40,26 @@ When an offset-bearing stored `DV_DATE_TIME` is evaluated chronologically (a com
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
+### Numeric population counts (schema 5)
+
+The fact plan requires **both `READ_COMMITTED_SNAPSHOT` ON and a session known to be at `READ COMMITTED`**. The executor does not change either setting or take a tenant reader lock. With default locking `READ COMMITTED`, another isolation level or no affirmative capability result, it runs the original typed JSON query. A metadata-only check routes the command; the fact statement checks again rather than trusting a previous connection or setting. Changing RCSI requires other connections to leave the database. A forced disconnect cannot carry an in-flight statement across the change, and a reconnected command must pass its own check.
+
+Only this shape qualifies (variable names, literal archetype and node IDs, comparison and threshold may vary):
+
+```sql
+SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c
+CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.blood_pressure.v2]
+WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >= 140
+```
+
+The EHR is unscoped; COMPOSITION and OBSERVATION must be named. The only projection is `COUNT(*)` (alias allowed), without `DISTINCT` or `TOP`. The single, non-negated comparison uses `=`, `!=`, `<`, `<=`, `>` or `>=` and an exact numeric literal or parameter. All four node predicates and the observation archetype are literal IDs. No additional predicates, classes, historical selectors, functions or other tails qualify. Ordinary admission, paging and result limits still apply.
+
+One statement snapshot covers dictionary resolution (tenant, hash, binary path and byte length), coverage, markers, matches and visibility. It counts each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any incomplete latest live COMPOSITION in the tenant or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the typed JSON evaluator. That evaluator, not the marker, decides refusal.
+
+The fact key does not prove the number of matching COMPOSITION ancestors. The statement also checks the tenant's Node rows for a root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not). Any such row conservatively selects JSON. **Cost:** this structural check can scan the tenant's Nodes even when the JSON branch does no work; schema 5 has no narrow structural coverage flag. The small-fixture plan is not a population latency result.
+
+### Aggregation and limits
+
 `SUM` and `AVG` are exact in that domain and ignore missing values; over no values they return `null` and `COUNT` returns 0. SQL Server sums the integer parts and the fractions separately, so totals never overflow and SQL `AVG` is never used. The materializer returns `AVG` only when the exact mean has at most 18 decimal places, never rounding it, and either result only when it fits 28 significant digits. A path that also yields a string, date-time, Boolean, object or array, or an unsupported number, returns `NotSupported` for the whole query.
 
 `SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.
@@ -131,6 +151,8 @@ The compiler emits the statement-local `OPTION (MAXDOP 1)` only for an ordinary 
 ## Upgrading to schema version 5
 
 Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFact`, `ObjectVersion.NumericFactsComplete`). In the same transaction, after the script and before recording version 5 in the ledger, the deployer backfills every live composition version stored earlier, current and historical. It derives each version's node rows and facts from its stored canonical JSON with the contribution writer's own traversal. A version with no node rows gets the derived ones; a version that has node rows must already hold exactly the derived tree. It then writes the facts, checks the persisted facts against the derived ones, and only then marks the version complete.
+
+**Physical-delete closure:** m1-08c defines the contract. m1-09b must remove each affected version's `NumericFact` rows before their parent `Node` rows in the same audited transaction, for composition and whole-EHR deletion. Logical deletion and supersession retain historical facts. This change does not implement physical deletion.
 
 - **Stop the service first.** Stop every instance of the service and any other process that uses the store, readers as well as writers, for the whole deployment, and start only the new release afterwards; never run instances of different versions against the database. The schema deployment lock coordinates deployers, not the service. Migration 5's DDL takes schema-modification locks on the tables it changes and holds them until the deployment commits or rolls back, and those block every query on those tables, including GET and AQL reads and row-versioned (snapshot or read-committed-snapshot) readers, which still need a schema-stability lock. The backfill also takes each tenant's exclusive write lock as it reaches the tenant and keeps it until the deployment ends. A service left running therefore stalls for the whole deployment rather than failing fast. A large store takes correspondingly long; reads are bounded to pages of at most 256 versions whose stored data totals at most 8 MiB (only a page's first version may be larger alone), and writes to batches of at most 33,554,432 characters of derived rows (a larger version is written alone).
 - **All or nothing.** The backfill reads every version before it decides. When any version is refused, or any live composition version is still incomplete afterwards, it throws `InvalidOperationException` and the whole deployment rolls back: no version 5 ledger row, no new table or column, and no node row or fact is kept. Only after that rollback is the database usable again, at its previous version and by the previous release; it is never usable during the deployment.

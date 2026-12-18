@@ -14,7 +14,8 @@ using Microsoft.Data.SqlClient;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
-/// Runs AQL over the SQL Server node index (<c>dbo.Node</c>) of one tenant, in one read-only statement.
+/// Runs AQL over one tenant's node index and numeric facts. One read-only statement reads tenant data;
+/// an eligible numeric count may first check database and session metadata on the same connection.
 /// </summary>
 /// <remarks>
 /// The query is compiled before any connection is resolved, so an unsupported query, an empty window or an
@@ -34,13 +35,20 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly SqlServerAqlOptions _options;
     private readonly AqlAdmissionLimiter _admissionLimiter;
+    private readonly bool _jsonOnly;
 
     /// <summary>Initializes a new instance of the <see cref="SqlServerAqlExecutor"/> class.</summary>
     /// <param name="connectionStringResolver">Resolves a tenant's connection string; never called for the default tenant.</param>
     /// <param name="options">The limits to enforce; the defaults when <see langword="null"/>.</param>
     public SqlServerAqlExecutor(Func<TenantId, string> connectionStringResolver, SqlServerAqlOptions? options = null)
+        : this(connectionStringResolver, options, jsonOnly: false)
+    {
+    }
+
+    internal SqlServerAqlExecutor(Func<TenantId, string> connectionStringResolver, SqlServerAqlOptions? options, bool jsonOnly)
     {
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        _jsonOnly = jsonOnly;
         _connectionStringResolver = connectionStringResolver;
         _options = options ?? new SqlServerAqlOptions();
         _admissionLimiter = new AqlAdmissionLimiter(
@@ -94,7 +102,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         try
         {
             // Without an explicit window one extra row is read, to tell an exact fit from an overflow.
-            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _options, cancellationToken);
+            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _jsonOnly, _options, cancellationToken);
         }
         catch (AqlNotSupportedException ex)
         {
@@ -113,8 +121,19 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             await using var connection = new SqlConnection(_connectionStringResolver(tenantId));
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using SqlCommand command = connection.CreateCommand();
-            command.CommandText = compiled.Sql;
             command.CommandTimeout = _options.CommandTimeoutSeconds;
+            if (compiled.JsonControl is { } json)
+            {
+                // This is only a routing hint. Recheck in the statement in case of a reconnect or setting
+                // change; do not read any patient data, path ids, markers or coverage before that statement.
+                command.CommandText = AqlSqlCompiler.SnapshotCapability;
+                if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+                {
+                    compiled = json;
+                }
+            }
+
+            command.CommandText = compiled.Sql;
             command.Parameters.AddRange([.. compiled.Parameters]);
             await using SqlDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
