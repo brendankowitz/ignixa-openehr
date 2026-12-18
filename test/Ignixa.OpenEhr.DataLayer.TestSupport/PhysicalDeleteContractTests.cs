@@ -208,6 +208,27 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenASourceWhoseIdsHoldUnpairedSurrogates_WhenItsCompositionIsPurged_ThenBothDigestsAreWrittenAndMatch()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var composition = Guid.NewGuid();
+        SourceVersionKey source = TestWrites.SourceVersion("obs-\ud800", "v\udc00");
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, composition, TestRm.At(1)), TestWrites.Ingestion(source, ehr.EhrId, composition));
+        IPhysicalDelete purge = Purge(stores);
+
+        PurgeTombstone tombstone = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, composition)))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        tombstone.SourceKeys.Count.ShouldBe(1);
+        tombstone.SourceVersionKeys.Count.ShouldBe(1);
+        (await purge.IsSourceTombstonedAsync(Tenant1, source.Resource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, source, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-\udbff").Resource, CancellationToken.None)).ShouldBeFalse();
+        (await purge.IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-\ufffd").Resource, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenASourceWhoseCommittedReceiptSurvivesInAnotherEhr_WhenItsLaterDataIsPurged_ThenTheSourceIsNotTombstoned()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();

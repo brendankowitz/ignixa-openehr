@@ -548,7 +548,9 @@ answers 501 for it. Before it may:
   digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
   transaction for the purge's candidate sources only, and the reserved ids (tenant, EHR id or versioned object
   uid) that `CommitAsync`'s existence checks consult, answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
-- take the application's `ISourceKeyDigester` and a clock on construction, digest in the process (no secret reaches SQL),
+- take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
+  SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
+  SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
   and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
 - subscribe to `PhysicalDeleteContractTests` (and the port guard), whose races (a stale update, a second purge, a
   re-create of the EHR id, a tag write, a directory write) pin that the tenant lock serialises them.

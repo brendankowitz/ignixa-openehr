@@ -12,13 +12,14 @@ public sealed class HmacSourceKeyDigesterTests
 {
     private const string Endpoint = "https://fhir.example/r4";
 
-    // The known vectors were computed independently of this code: HMAC-SHA256 over the length-prefixed (32-bit
-    // big-endian byte count) UTF-8 parts "ignixa-openehr/purge-source-key/v1", the tenant in decimal, the endpoint, the
-    // resource type and the logical id.
-    private const string ObservationTenant1Key1 = "e17280ae5520e079a178eb2583f5d3976df8df296fa55c726b6f7ddd25ac6b86";
-    private const string ObservationTenant2Key1 = "66e3245dca37a5ee5ce0fb9309e553897f8b3396602faeeaae434902f7c10f6c";
-    private const string ObservationTenant1Key2 = "c72ca84f4812dfab5371093a41ac084843c61d7ad93abdf5a88243ec06c0b65f";
-    private const string PatientTenant1Key1 = "b86ffbd4d75e2c7bff9554a2f1ccdab948dc02390906a9333e6884dbc08dc49c";
+    // The known vectors were computed independently of this code: HMAC-SHA256 over the parts, each written as its UTF-16
+    // code unit count (32-bit little-endian) followed by its UTF-16 code units (little-endian, unpaired surrogates kept):
+    // "ignixa-openehr/purge-source-key/v1", the tenant in decimal, the endpoint, the resource type and the logical id; a
+    // version digest has "ignixa-openehr/purge-source-version/v1" and the version id last.
+    private const string ObservationTenant1Key1 = "d1f7efe65707b89577167521e6fb2c72926f01c0e01da125508ee71170b88a8c";
+    private const string ObservationTenant2Key1 = "19a83e162af0652c1878aed2b256c18a495845d5ca95edf53ef6bece8503d290";
+    private const string ObservationTenant1Key2 = "0389ef1d3ee31a83a566ce116e2a26f7798fe4a76368df5f442ebad2bccc3f9f";
+    private const string PatientTenant1Key1 = "90910ac7a1c310fd7cbb946cba0bb2e770e26b6316e5817912aa7cf1ad2bb4d1";
 
     private static readonly TenantId Tenant1 = new(1);
     private static readonly TenantId Tenant2 = new(2);
@@ -34,9 +35,9 @@ public sealed class HmacSourceKeyDigesterTests
 
         SourceKeyDigest digest = digester.Digest(Tenant1, version1, "k1");
 
-        digest.ShouldBe(new SourceKeyDigest("k1", "45e89da6e78f787aa5ddd397bb23f795baf2f5eec7edc9bd93974bf4848bc9a8"));
+        digest.ShouldBe(new SourceKeyDigest("k1", "596972bb918a2bc6e2dee0b4a96f4586cb57f01d4e0edb527cd1cb020e7031f7"));
         digester.Digest(Tenant1, new SourceVersionKey(Observation, "2"), "k1")
-            .ShouldBe(new SourceKeyDigest("k1", "65d2ecaee0c4234addda40f5d385d8bd95b8045d6fd4f3dfbfff1ddee25a9729"));
+            .ShouldBe(new SourceKeyDigest("k1", "0c032909dda007e01908a02d57ea4249b69588863e04b7154c532b7ec5770ef2"));
         digest.ShouldNotBe(digester.Digest(Tenant1, Observation, "k1"));
         digester.Digest(Tenant2, version1, "k1").ShouldNotBe(digest);
     }
@@ -51,6 +52,23 @@ public sealed class HmacSourceKeyDigesterTests
         Should.Throw<ArgumentException>(() => digester.Digest(default, version1, "k2"));
         Should.Throw<ArgumentNullException>(() => digester.Digest(Tenant1, (SourceVersionKey)null!, "k2"));
         Should.Throw<ArgumentNullException>(() => digester.Digest(Tenant1, version1, null!));
+    }
+
+    // Not attribute data: an unpaired surrogate does not survive the attribute's metadata encoding.
+    [Fact]
+    public void GivenIdsWithUnpairedSurrogates_WhenDigested_ThenTheyAreTheKnownVectorsAndDistinctFromOtherSurrogates()
+    {
+        var digester = new HmacSourceKeyDigester(new Keys(Key1));
+        var resource = new SourceResourceKey(Endpoint, "Observation", "obs-\ud800");
+        var version = new SourceVersionKey(resource, "v\udc00");
+
+        digester.Digest(Tenant1, resource).Hmac.ShouldBe("c23e2ce70633f85c45d239b22e59db625b93e0365b924268360814461bf4d6c3");
+        digester.Digest(Tenant1, version, "k1").Hmac.ShouldBe("36e9e1a43087d905e461f05d74ae6f3120da0f1521a8dc95683cd80a01755f78");
+
+        // Each unpaired surrogate keeps its own code unit: nothing collapses to a replacement character.
+        string[] ids = ["obs-\ud800", "obs-\udbff", "obs-\udc00", "obs-\ufffd", "obs-"];
+        ids.Select(id => digester.Digest(Tenant1, new SourceResourceKey(Endpoint, "Observation", id)).Hmac)
+            .Distinct(StringComparer.Ordinal).Count().ShouldBe(ids.Length);
     }
 
     [Fact]

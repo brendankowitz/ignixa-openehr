@@ -15,8 +15,10 @@ namespace Ignixa.OpenEhr.Domain.Purge;
 /// The one definition of a source key digest (<see cref="ISourceKeyDigester"/>): HMAC-SHA256, with the tenant's
 /// <see cref="PurgeKey"/>, over the parts <c>ignixa-openehr/purge-source-key/v1</c> (the domain separation tag), the
 /// tenant number in invariant decimal, the source endpoint, the resource type and the logical id, each written as its
-/// strict UTF-8 byte count (32-bit big-endian) followed by those bytes, so no two different keys share a message; the
-/// digest is 64 lower-case hexadecimal digits labelled with the key's id. The source version is not part of it. A version
+/// UTF-16 code unit count (32-bit little-endian) followed by its UTF-16 code units (little-endian, each as it is, unpaired
+/// surrogates included). The encoding is injective and total: it never throws and never collapses two different texts,
+/// so any key a store accepts can be digested, and no two different keys share a message. The digest is 64 lower-case
+/// hexadecimal digits labelled with the key's id. The source version is not part of it. A version
 /// digest is the same construction over <c>ignixa-openehr/purge-source-version/v1</c>, the tenant, the endpoint, the
 /// resource type, the logical id and the version id, so it never equals a resource digest. Stateless
 /// apart from its <see cref="IPurgeKeyProvider"/>, so it is thread-safe when the provider is.
@@ -26,7 +28,6 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
     private const string DomainTag = "ignixa-openehr/purge-source-key/v1";
     private const string VersionDomainTag = "ignixa-openehr/purge-source-version/v1";
 
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly IPurgeKeyProvider _keys;
 
@@ -46,7 +47,6 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
     }
 
     /// <inheritdoc />
-    /// <exception cref="EncoderFallbackException">A part of <paramref name="key"/> has an unpaired surrogate, which no UTF-8 encodes.</exception>
     public SourceKeyDigest Digest(TenantId tenantId, SourceResourceKey key)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -58,7 +58,6 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The provider answered a key with another id than the one asked for.</exception>
-    /// <exception cref="EncoderFallbackException">A part of <paramref name="key"/> has an unpaired surrogate, which no UTF-8 encodes.</exception>
     public SourceKeyDigest Digest(TenantId tenantId, SourceResourceKey key, string keyId)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -69,7 +68,6 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The provider answered a key with another id than the one asked for.</exception>
-    /// <exception cref="EncoderFallbackException">A part of <paramref name="key"/> has an unpaired surrogate, which no UTF-8 encodes.</exception>
     public SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -119,16 +117,21 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
         return new SourceKeyDigest(purgeKey.KeyId, Convert.ToHexStringLower(HMACSHA256.HashData(purgeKey.Material, message)));
     }
 
+    // Each part as its UTF-16 code unit count (32-bit little-endian), then its code units (16-bit little-endian), so the
+    // message is a function of the exact texts, whatever they hold.
     private static byte[] Message(params string[] parts)
     {
-        byte[][] encoded = [.. parts.Select(StrictUtf8.GetBytes)];
-        byte[] message = new byte[encoded.Sum(bytes => sizeof(uint) + bytes.Length)];
-        int offset = 0;
-        foreach (byte[] bytes in encoded)
+        byte[] message = new byte[parts.Sum(part => sizeof(uint) + (part.Length * sizeof(char)))];
+        Span<byte> rest = message;
+        foreach (string part in parts)
         {
-            BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(offset), (uint)bytes.Length);
-            bytes.CopyTo(message, offset + sizeof(uint));
-            offset += sizeof(uint) + bytes.Length;
+            BinaryPrimitives.WriteUInt32LittleEndian(rest, (uint)part.Length);
+            rest = rest[sizeof(uint)..];
+            foreach (char unit in part)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(rest, unit);
+                rest = rest[sizeof(char)..];
+            }
         }
 
         return message;
