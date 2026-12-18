@@ -30,8 +30,15 @@ internal static class SdtStaging
         var context = new SdtContext(template, shape, ledger);
         try
         {
-            var driver = new SdtStagingDriver(context);
+            // The input is checked before any template work: an undefined element has no raw value to measure, and the
+            // size bound must hold before the template is indexed.
+            if (input.ValueKind == JsonValueKind.Undefined)
+            {
+                throw SdtRefusals.Shape(ordinal: null);
+            }
+
             SdtJsonGuards.CheckInput(input, context);
+            var driver = new SdtStagingDriver(context);
             IEnumerable<SdtField> fields = shape == SdtShape.Flat ? FlatFieldReader.Read(input, context) : StructuredFieldReader.Read(input, context);
             foreach (SdtField field in fields)
             {
