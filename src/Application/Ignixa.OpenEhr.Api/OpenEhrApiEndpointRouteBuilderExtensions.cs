@@ -57,6 +57,7 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     {
         group.MapSystemEndpoints();
         group.MapDefinitionEndpoints();
+        group.MapStoredQueryDefinitionEndpoints();
         group.MapEhrEndpoints();
         group.MapEhrStatusEndpoints();
         group.MapCompositionEndpoints();

@@ -20,7 +20,7 @@ using Microsoft.Extensions.Options;
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
-/// The ad-hoc AQL endpoints of the Query API (ITS-REST 1.1.0, specifications-ITS-REST commit
+/// The ad-hoc and stored AQL endpoints of the Query API (ITS-REST 1.1.0, specifications-ITS-REST commit
 /// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>query-validation.openapi.yaml</c>). Mapped only when
 /// <see cref="OpenEhrAqlOptions.Enabled"/>. Canonical JSON only; the answer is the RESULT_SET
 /// (<see cref="AqlResultSetContent"/>) or the handler's problem. The first check that fails is the answer: the request
@@ -32,12 +32,16 @@ internal static class QueryEndpoints
     private const string QuerySegment = "query";
     private const string AqlSegment = "aql";
 
-    /// <summary>Maps <c>GET /query/aql</c> and <c>POST /query/aql</c>; every answer of either is <c>no-store</c>.</summary>
+    /// <summary>Maps GET and POST for ad-hoc and stored execution; every answer is <c>no-store</c>.</summary>
     public static void MapQueryEndpoints(this RouteGroupBuilder group)
     {
         string route = $"/{QuerySegment}/{AqlSegment}";
-        group.MapGet(route, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
-        group.MapPost(route, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+        string storedRoute = $"/{QuerySegment}/{{name}}/{{version?}}";
+        foreach (string pattern in new[] { route, storedRoute })
+        {
+            group.MapGet(pattern, ExecuteGetAsync).WithOpenEhrMediaTypes([], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+            group.MapPost(pattern, ExecutePostAsync).WithOpenEhrMediaTypes([Json], [Json]).WithMetadata(OpenEhrNoStoreMetadata.Instance);
+        }
     }
 
     // The query string carries the request; the RESULT_SET's _href is the request's path and query under the openEHR base
@@ -49,15 +53,14 @@ internal static class QueryEndpoints
         IOptions<OpenEhrAqlOptions> options,
         CancellationToken cancellationToken)
     {
-        OpenEhrResult<AqlQueryRequest> request = AqlQueryRequest.FromQueryString(context.Request.Query, options.Value);
+        bool stored = context.Request.RouteValues.ContainsKey("name");
+        OpenEhrResult<AqlQueryRequest> request = AqlQueryRequest.FromQueryString(context.Request.Query, options.Value, stored);
         if (!request.IsSuccess)
         {
             return Problem(request.Problem);
         }
 
-        string href = OpenEhrLocation.For(context, QuerySegment, AqlSegment) + context.Request.QueryString.ToUriComponent();
-
-        return await ExecuteAsync(context.Request, request.Value, tenant, mediator, href, cancellationToken);
+        return await ExecuteAsync(context, request.Value, tenant, mediator, includeHref: true, cancellationToken);
     }
 
     // The body is read within Api:MaxJsonBodyBytes (413 over it) before it is parsed. The spec gives _href to the GET
@@ -71,33 +74,55 @@ internal static class QueryEndpoints
         CancellationToken cancellationToken)
     {
         byte[] body = await OpenEhrJsonContent.ReadBodyAsync(context.Request, apiOptions.Value, cancellationToken);
-        OpenEhrResult<AqlQueryRequest> request = AqlQueryRequest.FromBody(body, options.Value);
+        bool stored = context.Request.RouteValues.ContainsKey("name");
+        OpenEhrResult<AqlQueryRequest> request = AqlQueryRequest.FromBody(body, options.Value, stored);
         if (!request.IsSuccess)
         {
             return Problem(request.Problem);
         }
 
-        return await ExecuteAsync(context.Request, request.Value, tenant, mediator, href: null, cancellationToken);
+        if (stored && AqlQueryRequest.CheckStoredQueryString(context.Request.Query) is { } queryProblem)
+        {
+            return Problem(queryProblem);
+        }
+
+        return await ExecuteAsync(context, request.Value, tenant, mediator, includeHref: false, cancellationToken);
     }
 
     private static async Task<IResult> ExecuteAsync(
-        HttpRequest httpRequest,
+        HttpContext context,
         AqlQueryRequest request,
         TenantContext tenant,
         IMediator mediator,
-        string? href,
+        bool includeHref,
         CancellationToken cancellationToken)
     {
-        if (AqlQueryRequest.ReadEhrId(httpRequest, out Guid? ehrId) is { } ehrIdProblem)
+        if (AqlQueryRequest.ReadEhrId(context.Request, out Guid? ehrId) is { } ehrIdProblem)
         {
             return Problem(ehrIdProblem);
         }
 
-        OpenEhrResult<AqlResultSet> result = await mediator.SendAsync(
-            new ExecuteAqlQuery(tenant.TenantId, request.Q, request.Parameters, request.Offset, request.Fetch, ehrId),
-            cancellationToken);
+        string? name = context.Request.RouteValues["name"] as string;
+        string? version = context.Request.RouteValues["version"] as string;
+        IRequest<OpenEhrResult<AqlResultSet>> execution = name is null
+            ? new ExecuteAqlQuery(tenant.TenantId, request.Q!, request.Parameters, request.Offset, request.Fetch, ehrId)
+            : new ExecuteStoredQuery(tenant.TenantId, name, version, request.Parameters, request.Offset, request.Fetch, ehrId);
+        OpenEhrResult<AqlResultSet> result = await mediator.SendAsync(execution, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return Problem(result.Problem);
+        }
 
-        return result.IsSuccess ? AqlResultSetContent.Result(result.Value, href) : Problem(result.Problem);
+        string? href = null;
+        if (includeHref)
+        {
+            string path = version is null
+                ? OpenEhrLocation.For(context, QuerySegment, name ?? AqlSegment)
+                : OpenEhrLocation.For(context, QuerySegment, name!, version);
+            href = path + context.Request.QueryString.ToUriComponent();
+        }
+
+        return AqlResultSetContent.Result(result.Value, href);
     }
 
     private static OpenEhrErrorResult Problem(OpenEhrProblem problem) => OpenEhrProblemResults.ToResult(problem, OpenEhrProblemContext.None);

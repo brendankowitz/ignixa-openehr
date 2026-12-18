@@ -656,10 +656,10 @@ compiled to SQL over every composition the tenant has), and the SQL Server store
 so a tenant's queries compete with every other tenant's reads and writes. Running client queries is therefore a
 deployment decision, taken once the workload is isolated (below), not a default.
 
-- `false`: the `/query` routes are not mapped at all, so `GET`/`POST /query/aql` answer like any unmapped route (404
+- `false`: the `/query` routes are not mapped at all, so requests answer like any unmapped route (404
   for an authenticated caller, 401 without a token) and `OPTIONS /` does not list `/query`.
-- `true`: `GET` and `POST /query/aql` are mapped under both tenant bases, tenant-scoped like every other route (the
-  route-group guard tests cover them), and `OPTIONS /` lists `/query`. With the `InMemory` store, every query that
+- `true`: ad-hoc and stored execution are mapped under both tenant bases, tenant-scoped like every other route, and
+  `OPTIONS /` lists `/query`. With the `InMemory` store, every ad-hoc query that
   parses and whose `ehr_id` resolves is 501 (`This server's storage does not execute AQL queries.`); a parse error is
   400 and an unknown `ehr_id` is 404.
 
@@ -727,7 +727,7 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
   `OpenEhr:Storage:SqlServer:Aql:MaxConcurrentQueries`) plus expected concurrent store requests. This lets the
   executor's admission (answered 503 at once) refuse excess queries before SQL Server queues them.
 
-### Query endpoints
+### Ad-hoc query endpoints
 
 | Endpoint | Request |
 | --- | --- |
@@ -751,7 +751,10 @@ ALTER RESOURCE GOVERNOR RECONFIGURE;
 - **Answers.** 200 with the RESULT_SET; 400 (the request; a query that does not parse, named only by line and column:
   `The AQL query is not valid (line L, column C).`; `ehr_id` on a query it does not apply to; a query the store cannot
   execute: `The AQL query uses a construct, value or result size this server cannot execute.`, never the store's
-  reason); 404 the `ehr_id` EHR; 406 an `Accept` without JSON; 413 and 415 (`POST`); 501 the store executes no AQL;
+  reason. The query-scoped refusal may add `unsupportedFeature` to the error object, containing only the name of a
+  defined `AqlFeature` supplied by the executor. The current executor contract cannot report that feature, so the
+  field is omitted and the 400 body is unchanged); 404 the `ehr_id` EHR; 406 an `Accept` without JSON;
+  413 and 415 (`POST`); 501 the store executes no AQL;
   503 the store did not admit the query now (`The server cannot run the query now; retry later.`, `Retry-After: 1`).
   Every request carries the route's tenant to Medino (`ExecuteAqlQuery`).
 - **`Cache-Control: no-store`** on every answer of both endpoints, the RESULT_SET and every error alike, whichever
@@ -776,9 +779,10 @@ the Api owns added at the end of `meta`:
   after the server path base), never built from `Host`. It repeats the query string, parameter values included, to
   the caller who sent them.
 - `_schema_version`: `1.1.0`, the ITS-REST release that defines the RESULT_SET and that `OPTIONS /` reports.
-- `fetch` and `offset` only when the request gave them; `resultsize` is the rows returned. `_executed_aql` and `name`
-  are not written (see `AqlResultSetJson`). Strings are escaped by `Utf8JsonWriter`'s default encoder, so HTML-sensitive
-  characters appear as `\u0026`, `\u003C` and so on.
+- `fetch` is the requested value or the configured default when applied (no request `fetch` and no AQL `LIMIT`);
+  `offset` is written only when requested. `resultsize` is the number of rows returned. `_executed_aql` is not
+  written; the top-level `name` is written only for stored execution (see `AqlResultSetJson`). The default
+  `Utf8JsonWriter` encoder escapes HTML-sensitive characters as `\u0026`, `\u003C` and so on.
 - Rows are never truncated: a result over the executor's row or byte caps is 400 (not executable).
 - **Echoed request text, an exemption.** The RESULT_SET's `q` and `_href` are success metadata the spec defines: `q`
   echoes the query text, and `_href` (GET only) the query string with every parameter name and value. Both go only to
@@ -786,6 +790,26 @@ the Api owns added at the end of `meta`:
   apart from the route's tenant number in the 404 `Tenant N was not found.`: every other error response (400, 404, 406,
   413, 415, 501, 503) is fixed text (a parse error adds only its line and column) that never quotes the query, a
   parameter name or a value.
+
+### Stored queries
+
+| Route | Request and success |
+| --- | --- |
+| `PUT /definition/query/{name}[/{version}]` | UTF-8 `text/plain` AQL, with `query_type` defaulting to `AQL`. Returns a bodyless 200 with `Location` under the request's tenant base, using the concrete version assigned by the Application. An existing version is 409. As with other bodyless responses, success does not negotiate `Accept`. |
+| `GET /definition/query[/{name pattern}]` | A bare JSON array of matching definitions. Without a pattern, lists every version in the tenant. |
+| `GET /definition/query/{name}/{version}` | One JSON definition; a version prefix resolves to the highest matching version. Each definition has `name`, `type`, `version`, `saved`, and `q`. |
+| `GET /query/{name}[/{version}]` | Optional `offset`, `fetch`, and exploded scalar parameters, as for ad-hoc execution, but no `q`. Returns a RESULT_SET with top-level `name` and GET-only `meta._href`. |
+| `POST /query/{name}[/{version}]` | JSON with exactly `offset`, `fetch`, and `query_parameters`, all required and non-null. The parameter object may be empty; its values follow the ad-hoc scalar rules. No `q`. Returns the same RESULT_SET without `meta._href`. |
+
+Definition PUT is bounded by the lower of `Api:MaxJsonBodyBytes` and the server body limit (413), and by
+`Api:Aql:MaxQueryLength` after decoding (400). Both execution methods use the ad-hoc `ehr_id` checks and parameter
+bounds and return `Cache-Control: no-store`, including refusals. The literal `/query/aql` remains ad-hoc. Disabling
+AQL execution unmaps all `/query` routes but leaves `/definition/query` available.
+
+The [Application stored-query contract](../Ignixa.OpenEhr.Application/README.md#stored-queries) owns tenant isolation,
+name and version resolution, and capability refusals (501). End-to-end stored execution needs both the stored-query
+port and a working AQL executor in the same deployment. At this revision, in-memory storage supports definitions
+but does not execute AQL; SQL Server executes supported AQL but does not implement the stored-query port.
 
 ## FHIR Connect
 
@@ -1072,6 +1096,7 @@ and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `Unprocessabl
 | `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and `POST /ehr/{ehr_id}/contribution`, whose response sets in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) list 400 but no 422 |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
+| `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature supplied by the executor |
 
 Messages are fixed per kind, except `NotFound`, `AlreadyExists`, `VersionConflict`, `NotLatest`, `NotSupported` and
 `ServiceUnavailable`, whose handler messages never quote client values. An `Unprocessable` answered 400 keeps its own
