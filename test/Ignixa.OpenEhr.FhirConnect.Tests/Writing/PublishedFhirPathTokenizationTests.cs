@@ -105,6 +105,32 @@ public class PublishedFhirPathTokenizationTests
         calls.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData("a.ofType(FHIR.string)", 6)] // string -> strin
+    [InlineData("a.where(code.value=7)", 4)] // code -> cod
+    [InlineData("a.where(code=12)", 6)] // 12 -> 1
+    [InlineData("a.where(code=  -12)", 6)] // The minus token starts one space too early.
+    public void GivenTokensThatDisagreeWithThePublishedAst_WhenParsing_ThenTheAdapterFailsWithoutExposingTheStep(string text, int tokenIndex)
+    {
+        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
+
+        var thrown = Should.Throw<UnreachableException>(() => Parse(text, source =>
+        {
+            var original = tokenizer.TryTokenize(source);
+            var tokens = original.Value.ToArray();
+            var left = tokens[tokenIndex];
+            var right = tokens[tokenIndex + 1];
+            var offset = right.Span.Position.Absolute - 1;
+            var earlier = new Position(offset, 1, offset + 1);
+            tokens[tokenIndex] = new Token<FhirPathTokenKind>(left.Kind, new TextSpan(source, left.Span.Position, left.Span.Length - 1));
+            tokens[tokenIndex + 1] = new Token<FhirPathTokenKind>(right.Kind, new TextSpan(source, earlier, right.Span.Length + 1));
+            return Result.Value(new TokenList<FhirPathTokenKind>(tokens), original.Location, original.Remainder);
+        }));
+
+        thrown.Message.ShouldBe("the published FHIRPath parser does not read the matched step at position 2 as its shape");
+        thrown.InnerException.ShouldBeNull();
+    }
+
     private static IReadOnlyList<FhirPathChunk>? Parse(string text, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) =>
         Parse(text, tokenize, 0, out _, out _);
 

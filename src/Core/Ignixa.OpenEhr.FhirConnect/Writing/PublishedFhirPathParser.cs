@@ -28,8 +28,8 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// single-quoted string up to its closing quote); the first token that is cut short, or text the tokenizer refuses,
 /// ends the token stream there. The steps are matched over those tokens by kind alone, which also decides where a
 /// refusal is positioned. Each matched step's own source span is then parsed once by the published parser and lowered
-/// from its tree; a tree of any other shape, or a tokenizer result that contradicts that recovery, is an invariant
-/// failure (<see cref="UnreachableException"/> with fixed text), never a fallback reading.
+/// from its tree. A mismatch in tree shape, name spelling, or number spans, or a tokenizer result that contradicts
+/// recovery, is an invariant failure (<see cref="UnreachableException"/> with fixed text), never a fallback reading.
 /// </para>
 /// <para>
 /// A refused <c>where()</c> literal is diagnosed by scanning it with the dialect's literal rules, which only words the
@@ -275,17 +275,24 @@ internal sealed class PublishedFhirPathParser
     private static bool IsImplicitFocus(Expression? focus) => Is<ScopeExpression>(focus, PublishedExpressionKind.Scope, out var scope) && scope.ScopeName == "that";
 
     // The where() left side: a published Child chain over a root property, read without recursion.
-    private static List<string>? ReadElementPath(Expression expression)
+    private List<string>? ReadElementPath(Expression expression, List<Lexeme> expected)
     {
         List<string> names = [];
         var node = expression;
+        var index = expected.Count - 1;
         while (Is<ChildExpression>(node, PublishedExpressionKind.Child, out var child))
         {
+            if (index <= 0 || !MatchesName(child.ChildName, expected[index--]))
+            {
+                return null;
+            }
+
             names.Add(child.ChildName);
             node = child.Focus;
         }
 
-        if (!Is<PropertyAccessExpression>(node, PublishedExpressionKind.PropertyAccess, out var root) || root.Focus is not null)
+        if (index != 0 || !Is<PropertyAccessExpression>(node, PublishedExpressionKind.PropertyAccess, out var root)
+            || root.Focus is not null || !MatchesName(root.PropertyName, expected[0]))
         {
             return null;
         }
@@ -365,7 +372,7 @@ internal sealed class PublishedFhirPathParser
                 return Reserved(name.Start);
             }
 
-            steps.Add(LowerElement(name.Start, Current.Start));
+            steps.Add(LowerElement(name, Current.Start));
             return null;
         }
 
@@ -380,6 +387,7 @@ internal sealed class PublishedFhirPathParser
     private string? ParseType(List<PathStep> steps, int start, string function)
     {
         var type = Current;
+        var typeStart = type.Start;
         if (!TryTakeName())
         {
             return $"{function}() needs a type name at position {Current.Start}";
@@ -405,7 +413,7 @@ internal sealed class PublishedFhirPathParser
             return Reserved(type.Start);
         }
 
-        steps.Add(LowerType(start, Current.Start, function, qualified));
+        steps.Add(LowerType(start, Current.Start, function, typeStart, type.End, qualified));
         return null;
     }
 
@@ -450,7 +458,7 @@ internal sealed class PublishedFhirPathParser
             return narrowing;
         }
 
-        steps.Add(LowerWhere(start, Current.Start));
+        steps.Add(LowerWhere(start, Current.Start, path, literalStart, literal));
         return null;
     }
 
@@ -615,19 +623,22 @@ internal sealed class PublishedFhirPathParser
         return position;
     }
 
-    private PathStep LowerElement(int start, int end) =>
-        Is<PropertyAccessExpression>(ReadStep(start, end), PublishedExpressionKind.PropertyAccess, out var property) && property.Focus is null
-            ? PathStep.Element(property.PropertyName)
-            : throw Mismatch(start);
+    private bool MatchesName(string actual, Lexeme name) => _text.AsSpan(name.Start, name.End - name.Start).SequenceEqual(actual);
 
-    private PathStep LowerType(int start, int end, string function, bool qualified)
+    private PathStep LowerElement(Lexeme name, int end) =>
+        Is<PropertyAccessExpression>(ReadStep(name.Start, end), PublishedExpressionKind.PropertyAccess, out var property)
+            && property.Focus is null && MatchesName(property.PropertyName, name)
+            ? PathStep.Element(property.PropertyName)
+            : throw Mismatch(name.Start);
+
+    private PathStep LowerType(int start, int end, string function, int typeStart, int typeEnd, bool qualified)
     {
         if (!Is<FunctionCallExpression>(ReadStep(start, end), PublishedExpressionKind.FunctionCall, out var call)
             || call.FunctionName != function
             || !IsImplicitFocus(call.Focus)
             || call.Arguments is not [var argument]
             || !Is<IdentifierExpression>(argument, PublishedExpressionKind.Identifier, out var identifier)
-            || (qualified && !identifier.Name.StartsWith(FhirNamespace, StringComparison.Ordinal)))
+            || !_text.AsSpan(typeStart, typeEnd - typeStart).SequenceEqual(identifier.Name))
         {
             throw Mismatch(start);
         }
@@ -635,7 +646,7 @@ internal sealed class PublishedFhirPathParser
         return PathStep.Type(qualified ? identifier.Name[FhirNamespace.Length..] : identifier.Name);
     }
 
-    private PathStep LowerWhere(int start, int end)
+    private PathStep LowerWhere(int start, int end, List<Lexeme> path, int literalStart, Lexeme literal)
     {
         if (!Is<FunctionCallExpression>(ReadStep(start, end), PublishedExpressionKind.FunctionCall, out var call)
             || call.FunctionName != "where"
@@ -643,22 +654,27 @@ internal sealed class PublishedFhirPathParser
             || call.Arguments is not [var argument]
             || !Is<BinaryExpression>(argument, PublishedExpressionKind.Binary, out var comparison)
             || comparison.Operator != "="
-            || ReadElementPath(comparison.Left) is not { } names)
+            || ReadElementPath(comparison.Left, path) is not { } names)
         {
             throw Mismatch(start);
         }
 
-        if (Is<ConstantExpression>(comparison.Right, PublishedExpressionKind.Constant, out var text) && text.Value is string value)
+        if (literal.Kind == FhirPathTokenKind.StringLiteral)
         {
-            return PathStep.Where(names, value);
+            return Is<ConstantExpression>(comparison.Right, PublishedExpressionKind.Constant, out var text) && text.Value is string value
+                ? PathStep.Where(names, value)
+                : throw Mismatch(start);
         }
 
-        // A number keeps its source spelling (the writer compares lexemes), located by the tree's own nodes.
+        // Use the tree's source spans only after they agree with the accepted sign and digit boundaries.
         var sign = Is<UnaryExpression>(comparison.Right, PublishedExpressionKind.Unary, out var negation) && negation.Operator == "-" ? negation : null;
         if (!Is<ConstantExpression>(sign is null ? comparison.Right : sign.Operand, PublishedExpressionKind.Constant, out var number)
             || number.Value is not (int or decimal)
             || number.Location is not { } digits
-            || (sign is not null && sign.Location is null))
+            || digits.RawPosition != literal.Start - start
+            || digits.Length != literal.End - literal.Start
+            || (sign is not null) != (literalStart != literal.Start)
+            || (sign is not null && (sign.Location is not { Length: 1 } minus || minus.RawPosition != literalStart - start)))
         {
             throw Mismatch(start);
         }
