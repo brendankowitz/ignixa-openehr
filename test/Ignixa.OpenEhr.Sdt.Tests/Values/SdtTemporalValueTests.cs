@@ -93,6 +93,7 @@ public class SdtTemporalValueTests
             " \"2020-02\"",
             "|magnitude_status \">\"",
             "/_normal_range|lower_unbounded true",
+            "/_normal_range|lower_included false",
             "/_normal_range/upper \"2021\"",
             "/_accuracy \"P1M\"",
             "/_accuracy|accuracy 0",

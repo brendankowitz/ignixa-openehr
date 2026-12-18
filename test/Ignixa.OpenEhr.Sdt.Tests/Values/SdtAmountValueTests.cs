@@ -137,6 +137,7 @@ public class SdtAmountValueTests
             "/_normal_range/lower|magnitude 1",
             "/_normal_range/lower|unit \"kg\"",
             "/_normal_range|upper_unbounded true",
+            "/_normal_range|upper_included false",
             "/_other_reference_ranges:0/meaning|code \"at1\"",
             "/_other_reference_ranges:0/meaning|value \"High\"",
             "/_other_reference_ranges:0/meaning|terminology \"local\"",

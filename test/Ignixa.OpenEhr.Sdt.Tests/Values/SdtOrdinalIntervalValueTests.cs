@@ -81,6 +81,7 @@ public class SdtOrdinalIntervalValueTests
             "/_normal_range/lower|code \"at0101\"",
             "/_normal_range/lower|value \"First\"",
             "/_normal_range|upper_unbounded true",
+            "/_normal_range|upper_included false",
         ]);
     }
 
@@ -130,7 +131,15 @@ public class SdtOrdinalIntervalValueTests
             Lower = new DvQuantity { Magnitude = 1, Units = "kg" },
             UpperUnbounded = true,
             LowerIncluded = true,
-        }).ShouldBe(["/lower|magnitude 1", "/lower|unit \"kg\"", "|upper_unbounded true"]);
+        }).ShouldBe(["/lower|magnitude 1", "/lower|unit \"kg\"", "|upper_unbounded true", "|upper_included false"]);
+
+    [Fact]
+    public void GivenTheSpecificationsHalfOpenQuantityInterval_WhenRoundTripped_ThenEveryFalseIncludedFlagIsEmittedAsInTheSpecification() =>
+        RoundTrip("quantity_interval", new DvInterval<DvQuantity>
+        {
+            Lower = new DvQuantity { Magnitude = 72.83, Units = "Unit" },
+            UpperUnbounded = true,
+        }).ShouldBe(["/lower|magnitude 72.83", "/lower|unit \"Unit\"", "|lower_included false", "|upper_unbounded true", "|upper_included false"]);
 
     [Fact]
     public void GivenIntervalWhoseBoundDisagreesWithItsFlag_WhenWritten_ThenItNeedsAFragmentAndRoundTrips()

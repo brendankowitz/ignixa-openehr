@@ -16,7 +16,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// <c>|lower_included</c> and <c>|upper_included</c>. A side is unbounded exactly when it has no bound: an unbounded side
 /// with a bound is a <c>conflict</c>, a bounded side without one is <c>missing-required</c>. A side's unbounded flag
 /// defaults to false, its included flag to true when bounded and false when unbounded (the RM requires an unbounded
-/// side not to be included), and only a deviation is written, false included. A reference range carries
+/// side not to be included). Written are a true unbounded flag and every false included flag, as in the
+/// specification's example, plus a true included flag on an unbounded side, the one value the read default would
+/// change. A reference range carries
 /// <c>/meaning</c> (text or coded) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
 /// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type.
 /// </summary>
@@ -118,6 +120,10 @@ internal static class SdtIntervalCodec
 
         storage.FindAttribute(side)!.Set(interval, bound);
         storage.FindAttribute(side + "_unbounded")!.Set(interval, unbounded);
+
+        // Decision: an absent included flag defaults to true on a bounded side (the spec's default) but to false on an
+        // unbounded one, as the RM requires an unbounded side not to be included. The writer never relies on this: it
+        // emits every false included flag, unbounded side or not, as the specification's example does.
         storage.FindAttribute(side + "_included")!.Set(interval, SdtScalars.Boolean(input, includedKey, scope) ?? !unbounded);
     }
 
@@ -141,7 +147,9 @@ internal static class SdtIntervalCodec
             writer.Boolean(at, side + "_unbounded", true);
         }
 
-        if (included == unbounded)
+        // A false included flag is always written (spec section 5.43 example: |upper_unbounded true with |upper_included
+        // false); a true one only where a reader would otherwise default it to false, on an unbounded side.
+        if (unbounded || !included)
         {
             writer.Boolean(at, side + "_included", included);
         }
