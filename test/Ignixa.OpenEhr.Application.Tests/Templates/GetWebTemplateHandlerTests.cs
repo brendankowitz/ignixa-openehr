@@ -156,17 +156,23 @@ public sealed class GetWebTemplateHandlerTests
         await Should.ThrowAsync<OperationCanceledException>(() => RequestWithTokenCanceledAfterLookupAsync());
     }
 
-    // A cold catalog finishes its lookup on the thread pool, so the handler resumes through the caller's synchronization
-    // context: this one cancels the token as the handler is resumed, after the lookup and before it generates anything.
+    // The store read is held until the handler is awaiting the lookup, so the lookup cannot finish first. The handler then
+    // resumes through the caller's synchronization context, which cancels the token as it is resumed: after the lookup
+    // and before anything is generated.
     private async Task<OpenEhrResult<WebTemplateDocument>> RequestWithTokenCanceledAfterLookupAsync()
     {
         using var source = new CancellationTokenSource();
-        var handler = new GetWebTemplateHandler(new TemplateCatalog(_app.Store, _app.Options));
+        var readMayFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new CountingTemplateStore(_app.Store);
+        store.HoldReads(TenantA, readMayFinish.Task);
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(store, _app.Options));
         SynchronizationContext? previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new CancelingSynchronizationContext(source));
         Task<OpenEhrResult<WebTemplateDocument>> pending;
         try
         {
+            // The handler returns here only once it is suspended on the lookup, which cannot be complete while the read is
+            // held, so its continuation is registered with the context above before the read is let go.
             pending = handler.HandleAsync(new GetWebTemplateQuery(TenantA, TemplateId), source.Token);
         }
         finally
@@ -174,6 +180,8 @@ public sealed class GetWebTemplateHandlerTests
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
+        pending.IsCompleted.ShouldBeFalse();
+        readMayFinish.SetResult();
         return await pending;
     }
 
