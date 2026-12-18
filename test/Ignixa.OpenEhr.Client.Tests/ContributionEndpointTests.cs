@@ -6,6 +6,7 @@
 using System.Net;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Client.Tests;
 
@@ -36,6 +37,12 @@ public sealed class ContributionEndpointTests
     private const string ContributionJson =
         """{"_type":"CONTRIBUTION","uid":{"_type":"HIER_OBJECT_ID","value":"0f9b1c6e-1d3a-4c55-9b2f-3a1f0c2d4e5f"},"versions":[{"_type":"OBJECT_REF","namespace":"local","type":"VERSIONED_COMPOSITION","id":{"_type":"OBJECT_VERSION_ID","value":"8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1"}}],"audit":{"_type":"AUDIT_DETAILS","system_id":"openEHRSys.example.com","time_committed":{"_type":"DV_DATE_TIME","value":"2024-01-15T10:30:00Z"},"change_type":"""
         + Creation + ""","committer":{"_type":"PARTY_SELF"}}}""";
+
+    private const string CodedXml = "<terminology_id><value>openehr</value></terminology_id>";
+
+    private const string ContributionXml =
+        """<?xml version="1.0" encoding="utf-8"?><contribution xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CONTRIBUTION"><uid><value>0f9b1c6e-1d3a-4c55-9b2f-3a1f0c2d4e5f</value></uid><versions><id xsi:type="OBJECT_VERSION_ID"><value>8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1</value></id><namespace>local</namespace><type>VERSIONED_COMPOSITION</type></versions><audit><system_id>openEHRSys.example.com</system_id><time_committed><value>2024-01-15T10:30:00Z</value></time_committed><change_type><value>creation</value><defining_code>"""
+        + CodedXml + """<code_string>249</code_string></defining_code></change_type><committer xsi:type="PARTY_SELF"/></audit></contribution>""";
 
     [Fact]
     public async Task GivenTwoVersions_WhenCreateContribution_ThenPostsNewContributionInSchemaOrder()
@@ -80,6 +87,33 @@ public sealed class ContributionEndpointTests
         Contribution contribution = response.Value;
         contribution.Versions.ShouldNotBeNull().ShouldHaveSingleItem().Type.ShouldBe("VERSIONED_COMPOSITION");
         contribution.Audit.ShouldNotBeNull().ChangeType.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("249");
+    }
+
+    [Fact]
+    public async Task GivenXmlFormatAndRepresentation_WhenCreateContribution_ThenBodyStaysJsonAndAcceptPrefersXml()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created, ContributionJson);
+
+        OpenEhrWriteResponse<Contribution> response = await TestClient.CreateXml(handler).CreateContributionAsync(
+            Fixtures.EhrId, NewContribution(), OpenEhrReturn.Representation);
+
+        RecordedRequest request = handler.SingleRequest;
+        request.Header("Content-Type").ShouldBe("application/json");
+        request.Header("Accept").ShouldBe("application/xml, application/json;q=0.1");
+        request.Body.ShouldBe(ExpectedNewContributionJson);
+        response.MediaType.ShouldBe("application/json");
+        response.Representation.ShouldNotBeNull().Uid.ShouldNotBeNull().Value.ShouldBe(ContributionUid);
+    }
+
+    [Fact]
+    public async Task GivenXmlFormat_WhenGetContributionAnsweredWithXml_ThenParsesContribution()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ContributionXml, "application/xml");
+
+        OpenEhrResponse<Contribution> response = await TestClient.CreateXml(handler).GetContributionAsync(Fixtures.EhrId, ContributionUid);
+
+        response.MediaType.ShouldBe("application/xml");
+        OpenEhrJson.Serialize(response.Value).ShouldBe(ContributionJson);
     }
 
     [Fact]

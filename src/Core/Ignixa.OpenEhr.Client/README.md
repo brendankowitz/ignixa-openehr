@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Client
 
-A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. Requests and responses use canonical JSON from `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
+A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, contributions, item tags, ad-hoc AQL and stored queries. RM objects travel as canonical JSON by default, or canonical XML on request (see [Formats](#formats)), using `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
 
 ```csharp
 var client = new OpenEhrClient(
@@ -24,9 +24,9 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteAqlAsync(
 
 ## Address
 
-`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `SingleTenant` refuses a root with a `tenant` path segment (in any case, escaped or not): pass the root above it to `ForTenant`. `HttpClient.BaseAddress` is ignored.
+`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `SingleTenant` refuses a root with a `tenant` path segment (in any case, escaped or not): pass the root above it to `ForTenant`. `HttpClient.BaseAddress` is ignored. The tenant-admin template routes are `{root}/tenant/{id}/admin/...`, beside the openEHR base, so only a `ForTenant` address can reach them (see [Template administration](#template-administration)).
 
-Every identifier is escaped as a single path segment. Empty, `.` and `..` segments are refused, because URI normalisation would otherwise silently address a different resource.
+Every identifier is escaped as a single path segment. Empty, `.` and `..` segments are refused, because URI normalisation would otherwise silently address a different resource. Unicode is checked everywhere text leaves the client, not only in identifiers. Every identifier, query value and parameter is refused with an `ArgumentException` when it holds an unpaired surrogate, because escaping or the JSON writer would send U+FFFD, a different identifier or value. That covers each path segment, the ad-hoc AQL text, a parameter name or string parameter value (GET and POST, ad-hoc and stored), the `subjectId` and `subjectNamespace` of `GetEhrBySubjectAsync`, and the `SystemId` of an `OpenEhrUpdateAudit` (refused when it is set, with the parameter name `value`, so no audit holding one exists to send); an `EhrId` is held to visible ASCII, which already excludes one. The exception names the parameter (`query` for an ad-hoc query, `request` for a stored one, the method's own parameter otherwise), has fixed text that never quotes the value, and is thrown before anything is sent.
 
 ## Authentication
 
@@ -42,15 +42,111 @@ Each write takes an `OpenEhrReturn`. The default, `Minimal`, sends `Prefer: retu
 
 Every successful response exposes the same two headers, unparsed, as `OpenEhrVersion` and `OpenEhrAuditDetails`. Header names are case-insensitive, so `openEHR-VERSION` is read too. The legacy `openEHR-AUDIT_DETAILS` (with an underscore) is read only when `openehr-audit-details` is absent.
 
+## Formats
+
+RM objects are exchanged as canonical JSON unless the client is given `OpenEhrClientOptions`:
+
+```csharp
+var client = new OpenEhrClient(httpClient, address, options: new OpenEhrClientOptions
+{
+    Format = OpenEhrContentFormat.Xml,          // default: Json
+    XmlNamespace = OpenEhrXmlNamespace.V1,      // default: V2 (http://schemas.openehr.org/v2)
+});
+```
+
+An undefined `Format` or `XmlNamespace` value throws `ArgumentOutOfRangeException` when the options are created. With `Xml`:
+
+- The EHR_STATUS of `CreateEhrAsync`, `CreateEhrWithIdAsync` and `UpdateEhrStatusAsync`, and the COMPOSITION of `CreateCompositionAsync` and `UpdateCompositionAsync`, are sent as canonical XML in the chosen namespace with `Content-Type: application/xml`. The body is UTF-8 and its own XML declaration says `utf-8`, so no `charset` is needed (the server reads an RM XML body by its declaration, not by a `charset`).
+- RM reads (EHR, EHR_STATUS, VERSIONED_EHR_STATUS, revision histories, versions, COMPOSITION, VERSIONED_COMPOSITION, CONTRIBUTION) and writes with `OpenEhrReturn.Representation` send `Accept: application/xml, application/json;q=0.1`. A server that cannot write a type as XML may answer in JSON, and the client reads it.
+- Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`: an identifier answer is JSON.
+- The contribution commit body stays JSON. Its shape is the REST API's own, with no canonical XML form; the contribution's representation and `GetContributionAsync` follow `Format`.
+- System options, the template list, item tags, template replace and delete responses, AQL, stored queries and error bodies are JSON in either format. Templates are XML in either format.
+
+XML 1.0 cannot carry every string JSON can: with `Xml`, an RM object holding a control character other than tab, line feed and carriage return, U+FFFE, U+FFFF or an unpaired surrogate makes those five writes throw `OpenEhrXmlException` before anything is sent, where JSON would send it.
+
+Every success body is decoded by its `Content-Type` media type, whatever the client asked for: `application/json` or any `+json` type as JSON; `application/xml`, `text/xml` or any `+xml` type as canonical XML in either namespace. So a JSON-format client that receives canonical XML reads it too. XML is decoded by its byte order mark, else the `charset` parameter, else strict UTF-8, and read with DTDs refused and nothing resolved. A `charset` this runtime does not support, UTF-7 included, makes the body `UnreadableBody`. The XML reader's size budget is set to `HttpClient.MaxResponseContentBufferSize` as a backstop only: the byte limit (see [Errors](#errors)) is applied first, and no decoding of that many bytes yields more characters, so an oversize body is always `BodyTooLarge`. A body with any other or no media type, including a JSON body without a JSON media type, is `UnreadableBody`. Shapes that exist only as JSON (system options, template list, AQL result sets, stored-query definitions, identifiers) are read only from a JSON media type. `OpenEhrResponse.MediaType` is the media type actually received, lower case and without parameters, or null when there was no body or no valid `Content-Type`.
+
+## Stored queries
+
+A stored query is AQL the server keeps under a qualified name and a version. Definitions and executions are JSON only, in either `Format`.
+
+```csharp
+OpenEhrResponse<OpenEhrStoredQueryVersion> stored = await client.StoreQueryAsync(
+    "org.example::vitals", "SELECT e/ehr_id/value FROM EHR e", version: "1.0.0");   // stored.Value.Version == "1.0.0"
+
+OpenEhrResponse<IReadOnlyList<OpenEhrStoredQuery>> all = await client.ListStoredQueriesAsync("org.example");
+OpenEhrResponse<OpenEhrStoredQuery> latest = await client.GetStoredQueryAsync("org.example::vitals", "1");   // partial version
+
+OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
+    new OpenEhrStoredQueryRequest("org.example::vitals") { Version = "1", Fetch = 20 });
+```
+
+| Call | Request |
+| --- | --- |
+| `StoreQueryAsync(name, aql, version?)` | `PUT definition/query/{name}[/{version}]?query_type=AQL`, body the AQL as `text/plain; charset=utf-8`, `Accept: application/json`. The success is a bodyless 200. Without a version, or with a partial one, the server assigns the next; an existing exact version is a 409 `OpenEhrApiException`. |
+| `ListStoredQueriesAsync(namePattern?)` | `GET definition/query[/{pattern}]`: a JSON array of every matching version. |
+| `GetStoredQueryAsync(name, version)` | `GET definition/query/{name}/{version}`: one definition. The version is required; a partial one (`1`, `1.2`) resolves to the highest match, and `OpenEhrStoredQuery.Version` is the one found. A 404 is a `Rejected` exception. |
+| `ExecuteStoredQueryAsync(request)` | `POST query/{name}[/{version}]` with JSON `{"offset":..,"fetch":..,"query_parameters":{..}}` and the `openehr-ehr-id` header for `EhrId`. |
+| `ExecuteStoredQueryWithGetAsync(request)` | `GET query/{name}[/{version}]` with `ehr_id`, `offset`, `fetch` and each parameter as its own query field. A parameter with an empty name, or two whose names differ only by case, throws `ArgumentException` (parameter `request`) before anything is sent; see below. |
+
+- A definition has `Name`, `Type`, `Version`, `Saved` and `Query` (`q`); all five are required, and a definition missing one, or with a `saved` that is not an RFC 3339 date-time with an explicit offset (`Z` or `±hh:mm`; a date alone or a time without an offset would take the machine's own offset), makes the whole body `UnreadableBody`. A list is checked whole.
+- `OpenEhrStoredQueryRequest` mirrors `OpenEhrAqlQuery`: the same checks on `EhrId`, `Offset`, `Fetch` and `Parameters`, with the same allowed value types, and the same refusals, before anything is sent, of a GET parameter named `q`, `ehr_id`, `offset` or `fetch`, of a GET parameter with an empty name, and of two GET parameters whose names differ only by case (`a` and `A`). The comparisons ignore case, because the server reads query keys that way and combines equal ones, which it refuses; the refusal is an `ArgumentException` for the `request` parameter with fixed text. `q` is reserved here too: a stored query has no `q`, and the server refuses it on GET. POST keeps parameter names case-sensitive, as the server reads them as distinct JSON members, so `a` and `A` are both sent; an empty name is refused on POST as well, because the server refuses it there. The result is the same `OpenEhrResultSet`, with `Name` set.
+- The server requires all three of `offset`, `fetch` and `query_parameters`, non-null, on POST. The client sends `offset` 0 when `Offset` is unset (the same as none) and `{}` when there are no parameters, but it cannot invent a `fetch`: a POST without `Fetch` throws `ArgumentException` before anything is sent. Use GET to leave paging to the server.
+- A name, version or pattern is checked only as a safe single path segment: not blank, not `.` or `..`, valid Unicode (no unpaired surrogate), and escaped as one segment (`org.example::vitals` is `org.example%3A%3Avitals`). The server's name and version grammar is left to the server. As route safety, executing a query named `aql` (any case) with no `Version` throws `ArgumentException` before anything is sent: `query/aql` is the server's ad-hoc AQL endpoint, so the request would run ad-hoc AQL instead of the stored query. With a version the route is unambiguous. The Ignixa server refuses a query name `aql` in any namespace, so a stored query of that name cannot exist there; this rule only keeps the client off the ad-hoc route. The definition calls have no such route, so they send the name as given. The AQL for `StoreQueryAsync` must be nonblank and valid Unicode; it is sent as strict UTF-8, never with replacement characters, and a rejected query is not quoted in the exception.
+- `StoreQueryAsync` exposes the 200's `Location` as `OpenEhrResponse.Location`. `OpenEhrStoredQueryVersion.Name` and `Version` are read from it only when it, resolved against the request URI, has this client's own scheme, host and port, no query or fragment, and the path `{address}definition/query/{name}/{version}`, compared segment by segment after unescaping, with the name as requested and exactly one nonempty segment after it. Anything else, or no `Location`, leaves both `null` (the `Value` itself is never null); the raw `Location` is still there for the caller to judge.
+
+## Item tags
+
+The experimental ITS-REST item-tag routes tag a COMPOSITION or an EHR_STATUS. They are JSON only, in either `Format`: the client sends `Accept: application/json` and a JSON body whatever `OpenEhrClientOptions` says. The server answers 501 when its storage has no item tags.
+
+```csharp
+await client.SetCompositionTagsAsync(ehrId, versionedObjectUid,
+    [new OpenEhrItemTagUpdate("follow-up", value: "check BP", targetPath: "/content[1]/name/value")]);
+
+OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>> tags = await client.GetCompositionTagsAsync(ehrId, versionedObjectUid);
+await client.DeleteCompositionTagsAsync(ehrId, versionedObjectUid, "follow-up");
+```
+
+| Call | Request |
+| --- | --- |
+| `Get{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId)` | `GET ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags`: the target's tags, or an empty list. |
+| `Set{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId, tags, returnPreference?)` | `PUT` the same route with a JSON array of `{"key","value"?,"target_path"?}`. It replaces the target's whole list; an empty `tags` clears it. 204 by default (`Prefer: return=minimal`); with `OpenEhrReturn.Representation` the server answers 200 with the stored tags, in `OpenEhrWriteResponse.Representation`. |
+| `Delete{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId, key)` | `DELETE .../tags/{key}`: removes every tag with exactly that key, whatever its `target_path`, and answers 204. A key the target does not have is a 404. |
+| `ListEhrTagsAsync(ehrId, key?, value?, targetPath?)` | `GET ehr/{ehr_id}/tags[?tag_key=&tag_value=&tag_target_path=]`: the EHR's tags across targets. The filters are exact matches and combine; a null or empty filter is not sent (the server treats an empty one as absent), and a filter with an unpaired surrogate is an `ArgumentException` before anything is sent. |
+
+- `uidBasedId` is a versioned object uid or a version uid, and the two address separate tag lists. A tag set on the versioned object is not on a version.
+- The server defines no `If-Match` or commit headers for tags, so the client sends none.
+- An `OpenEhrItemTag` has `Key`, `Value` and `TargetPath` (null when absent or `null`), and `Target` and `OwnerId`, which are `OpenEhrObjectReference` values (`Id`, `IdType`, `Type`, `Namespace`): `Target.IdType` is `HIER_OBJECT_ID` for a versioned object and `OBJECT_VERSION_ID` for a version, and `OwnerId` is the EHR. `key`, `target` and `owner_id`, and every member of a reference, are required: a body missing one, or not an array, makes the whole response `UnreadableBody`. A tag list is read only from a JSON media type.
+- An `OpenEhrItemTagUpdate` is the spec's `UPDATE_ITEM_TAG`: `Key`, and an optional `Value` and `TargetPath` that are left out of the body when null, because the server refuses a `null`. The server owns the key and value rules, including the limit of 100 tags per target, duplicate keys and `target_path` syntax; the client checks only that every string is valid Unicode (an unpaired surrogate would otherwise be sent as U+FFFD, a different tag) and that `Key` is not null. The text is not quoted in the exception.
+- `OpenEhrReturn.Identifier` is refused with `ArgumentException` before anything is sent: the server defines no identifier for tags and falls back to 204, so the preference would promise something the response cannot hold.
+- A 204 is the only success of `Delete...`. `Set...` accepts 204 or 200 whatever the preference, and a 200 body is read as the stored tags; an unlisted 2xx is `UnexpectedStatus`.
+- The `ehrId`, `uidBasedId` and `key` are each one escaped path segment: empty, `.`, `..` and an unpaired surrogate are refused before anything is sent (escaping would send U+FFFD and could delete a different tag). The server cannot address, with `DELETE`, a key that contains `/` or a literal `%2F` (routing keeps an encoded slash encoded, so it answers 400): the client sends such a key as given and the server decides. Use `Set...` with the remaining tags to remove it.
+
+## Template administration
+
+`ReplaceTemplateAsync(templateId, templateXml)` and `DeleteTemplateAsync(templateId)` are Ignixa extensions, not openEHR ITS-REST routes, for managing the templates of one tenant:
+
+| Call | Request |
+| --- | --- |
+| `ReplaceTemplateAsync(templateId, templateXml)` | `PUT {root}/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}`, body the OPT as `application/xml; charset=utf-8`, `Accept: application/json`. The OPT must be valid and name `templateId`; the server answers 200 with the template's `OpenEhrTemplateMetadata`. Identical XML is a no-op; replacing a template that stored compositions use, or that FHIR Connect needs, is a 409. |
+| `DeleteTemplateAsync(templateId)` | The same route with `DELETE`: no body. 200 with the deleted template's metadata; EHRs and compositions are not deleted. A template that stored compositions use is a 409. |
+
+- **These are tenant-admin operations.** The server requires the `OpenEhrAdmin` policy as well as access to the tenant, and 401 and 403 are `Rejected` exceptions. The client only sends the caller's token, as for every call; it decides nothing about authorization.
+- The routes sit beside the openEHR base, under the tenant, so they need an address from `OpenEhrServiceAddress.ForTenant`, which builds the route from the same server root and tenant id. The server maps them tenant-qualified only, even in single-tenant mode, so a client made with `SingleTenant` throws `InvalidOperationException` before anything is sent. Against a single-tenant server, use `OpenEhrServiceAddress.ForTenant(root, <configured tenant id>)` for these calls: the server serves `/tenant/{id}/admin` for its configured tenant in that mode too.
+- `ReplaceTemplateAsync` checks the template as `UploadTemplateAsync` does: one well-formed XML document without a DTD, else `ArgumentException` without quoting it, before anything is sent. It is sent as UTF-8 bytes with `Content-Type: application/xml; charset=utf-8` whatever the XML declaration says, whatever the `Format`: the server decodes by the `charset` before it consults the declaration, so a template that declares `ISO-8859-1` is not read as Latin-1 and stored garbled.
+- Both read the response as JSON only. `template_id` and `created_timestamp` are required, and `version`, `concept` and `archetype_id` are optional, because the server omits a concept or archetype id it did not record (`OpenEhrTemplateMetadata.Concept` and `ArchetypeId` are then null). A body missing a required field, or any other media type, is `UnreadableBody`. A 200 is the only success; a 204, a 201 or any other 2xx is `UnexpectedStatus`. The error statuses the server uses (400, 404, 406, 409, 413, 415, 501) are `Rejected` with the server's message.
+- The template id is one escaped path segment: empty, `.`, `..` and an unpaired surrogate (escaping would send U+FFFD and could replace or delete a different template) are refused before anything is sent. The server's length and character rules are left to it.
+
 ## Errors
 
 - A non-2xx status throws `OpenEhrApiException` with `StatusCode`, `ETag` (on 412, the current version) and whatever the body yields:
   - `ServerMessage` and `Code` from an openEHR error body;
-  - `Errors` from its coded `errors` and plain `validationErrors`.
+  - `Errors` from its coded `errors` and plain `validationErrors`;
+  - `UnsupportedFeature` from its top-level `unsupportedFeature` string, the name of the AQL feature a rejected query uses. It is null when the body has none or the value is not a string, and, as with `ServerMessage` and `Code`, a non-string value drops only itself.
 
-  A body that is not openEHR JSON, or that has a string which is not valid Unicode, yields no details at all, never a partial set. `StatusCode`, `ETag` and `Reason` are kept.
+  A body that is not openEHR JSON, or that has a string which is not valid Unicode (`unsupportedFeature` included), yields no details at all, never a partial set. `StatusCode`, `ETag` and `Reason` are kept. None of the details is in `Message` or `ToString()`.
 - Error bodies depend on the write's `Prefer`. Under `return=minimal` or no `Prefer`, servers commonly answer a failed write with a status and an empty body, so a status-only exception with no `ServerMessage`, `Code` or `Errors` is ordinary and not a client fault. Sending `OpenEhrReturn.Representation` on a write may elicit the typed error body. The client does not change its `Minimal` default to get one.
-- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation. `Reason` tells these cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`, plus `BodyTooLarge` below. An AQL result set is checked whole before any of it is returned: a string or property name anywhere in `meta`, `columns` or `rows` that is not valid Unicode makes it `UnreadableBody`, so the exposed `JsonElement`s never throw when read.
+- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation, or that is labelled with a media type it cannot be read from (see [Formats](#formats)). `Reason` tells these cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`, plus `BodyTooLarge` below. An AQL result set is checked whole before any of it is returned: a string or property name anywhere in `meta`, `columns` or `rows` that is not valid Unicode makes it `UnreadableBody`, so the exposed `JsonElement`s never throw when read.
 - `Message` contains only the method, the status and the reason. URIs, identifiers, tokens and server text can carry patient data or secrets, so they are kept out of `Message` and `ToString()`. That is why an unreadable body has no `InnerException`: the parser's message quotes the server's property names and values.
 - A body is read only after the status and headers, and at most `HttpClient.MaxResponseContentBufferSize` bytes of it, whether or not `Content-Length` is sent. A longer body throws `OpenEhrApiException` with `Reason` `BodyTooLarge`, the actual `StatusCode` and `ETag`, and no error details, whatever the status. Raise the limit on the `HttpClient` to accept larger bodies.
 - Transport failures (`HttpRequestException`) and cancellation propagate unchanged. `HttpClient.Timeout` covers reading the body as well as the headers, and expiring throws `TaskCanceledException` with an inner `TimeoutException`, as `HttpClient` does.
@@ -58,12 +154,12 @@ Every successful response exposes the same two headers, unparsed, as `OpenEhrVer
 
 ## Interpretations of the specification
 
-- `Location` is exposed only on 201 Created, the one status where the specification defines it. Relative values are resolved against the request URI.
+- `Location` is exposed on 201 Created and on the stored-query PUT's 200, the statuses where the specification defines it, and on no other. Relative values are resolved against the request URI.
 - The client reads the `openehr-uri` header case-insensitively, which also covers the legacy `openEHR-uri`.
-- POST AQL sends `ehr_id` as the `openehr-ehr-id` header. GET AQL sends it as a query parameter, followed by each parameter as its own query field. A parameter named `q`, `ehr_id`, `offset` or `fetch` cannot be told apart on GET, so it is refused.
+- POST AQL sends `ehr_id` as the `openehr-ehr-id` header. GET AQL sends it as a query parameter, followed by each parameter as its own query field. A parameter named `q`, `ehr_id`, `offset` or `fetch`, in any case, cannot be told apart on GET, so it is refused. So are two parameters whose names differ only by case (`a` and `A`), which the server's query collection combines into one repeated key and then refuses, and a parameter with an empty name, which the server refuses; each is an `ArgumentException` for the `query` parameter (`request` for a stored query) with fixed text, thrown before anything is sent. POST sends parameter names case-sensitively, as the server reads them as distinct JSON members, so `a` and `A` both travel; an empty name is refused there too, as the server refuses it. Other names, such as white space only, are sent as given.
 - AQL parameter values are limited to `string`, `bool`, `int`, `long`, finite `double`, `decimal` and `Guid`. These are the types with an unambiguous JSON and query-string form.
 - `DeleteCompositionAsync` sends no `Prefer` header, because the response to a delete has no body.
 - The template list has no filters. Contribution `uid` is left to the server.
 - A template (from `GetTemplateAsync`, or an upload with `Representation`) must be a nonempty body with an XML media type: `application/xml`, `text/xml` or `+xml`. It is decoded by its byte order mark, else the `charset` parameter, else UTF-8, following RFC 7303. The `encoding` in the XML declaration is not consulted. It must also be one well-formed XML document without a DTD. Anything else, including bytes the encoding cannot decode, is `UnreadableBody`, with no parser text. The XML is returned as text.
-- `UploadTemplateAsync` checks the template the same way before sending: one well-formed document, no DTD. Otherwise it throws `ArgumentException` without quoting the template, and nothing is sent. The template is sent as strict UTF-8 bytes; an `encoding` in its XML declaration does not change that.
+- `UploadTemplateAsync` checks the template the same way before sending: one well-formed document, no DTD. Otherwise it throws `ArgumentException` without quoting the template, and nothing is sent. The template is sent as strict UTF-8 bytes with `Content-Type: application/xml; charset=utf-8`; an `encoding` in its XML declaration does not change that.
 - Bearer tokens are checked as visible ASCII rather than against the full `token68` grammar.
