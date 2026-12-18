@@ -6,15 +6,18 @@
 using System.Collections;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Serialization;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 
 /// <summary>
-/// The write pipeline of both shapes: preflight the graph (template identity, registered types, cycles, depth,
-/// mandatory attributes, an event composition's context), plan its fields, and write them as FLAT or STRUCTURED into a
-/// buffer bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/> and <see cref="SdtFormatOptions.MaxInputBytes"/>.
+/// The write pipeline of both shapes: admit the template's root spellings by the reader's rule, preflight the graph
+/// (template identity, registered types, cycles, depth, mandatory attributes, an event composition's context), plan its
+/// fields, and write them as FLAT or STRUCTURED into a buffer bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/>
+/// and <see cref="SdtFormatOptions.MaxInputBytes"/>.
 /// Only a complete document is returned, as an independent value; any refusal throws <see cref="SdtWriteException"/>
 /// and nothing is returned.
 /// </summary>
@@ -29,9 +32,11 @@ internal static class SdtWriter
         var ledger = new SdtLedger(options ?? SdtFormatOptions.Default);
         try
         {
+            // The reader's root rule, so that nothing is written that this template's reader refuses.
+            SdtRootAdmission roots = SdtRootAdmission.Admit(template, ledger);
             Preflight(composition, template, ledger);
             SdtEmitter emission = SdtEmitter.Emit(composition, template, ledger);
-            return SdtJsonOutput.Write(emission, template.Tree.Id, shape, ledger);
+            return SdtJsonOutput.Write(emission, roots.TemplateRoot, shape, ledger);
         }
         catch (SdtRefusalException refusal)
         {
@@ -47,11 +52,7 @@ internal static class SdtWriter
     /// <summary>Checks what must hold before any field is selected; each failure is a fixed refusal.</summary>
     private static void Preflight(Composition composition, WebTemplate template, SdtLedger ledger)
     {
-        if (template.Source is not { } source)
-        {
-            throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
-        }
-
+        OperationalTemplate source = template.Source!; // admitted: SdtRootAdmission refuses a template without it
         if (composition.ArchetypeNodeId != source.Definition.ArchetypeId
             || composition.ArchetypeDetails?.ArchetypeId?.Value != source.Definition.ArchetypeId
             || composition.ArchetypeDetails?.TemplateId?.Value != source.TemplateId)

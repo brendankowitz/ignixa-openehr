@@ -15,68 +15,38 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 /// </summary>
 internal sealed class SdtTemplateIndex
 {
-    private const string Composition = "COMPOSITION";
     private const string ContextAttribute = "context";
     private const string HistoryType = "HISTORY";
     private const string DataAttribute = "data";
-    private const string FlatContextPrefix = "ctx";
 
     private readonly SdtContext _context;
+    private readonly SdtRootAdmission _roots;
     private readonly Dictionary<WebTemplateNode, Dictionary<string, int>> _positions = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, Dictionary<string, WebTemplateNode>> _attributeChildren = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, (WebTemplateRouteStep? Step, bool IsAmbiguous)> _histories = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, Dictionary<string, List<WebTemplateNode>>> _sameBase = new(ReferenceEqualityComparer.Instance);
 
-    private SdtTemplateIndex(SdtContext context, string? archetypeRoot)
+    private SdtTemplateIndex(SdtContext context, SdtRootAdmission roots)
     {
         _context = context;
-        ArchetypeRoot = archetypeRoot;
+        _roots = roots;
     }
 
     /// <summary>Gets the web template's root id, the spelling this library writes.</summary>
-    public string TemplateRoot => _context.Template.Tree.Id;
+    public string TemplateRoot => _roots.TemplateRoot;
 
     /// <summary>
     /// Gets the id of the root archetype's term in the template's default language (the EHRbase root spelling), or
     /// <see langword="null"/> when the term is missing or generates the template id itself.
     /// </summary>
-    public string? ArchetypeRoot { get; }
+    public string? ArchetypeRoot => _roots.ArchetypeRoot;
 
     /// <summary>
-    /// Returns the index of <paramref name="context"/>'s template, refusing a template without its operational template,
-    /// one that does not define a composition, or one whose root collides with the reserved <c>ctx</c> prefix
-    /// (<c>unsupported-template</c>).
+    /// Returns the index of <paramref name="context"/>'s template, whose root spellings <see cref="SdtRootAdmission"/>
+    /// admits (<c>unsupported-template</c> otherwise), the same rule the writer applies.
     /// </summary>
-    public static SdtTemplateIndex Create(SdtContext context)
-    {
-        if (context.Template.Source is not { Definition: { RmTypeName: Composition } definition } source)
-        {
-            throw Unsupported();
-        }
-
-        string? term = definition.NodeId is { } code ? source.TermText(definition, code, context.Template.DefaultLanguage) : null;
-        string? archetypeRoot = null;
-        if (term is not null)
-        {
-            context.Ledger.ChargeText(term.Length);
-            archetypeRoot = WebTemplateIds.FromName(term);
-        }
-
-        // When the root term generates the template id itself (Blood Pressure: "Blood Pressure" and "blood_pressure"),
-        // the one spelling cannot tell an EHRbase document from a native one. It is read as the template-id root, so the
-        // read-only aliases stay off: an alias then needs the explicit context path, and nothing native is reinterpreted.
-        if (archetypeRoot == context.Template.Tree.Id)
-        {
-            archetypeRoot = null;
-        }
-
-        if (context.Template.Tree.Id == FlatContextPrefix || archetypeRoot == FlatContextPrefix)
-        {
-            throw Unsupported();
-        }
-
-        return new SdtTemplateIndex(context, archetypeRoot);
-    }
+    public static SdtTemplateIndex Create(SdtContext context) =>
+        new(context, SdtRootAdmission.Admit(context.Template, context.Ledger));
 
     /// <summary>Returns the final child of <paramref name="parent"/> whose id is exactly <paramref name="id"/>, or <see langword="null"/>.</summary>
     public WebTemplateNode? Child(WebTemplateNode parent, string id, int ordinal)
@@ -158,9 +128,6 @@ internal sealed class SdtTemplateIndex
 
         return history.IsAmbiguous ? throw ambiguous() : history.Step;
     }
-
-    private static SdtRefusalException Unsupported() =>
-        SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
 
     private (WebTemplateRouteStep? Step, bool IsAmbiguous) FindHistory(WebTemplateNode observation, int ordinal)
     {

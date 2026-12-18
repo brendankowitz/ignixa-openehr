@@ -100,6 +100,43 @@ public partial class CompositionEmptyLevelTests
         string.Join(" | ", losses).ShouldBe(string.Empty);
     }
 
+    /// <summary>
+    /// The same guard over root spellings: every CNF candidate the writer accepts is written under its template re-rooted
+    /// so that the root id, and separately the EHRbase root spelling, is the reserved <c>ctx</c>. Each re-rooted template
+    /// is first shown to be one its reader refuses; in either shape the write is then refused, or read back with
+    /// canonical equality. A successful write that its own reader refuses fails.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Candidates))]
+    public void GivenACnfCompositionUnderAReservedRootSpelling_WhenWritten_ThenTheWriteIsRefusedOrReadBackEqual(string composition)
+    {
+        string opt = "cnf/valid_templates/" + CnfRoundTripTests.Manifest.Single(entry => entry.Composition == composition).Opt;
+        WebTemplate template = Template(opt);
+        string canonical = Text("cnf-compositions/" + composition);
+        if (!Writes(template, Parse(canonical)))
+        {
+            return;
+        }
+
+        var losses = new List<string>();
+        foreach ((string spelling, string templateId, string xml) in Rerooted(Text(opt), template.TemplateId))
+        {
+            WebTemplate rerooted = WebTemplateGenerator.Generate(OptFixtures.Parse(xml));
+            ReadFlat(rerooted, "{}").Refused().Code.ShouldBe("unsupported-template", spelling);
+            foreach (bool structured in new[] { false, true })
+            {
+                // Archetyped nodes below the root may repeat the template id (EHRbase's canonical does): all carry the new one.
+                Rm.Composition source = Parse(canonical.Replace($"\"{template.TemplateId}\"", $"\"{templateId}\"", StringComparison.Ordinal));
+                if (Outcome(rerooted, source, structured) is { } loss)
+                {
+                    losses.Add($"{spelling} {(structured ? "STRUCTURED" : "FLAT")}: {loss}");
+                }
+            }
+        }
+
+        string.Join(" | ", losses).ShouldBe(string.Empty);
+    }
+
     /// <summary>The emptying guard's coverage: the hidden lists it empties across the candidates the writer accepts.</summary>
     [Fact]
     public void GivenTheCnfCandidatesTheWriterAccepts_WhenTheirHiddenListsAreCounted_ThenThereAre42()
@@ -118,6 +155,21 @@ public partial class CompositionEmptyLevelTests
     public static TheoryData<string> Candidates => [.. CnfRoundTripTests.Manifest.Select(entry => entry.Composition)];
 
     private static string[] Raw(string flat) => [.. CompositionWriteTests.Keys(flat).Where(key => key.EndsWith("|raw", StringComparison.Ordinal))];
+
+    /// <summary>
+    /// The OPT text <paramref name="xml"/> of template <paramref name="templateId"/> re-rooted on <c>ctx</c> twice, each
+    /// with the template id its compositions then carry: every element naming the template id renamed (the root id), and
+    /// the text of the root archetype's own term, the definition's last term definition of its node id, replaced (the
+    /// EHRbase spelling; the template id unchanged).
+    /// </summary>
+    private static IEnumerable<(string Spelling, string TemplateId, string Xml)> Rerooted(string xml, string templateId)
+    {
+        yield return ("root id", "ctx", Regex.Replace(xml, @"(<template_id>\s*<value>)" + Regex.Escape(templateId) + "(</value>)", "${1}ctx${2}"));
+
+        string nodeId = OptFixtures.Parse(xml).Definition.NodeId!;
+        int term = xml.LastIndexOf($"<term_definitions code=\"{nodeId}\">", xml.LastIndexOf("</definition>", StringComparison.Ordinal), StringComparison.Ordinal);
+        yield return ("root term", templateId, xml[..term] + RootTermText().Replace(xml[term..], "${1}ctx${2}", 1));
+    }
 
     private static bool Writes(WebTemplate template, Rm.Composition composition)
     {
@@ -207,4 +259,7 @@ public partial class CompositionEmptyLevelTests
 
     [GeneratedRegex(@"\[([^\],]+),[^\]]*\]")]
     private static partial Regex NamePredicate();
+
+    [GeneratedRegex("""(<items id="text">)[^<]*(</items>)""")]
+    private static partial Regex RootTermText();
 }

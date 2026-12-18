@@ -429,7 +429,9 @@ against a finite `max` and `MaxIndex`, and never used to allocate. The compact `
 
 **Roots.** A document has one root: the web template root id (`Tree.Id`, always written) or the id EHRbase uses, the
 `WebTemplateIds` form of the root archetype's own term in the default language; one spelling per document.
-`ctx` is reserved. **STRUCTURED** nests the same parts: one root object (plus an optional `ctx` object); each segment
+`ctx` is reserved: a template whose root id or EHRbase spelling is `ctx` is refused with `unsupported-template` by the
+reader and the writer alike (one admission rule), so nothing is written that its reader refuses. **STRUCTURED** nests
+the same parts: one root object (plus an optional `ctx` object); each segment
 is a non-empty array of primitives (bare values) or occurrence objects; `|x` properties of an occurrence object are its
 suffixes. A repeated node is written `"id:0": [ … ], "id:1": [ … ]`; the published and EHRbase form `"id": [a, b]`
 (position supplies the index) is read too, never mixed with explicit indices for one sibling group. Where a bare value
