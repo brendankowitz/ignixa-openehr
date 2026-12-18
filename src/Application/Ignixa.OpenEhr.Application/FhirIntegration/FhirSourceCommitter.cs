@@ -119,7 +119,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// receipt (with its contribution). An attempt that finds one gone, by its own reads or by a typed refusal (the store's
 /// <see cref="CommitResult.EhrNotFound"/> or <see cref="CommitResult.VersionedObjectNotFound"/>, or the planning's
 /// <see cref="OpenEhrProblem.EhrNotFound"/> or <see cref="OpenEhrProblem.NotFound"/>), plans again from the receipt read,
-/// within <see cref="MaxAttempts"/>; a replay whose receipt went with the purge goes on as for a source without one; and a
+/// within <see cref="MaxAttempts"/> (an association naming another EHR than the subject's is read again first, and only one
+/// that still stands as read is refused as another EHR's: one a purge removed or a writer replaced is planned again); a
+/// replay whose receipt went with the purge goes on as for a source without one; and a
 /// composition purged right after its commit is answered by the replan when the commit recorded a receipt (the source is
 /// then erased, as a rule) and as <see cref="OpenEhrProblem.NotFound"/> with a fixed message when it did not, since
 /// committing it again would re-create the erased data. None of these throws.
@@ -582,6 +584,14 @@ internal sealed class FhirSourceCommitter(
 
         if (association is not null && association.EhrId != linkedEhr)
         {
+            // A genuine mismatch only when the association still stands as read: one a purge removed (or a writer
+            // replaced) since the read is stale, and the next attempt reads what is there now.
+            SourceAssociation? current = await _ingestion.GetAssociationAsync(source.TenantId, association.Key, cancellationToken).ConfigureAwait(false);
+            if (current != association)
+            {
+                return (false, null);
+            }
+
             return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
         }
 

@@ -137,6 +137,22 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenTheAssociatedEhrPurgedAfterTheAssociationRead_WhenALaterVersionIsCommitted_ThenItIsReplannedAndAnsweredAsPurgedNotAsAnotherEhrs()
+    {
+        // The association read names the EHR; the subject lookup that follows finds none (purged), so the two disagree
+        // only because the association went with the purge.
+        CommitFhirView committed = (await HandleAsync(Body())).Value;
+        _ingestion.AfterNextAssociationRead(async () =>
+            (await _harness.Store.PurgeAsync(Tenant, PurgeTarget.Ehr(committed.EhrId), Audit, int.MaxValue, CancellationToken.None))
+                .ShouldBeOfType<PurgeResult.Purged>());
+
+        OpenEhrResult<CommitFhirView> result = await HandleAsync(Body(versionId: "3"));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
+        (await _harness.Store.FindEhrIdAsync(Tenant, Subject, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenThePatientsEhrPurgedAfterItsSubjectLinkWasRead_WhenASourceIsCommitted_ThenItIsReplannedAndAnsweredAsPurged()
     {
         CommitFhirView committed = (await HandleAsync(Utf8(BloodPressureObservationWith("bp-first", "1", "Patient/" + Patient)))).Value;

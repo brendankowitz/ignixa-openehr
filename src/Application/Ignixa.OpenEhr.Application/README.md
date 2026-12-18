@@ -1075,7 +1075,8 @@ In order:
    with a fixed text that names no source, nothing written, never planned again. A root with a logical id but no version
    id states its resource key (`ContributionWrite.IngestedSource`), so the store checks it too. A purge between an
    attempt's reads and its commit (an EHR, composition, association or receipt gone) never throws: the attempt is
-   planned again (within the 3 attempts, then the 409 for contention), a replay whose receipt went with the purge goes on
+   planned again (within the 3 attempts, then the 409 for contention; an association naming another EHR than the one
+   the subject lookup found is read again, and is the 422 only while it still stands as read), a replay whose receipt went with the purge goes on
    as for no receipt, and a composition purged right after its commit is answered by the replan when the commit recorded
    a receipt and with a fixed 404 when it did not (committing it again would re-create the erased data).
 
