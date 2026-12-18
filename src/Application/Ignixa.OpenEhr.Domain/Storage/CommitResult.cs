@@ -104,7 +104,8 @@ public abstract record CommitResult
     /// <summary>
     /// The contribution creates a FOLDER in EHR <paramref name="EhrId"/>, which already has a directory (see
     /// <see cref="IFolderStore"/>), also when that directory's latest version is a deletion. Checked with the version's
-    /// own preconditions, after <see cref="VersionedObjectAlreadyExists"/>. The Application answers it 409.
+    /// own preconditions, before <see cref="VersionedObjectAlreadyExists"/>, so a create reusing the directory's own uid
+    /// answers this too. The Application answers it 409.
     /// </summary>
     public sealed record DirectoryAlreadyExists(Guid EhrId) : CommitResult;
 

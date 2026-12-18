@@ -85,6 +85,24 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenAnEhrWithADirectory_WhenAFolderIsCreatedAgainWithTheDirectorysOwnUid_ThenItIsDirectoryAlreadyExists()
+    {
+        // The one-directory rule is checked before the uid collision, so a replayed create of the same directory is told
+        // the EHR has one, as IFolderStore promises, not that its object exists.
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var folderUid = Guid.NewGuid();
+        await CommitAsync(stores, Tenant1, TestWrites.CreateFolder(ehr.EhrId, folderUid, TestRm.At(1)));
+        ContributionWrite again = TestWrites.CreateFolder(ehr.EhrId, folderUid, TestRm.At(2), "again");
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, again, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.DirectoryAlreadyExists(ehr.EhrId));
+        (await stores.Contributions.ExistsAsync(Tenant1, again.Uid, CancellationToken.None)).ShouldBeFalse();
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, folderUid, CancellationToken.None)).Count.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task GivenADeletedDirectory_WhenTheLinkIsReadAndAnotherFolderIsCreated_ThenTheLinkSurvivesAndTheCreateIsRefused()
     {
         OpenEhrStoreSet stores = await CreateFolderStoresAsync();

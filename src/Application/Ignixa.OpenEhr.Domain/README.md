@@ -50,7 +50,7 @@ every directory request 501 first), so it keeps its behaviour.
 | --- | --- |
 | `VersionedObjectKind.Folder` (3) | The EHR's directory FOLDER: versioned like the other kinds, and deletable (a data-less delete version), as a COMPOSITION is. `VersionWrite` requires its data to be a `Folder`. |
 | `ContributionWrite` | Holds at most one FOLDER version (`ArgumentException` on construction); `RequiresModifiableEhr` is true for a contribution that writes a COMPOSITION or a FOLDER. |
-| `CommitResult.DirectoryAlreadyExists(EhrId)` | A FOLDER create in an EHR that already has a directory (also one whose latest version is a deletion); checked with the version's preconditions, after `VersionedObjectAlreadyExists`; nothing applied. |
+| `CommitResult.DirectoryAlreadyExists(EhrId)` | A FOLDER create in an EHR that already has a directory (also one whose latest version is a deletion); checked with the version's preconditions, before `VersionedObjectAlreadyExists` (so also for a create reusing the directory's uid); nothing applied. |
 | `IFolderStore : IVersionedObjectStore, IOpenEhrUnitOfWork` | The optional capability, found by type check on the versioned object store (reads) and the unit of work too (writes). The store keeps each EHR's directory link, set atomically with the FOLDER create, at most one per EHR, never removed by a logical delete (an update after the deletion restores the same object). |
 | `IFolderStore.GetDirectoryUidAsync` | The EHR's directory uid, or null when the EHR has none or does not exist (callers check the EHR first). |
 

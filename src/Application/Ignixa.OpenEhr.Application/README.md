@@ -385,7 +385,8 @@ Server store may implement the capability:
   `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
 - the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
   the FOLDER create under the per-EHR serialisation the commit already takes, a key violation (or a check under the
-  same lock) answering `CommitResult.DirectoryAlreadyExists` with nothing applied; `GetDirectoryUidAsync` reads it; a
+  same lock) answering `CommitResult.DirectoryAlreadyExists` with nothing applied, ahead of the object-uid uniqueness
+  (`VersionedObjectAlreadyExists`), so a create reusing the directory's uid answers it too; `GetDirectoryUidAsync` reads it; a
   logical delete leaves it; a physical delete must remove it with the directory's versions and contributions in one
   transaction;
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and

@@ -781,14 +781,15 @@ internal sealed class TenantState
     {
         if (write.Operation == VersionOperation.Create)
         {
-            if (_objects.ContainsKey(write.VersionedObjectUid))
+            // An EHR has one directory, whatever its versions say (a deleted one is restored by an update, not replaced),
+            // and that is the answer even when the create reuses the directory's own uid, so it is checked first.
+            if (write.Kind == VersionedObjectKind.Folder && _directoryByEhr.ContainsKey(contribution.EhrId))
             {
-                return new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid);
+                return new CommitResult.DirectoryAlreadyExists(contribution.EhrId);
             }
 
-            // An EHR has one directory, whatever its versions say: a deleted one is restored by an update, not replaced.
-            return write.Kind == VersionedObjectKind.Folder && _directoryByEhr.ContainsKey(contribution.EhrId)
-                ? new CommitResult.DirectoryAlreadyExists(contribution.EhrId)
+            return _objects.ContainsKey(write.VersionedObjectUid)
+                ? new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid)
                 : null;
         }
 
