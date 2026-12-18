@@ -149,6 +149,50 @@ public sealed class SdtSettingsTests
     }
 
     [Theory]
+    [InlineData(nameof(SdtTerminologyRowOptions.Display))]
+    [InlineData(nameof(SdtTerminologyRowOptions.Code))]
+    [InlineData(nameof(SdtTerminologyRowOptions.Language))]
+    [InlineData(nameof(SdtTerminologyRowOptions.Group))]
+    public void GivenOneHugeFieldOnTheFirstRow_WhenValidated_ThenItIsRefusedOnTheByteRuleAlone(string field)
+    {
+        // 50 million characters: a field this size exceeds the whole budget on its length alone, so it is refused as soon as
+        // it is met, whichever field it is and whatever rows follow.
+        SdtTerminologyRowOptions huge = Row("setting", "en", "c0", "d0");
+        string text = new('h', 50_000_000);
+        typeof(SdtTerminologyRowOptions).GetProperty(field)!.SetValue(huge, text);
+        SdtOptions options = Options(huge, Row("setting", "en", "c1", "d1"), Row("bad group", "en", "c2", "d2"));
+
+        Failures(options).ShouldBe(["TerminologyRows: the rows total more than 1048576 bytes of UTF-8."]);
+    }
+
+    [Fact]
+    public void GivenAFieldLongerThanTheRemainingBudget_WhenItsBytesAreCounted_ThenTheCountStopsJustOverTheBudgetWithoutScanningIt()
+    {
+        // Ten euro signs are 30 bytes; with 5 left the answer is only "over", one past the budget, not the true 30.
+        SdtOptionsValidator.Utf8BytesWithin(new string('€', 10), remaining: 5).ShouldBe(6);
+        SdtOptionsValidator.Utf8BytesWithin(new string('x', 50_000_000), remaining: 1024).ShouldBe(1025);
+    }
+
+    [Theory]
+    [InlineData(null, 100, 0)]
+    [InlineData("", 100, 0)]
+    [InlineData("abc", 3, 3)]
+    [InlineData("a€", 100, 4)]
+    [InlineData("€€€", 3, 9)]
+    [InlineData("😀", 2, 4)]
+    public void GivenAFieldNoLongerThanTheRemainingBudget_WhenItsBytesAreCounted_ThenTheExactUtf8CountIsReturned(string? text, long remaining, long expected)
+    {
+        SdtOptionsValidator.Utf8BytesWithin(text, remaining).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void GivenARemainingBudgetOfNothing_WhenAnyTextIsCounted_ThenItIsOverTheBudget()
+    {
+        SdtOptionsValidator.Utf8BytesWithin("a", remaining: 0).ShouldBe(1);
+        SdtOptionsValidator.Utf8BytesWithin(string.Empty, remaining: 0).ShouldBe(0);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("participation")]

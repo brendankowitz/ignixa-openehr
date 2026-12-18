@@ -89,7 +89,8 @@ public static class SdtOptionsValidator
 
     private static bool ExceedsByteBudget(IList<SdtTerminologyRowOptions> rows)
     {
-        long totalBytes = 0;
+        // Counted against what is left of the budget, so no field is scanned past it and the total never overflows.
+        long remaining = MaxTotalUtf8Bytes;
         foreach (SdtTerminologyRowOptions? row in rows)
         {
             if (row is null)
@@ -97,17 +98,27 @@ public static class SdtOptionsValidator
                 continue;
             }
 
-            totalBytes += Utf8Bytes(row.Group) + Utf8Bytes(row.Language) + Utf8Bytes(row.Code) + Utf8Bytes(row.Display);
-            if (totalBytes > MaxTotalUtf8Bytes)
+            foreach (string? field in (ReadOnlySpan<string?>)[row.Group, row.Language, row.Code, row.Display])
             {
-                return true;
+                remaining -= Utf8BytesWithin(field, remaining);
+                if (remaining < 0)
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    private static int Utf8Bytes(string? text) => text is null ? 0 : Encoding.UTF8.GetByteCount(text);
+    /// <summary>
+    /// Returns the UTF-8 byte count of <paramref name="text"/> when it can fit in <paramref name="remaining"/> bytes, and
+    /// <c>remaining + 1</c> (over the budget, not the true count) when it cannot. Every UTF-16 code unit takes at least one
+    /// byte, so a longer text is over the budget without being read; any other is read once, at most
+    /// <paramref name="remaining"/> characters.
+    /// </summary>
+    internal static long Utf8BytesWithin(string? text, long remaining) =>
+        text is null ? 0 : text.Length > remaining ? remaining + 1 : Encoding.UTF8.GetByteCount(text);
 
     private static void ValidateGroup(string? group, int index, List<string> failures)
     {
