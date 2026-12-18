@@ -54,11 +54,17 @@ internal static class AqlFields
         return new ReadOnlyDictionary<string, object>(copy);
     }
 
-    /// <summary>Writes <c>"name": value</c> for each parameter into the object the writer is inside.</summary>
-    public static void WriteParameters(Utf8JsonWriter writer, IReadOnlyDictionary<string, object> parameters)
+    /// <summary>
+    /// Writes <c>"name": value</c> for each parameter into the object the writer is inside. Names stay case-sensitive: the server reads
+    /// them as distinct JSON members, so <c>a</c> and <c>A</c> are two parameters here (unlike on GET).
+    /// </summary>
+    /// <param name="paramName">The argument the caller blames when a parameter has an empty name, which the server refuses.</param>
+    /// <exception cref="ArgumentException">A parameter has an empty name.</exception>
+    public static void WriteParameters(Utf8JsonWriter writer, IReadOnlyDictionary<string, object> parameters, string paramName)
     {
         foreach ((string name, object value) in parameters)
         {
+            RequireName(name, paramName);
             writer.WritePropertyName(name);
             switch (value)
             {
@@ -78,8 +84,12 @@ internal static class AqlFields
     /// The escaped GET query string, with its leading <c>?</c>, or empty when nothing is set: <c>q</c> (ad-hoc only),
     /// <c>ehr_id</c>, <c>offset</c>, <c>fetch</c>, then each parameter.
     /// </summary>
-    /// <param name="paramName">The argument the caller blames when a parameter collides with a reserved field.</param>
-    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, which GET cannot carry apart.</exception>
+    /// <param name="paramName">The argument the caller blames when a parameter cannot be sent on GET.</param>
+    /// <exception cref="ArgumentException">
+    /// A parameter is named like one of the reserved fields, has an empty name, or has a name that differs from another's only by case.
+    /// GET cannot carry the first and third apart (the server compares query keys case-insensitively and combines equal ones, which
+    /// it refuses), and it refuses the second.
+    /// </exception>
     public static string ToQueryString(string? q, string? ehrId, int? offset, int? fetch, IReadOnlyDictionary<string, object> parameters, string paramName)
     {
         var builder = new StringBuilder();
@@ -87,11 +97,18 @@ internal static class AqlFields
         Append(builder, "ehr_id", ehrId);
         Append(builder, "offset", offset?.ToString(CultureInfo.InvariantCulture));
         Append(builder, "fetch", fetch?.ToString(CultureInfo.InvariantCulture));
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         foreach ((string name, object value) in parameters)
         {
+            RequireName(name, paramName);
             if (ReservedGetNames.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 throw new ArgumentException($"Parameter '{name}' collides with a reserved query field; send this request with POST.", paramName);
+            }
+
+            if (!seen.Add(name))
+            {
+                throw new ArgumentException("Two parameters have names that differ only by case, which GET cannot carry apart; send this request with POST.", paramName);
             }
 
             Append(builder, name, value switch
@@ -110,6 +127,14 @@ internal static class AqlFields
         }
 
         return builder.ToString();
+    }
+
+    private static void RequireName(string name, string paramName)
+    {
+        if (name.Length == 0)
+        {
+            throw new ArgumentException("A parameter has an empty name, which the server refuses.", paramName);
+        }
     }
 
     private static void Append(StringBuilder builder, string name, string? value)

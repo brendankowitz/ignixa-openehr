@@ -143,6 +143,58 @@ public sealed class StoredQueryExecutionTests
         handler.Requests.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("a", "A")]
+    [InlineData("Name", "name")]
+    [InlineData("é", "É")]
+    public async Task GivenParametersDifferingOnlyByCase_WhenExecuteStoredQueryWithGet_ThenThrowsWithoutSendingBecauseTheServerCombinesThem(string first, string second)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var request = new OpenEhrStoredQueryRequest(Name) { Parameters = new Dictionary<string, object> { [first] = "x", [second] = "y" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteStoredQueryWithGetAsync(request));
+
+        exception.ParamName.ShouldBe("request");
+        exception.Message.ShouldStartWith("Two parameters have names that differ only by case, which GET cannot carry apart; send this request with POST.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenParameterWithEmptyName_WhenExecuteStoredQueryWithGet_ThenThrowsWithoutSendingBecauseTheServerRefusesIt()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var request = new OpenEhrStoredQueryRequest(Name) { Parameters = new Dictionary<string, object> { [string.Empty] = "x" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteStoredQueryWithGetAsync(request));
+
+        exception.ParamName.ShouldBe("request");
+        exception.Message.ShouldStartWith("A parameter has an empty name, which the server refuses.");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenParameterWithEmptyName_WhenExecuteStoredQuery_ThenThrowsWithoutSendingBecauseTheServerRefusesItOnPostToo()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var request = new OpenEhrStoredQueryRequest(Name) { Fetch = 1, Parameters = new Dictionary<string, object> { [string.Empty] = "x" } };
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => TestClient.Create(handler).ExecuteStoredQueryAsync(request));
+
+        exception.ParamName.ShouldBe("request");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenParametersDifferingOnlyByCase_WhenExecuteStoredQuery_ThenPostSendsBothAsDistinctMembers()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, ResultSetJson);
+        var request = new OpenEhrStoredQueryRequest(Name) { Fetch = 1, Parameters = new Dictionary<string, object> { ["a"] = "x", ["A"] = "y" } };
+
+        await TestClient.Create(handler).ExecuteStoredQueryAsync(request);
+
+        handler.SingleRequest.Body.ShouldBe("""{"offset":0,"fetch":1,"query_parameters":{"a":"x","A":"y"}}""");
+    }
+
     [Fact]
     public async Task GivenParameterNamedQ_WhenExecuteStoredQuery_ThenPostSendsItInsideQueryParameters()
     {

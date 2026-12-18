@@ -113,7 +113,7 @@ public sealed class OpenEhrClient(
     /// <see cref="OpenEhrServiceAddress.ForTenant"/>.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// <paramref name="templateId"/> is empty, <c>.</c> or <c>..</c>, or <paramref name="templateXml"/> is not one well-formed
+    /// <paramref name="templateId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate, or <paramref name="templateXml"/> is not one well-formed
     /// XML document without a DTD. Nothing is sent.
     /// </exception>
     /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
@@ -131,7 +131,7 @@ public sealed class OpenEhrClient(
     /// metadata. EHRs, compositions and their histories are not deleted; a template that stored compositions use is a 409.
     /// </summary>
     /// <remarks>See <see cref="ReplaceTemplateAsync"/> for the tenant-admin and address requirements.</remarks>
-    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate. Nothing is sent.</exception>
     /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
     public Task<OpenEhrResponse<OpenEhrTemplateMetadata>> DeleteTemplateAsync(string templateId, CancellationToken cancellationToken = default)
         => ReadAsync(TemplateAdminRequest(HttpMethod.Delete, Segment(templateId, nameof(templateId))), Ok, OpenEhrTemplateMetadata.Parse, cancellationToken);
@@ -284,6 +284,7 @@ public sealed class OpenEhrClient(
         => GetRmAsync<Contribution>(EhrPath(ehrId) + "/contribution/" + Segment(contributionUid, nameof(contributionUid)), cancellationToken);
 
     /// <summary><c>POST /query/aql</c>: runs an ad-hoc query, scoped by the <c>openehr-ehr-id</c> header when <see cref="OpenEhrAqlQuery.EhrId"/> is set.</summary>
+    /// <exception cref="ArgumentException">A parameter has an empty name, which the server refuses. Nothing is sent.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -294,7 +295,7 @@ public sealed class OpenEhrClient(
     }
 
     /// <summary><c>GET /query/aql</c>: runs an ad-hoc query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteAqlWithGetAsync(OpenEhrAqlQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -312,7 +313,7 @@ public sealed class OpenEhrClient(
     /// <c>{address}definition/query/{name}/{version}</c> with exactly one segment after the name; otherwise its properties are null.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// <paramref name="qualifiedName"/> or <paramref name="version"/> is blank, <c>.</c> or <c>..</c>, or <paramref name="aql"/>
+    /// <paramref name="qualifiedName"/> or <paramref name="version"/> is blank, <c>.</c>, <c>..</c> or holds an unpaired surrogate, or <paramref name="aql"/>
     /// is blank or cannot be encoded as UTF-8 (an unpaired surrogate). Nothing is sent.
     /// </exception>
     public Task<OpenEhrResponse<OpenEhrStoredQueryVersion>> StoreQueryAsync(string qualifiedName, string aql, string? version = null, CancellationToken cancellationToken = default)
@@ -350,7 +351,7 @@ public sealed class OpenEhrClient(
     /// <c>GET /definition/query[/{name_pattern}]</c>: every stored version, or those the server matches to
     /// <paramref name="namePattern"/>, sent as one path segment.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="namePattern"/> is blank, <c>.</c> or <c>..</c>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="namePattern"/> is blank, <c>.</c>, <c>..</c> or holds an unpaired surrogate.</exception>
     public Task<OpenEhrResponse<IReadOnlyList<OpenEhrStoredQuery>>> ListStoredQueriesAsync(string? namePattern = null, CancellationToken cancellationToken = default)
         => ReadAsync(
             Request(HttpMethod.Get, "definition/query" + (namePattern is null ? string.Empty : "/" + PathSegment.EscapeNonBlank(namePattern, nameof(namePattern))), Json),
@@ -362,7 +363,7 @@ public sealed class OpenEhrClient(
     /// <c>GET /definition/query/{name}/{version}</c>: one definition. A partial <paramref name="version"/> (<c>1</c>, <c>1.2</c>)
     /// resolves to the highest match, and <see cref="OpenEhrStoredQuery.Version"/> names the one found.
     /// </summary>
-    /// <exception cref="ArgumentException">An argument is blank, <c>.</c> or <c>..</c>.</exception>
+    /// <exception cref="ArgumentException">An argument is blank, <c>.</c>, <c>..</c> or holds an unpaired surrogate.</exception>
     public Task<OpenEhrResponse<OpenEhrStoredQuery>> GetStoredQueryAsync(string qualifiedName, string version, CancellationToken cancellationToken = default)
         => ReadAsync(
             Request(HttpMethod.Get, "definition/query/" + PathSegment.EscapeNonBlank(qualifiedName, nameof(qualifiedName)) + "/" + PathSegment.EscapeNonBlank(version, nameof(version)), Json),
@@ -375,7 +376,7 @@ public sealed class OpenEhrClient(
     /// <see cref="OpenEhrStoredQueryRequest.EhrId"/> is set. The server requires <c>offset</c>, <c>fetch</c> and
     /// <c>query_parameters</c>, so an unset offset is sent as 0 and no parameters as an empty object.
     /// </summary>
-    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set, or the name is <c>aql</c> without a version; use GET to leave fetch to the server.</exception>
+    /// <exception cref="ArgumentException"><see cref="OpenEhrStoredQueryRequest.Fetch"/> is not set, a parameter has an empty name, or the name is <c>aql</c> without a version; use GET to leave fetch to the server.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -387,7 +388,7 @@ public sealed class OpenEhrClient(
     }
 
     /// <summary><c>GET /query/{name}[/{version}]</c>: runs a stored query with everything in the query string.</summary>
-    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, or the name is <c>aql</c> without a version.</exception>
+    /// <exception cref="ArgumentException">A parameter is named <c>q</c>, <c>ehr_id</c>, <c>offset</c> or <c>fetch</c>, in any case, has an empty name, or has a name that differs from another's only by case, or the name is <c>aql</c> without a version.</exception>
     public Task<OpenEhrResponse<OpenEhrResultSet>> ExecuteStoredQueryWithGetAsync(OpenEhrStoredQueryRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -401,7 +402,7 @@ public sealed class OpenEhrClient(
     /// <remarks>
     /// Item tags are JSON only, in either <see cref="OpenEhrContentFormat"/>. The server answers 501 when its storage has no item tags.
     /// </remarks>
-    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c> or <c>..</c>, or a filter holds an unpaired surrogate. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c>, <c>..</c> or holds an unpaired surrogate, or a filter holds an unpaired surrogate. Nothing is sent.</exception>
     public Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> ListEhrTagsAsync(string ehrId, string? key = null, string? value = null, string? targetPath = null, CancellationToken cancellationToken = default)
         => ReadAsync(Request(HttpMethod.Get, EhrPath(ehrId) + "/tags" + TagFilters(key, value, targetPath), Json), Ok, OpenEhrItemTag.ParseList, cancellationToken);
 
@@ -482,9 +483,7 @@ public sealed class OpenEhrClient(
 
     private Task<OpenEhrResponse> DeleteTagsAsync(string target, string ehrId, string uidBasedId, string key, CancellationToken cancellationToken)
     {
-        // Escaping would turn an unpaired surrogate into U+FFFD and address, and delete, a different tag.
         string path = TagsPath(target, ehrId, uidBasedId) + "/" + Segment(key, nameof(key));
-        Utf8Text.RequireValid(key, nameof(key));
         return SendAsync(Request(HttpMethod.Delete, path, Json), NoContent, (metadata, _, _) => metadata, cancellationToken);
     }
 
@@ -527,7 +526,7 @@ public sealed class OpenEhrClient(
     private static string VersionedCompositionPath(string ehrId, string versionedObjectUid)
         => EhrPath(ehrId) + "/versioned_composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid));
 
-    // An escaped single path segment; dot segments are refused (see PathSegment).
+    // An escaped single path segment; dot segments and unpaired surrogates are refused (see PathSegment).
     private static string Segment(string value, string paramName) => PathSegment.Escape(value, paramName);
 
     private static string VersionAtTime(DateTimeOffset? versionAtTime)

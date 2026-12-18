@@ -19,7 +19,7 @@ public sealed class OpenEhrStoredQueryRequest
     private readonly IReadOnlyDictionary<string, object> _parameters = AqlFields.NoParameters;
 
     /// <param name="qualifiedName">The stored query's name, sent as one path segment.</param>
-    /// <exception cref="ArgumentException"><paramref name="qualifiedName"/> is null, blank, <c>.</c> or <c>..</c>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="qualifiedName"/> is null, blank, <c>.</c>, <c>..</c> or holds an unpaired surrogate.</exception>
     public OpenEhrStoredQueryRequest(string qualifiedName)
     {
         PathSegment.EscapeNonBlank(qualifiedName, nameof(qualifiedName));
@@ -30,7 +30,7 @@ public sealed class OpenEhrStoredQueryRequest
     public string QualifiedName { get; }
 
     /// <summary>A full or partial version (<c>1</c>, <c>1.2</c>); the server resolves a partial one to the highest match. Null runs the latest.</summary>
-    /// <exception cref="ArgumentException">The value is blank, <c>.</c> or <c>..</c>.</exception>
+    /// <exception cref="ArgumentException">The value is blank, <c>.</c>, <c>..</c> or holds an unpaired surrogate.</exception>
     public string? Version
     {
         get => _version;
@@ -105,7 +105,7 @@ public sealed class OpenEhrStoredQueryRequest
         writer.WriteNumber("offset", Offset ?? 0);
         writer.WriteNumber("fetch", fetch);
         writer.WriteStartObject("query_parameters");
-        AqlFields.WriteParameters(writer, Parameters);
+        AqlFields.WriteParameters(writer, Parameters, "request");
         writer.WriteEndObject();
         writer.WriteEndObject();
     }
@@ -114,6 +114,6 @@ public sealed class OpenEhrStoredQueryRequest
         => Fetch ?? throw new ArgumentException("POST requires Fetch, which the server cannot default; set it or use GET.", "request");
 
     /// <summary>The escaped GET query string, or empty: <c>ehr_id</c>, <c>offset</c>, <c>fetch</c>, then each parameter; never <c>q</c>.</summary>
-    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, which GET cannot carry apart.</exception>
+    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, has an empty name, or has a name that differs from another's only by case; GET cannot carry these.</exception>
     internal string ToQueryString() => AqlFields.ToQueryString(null, EhrId, Offset, Fetch, Parameters, "request");
 }

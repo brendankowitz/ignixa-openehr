@@ -74,7 +74,7 @@ public sealed class OpenEhrAqlQuery
         if (Parameters.Count > 0)
         {
             writer.WriteStartObject("query_parameters");
-            AqlFields.WriteParameters(writer, Parameters);
+            AqlFields.WriteParameters(writer, Parameters, "query");
             writer.WriteEndObject();
         }
 
@@ -82,6 +82,6 @@ public sealed class OpenEhrAqlQuery
     }
 
     /// <summary>The escaped GET query string: <c>q</c>, <c>ehr_id</c>, <c>offset</c>, <c>fetch</c>, then each parameter.</summary>
-    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, which GET cannot carry apart.</exception>
+    /// <exception cref="ArgumentException">A parameter is named like one of the reserved fields, has an empty name, or has a name that differs from another's only by case; GET cannot carry these.</exception>
     internal string ToQueryString() => AqlFields.ToQueryString(Query, EhrId, Offset, Fetch, Parameters, "query");
 }
