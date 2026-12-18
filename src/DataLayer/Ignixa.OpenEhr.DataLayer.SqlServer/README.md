@@ -138,12 +138,32 @@ The compiler emits the statement-local `OPTION (MAXDOP 1)` only for an ordinary 
 
 A binary that stores stored queries needs the `DomainPorts` migration (final number `0006`), which adds `dbo.StoredQuery`. Deploy the schema before the new binary serves traffic:
 
-- **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL, and start the new binary only after it succeeds. Starting it earlier leaves stored-query requests failing against a missing table.
+- **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. SQL API traffic is not admitted until authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
 - **Auto deployment on.** The first new binary to start applies the pending migrations before serving requests.
 - **Older binaries.** An older binary with `ApplySchemaOnStartup: true` refuses to start against a database at a newer schema version, so stop or upgrade such instances before the schema is deployed.
 - **No downgrade.** `SchemaDeployer` never downgrades a database. To roll back, restore the pre-upgrade database and run the old binary against it. An old binary may instead run against the upgraded database only if you have validated that combination yourself and manage the schema externally, with auto deployment off.
 - **Least-privilege runtime principal.** Stored queries need `SELECT` and `INSERT` on `dbo.StoredQuery`; the store never updates or deletes a row. For an object-level role: `GRANT SELECT, INSERT ON OBJECT::dbo.StoredQuery TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
 - **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
+
+## Hosted template protection authority
+
+Run only one active SQL host per database. After optional schema deployment and host start, the SQL host tries to
+take the exclusive, session-owned `Ignixa.OpenEhr.TemplateAuthority` application lock under the database's `public`
+principal with zero acquisition wait. It uses a dedicated nonpooled connection with reconnect disabled. An offline
+database or another active holder leaves the new host live but not ready; acquisition retries with bounded attempts.
+The liveness probe remains available while readiness and API requests receive a fixed `503` with `Retry-After`.
+
+Before SQL bootstrap or sync can run, the holding session reconciles the configured, served tenants: it removes
+abandoned owners with the exact pending prefix, and the exact stable `fhir-connect` owner only where integration
+is not configured. Protection and provisioning use that same verified session, taking its async gate before the
+ordinary transaction-owned tenant lock. The runtime principal needs `SELECT`, `INSERT` and `DELETE` on
+`dbo.TemplateProtection` in addition to the template store's existing permissions.
+
+An idle ownership probe runs each second, with a five-second verification deadline that also bounds waiting for the
+session gate. Inability to verify is authority loss: the host closes admission and signals application stopping
+(including sync cancellation). A host that has held authority never reconnects or reacquires; replace it with a new
+process. A reload that has ended but cannot release its reservation reports a fixed diagnostic and keeps protection
+until its exact release succeeds or a later host reconciles it. Live processing never sweeps the pending namespace.
 
 ## Write-side node safety
 

@@ -42,7 +42,7 @@ public sealed class DatabaseFailureLoggingTests
 
     [Theory]
     [MemberData(nameof(Failures))]
-    public async Task GivenTheSqlServerStore_WhenADatabaseFailureEscapesARequest_ThenTheGeneric500AndNoLogEntryCarriesItsText(
+    public async Task GivenASqlFailureFromTheExecutor_WhenItEscapesAnAdmittedRequest_ThenTheGeneric500AndNoLogEntryCarriesItsText(
         Func<Exception> failure, string exceptionTypes, string errorNumbers)
     {
         IAqlExecutor executor = Substitute.For<IAqlExecutor>();
@@ -58,10 +58,9 @@ public sealed class DatabaseFailureLoggingTests
             .WithSetting("environment", "Development")
             .WithSetting("OpenEhr:Authentication:Mode", "LocalDemo")
             .WithSetting("OpenEhr:Api:Aql:Enabled", "true")
-            .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
-            .WithSetting(
-                "OpenEhr:Storage:SqlServer:ConnectionString",
-                "Server=tcp:ignixa-openehr-test.invalid,1433;Database=openehr;User ID=openehr;Password=p;Encrypt=True;Connect Timeout=1")
+            // Offline SQL hosts reject requests before the executor. The shared request middleware still
+            // handles the substituted SQL failure on an admitted request without a database dependency.
+            .WithSetting("OpenEhr:Storage:Provider", "InMemory")
             .WithContainer(container => container.RegisterInstance(executor).As<IAqlExecutor>());
         using HttpClient client = factory.CreateClient();
 

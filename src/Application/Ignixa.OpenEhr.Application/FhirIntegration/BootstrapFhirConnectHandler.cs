@@ -299,7 +299,16 @@ public sealed class BootstrapFhirConnectHandler
         {
             if (lifecycle is not null)
             {
-                await lifecycle.ProtectAsync(tenantId, pendingOwner, NoTemplates, CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    await lifecycle.ProtectAsync(tenantId, pendingOwner, NoTemplates, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is System.Data.Common.DbException
+                    or InvalidOperationException or OperationCanceledException or TimeoutException)
+                {
+                    // This exact owner is no longer live. The persistent host reports and recovers failed releases.
+                    // Do not replace the outcome of provisioning/publication with the failure of its cleanup.
+                }
             }
         }
     }

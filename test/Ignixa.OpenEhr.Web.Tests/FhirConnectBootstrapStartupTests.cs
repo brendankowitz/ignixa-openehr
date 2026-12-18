@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Concurrent;
+using System.Net;
 using Autofac;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirIntegration;
@@ -133,10 +134,9 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         }
     }
 
-    // The bootstrap provisions templates into the store, so on SQL Server it must run after the schema deployment; the
-    // host runs the lifecycle services' StartingAsync one after another in this order.
+    // Schema deployment still runs in StartingAsync. Successful deployment alone does not grant SQL readiness.
     [Fact]
-    public async Task GivenApplySchemaOnStartup_WhenHostStarts_ThenTheSchemaIsDeployedBeforeTheFhirConnectBootstrap()
+    public async Task GivenApplySchemaOnStartupAndOfflineSql_WhenHostStarts_ThenDeploymentDoesNotGrantReadiness()
     {
         await using WebFactory factory = new WebFactory()
             .WithSetting("OpenEhr:Storage:Provider", "SqlServer")
@@ -145,19 +145,19 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
             .WithContainer(builder => Autofac.RegistrationExtensions.RegisterInstance<SchemaDeployment>(builder, (_, _) => Task.CompletedTask));
         using HttpClient client = factory.CreateClient();
 
-        string[] services = [.. factory.Services.GetServices<IHostedService>().Select(service => service.GetType().Name)];
+        using HttpResponseMessage liveness = await client.GetAsync("/health/live");
+        using HttpResponseMessage readiness = await client.GetAsync("/health/ready");
 
-        services.ShouldContain("FhirConnectBootstrapService");
-        Array.IndexOf(services, nameof(SqlServerSchemaDeploymentService))
-            .ShouldBeLessThan(Array.IndexOf(services, "FhirConnectBootstrapService"));
+        liveness.StatusCode.ShouldBe(HttpStatusCode.OK);
+        readiness.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
     }
 
-    // The bootstrap provisions templates into the store, so on SQL Server it must start only once the schema deployment
-    // has finished, even when the configuration asks the host to start its services concurrently.
+    // The opt-in deployment is still awaited even when configuration requests concurrent startup. The
+    // offline SQL host cannot proceed to bootstrap without authority after deployment succeeds.
     [Theory]
     [InlineData("true")]
     [InlineData(null)]
-    public async Task GivenASlowSchemaDeployment_WhenHostStarts_ThenTheBootstrapStartsOnlyAfterItFinished(string? concurrently)
+    public async Task GivenASlowSchemaDeploymentAndOfflineSql_WhenHostStarts_ThenItWaitsForDeploymentButDoesNotBootstrap(string? concurrently)
     {
         bool deployed = false;
         ConcurrentQueue<bool> deployedWhenBootstrapped = new();
@@ -190,7 +190,10 @@ public sealed class FhirConnectBootstrapStartupTests : IDisposable
         {
             using HttpClient client = factory.CreateClient();
 
-            deployedWhenBootstrapped.ShouldBe([true]);
+            Volatile.Read(ref deployed).ShouldBeTrue();
+            deployedWhenBootstrapped.ShouldBeEmpty();
+            using HttpResponseMessage readiness = await client.GetAsync("/health/ready");
+            readiness.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             factory.Services.GetRequiredService<IOptions<HostOptions>>().Value.ServicesStartConcurrently.ShouldBeFalse();
         }
     }

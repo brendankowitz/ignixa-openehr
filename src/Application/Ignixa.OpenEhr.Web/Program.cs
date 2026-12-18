@@ -69,6 +69,22 @@ app.Services.GetRequiredService<IStartupValidator>().Validate();
 StartupLog.LogAuthenticationPosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrAuthenticationOptions>>().Value);
 StartupLog.LogStoragePosture(app.Logger, app.Services.GetRequiredService<IOptions<OpenEhrStorageOptions>>().Value);
 
+if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sqlAuthority)
+{
+    app.Use(async (context, next) =>
+    {
+        if (sqlAuthority.IsReady || context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
+        {
+            await next(context);
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        context.Response.Headers.RetryAfter = "1";
+        await context.Response.WriteAsync("SQL storage is not ready.", context.RequestAborted);
+    });
+}
+
 app.UseOpenEhrApi();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = check => check.Tags.Contains("live") }).AllowAnonymous();
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();

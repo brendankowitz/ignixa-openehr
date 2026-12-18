@@ -44,6 +44,12 @@ public sealed partial class SqlServerOpenEhrStore
             throw new ArgumentNullException(nameof(templates), "A template revision to protect must not be null.");
         }
 
+        if (revisions.Count == 0 && IsHostedPendingRelease(owner))
+        {
+            await ReleaseKnownEndedAsync(tenantId, owner, cancellationToken);
+            return TemplateProtectionResult.Protected;
+        }
+
         byte[] ownerId = EncodeProtectionOwner(owner);
         return await RunInTemplateProtectionTransactionAsync(
             tenantId,
@@ -155,11 +161,21 @@ public sealed partial class SqlServerOpenEhrStore
         }
     }
 
-    // Later authority binding belongs here, for both mutations. The work (including reservation reads) must still
-    // run under the ordinary transaction-owned tenant lock even when it uses a verified lifetime session.
     private Task<T> RunInTemplateProtectionTransactionAsync<T>(
-        TenantId tenantId, Func<SqlTransaction, CancellationToken, Task<T>> work, CancellationToken cancellationToken) =>
-        RunInWriteTransactionAsync(tenantId, work, cancellationToken);
+        TenantId tenantId, Func<SqlTransaction, CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        if (_authority is not { } authority)
+        {
+            return RunInWriteTransactionAsync(tenantId, work, cancellationToken);
+        }
+
+        if (Volatile.Read(ref _reconciled) != 1)
+        {
+            throw new InvalidOperationException("SQL template protection is not reconciled.");
+        }
+
+        return RunOnAuthorityAsync(authority, tenantId, work, cancellationToken);
+    }
 
     private static async Task<(long Key, byte[] Revision)?> ReadTemplateRevisionAsync(
         SqlTransaction transaction, TenantId tenantId, string templateId, CancellationToken cancellationToken)
