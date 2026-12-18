@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -29,7 +30,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         GROUP BY i.name, i.type_desc, i.is_unique;
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery"];
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:DomainPorts"];
 
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
@@ -103,7 +104,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
         (await TestSql.StringsAsync(database, IndexSql)).ShouldBe(["TenantId", "State", "SourceEndpointHash"]);
         var query = ((IIngestionStore)store as IIngestionReceiptQuery).ShouldNotBeNull();
         (await query.ListReceiptsAsync(tenant, ReceiptState.Failed, "endpoint", 1, null, CancellationToken.None))
@@ -122,7 +123,25 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.ScalarAsync<string>(database,
             "SELECT CONVERT(varchar(6), dbo.ReceiptOrdinalKey(N'a'), 2);")).ShouldBe("010061");
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithTemplates_WhenDeployingLatest_ThenStoredQueriesAreAddedAndTemplatesAreKept()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var store = new SqlServerOpenEhrStore(_ => database);
+        var template = new TemplateRecord(
+            "kept", "<template/>", null, null, new DateTimeOffset(2026, 12, 11, 1, 2, 3, TimeSpan.Zero));
+        await store.AddAsync(new TenantId(1), template, CancellationToken.None);
+        (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("StoredQuery");
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.StoredQuery;")).ShouldBe(0);
+        (await store.GetAsync(new TenantId(1), "kept", CancellationToken.None)).ShouldBe(template);
     }
 
     [SqlServerFact]
@@ -142,6 +161,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "Node",
             "ObjectVersion",
             "SchemaVersion",
+            "StoredQuery",
             "SubjectLink",
             "Template",
             "VersionedObject",
@@ -319,7 +339,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 4");
+        ex.Message.ShouldContain("version 5");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 }
