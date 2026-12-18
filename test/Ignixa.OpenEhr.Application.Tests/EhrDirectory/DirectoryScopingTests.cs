@@ -82,6 +82,33 @@ public sealed class DirectoryScopingTests
     }
 
     [Fact]
+    public async Task GivenAContributionDeleteCarryingAFolder_WhenCommitted_ThenItIsRefusedAndTheCompositionIsNotDeleted()
+    {
+        // A delete's content is otherwise ignored, so FOLDER data must be refused before the delete is planned, or the
+        // folder would be dropped and the composition the delete names deleted.
+        EhrView ehr = await _directory.CreateEhrAsync();
+        VersionView composition = await App.CreateCompositionAsync(Tenant, ehr.EhrId);
+        int commitsBefore = App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> withFolder = await CommitAsync(
+            ehr.EhrId, new ContributionVersionInput(OpenEhrTestRm.Folder(), composition.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Deleted)));
+
+        withFolder.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["versions[0]: data must be a COMPOSITION or an EHR_STATUS."]);
+        App.UnitOfWork.Commits.Count.ShouldBe(commitsBefore);
+        VersionView latest = (await App.GetComposition.HandleAsync(
+            new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None)).Value;
+        latest.Uid.Value.ShouldBe(composition.Uid.Value);
+        latest.IsDeleted.ShouldBeFalse();
+
+        // A data-less delete of the same version still deletes it.
+        OpenEhrResult<ContributionView> dataless = await CommitAsync(
+            ehr.EhrId, new ContributionVersionInput(null, composition.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Deleted)));
+        dataless.IsSuccess.ShouldBeTrue();
+        (await App.GetComposition.HandleAsync(
+            new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None)).Value.IsDeleted.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task GivenAContributionVersionNamingTheDirectory_WhenItDeletesOrUpdatesItAsAComposition_ThenInvalidAndNothingIsCommitted()
     {
         (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();

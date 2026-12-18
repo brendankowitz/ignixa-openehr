@@ -395,6 +395,12 @@ internal sealed record VersionPlan(
     {
         switch (operation, data)
         {
+            // Before the delete arm, which ignores a delete's content: a contribution carries no VERSION<FOLDER> for any
+            // change type (directory writes go through the directory requests), so FOLDER content is refused even on a
+            // delete rather than dropped while the delete applies to whatever its preceding version names.
+            case (_, Folder):
+                errors.Add("data must be a COMPOSITION or an EHR_STATUS.");
+                break;
             case (VersionOperation.Delete, _):
                 return (VersionedObjectKind.Composition, null);
             case (_, Composition composition):

@@ -200,7 +200,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
-/// uid, a create or update with no content (a delete's content is ignored), an EHR_STATUS version without a
+/// uid, a create or update with no content (a delete's content is ignored, except FOLDER content, which is refused), an EHR_STATUS version without a
 /// <c>subject</c>, a duplicate target, content of the wrong
 /// kind for the operation as the request shows it, a FOLDER included, since a contribution does not carry VERSION&lt;FOLDER&gt;
 /// yet): 400, listing the detected request errors of the audit and the

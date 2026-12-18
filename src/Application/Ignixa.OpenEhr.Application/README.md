@@ -358,7 +358,8 @@ through them; the item tag requests tag compositions and EHR_STATUSes only (any 
 throws); AQL does not reach FOLDERs.
 
 **Contributions (known gap).** A contribution (`POST /ehr/{ehr_id}/contribution`, CNF NE-023) carrying a VERSION<FOLDER> is
-refused as before, `Invalid` (400) `versions[i]: data must be a COMPOSITION or an EHR_STATUS.`, and a delete or
+refused as before, whatever its change type (a delete carrying a FOLDER too, rather than its content being ignored),
+`Invalid` (400) `versions[i]: data must be a COMPOSITION or an EHR_STATUS.`, and a delete or
 COMPOSITION version whose `preceding_version_uid` names the directory is `Invalid` (400) `The version's content and its
 preceding version are of different kinds (composition, directory).`; nothing is committed either way. Directory writes
 happen only through the requests above. The contribution path for VERSION<FOLDER> ships later, together with the Api's
