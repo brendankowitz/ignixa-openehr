@@ -9,6 +9,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Xml;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 
@@ -28,6 +29,10 @@ namespace Ignixa.OpenEhr.Client;
 /// The client does not own <paramref name="httpClient"/>; its <see cref="HttpClient.BaseAddress"/> is ignored in favour
 /// of <paramref name="address"/>. Instances are thread-safe when the <see cref="HttpClient"/> and token provider are.
 /// </para>
+/// <para>
+/// RM objects are sent as canonical JSON or, with <see cref="OpenEhrContentFormat.Xml"/>, canonical XML. Every success body
+/// is decoded by the media type the server labels it with, so a server that answers in the other format is still read.
+/// </para>
 /// </remarks>
 /// <param name="httpClient">The transport, typically from <c>IHttpClientFactory</c>.</param>
 /// <param name="address">The openEHR base path to call.</param>
@@ -45,14 +50,17 @@ namespace Ignixa.OpenEhr.Client;
 /// <c>Authorization</c> header from the <see cref="HttpClient"/>'s default headers or handlers is the caller's and is
 /// never inspected.
 /// </param>
+/// <param name="options">The content format and XML namespace; canonical JSON when null.</param>
 public sealed class OpenEhrClient(
     HttpClient httpClient,
     OpenEhrServiceAddress address,
     Func<CancellationToken, ValueTask<string?>>? accessTokenProvider = null,
-    bool allowInsecureCredentialTransport = false)
+    bool allowInsecureCredentialTransport = false,
+    OpenEhrClientOptions? options = null)
 {
     private const string Json = "application/json";
     private const string Xml = "application/xml";
+    private const string XmlPreferred = "application/xml, application/json;q=0.1";
     private const string VersionAtTimeFormat = "yyyy'-'MM'-'dd'T'HH':'mm':'ss.FFFFFFFzzz";
 
     private static readonly HttpStatusCode[] Ok = [HttpStatusCode.OK];
@@ -63,6 +71,7 @@ public sealed class OpenEhrClient(
 
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
+    private readonly OpenEhrClientOptions _options = options ?? new OpenEhrClientOptions();
 
     /// <summary><c>OPTIONS /</c>: the server's conformance description.</summary>
     public Task<OpenEhrResponse<OpenEhrSystemOptions>> GetSystemOptionsAsync(CancellationToken cancellationToken = default)
@@ -132,7 +141,7 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrWriteResponse<EhrStatus>> UpdateEhrStatusAsync(string ehrId, string precedingVersionUid, EhrStatus ehrStatus, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ehrStatus);
-        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/ehr_status", returnPreference, Json);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/ehr_status", returnPreference, RmWriteAccept(returnPreference));
         IfMatch(request, precedingVersionUid);
         Commit(request, commit);
         request.Content = RmContent(ehrStatus);
@@ -159,7 +168,7 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrWriteResponse<Composition>> CreateCompositionAsync(string ehrId, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
-        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/composition", returnPreference, Json);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/composition", returnPreference, RmWriteAccept(returnPreference));
         Commit(request, commit);
         request.Content = RmContent(composition);
         return SendAsync(request, Created, ReadRmWrite<Composition>, cancellationToken);
@@ -172,9 +181,9 @@ public sealed class OpenEhrClient(
     /// </summary>
     public Task<OpenEhrResponse<Composition?>> GetCompositionAsync(string ehrId, string uidBasedId, DateTimeOffset? versionAtTime = null, CancellationToken cancellationToken = default)
         => SendAsync(
-            Request(HttpMethod.Get, EhrPath(ehrId) + "/composition/" + Segment(uidBasedId, nameof(uidBasedId)) + VersionAtTime(versionAtTime), Json),
+            Request(HttpMethod.Get, EhrPath(ehrId) + "/composition/" + Segment(uidBasedId, nameof(uidBasedId)) + VersionAtTime(versionAtTime), RmAccept()),
             OkOrNoContent,
-            (metadata, body, _) => new OpenEhrResponse<Composition?>(metadata, metadata.StatusCode == HttpStatusCode.NoContent ? null : OpenEhrJson.Deserialize<Composition>(body)),
+            (metadata, body, contentType) => new OpenEhrResponse<Composition?>(metadata, metadata.StatusCode == HttpStatusCode.NoContent ? null : ReadRm<Composition>(body, contentType)),
             cancellationToken);
 
     /// <summary><c>PUT /ehr/{ehr_id}/composition/{versioned_object_uid}</c> with <c>If-Match: "{precedingVersionUid}"</c>.</summary>
@@ -182,7 +191,7 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrWriteResponse<Composition>> UpdateCompositionAsync(string ehrId, string versionedObjectUid, string precedingVersionUid, Composition composition, OpenEhrCommitMetadata? commit = null, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(composition);
-        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid)), returnPreference, Json);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, EhrPath(ehrId) + "/composition/" + Segment(versionedObjectUid, nameof(versionedObjectUid)), returnPreference, RmWriteAccept(returnPreference));
         IfMatch(request, precedingVersionUid);
         Commit(request, commit);
         request.Content = RmContent(composition);
@@ -217,7 +226,7 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrWriteResponse<Contribution>> CreateContributionAsync(string ehrId, OpenEhrNewContribution contribution, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contribution);
-        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/contribution", returnPreference, Json);
+        HttpRequestMessage request = WriteRequest(HttpMethod.Post, EhrPath(ehrId) + "/contribution", returnPreference, RmWriteAccept(returnPreference));
         request.Content = JsonContent(contribution.WriteTo);
         return SendAsync(request, Created, ReadRmWrite<Contribution>, cancellationToken);
     }
@@ -293,8 +302,6 @@ public sealed class OpenEhrClient(
         }
     }
 
-    private static ByteArrayContent RmContent(object rm) => Content(OpenEhrJson.SerializeToUtf8Bytes(rm), Json);
-
     private static ByteArrayContent JsonContent(Action<Utf8JsonWriter> write)
     {
         var buffer = new ArrayBufferWriter<byte>();
@@ -313,20 +320,6 @@ public sealed class OpenEhrClient(
         return content;
     }
 
-    // RM writes answer with nothing (minimal), {"uid": "..."} (identifier) or the stored object (representation).
-    private static OpenEhrWriteResponse<T> ReadRmWrite<T>(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
-        where T : class
-    {
-        if (body.Length == 0)
-        {
-            return new OpenEhrWriteResponse<T>(metadata, null, null);
-        }
-
-        return RestJson.TryReadIdentifier(body, "uid") is { } identifier
-            ? new OpenEhrWriteResponse<T>(metadata, null, identifier)
-            : new OpenEhrWriteResponse<T>(metadata, OpenEhrJson.Deserialize<T>(body), null);
-    }
-
     // Template uploads answer with nothing, {"template_id": "..."} or the stored template as XML.
     private static OpenEhrWriteResponse<string> ReadTemplateWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
     {
@@ -335,14 +328,42 @@ public sealed class OpenEhrClient(
             return new OpenEhrWriteResponse<string>(metadata, null, null);
         }
 
-        return RestJson.TryReadIdentifier(body, "template_id") is { } identifier
+        return ResponseBody.TryReadIdentifier(body, contentType, "template_id") is { } identifier
             ? new OpenEhrWriteResponse<string>(metadata, null, identifier)
             : new OpenEhrWriteResponse<string>(metadata, XmlText.Read(body, contentType), null);
     }
 
+    private ByteArrayContent RmContent(object rm) => _options.Format == OpenEhrContentFormat.Xml
+        ? Content(OpenEhrXml.SerializeToUtf8Bytes(rm, _options.XmlNamespace), Xml)
+        : Content(OpenEhrJson.SerializeToUtf8Bytes(rm), Json);
+
+    // RM writes answer with nothing (minimal), {"uid": "..."} (identifier) or the stored object (representation).
+    private OpenEhrWriteResponse<T> ReadRmWrite<T>(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
+        where T : class
+    {
+        if (body.Length == 0)
+        {
+            return new OpenEhrWriteResponse<T>(metadata, null, null);
+        }
+
+        return ResponseBody.TryReadIdentifier(body, contentType, "uid") is { } identifier
+            ? new OpenEhrWriteResponse<T>(metadata, null, identifier)
+            : new OpenEhrWriteResponse<T>(metadata, ReadRm<T>(body, contentType), null);
+    }
+
+    // The body limit doubles as the XML reader's budget, so XML is bounded exactly as JSON is.
+    private T ReadRm<T>(byte[] body, MediaTypeHeaderValue? contentType)
+        where T : class
+        => ResponseBody.ReadRm<T>(body, contentType, _httpClient.MaxResponseContentBufferSize);
+
+    // RM reads and representation writes prefer the configured format. Identifier and minimal answers are JSON or empty.
+    private string RmAccept() => _options.Format == OpenEhrContentFormat.Xml ? XmlPreferred : Json;
+
+    private string RmWriteAccept(OpenEhrReturn returnPreference) => returnPreference == OpenEhrReturn.Representation ? RmAccept() : Json;
+
     private Task<OpenEhrWriteResponse<Ehr>> CreateEhrAsync(HttpMethod method, string path, EhrStatus? ehrStatus, OpenEhrReturn returnPreference, CancellationToken cancellationToken)
     {
-        HttpRequestMessage request = WriteRequest(method, path, returnPreference, Json);
+        HttpRequestMessage request = WriteRequest(method, path, returnPreference, RmWriteAccept(returnPreference));
         if (ehrStatus is not null)
         {
             request.Content = RmContent(ehrStatus);
@@ -353,17 +374,22 @@ public sealed class OpenEhrClient(
 
     private Task<OpenEhrResponse<T>> GetRmAsync<T>(string path, CancellationToken cancellationToken)
         where T : class
-        => ReadAsync(Request(HttpMethod.Get, path, Json), Ok, body => OpenEhrJson.Deserialize<T>(body), cancellationToken);
+        => SendAsync(
+            Request(HttpMethod.Get, path, RmAccept()),
+            Ok,
+            (metadata, body, contentType) => new OpenEhrResponse<T>(metadata, ReadRm<T>(body, contentType)),
+            cancellationToken);
 
+    // A REST API shape that exists only as JSON.
     private Task<OpenEhrResponse<T>> ReadAsync<T>(HttpRequestMessage request, HttpStatusCode[] expected, Func<byte[], T> parse, CancellationToken cancellationToken)
-        => SendAsync(request, expected, (metadata, body, _) => new OpenEhrResponse<T>(metadata, parse(body)), cancellationToken);
+        => SendAsync(request, expected, (metadata, body, contentType) => new OpenEhrResponse<T>(metadata, ResponseBody.ReadJson(body, contentType, parse)), cancellationToken);
 
     private HttpRequestMessage Request(HttpMethod method, string relativePathAndQuery, string accept)
     {
         // The base URI is absolute and ends in '/', and every relative part is escaped, so concatenation is exact;
-        // HttpClient.BaseAddress is never consulted.
+        // HttpClient.BaseAddress is never consulted. Accept is one of this class's constants, sent exactly as written.
         var request = new HttpRequestMessage(method, new Uri(_address.BaseUri.AbsoluteUri + relativePathAndQuery));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        request.Headers.TryAddWithoutValidation("Accept", accept);
         return request;
     }
 
@@ -398,7 +424,6 @@ public sealed class OpenEhrClient(
             deadline.CancelAfter(_httpClient.Timeout);
 
             using HttpResponseMessage response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var metadata = new OpenEhrResponse(response, request.RequestUri!);
             byte[]? body;
             try
             {
@@ -411,6 +436,8 @@ public sealed class OpenEhrClient(
                 throw new TaskCanceledException(timedOut, new TimeoutException(timedOut));
             }
 
+            // A body too large to read still has one.
+            var metadata = new OpenEhrResponse(response, request.RequestUri!, hasBody: body is not { Length: 0 });
             if (body is null)
             {
                 throw OpenEhrApiException.BodyTooLarge(request.Method, metadata);
@@ -430,7 +457,7 @@ public sealed class OpenEhrClient(
             {
                 return complete(metadata, body, response.Content.Headers.ContentType);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or XmlException)
             {
                 // The parse failure is dropped on purpose: its message quotes server-controlled names and values.
                 throw OpenEhrApiException.UnreadableBody(request.Method, metadata);

@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Client
 
-A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. Requests and responses use canonical JSON from `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
+A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. RM objects travel as canonical JSON by default, or canonical XML on request (see [Formats](#formats)), using `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
 
 ```csharp
 var client = new OpenEhrClient(
@@ -42,6 +42,28 @@ Each write takes an `OpenEhrReturn`. The default, `Minimal`, sends `Prefer: retu
 
 Every successful response exposes the same two headers, unparsed, as `OpenEhrVersion` and `OpenEhrAuditDetails`. Header names are case-insensitive, so `openEHR-VERSION` is read too. The legacy `openEHR-AUDIT_DETAILS` (with an underscore) is read only when `openehr-audit-details` is absent.
 
+## Formats
+
+RM objects are exchanged as canonical JSON unless the client is given `OpenEhrClientOptions`:
+
+```csharp
+var client = new OpenEhrClient(httpClient, address, options: new OpenEhrClientOptions
+{
+    Format = OpenEhrContentFormat.Xml,          // default: Json
+    XmlNamespace = OpenEhrXmlNamespace.V1,      // default: V2 (http://schemas.openehr.org/v2)
+});
+```
+
+An undefined `Format` or `XmlNamespace` value throws `ArgumentOutOfRangeException` when the options are created. With `Xml`:
+
+- The EHR_STATUS of `CreateEhrAsync`, `CreateEhrWithIdAsync` and `UpdateEhrStatusAsync`, and the COMPOSITION of `CreateCompositionAsync` and `UpdateCompositionAsync`, are sent as canonical XML in the chosen namespace with `Content-Type: application/xml`.
+- RM reads (EHR, EHR_STATUS, VERSIONED_EHR_STATUS, revision histories, versions, COMPOSITION, VERSIONED_COMPOSITION, CONTRIBUTION) and writes with `OpenEhrReturn.Representation` send `Accept: application/xml, application/json;q=0.1`. A server that cannot write a type as XML may answer in JSON, and the client reads it.
+- Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`: an identifier answer is JSON.
+- The contribution commit body stays JSON. Its shape is the REST API's own, with no canonical XML form; the contribution's representation and `GetContributionAsync` follow `Format`.
+- System options, the template list, AQL and error bodies are JSON in either format. Templates are XML in either format.
+
+Every success body is decoded by its `Content-Type` media type, whatever the client asked for: `application/json` or any `+json` type as JSON; `application/xml`, `text/xml` or any `+xml` type as canonical XML in either namespace. So a JSON-format client that receives canonical XML reads it too. XML is decoded by its byte order mark, else the `charset` parameter, else strict UTF-8, and read with DTDs refused, nothing resolved and a size budget equal to `HttpClient.MaxResponseContentBufferSize`. A body with any other or no media type, including a JSON body without a JSON media type, is `UnreadableBody`. Shapes that exist only as JSON (system options, template list, AQL result sets, identifiers) are read only from a JSON media type. `OpenEhrResponse.MediaType` is the media type actually received, lower case and without parameters, or null when there was no body.
+
 ## Errors
 
 - A non-2xx status throws `OpenEhrApiException` with `StatusCode`, `ETag` (on 412, the current version) and whatever the body yields:
@@ -50,7 +72,7 @@ Every successful response exposes the same two headers, unparsed, as `OpenEhrVer
 
   A body that is not openEHR JSON, or that has a string which is not valid Unicode, yields no details at all, never a partial set. `StatusCode`, `ETag` and `Reason` are kept.
 - Error bodies depend on the write's `Prefer`. Under `return=minimal` or no `Prefer`, servers commonly answer a failed write with a status and an empty body, so a status-only exception with no `ServerMessage`, `Code` or `Errors` is ordinary and not a client fault. Sending `OpenEhrReturn.Representation` on a write may elicit the typed error body. The client does not change its `Minimal` default to get one.
-- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation. `Reason` tells these cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`, plus `BodyTooLarge` below. An AQL result set is checked whole before any of it is returned: a string or property name anywhere in `meta`, `columns` or `rows` that is not valid Unicode makes it `UnreadableBody`, so the exposed `JsonElement`s never throw when read.
+- An unexpected 2xx status also throws `OpenEhrApiException`, for example a 204 from a read or a 200 from a create. So does a body that cannot be read as the expected representation, or that is labelled with a media type it cannot be read from (see [Formats](#formats)). `Reason` tells these cases apart: `Rejected`, `UnexpectedStatus` or `UnreadableBody`, plus `BodyTooLarge` below. An AQL result set is checked whole before any of it is returned: a string or property name anywhere in `meta`, `columns` or `rows` that is not valid Unicode makes it `UnreadableBody`, so the exposed `JsonElement`s never throw when read.
 - `Message` contains only the method, the status and the reason. URIs, identifiers, tokens and server text can carry patient data or secrets, so they are kept out of `Message` and `ToString()`. That is why an unreadable body has no `InnerException`: the parser's message quotes the server's property names and values.
 - A body is read only after the status and headers, and at most `HttpClient.MaxResponseContentBufferSize` bytes of it, whether or not `Content-Length` is sent. A longer body throws `OpenEhrApiException` with `Reason` `BodyTooLarge`, the actual `StatusCode` and `ETag`, and no error details, whatever the status. Raise the limit on the `HttpClient` to accept larger bodies.
 - Transport failures (`HttpRequestException`) and cancellation propagate unchanged. `HttpClient.Timeout` covers reading the body as well as the headers, and expiring throws `TaskCanceledException` with an inner `TimeoutException`, as `HttpClient` does.

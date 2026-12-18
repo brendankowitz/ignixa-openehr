@@ -10,37 +10,49 @@ using System.Xml;
 namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
-/// Template XML at the client's boundary. A response body must be nonempty, labelled with an XML media type and a
-/// well-formed document without a DTD. It is decoded by its byte order mark, else the declared charset, else strict UTF-8
-/// (RFC 7303); the XML declaration's <c>encoding</c> is not consulted. Bytes the encoding cannot decode are rejected rather
-/// than replaced. Failures throw <see cref="JsonException"/> with a fixed message, which the client reports as an
-/// unreadable body; parser text is never kept, since it quotes the document.
+/// XML at the client's boundary: templates, and canonical XML RM bodies. A response body must be nonempty and labelled with
+/// an XML media type. It is decoded by its byte order mark, else the declared charset, else strict UTF-8 (RFC 7303); the XML
+/// declaration's <c>encoding</c> is not consulted. Bytes the encoding cannot decode are rejected rather than replaced. A
+/// template must also be a well-formed document without a DTD. Failures throw <see cref="JsonException"/> with a fixed
+/// message, which the client reports as an unreadable body; parser text is never kept, since it quotes the document.
 /// </summary>
 internal static class XmlText
 {
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>A template body: decoded, and one well-formed document without a DTD.</summary>
     public static string Read(byte[] body, MediaTypeHeaderValue? contentType)
     {
-        if (body.Length == 0 || !IsXml(contentType?.MediaType))
+        string text = Decode(body, contentType);
+        return IsWellFormedDocument(text) ? text : throw new JsonException("The XML body is not a well-formed document without a DTD.");
+    }
+
+    /// <summary>The text of a nonempty body labelled with an XML media type, decoded by the rules above but not parsed.</summary>
+    public static string Decode(byte[] body, MediaTypeHeaderValue? contentType)
+    {
+        if (body.Length == 0 || !IsXmlMediaType(contentType?.MediaType))
         {
             throw new JsonException("Expected a nonempty XML body.");
         }
 
         (Encoding? marked, int preambleLength) = ByteOrderMark(body);
         Encoding encoding = marked ?? Declared(contentType!.CharSet) ?? StrictUtf8;
-        string text;
         try
         {
-            text = encoding.GetString(body, preambleLength, body.Length - preambleLength);
+            return encoding.GetString(body, preambleLength, body.Length - preambleLength);
         }
         catch (DecoderFallbackException)
         {
             throw new JsonException("The XML body is not valid in its character encoding.");
         }
-
-        return IsWellFormedDocument(text) ? text : throw new JsonException("The XML body is not a well-formed document without a DTD.");
     }
+
+    /// <summary>Whether <paramref name="mediaType"/> is <c>application/xml</c>, <c>text/xml</c> or a <c>+xml</c> type, in any case.</summary>
+    public static bool IsXmlMediaType(string? mediaType)
+        => mediaType is not null
+            && (mediaType.Equals("application/xml", StringComparison.OrdinalIgnoreCase)
+                || mediaType.Equals("text/xml", StringComparison.OrdinalIgnoreCase)
+                || mediaType.EndsWith("+xml", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether <paramref name="xml"/> is exactly one well-formed XML document. DTDs are prohibited and no resolver is set, so
@@ -68,12 +80,6 @@ internal static class XmlText
             return false;
         }
     }
-
-    private static bool IsXml(string? mediaType)
-        => mediaType is not null
-            && (mediaType.Equals("application/xml", StringComparison.OrdinalIgnoreCase)
-                || mediaType.Equals("text/xml", StringComparison.OrdinalIgnoreCase)
-                || mediaType.EndsWith("+xml", StringComparison.OrdinalIgnoreCase));
 
     // UTF-32 LE must be checked before UTF-16 LE: its mark starts with the UTF-16 LE mark.
     private static (Encoding? Encoding, int PreambleLength) ByteOrderMark(byte[] body) => body switch

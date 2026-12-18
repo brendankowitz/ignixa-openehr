@@ -39,6 +39,20 @@ internal static class Fixtures
     public const string EhrJson =
         """{"_type":"EHR","system_id":{"_type":"HIER_OBJECT_ID","value":"openEHRSys.example.com"},"ehr_id":{"_type":"HIER_OBJECT_ID","value":"7d44b88c-4199-4bad-97dc-d78268e01398"},"time_created":{"_type":"DV_DATE_TIME","value":"2024-01-15T10:30:00Z"}}""";
 
+    /// <summary>
+    /// <see cref="EhrStatus"/> as canonical XML in <paramref name="namespaceUri"/>, written by hand from the ITS-XML rules:
+    /// <c>archetype_node_id</c> as an attribute, <c>subject</c> without <c>xsi:type</c> because PARTY_SELF is its declared type.
+    /// </summary>
+    public static string EhrStatusXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><ehr_status xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="EHR_STATUS" archetype_node_id="openEHR-EHR-EHR_STATUS.generic.v1"><name><value>EHR Status</value></name><subject/><is_queryable>true</is_queryable><is_modifiable>true</is_modifiable></ehr_status>""";
+
+    /// <summary>
+    /// <see cref="Composition"/> as canonical XML in <paramref name="namespaceUri"/>, written by hand; <c>composer</c> carries
+    /// <c>xsi:type</c> because its declared type, PARTY_PROXY, is abstract.
+    /// </summary>
+    public static string CompositionXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><composition xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="COMPOSITION" archetype_node_id="openEHR-EHR-COMPOSITION.encounter.v1"><name><value>Vitals</value></name><language><terminology_id><value>ISO_639-1</value></terminology_id><code_string>en</code_string></language><territory><terminology_id><value>ISO_3166-1</value></terminology_id><code_string>GB</code_string></territory><category><value>event</value><defining_code><terminology_id><value>openehr</value></terminology_id><code_string>433</code_string></defining_code></category><composer xsi:type="PARTY_SELF"/></composition>""";
+
     public static EhrStatus EhrStatus() => new()
     {
         Name = new DvText { Value = "EHR Status" },
