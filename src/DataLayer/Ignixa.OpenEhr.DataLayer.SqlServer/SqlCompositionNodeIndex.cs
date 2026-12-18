@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Buffers;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -30,12 +31,17 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// The document must be canonical RM JSON (every object carries a registered <c>_type</c>; every other property
-/// is an attribute of that type, and every nonempty <c>archetype_node_id</c> is one valid node id), otherwise
-/// <see cref="InvalidOperationException"/> is thrown before any SQL runs. The same exception reports encoded rows
+/// is an attribute of that type, no object repeats a property name, and every nonempty <c>archetype_node_id</c> is
+/// one valid node id), otherwise <see cref="InvalidOperationException"/> (or <see cref="JsonException"/> for a
+/// repeated name) is thrown before any SQL runs. The same exception reports encoded rows
 /// beyond <see cref="MaxPayloadBytes"/>, and cancellation is observed while the rows are built, so a failure never
 /// leaves partial nodes: nothing is sent to SQL Server, and the caller's transaction rolls back its other work.
 /// Hash attributes are JSON objects keyed by the hash key; only their values are traversed, so keys are never
 /// mistaken for RM attributes.
+/// </para>
+/// <para>
+/// The same walk collects the version's numeric facts, written by <see cref="SqlNumericPathIndex"/> after the nodes
+/// they reference.
 /// </para>
 /// </remarks>
 internal static class SqlCompositionNodeIndex
@@ -78,7 +84,9 @@ internal static class SqlCompositionNodeIndex
             JsonFragment nvarchar(max) 'strict $.f') AS n;
         """;
 
-    private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = MaxDepth };
+    // Duplicate property names are refused: a name has one value, so a document whose nodes and numeric facts could
+    // each read a different one of two values is not stored.
+    private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = MaxDepth, AllowDuplicateProperties = false };
 
     // Fragments are JSON text embedded as string values; relaxed escaping keeps them compact, and OPENJSON
     // unescapes any form back to the exact fragment.
@@ -90,7 +98,7 @@ internal static class SqlCompositionNodeIndex
     /// </summary>
     /// <param name="canonicalJson">The version's data exactly as stored: canonical JSON of a LOCATABLE.</param>
     /// <exception cref="InvalidOperationException"><paramref name="canonicalJson"/> is not canonical RM JSON of a LOCATABLE, or its node rows would exceed <see cref="MaxPayloadBytes"/>.</exception>
-    /// <exception cref="JsonException"><paramref name="canonicalJson"/> is not JSON.</exception>
+    /// <exception cref="JsonException"><paramref name="canonicalJson"/> is not JSON, or an object in it repeats a property name.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested; observed while the rows are built, before any SQL runs, and by the insert.</exception>
     public static async Task InsertAsync(
         SqlConnection connection,
@@ -107,23 +115,34 @@ internal static class SqlCompositionNodeIndex
         ArgumentNullException.ThrowIfNull(canonicalJson);
         TenantId.ThrowIfDefault(tenantId);
 
-        string nodes = SerializeNodes(canonicalJson, cancellationToken);
+        var facts = new SqlNumericPathIndex.FactSet();
+        string nodes = SerializeNodes(canonicalJson, facts, cancellationToken);
+        string? factPayload = facts.IsEmpty ? null : facts.Serialize();
 
-        await using var command = new SqlCommand(InsertSql, connection, transaction);
-        command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
-        command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
-        command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
-        command.Parameters.Add(SqlParameters.Int("@trunkVersion", trunkVersion));
-        command.Parameters.Add(SqlParameters.NVarCharMax("@nodes", nodes));
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await using (var command = new SqlCommand(InsertSql, connection, transaction))
+        {
+            command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
+            command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
+            command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
+            command.Parameters.Add(SqlParameters.Int("@trunkVersion", trunkVersion));
+            command.Parameters.Add(SqlParameters.NVarCharMax("@nodes", nodes));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // After the nodes: each fact references its anchor and leaf node.
+        if (factPayload is not null)
+        {
+            await SqlNumericPathIndex.InsertAsync(connection, transaction, tenantId, ehrId, objectUid, trunkVersion, factPayload, cancellationToken);
+        }
     }
 
     /// <summary>
-    /// Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order.
+    /// Returns the node rows as a JSON array of <c>{o, p, a, n, t, ap, f}</c> objects in ordinal order, and adds the
+    /// version's numeric facts to <paramref name="facts"/>.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The encoded rows would exceed <see cref="MaxPayloadBytes"/>.</exception>
+    /// <exception cref="InvalidOperationException">The encoded rows or facts would exceed <see cref="MaxPayloadBytes"/>.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested while the rows were being built.</exception>
-    private static string SerializeNodes(string canonicalJson, CancellationToken cancellationToken)
+    private static string SerializeNodes(string canonicalJson, SqlNumericPathIndex.FactSet facts, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -147,7 +166,7 @@ internal static class SqlCompositionNodeIndex
         {
             writer.WriteStartArray();
             int nextOrdinal = 0;
-            VisitObject(writer, root, rootType, parentOrdinal: null, parentAncestorPath: "/", archetypePath: string.Empty, ref nextOrdinal, cancellationToken);
+            VisitObject(writer, facts, root, rootType, parentOrdinal: null, parentAncestorPath: "/", archetypePath: string.Empty, NumericScope.None, ref nextOrdinal, cancellationToken);
             writer.WriteEndArray();
         }
 
@@ -160,13 +179,16 @@ internal static class SqlCompositionNodeIndex
     /// <param name="parentOrdinal">The nearest LOCATABLE ancestor's ordinal; null only above the root.</param>
     /// <param name="parentAncestorPath">That ancestor's ancestor path; <c>/</c> above the root.</param>
     /// <param name="archetypePath">The path to this object, without its own node-id predicate; empty for the root.</param>
+    /// <param name="scope">What a number under this object is a numeric fact of.</param>
     private static void VisitObject(
         Utf8JsonWriter writer,
+        SqlNumericPathIndex.FactSet facts,
         JsonElement value,
         RmTypeInfo type,
         int? parentOrdinal,
         string parentAncestorPath,
         string archetypePath,
+        NumericScope scope,
         ref int nextOrdinal,
         CancellationToken cancellationToken)
     {
@@ -177,6 +199,7 @@ internal static class SqlCompositionNodeIndex
             int ordinal = nextOrdinal++;
             string ancestorPath = parentAncestorPath + ordinal.ToString(CultureInfo.InvariantCulture) + "/";
             string archetypeNodeId = ArchetypeNodeId(value);
+            string rmType = value.GetProperty(TypeProperty).GetString()!;
 
             // The root is addressed as "/"; its archetype id names the document, not a step.
             bool isRoot = parentOrdinal is null;
@@ -203,7 +226,7 @@ internal static class SqlCompositionNodeIndex
 
             writer.WriteString("a", ancestorPath);
             writer.WriteString("n", archetypeNodeId);
-            writer.WriteString("t", value.GetProperty(TypeProperty).GetString());
+            writer.WriteString("t", rmType);
             writer.WriteString("ap", isRoot ? "/" : archetypePath);
             WriteFragment(writer, fragment, cancellationToken);
             writer.WriteEndObject();
@@ -211,6 +234,7 @@ internal static class SqlCompositionNodeIndex
 
             parentOrdinal = ordinal;
             parentAncestorPath = ancestorPath;
+            scope = scope.EnterLocatable(ordinal, archetypePath, rmType, archetypeNodeId);
         }
 
         foreach (JsonProperty property in value.EnumerateObject())
@@ -228,19 +252,28 @@ internal static class SqlCompositionNodeIndex
             {
                 foreach (JsonProperty entry in property.Value.EnumerateObject())
                 {
-                    VisitValue(writer, entry.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
+                    VisitValue(writer, facts, entry.Value, parentOrdinal, parentAncestorPath, attributePath, scope.Detached, ref nextOrdinal, cancellationToken);
                 }
             }
             else if (property.Value.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in property.Value.EnumerateArray())
                 {
-                    VisitValue(writer, item, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
+                    VisitValue(writer, facts, item, parentOrdinal, parentAncestorPath, attributePath, scope.Detached, ref nextOrdinal, cancellationToken);
                 }
+            }
+            else if (attribute.IsContainer)
+            {
+                VisitValue(writer, facts, property.Value, parentOrdinal, parentAncestorPath, attributePath, scope.Detached, ref nextOrdinal, cancellationToken);
             }
             else
             {
-                VisitValue(writer, property.Value, parentOrdinal, parentAncestorPath, attributePath, ref nextOrdinal, cancellationToken);
+                if (property.Value.ValueKind == JsonValueKind.Number)
+                {
+                    scope.AddFacts(facts, property.Name, property.Value.GetRawText());
+                }
+
+                VisitValue(writer, facts, property.Value, parentOrdinal, parentAncestorPath, attributePath, scope.Into(property.Name), ref nextOrdinal, cancellationToken);
             }
         }
     }
@@ -279,16 +312,18 @@ internal static class SqlCompositionNodeIndex
     /// <summary>Visits an attribute value; primitives (strings, numbers, booleans) hold no RM objects.</summary>
     private static void VisitValue(
         Utf8JsonWriter writer,
+        SqlNumericPathIndex.FactSet facts,
         JsonElement value,
         int? parentOrdinal,
         string parentAncestorPath,
         string archetypePath,
+        NumericScope scope,
         ref int nextOrdinal,
         CancellationToken cancellationToken)
     {
         if (value.ValueKind == JsonValueKind.Object)
         {
-            VisitObject(writer, value, RmTypeOf(value), parentOrdinal, parentAncestorPath, archetypePath, ref nextOrdinal, cancellationToken);
+            VisitObject(writer, facts, value, RmTypeOf(value), parentOrdinal, parentAncestorPath, archetypePath, scope, ref nextOrdinal, cancellationToken);
         }
     }
 
@@ -323,5 +358,56 @@ internal static class SqlCompositionNodeIndex
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// An OBSERVATION anchor above the current object, with the step from each LOCATABLE below it to the next, down to
+    /// the current object's nearest LOCATABLE: each step is the exact suffix that LOCATABLE adds to its parent
+    /// LOCATABLE's archetype path (<c>/data[at0001]</c>, or <c>/items</c> without a node id).
+    /// </summary>
+    private sealed record NumericChain(int AnchorOrdinal, string ArchetypeId, ImmutableList<string> Steps);
+
+    /// <summary>
+    /// What a number under the current object is a fact of: the anchors above it, its nearest LOCATABLE (the fact's
+    /// leaf) with that LOCATABLE's archetype path (empty for the root), and the attribute names from the leaf to the
+    /// current object, or null when an array, hash or container attribute lies between them.
+    /// </summary>
+    private readonly record struct NumericScope(ImmutableList<NumericChain> Chains, int LeafOrdinal, string LeafPath, ImmutableList<string>? Tail)
+    {
+        public static NumericScope None => new([], -1, string.Empty, null);
+
+        public NumericScope Detached => this with { Tail = null };
+
+        /// <param name="path">The LOCATABLE's archetype path with its own node-id predicate; empty for the root.</param>
+        public NumericScope EnterLocatable(int ordinal, string path, string rmType, string archetypeNodeId)
+        {
+            string step = path[LeafPath.Length..];
+            ImmutableList<NumericChain> chains = Chains.ConvertAll(chain => chain with { Steps = chain.Steps.Add(step) });
+            if (rmType == SqlNumericPathIndex.AnchorType && archetypeNodeId.Length > 0)
+            {
+                chains = chains.Add(new NumericChain(ordinal, archetypeNodeId, []));
+            }
+
+            return new NumericScope(chains, ordinal, path, []);
+        }
+
+        /// <summary>The scope of a single-valued attribute's value. Without anchors the tail is irrelevant until the next LOCATABLE.</summary>
+        public NumericScope Into(string attribute) =>
+            Chains.IsEmpty || Tail is null ? this : this with { Tail = Tail.Add(attribute) };
+
+        /// <summary>Adds the facts of the number <paramref name="lexeme"/> held by the single-valued attribute <paramref name="attribute"/>.</summary>
+        public void AddFacts(SqlNumericPathIndex.FactSet facts, string attribute, string lexeme)
+        {
+            if (Chains.IsEmpty || Tail is null)
+            {
+                return;
+            }
+
+            ImmutableList<string> tail = Tail.Add(attribute);
+            foreach (NumericChain chain in Chains)
+            {
+                facts.Add(SqlNumericPathIndex.EncodePath(chain.ArchetypeId, chain.Steps, tail), chain.AnchorOrdinal, LeafOrdinal, lexeme);
+            }
+        }
     }
 }

@@ -26,6 +26,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         "IngestionCheckpoint",
         "IngestionReceipt",
         "Node",
+        "NumericFact",
+        "NumericPath",
         "ObjectVersion",
         "SubjectLink",
         "Template",
@@ -88,6 +90,9 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "IngestionReceipt->Contribution",
             "Node->Node",
             "Node->ObjectVersion",
+            "NumericFact->Node",
+            "NumericFact->Node",
+            "NumericFact->NumericPath",
             "ObjectVersion->Contribution",
             "ObjectVersion->VersionedObject",
             "SubjectLink->Ehr",
@@ -147,6 +152,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "Node.ArchetypePath Latin1_General_100_BIN2",
             "Node.JsonFragment Latin1_General_100_BIN2",
             "Node.RmType Latin1_General_100_BIN2",
+            "NumericPath.Path Latin1_General_100_BIN2",
             "ObjectVersion.AuditJson Latin1_General_100_BIN2",
             "ObjectVersion.DataJson Latin1_General_100_BIN2",
             "ObjectVersion.LifecycleState Latin1_General_100_BIN2",
@@ -159,6 +165,37 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "Template.Concept Latin1_General_100_BIN2",
             "Template.OptXml Latin1_General_100_BIN2",
             "Template.TemplateId Latin1_General_100_BIN2",
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingNumericFactAccessPaths_ThenEachHasItsLookupShape()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> indexes = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(
+                OBJECT_NAME(i.object_id) COLLATE DATABASE_DEFAULT, N'.', i.name COLLATE DATABASE_DEFAULT, N'|',
+                i.type_desc COLLATE DATABASE_DEFAULT, N'|', CONVERT(int, i.is_unique), N'|',
+                (SELECT STRING_AGG(COL_NAME(ic.object_id, ic.column_id) COLLATE DATABASE_DEFAULT, N',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+                 FROM sys.index_columns AS ic
+                 WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0),
+                N'|', i.filter_definition COLLATE DATABASE_DEFAULT)
+            FROM sys.indexes AS i
+            WHERE i.object_id IN (OBJECT_ID(N'dbo.NumericPath'), OBJECT_ID(N'dbo.NumericFact'))
+                OR (i.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND i.name = N'IX_ObjectVersion_LatestLive')
+            ORDER BY 1;
+            """);
+
+        indexes.ShouldBe(
+        [
+            "NumericFact.IX_NumericFact_PathValue|NONCLUSTERED|0|TenantId,PathId,ExactValue|",
+            "NumericFact.PK_NumericFact|CLUSTERED|1|TenantId,EhrId,ObjectUid,TrunkVersion,AnchorOrdinal,LeafOrdinal,PathId|",
+            "NumericPath.IX_NumericPath_Hash|NONCLUSTERED|0|TenantId,PathHash|",
+            "NumericPath.PK_NumericPath|CLUSTERED|1|TenantId,PathId|",
+            "ObjectVersion.IX_ObjectVersion_LatestLive|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL)",
         ]);
     }
 

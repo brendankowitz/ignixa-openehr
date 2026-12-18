@@ -29,7 +29,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         GROUP BY i.name, i.type_desc, i.is_unique;
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery"];
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts"];
 
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
@@ -103,7 +103,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
         (await TestSql.StringsAsync(database, IndexSql)).ShouldBe(["TenantId", "State", "SourceEndpointHash"]);
         var query = ((IIngestionStore)store as IIngestionReceiptQuery).ShouldNotBeNull();
         (await query.ListReceiptsAsync(tenant, ReceiptState.Failed, "endpoint", 1, null, CancellationToken.None))
@@ -122,7 +122,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.ScalarAsync<string>(database,
             "SELECT CONVERT(varchar(6), dbo.ReceiptOrdinalKey(N'a'), 2);")).ShouldBe("010061");
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
     }
 
     [SqlServerFact]
@@ -140,6 +140,8 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "IngestionCheckpoint",
             "IngestionReceipt",
             "Node",
+            "NumericFact",
+            "NumericPath",
             "ObjectVersion",
             "SchemaVersion",
             "SubjectLink",
@@ -319,7 +321,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 4");
+        ex.Message.ShouldContain("version 5");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
     }
 }

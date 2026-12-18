@@ -1,0 +1,375 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text.Json;
+using Ignixa.OpenEhr.Domain;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
+
+/// <summary>
+/// Pins the <c>dbo.NumericFact</c> rows and <c>dbo.NumericPath</c> dictionary entries derived, with the node rows,
+/// from one canonical document: one fact per OBSERVATION anchor, leaf node and JSON number reached through
+/// single-valued attributes, its exact decimal (or the unsupported marker), and the exact path text.
+/// </summary>
+[Trait("Category", "Integration")]
+public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) : IClassFixture<SqlServerTestDatabases>
+{
+    private const int TenantNumber = 7;
+    private const int OtherTenantNumber = 8;
+    private const string CompositionArchetype = "openEHR-EHR-COMPOSITION.test.v1";
+    private const string ObservationArchetype = "openEHR-EHR-OBSERVATION.test.v1";
+    private const string QuantityPath =
+        """["OBSERVATION","openEHR-EHR-OBSERVATION.test.v1",["/data[at0001]","/events[at0002]","/data[at0003]","/items[at0004]"],["value","magnitude"]]""";
+
+    private static readonly TenantId Tenant = new(TenantNumber);
+
+    [Fact]
+    public void GivenComponentsNeedingEscapes_WhenEncodingAPath_ThenOnlyQuotesBackslashesAndControlsAreEscaped()
+    {
+        const string ArchetypeId = "a\"b\\c\u0001\u001f\u00e9/<>&'";
+
+        string encoded = SqlNumericPathIndex.EncodePath(ArchetypeId, ["/x[at1]", "/items"], ["value", "magnitude"]);
+
+        encoded.ShouldBe("[\"OBSERVATION\",\"a\\\"b\\\\c\\u0001\\u001f\u00e9/<>&'\",[\"/x[at1]\",\"/items\"],[\"value\",\"magnitude\"]]");
+        JsonElement parsed = JsonSerializer.Deserialize<JsonElement>(encoded);
+        parsed[1].GetString().ShouldBe(ArchetypeId);
+    }
+
+    [Fact]
+    public void GivenAnchorItselfOwnsTheNumber_WhenEncodingAPath_ThenTheStepsAreAnEmptyArray()
+    {
+        SqlNumericPathIndex.EncodePath(ObservationArchetype, [], ["x"])
+            .ShouldBe("""["OBSERVATION","openEHR-EHR-OBSERVATION.test.v1",[],["x"]]""");
+    }
+
+    [SqlServerFact]
+    public async Task GivenObservationQuantity_WhenInserting_ThenOneFactNamesItsAnchorLeafAndEncodedPath()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity("72.5"))))));
+
+        (await FactsAsync(version)).ShouldBe([new FactRow(1, 5, QuantityPath, "72.500000000000000000")]);
+    }
+
+    [SqlServerTheory]
+    [InlineData("0", "0.000000000000000000")]
+    [InlineData("-72.5", "-72.500000000000000000")]
+    [InlineData("0.000000000000000001", "0.000000000000000001")]
+    [InlineData("1.0000000000000000000", "1.000000000000000000")]
+    [InlineData("99999999999999999999.999999999999999999", "99999999999999999999.999999999999999999")]
+    [InlineData("0.0000000000000000001", null)]
+    [InlineData("-0.0000000000000000001", null)]
+    [InlineData("1e0", null)]
+    [InlineData("1E2", null)]
+    [InlineData("100000000000000000000", null)]
+    public async Task GivenNumberLexeme_WhenInserting_ThenTheFactClassifiesItExactlyAsTheQueryFallback(string lexeme, string? expected)
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity(lexeme))))));
+
+        (await FactsAsync(version)).ShouldBe([new FactRow(1, 5, QuantityPath, expected)]);
+        int fallbackAccepts = await TestSql.ScalarAsync<int>(
+            version.Database,
+            $"SELECT CASE WHEN {AqlSqlCompiler.ExactNumberLexeme("j.[value]")} THEN 1 ELSE 0 END FROM OPENJSON(@document) AS j;",
+            ("@document", "[" + lexeme + "]"));
+        (fallbackAccepts == 1).ShouldBe(expected is not null);
+    }
+
+    [SqlServerFact]
+    public async Task GivenNumbersThatAreMissingTextArraysNullsUnderAContainerOrOutsideAnObservation_WhenInserting_ThenNoFactOrPathIsStored()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string rangeInContainer =
+            """{"_type":"DV_QUANTITY","units":"1","other_reference_ranges":[{"_type":"REFERENCE_RANGE","range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1,"units":"1"}}}]}""";
+        string observation = Observation(Event(
+            Element("""{"_type":"DV_QUANTITY","units":"1"}"""),
+            Element(Quantity("\"5\"")),
+            Element(Quantity("[5]")),
+            Element(Quantity("null")),
+            Element(rangeInContainer)));
+        string document =
+            """{"_type":"COMPOSITION","archetype_node_id":""" + "\"" + CompositionArchetype + "\""
+            + ""","context":{"_type":"EVENT_CONTEXT","other_context":{"_type":"ITEM_TREE","archetype_node_id":"at0100","items":["""
+            + Element(Quantity("1")) + """]}},"content":[""" + observation + "]}";
+
+        await InsertCommittedAsync(version, document);
+
+        (await NodeCountAsync(version)).ShouldBe(12);
+        (await FactsAsync(version)).ShouldBeEmpty();
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(0);
+    }
+
+    [SqlServerFact]
+    public async Task GivenNormalRangeBound_WhenInserting_ThenItsTailFollowsTheSingleValuedAttributes()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string quantity =
+            """{"_type":"DV_QUANTITY","magnitude":72.5,"units":"1","normal_range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":3,"units":"1"}}}""";
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(quantity)))));
+
+        (await FactsAsync(version)).ShouldBe(
+        [
+            new FactRow(1, 5, QuantityPath, "72.500000000000000000"),
+            new FactRow(
+                1,
+                5,
+                """["OBSERVATION","openEHR-EHR-OBSERVATION.test.v1",["/data[at0001]","/events[at0002]","/data[at0003]","/items[at0004]"],["value","normal_range","lower","magnitude"]]""",
+                "3.000000000000000000"),
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenRepeatedIdenticalValues_WhenInserting_ThenEachLeafHasItsOwnFactUnderOnePath()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(
+            version,
+            Composition(Observation(Event(Element(Quantity("5")), Element(Quantity("5"))), Event(Element(Quantity("5"))))));
+
+        (await FactsAsync(version)).ShouldBe(
+        [
+            new FactRow(1, 5, QuantityPath, "5.000000000000000000"),
+            new FactRow(1, 6, QuantityPath, "5.000000000000000000"),
+            new FactRow(1, 9, QuantityPath, "5.000000000000000000"),
+        ]);
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenUnnamedIntermediateNode_WhenInserting_ThenItsStepIsTheStoredPathSuffix()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity("1"), nodeId: string.Empty)))));
+
+        (await FactsAsync(version)).ShouldBe(
+        [
+            new FactRow(
+                1,
+                5,
+                """["OBSERVATION","openEHR-EHR-OBSERVATION.test.v1",["/data[at0001]","/events[at0002]","/data[at0003]","/items"],["value","magnitude"]]""",
+                "1.000000000000000000"),
+        ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenFacts_WhenJoiningTheAnchorNodeAndTheSteps_ThenTheyRebuildTheLeafNodesStoredArchetypePath()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string document = Composition(
+            Observation(Event(Element(Quantity("1")), Element(Quantity("2"), nodeId: string.Empty)), Event(Element(Quantity("3")))),
+            Observation(Event(Element(Quantity("4"), nodeId: "at0009"))));
+
+        await InsertCommittedAsync(version, document);
+
+        IReadOnlyList<(string Rebuilt, string Stored)> paths = await TestSql.QueryAsync(
+            version.Database,
+            """
+            SELECT CONCAT(
+                       CASE WHEN a.Ordinal = 0 THEN N'' ELSE a.ArchetypePath END,
+                       (SELECT STRING_AGG(CONVERT(nvarchar(max), s.[value]), N'') WITHIN GROUP (ORDER BY CONVERT(int, s.[key]))
+                        FROM OPENJSON(p.Path, N'$[2]') AS s)),
+                   l.ArchetypePath
+            FROM dbo.NumericFact AS f
+            JOIN dbo.NumericPath AS p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+            JOIN dbo.Node AS a
+                ON a.TenantId = f.TenantId AND a.EhrId = f.EhrId AND a.ObjectUid = f.ObjectUid
+                AND a.TrunkVersion = f.TrunkVersion AND a.Ordinal = f.AnchorOrdinal
+            JOIN dbo.Node AS l
+                ON l.TenantId = f.TenantId AND l.EhrId = f.EhrId AND l.ObjectUid = f.ObjectUid
+                AND l.TrunkVersion = f.TrunkVersion AND l.Ordinal = f.LeafOrdinal
+            WHERE f.TenantId = @tenantId AND a.RmType = N'OBSERVATION' AND JSON_VALUE(p.Path, N'$[1]') = a.ArchetypeNodeId
+            ORDER BY f.LeafOrdinal;
+            """,
+            reader => (reader.GetString(0), reader.GetString(1)),
+            ("@tenantId", TenantNumber));
+
+        paths.Count.ShouldBe(4);
+        paths.ShouldAllBe(path => path.Rebuilt == path.Stored);
+    }
+
+    [SqlServerFact]
+    public async Task GivenForgedDictionaryRowsSharingThePathHash_WhenInserting_ThenTheFactReferencesANewExactlyEqualPath()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        await TestSql.ExecuteAsync(
+            version.Database,
+            """
+            INSERT INTO dbo.NumericPath (TenantId, Path, PathHash)
+            VALUES (@tenantId, @path + N' ', HASHBYTES('SHA2_256', @path)),
+                   (@tenantId, N'["forged"]', HASHBYTES('SHA2_256', @path));
+            """,
+            ("@tenantId", TenantNumber),
+            ("@path", QuantityPath));
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity("1"))))));
+
+        (await FactsAsync(version)).ShouldBe([new FactRow(1, 5, QuantityPath, "1.000000000000000000")]);
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(3);
+        (await TestSql.ScalarAsync<int>(
+            version.Database,
+            """
+            SELECT COUNT(*) FROM dbo.NumericFact AS f
+            JOIN dbo.NumericPath AS p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+            WHERE f.TenantId = @tenantId AND DATALENGTH(p.Path) = DATALENGTH(@path) AND p.Path = @path
+                AND p.PathHash = HASHBYTES('SHA2_256', @path);
+            """,
+            ("@tenantId", TenantNumber),
+            ("@path", QuantityPath))).ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenExactPathAlreadyInTheDictionary_WhenInserting_ThenItIsReused()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        int existing = await TestSql.ScalarAsync<int>(
+            version.Database,
+            """
+            INSERT INTO dbo.NumericPath (TenantId, Path, PathHash) VALUES (@tenantId, @path, HASHBYTES('SHA2_256', @path));
+            SELECT CONVERT(int, SCOPE_IDENTITY());
+            """,
+            ("@tenantId", TenantNumber),
+            ("@path", QuantityPath));
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity("1"))))));
+
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(1);
+        (await TestSql.ScalarAsync<int>(
+            version.Database,
+            "SELECT MIN(PathId) FROM dbo.NumericFact WHERE TenantId = @tenantId;",
+            ("@tenantId", TenantNumber))).ShouldBe(existing);
+    }
+
+    [SqlServerFact]
+    public async Task GivenSamePathInTwoTenants_WhenInserting_ThenEachTenantHasItsOwnDictionaryRow()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        var other = new StoredVersion(version.Database, Guid.NewGuid(), Guid.NewGuid());
+        await StorageRows.InsertFirstVersionAsync(version.Database, OtherTenantNumber, other.EhrId, other.ObjectUid);
+        string document = Composition(Observation(Event(Element(Quantity("1")))));
+
+        await InsertCommittedAsync(version, document);
+        await InsertCommittedAsync(other, document, new TenantId(OtherTenantNumber));
+
+        (await TestSql.QueryAsync(
+            version.Database,
+            "SELECT TenantId, Path FROM dbo.NumericPath ORDER BY TenantId;",
+            reader => (reader.GetInt32(0), reader.GetString(1)))).ShouldBe([(TenantNumber, QuantityPath), (OtherTenantNumber, QuantityPath)]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDuplicatePropertyName_WhenInserting_ThenItIsRejectedBeforeAnySqlAndNothingIsStored()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string document = Composition(Observation(Event(Element("""{"_type":"DV_QUANTITY","magnitude":1,"magnitude":2,"units":"1"}"""))));
+
+        await Should.ThrowAsync<JsonException>(() => InsertCommittedAsync(version, document));
+
+        (await NodeCountAsync(version)).ShouldBe(0);
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(0);
+    }
+
+    [SqlServerFact]
+    public async Task GivenUncommittedNewPathUnderRowVersioning_WhenAnotherTransactionAddsTheSamePath_ThenItWaitsInsteadOfDuplicatingIt()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        var first = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
+        var second = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
+        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, first.EhrId, first.ObjectUid);
+        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, second.EhrId, second.ObjectUid);
+        string document = Composition(Observation(Event(Element(Quantity("1")))));
+
+        await using var holder = new SqlConnection(database);
+        await holder.OpenAsync();
+        await using SqlTransaction held = (SqlTransaction)await holder.BeginTransactionAsync();
+        await SqlCompositionNodeIndex.InsertAsync(holder, held, Tenant, first.EhrId, first.ObjectUid, 1, document, CancellationToken.None);
+
+        await using var waiter = new SqlConnection(database);
+        await waiter.OpenAsync();
+        await using (var timeout = new SqlCommand("SET LOCK_TIMEOUT 500;", waiter))
+        {
+            await timeout.ExecuteNonQueryAsync();
+        }
+
+        await using SqlTransaction waiting = (SqlTransaction)await waiter.BeginTransactionAsync();
+        SqlException blocked = await Should.ThrowAsync<SqlException>(() => SqlCompositionNodeIndex.InsertAsync(
+            waiter, waiting, Tenant, second.EhrId, second.ObjectUid, 1, document, CancellationToken.None));
+
+        blocked.Number.ShouldBe(1222);
+    }
+
+    private static string Composition(params string[] observations) =>
+        $$"""{"_type":"COMPOSITION","archetype_node_id":"{{CompositionArchetype}}","content":[{{string.Join(",", observations)}}]}""";
+
+    private static string Observation(params string[] events) =>
+        $$$"""{"_type":"OBSERVATION","archetype_node_id":"{{{ObservationArchetype}}}","data":{"_type":"HISTORY","archetype_node_id":"at0001","events":[{{{string.Join(",", events)}}}]}}""";
+
+    private static string Event(params string[] items) =>
+        $$$"""{"_type":"POINT_EVENT","archetype_node_id":"at0002","data":{"_type":"ITEM_TREE","archetype_node_id":"at0003","items":[{{{string.Join(",", items)}}}]}}""";
+
+    private static string Element(string value, string nodeId = "at0004") =>
+        nodeId.Length == 0
+            ? $$"""{"_type":"ELEMENT","value":{{value}}}"""
+            : $$"""{"_type":"ELEMENT","archetype_node_id":"{{nodeId}}","value":{{value}}}""";
+
+    private static string Quantity(string magnitudeLexeme) =>
+        $$"""{"_type":"DV_QUANTITY","magnitude":{{magnitudeLexeme}},"units":"mm[Hg]"}""";
+
+    private static async Task InsertCommittedAsync(StoredVersion version, string canonicalJson, TenantId? tenant = null)
+    {
+        await using var connection = new SqlConnection(version.Database);
+        await connection.OpenAsync();
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await SqlCompositionNodeIndex.InsertAsync(
+            connection, transaction, tenant ?? Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
+        await transaction.CommitAsync();
+    }
+
+    private static Task<IReadOnlyList<FactRow>> FactsAsync(StoredVersion version) =>
+        TestSql.QueryAsync(
+            version.Database,
+            """
+            SELECT f.AnchorOrdinal, f.LeafOrdinal, p.Path, CONVERT(varchar(48), f.ExactValue)
+            FROM dbo.NumericFact AS f
+            JOIN dbo.NumericPath AS p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+            WHERE f.TenantId = @tenantId AND f.EhrId = @ehrId AND f.ObjectUid = @objectUid AND f.TrunkVersion = 1
+            ORDER BY f.AnchorOrdinal, f.LeafOrdinal, p.Path;
+            """,
+            reader => new FactRow(reader.GetInt32(0), reader.GetInt32(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3)),
+            ("@tenantId", TenantNumber),
+            ("@ehrId", version.EhrId),
+            ("@objectUid", version.ObjectUid));
+
+    private static Task<int> NodeCountAsync(StoredVersion version) =>
+        TestSql.ScalarAsync<int>(
+            version.Database,
+            "SELECT COUNT(*) FROM dbo.Node WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid;",
+            ("@tenantId", TenantNumber),
+            ("@ehrId", version.EhrId),
+            ("@objectUid", version.ObjectUid));
+
+    private static Task<int> PathCountAsync(string database, int tenantId) =>
+        TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericPath WHERE TenantId = @tenantId;", ("@tenantId", tenantId));
+
+    private async Task<StoredVersion> StoredVersionAsync()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+        var version = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
+        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, version.EhrId, version.ObjectUid);
+        return version;
+    }
+
+    private sealed record StoredVersion(string Database, Guid EhrId, Guid ObjectUid);
+
+    private sealed record FactRow(int AnchorOrdinal, int LeafOrdinal, string Path, string? ExactValue);
+}

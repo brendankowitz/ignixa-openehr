@@ -1,0 +1,252 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Ignixa.OpenEhr.Domain;
+using Microsoft.Data.SqlClient;
+
+namespace Ignixa.OpenEhr.DataLayer.SqlServer;
+
+/// <summary>
+/// Writes the <c>dbo.NumericFact</c> rows of one stored version, and the <c>dbo.NumericPath</c> dictionary rows they
+/// reference, in the caller's transaction after the version's <c>dbo.Node</c> rows.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A fact is one JSON number reached from an OBSERVATION anchor (a LOCATABLE whose <c>_type</c> is exactly
+/// <c>OBSERVATION</c>, with an <c>archetype_node_id</c>) through LOCATABLEs and single-valued attributes only. Its
+/// path is <see cref="EncodePath"/> of the anchor's archetype id, the step from each LOCATABLE below the anchor to
+/// the next (the exact suffix of the stored <c>Node.ArchetypePath</c>, named or not), and the attribute names from
+/// the number's nearest LOCATABLE (the fact's leaf) to the number. Numbers in arrays, in hash or container
+/// attributes, or below such an attribute until the next LOCATABLE, have no fact. The facts are a superset of
+/// what a query may use: the query decides which encoded paths are eligible.
+/// </para>
+/// <para>
+/// <c>ExactValue</c> is the number as <c>decimal(38, 18)</c> when <see cref="AqlSqlCompiler.ExactNumberLexeme"/>
+/// accepts its lexeme, the same classifier the query's JSON fallback uses; otherwise it is NULL, a witness that the
+/// query must not answer from the facts. Only live versions are written, so a logical deletion has no facts; a
+/// superseded version keeps its own. A physical deletion must delete a version's facts before its nodes. Versions
+/// stored before the facts existed have none until backfilled.
+/// </para>
+/// <para>
+/// Paths are identified by exact binary text equality; their SHA-256 only narrows the lookup and is not trusted.
+/// Callers hold the tenant's exclusive write lock, and the dictionary is read under <c>UPDLOCK, HOLDLOCK</c>, so
+/// concurrent writers of one path serialise instead of adding two rows for it, also under row versioning.
+/// </para>
+/// </remarks>
+internal static class SqlNumericPathIndex
+{
+    /// <summary>The <c>_type</c> of an anchor.</summary>
+    internal const string AnchorType = "OBSERVATION";
+
+    // One batch: resolve or add every path, then insert every fact. The paths of one version are distinct.
+    private static readonly string InsertSql =
+        $"""
+        DECLARE @paths TABLE (
+            Ordinal  int           NOT NULL PRIMARY KEY,
+            Path     nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
+            PathHash binary(32)    NOT NULL,
+            PathId   int           NULL);
+
+        INSERT INTO @paths (Ordinal, Path, PathHash)
+        SELECT CONVERT(int, p.[key]), p.[value], HASHBYTES('SHA2_256', p.[value])
+        FROM OPENJSON(@facts, 'strict $.paths') AS p;
+
+        -- BIN2 equality ignores trailing spaces, so equal lengths are required too.
+        UPDATE p SET PathId = d.PathId
+        FROM @paths AS p
+        JOIN dbo.NumericPath AS d WITH (UPDLOCK, HOLDLOCK)
+            ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path);
+
+        INSERT INTO dbo.NumericPath (TenantId, Path, PathHash)
+        SELECT @tenantId, p.Path, p.PathHash
+        FROM @paths AS p
+        WHERE p.PathId IS NULL
+        ORDER BY p.Ordinal;
+
+        UPDATE p SET PathId = d.PathId
+        FROM @paths AS p
+        JOIN dbo.NumericPath AS d
+            ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path)
+        WHERE p.PathId IS NULL;
+
+        INSERT INTO dbo.NumericFact (TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId, ExactValue)
+        SELECT @tenantId, @ehrId, @objectUid, @trunkVersion, f.AnchorOrdinal, f.LeafOrdinal, p.PathId,
+               CASE WHEN {AqlSqlCompiler.ExactNumberLexeme("f.Lexeme")} THEN CONVERT({AqlSqlCompiler.ExactNumberType}, f.Lexeme) END
+        FROM OPENJSON(@facts, 'strict $.facts') WITH (
+            PathOrdinal int 'strict $[0]',
+            AnchorOrdinal int 'strict $[1]',
+            LeafOrdinal int 'strict $[2]',
+            Lexeme nvarchar(max) 'strict $[3]') AS f
+        JOIN @paths AS p ON p.Ordinal = f.PathOrdinal;
+        """;
+
+    /// <summary>
+    /// Returns the path text <c>["OBSERVATION","&lt;archetypeId&gt;",[steps...],[tail...]]</c>: JSON with no
+    /// whitespace, escaping only <c>"</c>, <c>\</c> and control characters (as lowercase <c>\u00xx</c>). The text is
+    /// the dictionary identity, so this encoding must never change for stored paths.
+    /// </summary>
+    internal static string EncodePath(string archetypeId, IReadOnlyList<string> steps, IReadOnlyList<string> tail)
+    {
+        var text = new StringBuilder("[\"").Append(AnchorType).Append("\",");
+        AppendString(text, archetypeId);
+        text.Append(',');
+        AppendArray(text, steps);
+        text.Append(',');
+        AppendArray(text, tail);
+        return text.Append(']').ToString();
+    }
+
+    /// <summary>
+    /// Inserts the facts serialised by <see cref="FactSet.Serialize"/> for the version
+    /// <paramref name="objectUid"/>/<paramref name="trunkVersion"/>, whose <c>dbo.Node</c> rows must already exist in
+    /// <paramref name="transaction"/>.
+    /// </summary>
+    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled once from constants and the fixed lexeme classifier of AqlSqlCompiler; every value is a bound parameter.")]
+    public static async Task InsertAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        TenantId tenantId,
+        Guid ehrId,
+        Guid objectUid,
+        int trunkVersion,
+        string facts,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(InsertSql, connection, transaction);
+        command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
+        command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
+        command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
+        command.Parameters.Add(SqlParameters.Int("@trunkVersion", trunkVersion));
+        command.Parameters.Add(SqlParameters.NVarCharMax("@facts", facts));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static void AppendArray(StringBuilder text, IReadOnlyList<string> values)
+    {
+        text.Append('[');
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (i > 0)
+            {
+                text.Append(',');
+            }
+
+            AppendString(text, values[i]);
+        }
+
+        text.Append(']');
+    }
+
+    private static void AppendString(StringBuilder text, string value)
+    {
+        text.Append('"');
+        foreach (char c in value)
+        {
+            switch (c)
+            {
+                case '"':
+                    text.Append("\\\"");
+                    break;
+                case '\\':
+                    text.Append("\\\\");
+                    break;
+                case < ' ':
+                    text.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    text.Append(c);
+                    break;
+            }
+        }
+
+        text.Append('"');
+    }
+
+    /// <summary>
+    /// The facts of one version, collected during the node walk and serialised before any SQL runs as
+    /// <c>{"facts":[[pathOrdinal,anchorOrdinal,leafOrdinal,"lexeme"],...],"paths":["path",...]}</c>.
+    /// </summary>
+    internal sealed class FactSet
+    {
+        private readonly Dictionary<string, int> pathOrdinals = new(StringComparer.Ordinal);
+        private readonly List<string> paths = [];
+        private readonly List<(int Path, int Anchor, int Leaf, string Lexeme)> facts = [];
+
+        // A lower bound of the serialised size (one byte per character), so a set that cannot fit is refused while it
+        // is collected rather than after it is held whole.
+        private long minimumBytes;
+
+        public bool IsEmpty => facts.Count == 0;
+
+        /// <exception cref="InvalidOperationException">The serialised facts would exceed <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/>.</exception>
+        public void Add(string path, int anchorOrdinal, int leafOrdinal, string lexeme)
+        {
+            if (!pathOrdinals.TryGetValue(path, out int pathOrdinal))
+            {
+                pathOrdinal = paths.Count;
+                pathOrdinals.Add(path, pathOrdinal);
+                paths.Add(path);
+                minimumBytes += path.Length + 3;
+            }
+
+            facts.Add((pathOrdinal, anchorOrdinal, leafOrdinal, lexeme));
+            minimumBytes += lexeme.Length + 8;
+            if (minimumBytes > SqlCompositionNodeIndex.MaxPayloadBytes)
+            {
+                throw TooLarge();
+            }
+        }
+
+        /// <exception cref="InvalidOperationException">The serialised facts would exceed <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/>.</exception>
+        public string Serialize()
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                writer.WriteStartObject();
+                writer.WriteStartArray("facts");
+                foreach ((int path, int anchor, int leaf, string lexeme) in facts)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue(path);
+                    writer.WriteNumberValue(anchor);
+                    writer.WriteNumberValue(leaf);
+                    writer.WriteStringValue(lexeme);
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteStartArray("paths");
+                foreach (string path in paths)
+                {
+                    writer.WriteStringValue(path);
+                    if (writer.BytesCommitted + writer.BytesPending > SqlCompositionNodeIndex.MaxPayloadBytes)
+                    {
+                        throw TooLarge();
+                    }
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+
+            if (buffer.WrittenCount > SqlCompositionNodeIndex.MaxPayloadBytes)
+            {
+                throw TooLarge();
+            }
+
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        }
+
+        private static InvalidOperationException TooLarge() =>
+            new($"The numeric facts of this version would exceed the {SqlCompositionNodeIndex.MaxPayloadBytes}-byte limit; the data is too large to index.");
+    }
+}
