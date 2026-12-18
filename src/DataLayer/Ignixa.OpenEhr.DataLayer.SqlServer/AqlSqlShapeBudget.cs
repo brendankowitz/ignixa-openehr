@@ -16,8 +16,9 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     // Calls nested inside calls. Each level adds a derived table to the statement.
     private const int MaxFunctionNesting = 8;
 
-    // Terms SQL Server may copy beyond the emitted ones when it inlines let-bound arguments. Fixed: every CONCAT chain
-    // within the default term budget fits, and the multiplying shapes (POSITION and SUBSTRING alternated) stop at three levels.
+    // Terms SQL Server may copy beyond the emitted ones when it inlines let-bound arguments. Fixed: an eight-level chain
+    // of CONCATs of up to seven arguments fits (1,976 of 2,048, tested), and the multiplying shapes (POSITION and
+    // SUBSTRING alternated) stop at three levels. A chain ending in a much wider call can exceed it within the term budget.
     private const int MaxRepeatedTerms = 2048;
 
     private int _containmentLeft = options.MaxContainmentNodes;
@@ -138,7 +139,8 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     /// body reads it, so a nested call is evaluated as often as the product of
     /// <see cref="AqlSqlCompiler.ArgumentReads"/> along its path from the outermost call. Each nested call spends its
     /// terms once per copy beyond the first against <see cref="MaxRepeatedTerms"/>. The outermost call counts as one
-    /// copy: the two or three times its result is read are a constant factor of what the term budget already bounds.
+    /// copy: the five to eight times a DISTINCT outer query reuses its result (not the two or three of a plain
+    /// selection) are a constant factor, left to the term budget and to the deployment's workload isolation.
     /// A CONCAT_WS separator is read between every pair of values, a factor no constant bounds, so it cannot be a call.
     /// </remarks>
     private void CheckOperand(AqlOperand operand, bool projected, CancellationToken cancellationToken) =>

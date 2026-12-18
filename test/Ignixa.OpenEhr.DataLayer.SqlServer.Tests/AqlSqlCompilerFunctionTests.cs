@@ -163,6 +163,66 @@ public sealed class AqlSqlCompilerFunctionTests
             .Message.ShouldContain("repeated function terms");
     }
 
+    // The boundary tests below only compile, over harmless constants. Each chains one function through the argument
+    // under test: the call at depth k has k reads-multipliers applied, so it spends (reads^k - 1) x (1 + arguments)
+    // repeated terms, and the sum over the chain is checked against the fixed 2,048. Lowering a read count in
+    // AqlSqlCompiler.ArgumentReads moves the boundary out by a level and fails the "refused" half.
+    private static string Chain(string call, string leaf, int calls)
+    {
+        string expression = leaf;
+        for (int i = 0; i < calls; i++)
+        {
+            expression = string.Format(CultureInfo.InvariantCulture, call, expression);
+        }
+
+        return expression;
+    }
+
+    private static void ShouldAdmitUpToAndRefusePast(string call, string leaf, int admittedCalls)
+    {
+        Compile("SELECT " + Chain(call, leaf, admittedCalls) + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile("SELECT " + Chain(call, leaf, admittedCalls + 1) + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Theory]
+    [InlineData("MOD({0}, 1)")]
+    [InlineData("CEIL({0})")]
+    [InlineData("FLOOR({0})")]
+    public void GivenModCeilOrFloorChained_WhenCompiling_ThenTheRepetitionBudgetAdmitsSixCallsAndRefusesSeven(string call) =>
+        ShouldAdmitUpToAndRefusePast(call, "5", admittedCalls: 6);
+
+    [Theory]
+    [InlineData("SUBSTRING({0}, 1)")]
+    [InlineData("SUBSTRING({0}, 1, 1)")]
+    public void GivenSubstringTextChained_WhenCompiling_ThenTheRepetitionBudgetAdmitsSixCallsAndRefusesSeven(string call) =>
+        ShouldAdmitUpToAndRefusePast(call, "'abc'", admittedCalls: 6);
+
+    [Fact]
+    public void GivenConcatChainedInAContainsNeedle_WhenCompiling_ThenTheRepetitionBudgetAdmitsFiveCallsAndRefusesSix()
+    {
+        // CONTAINS reads its needle five times and each seven-term CONCAT doubles that: 1,050 repeated terms for five
+        // CONCATs, 2,163 for six. At four reads six would cost 1,722 and be admitted.
+        const string Concat = "CONCAT({0}, 'x', 'x', 'x', 'x', 'x')";
+
+        Compile($"SELECT CONTAINS(c/name/value, {Chain(Concat, "'x'", 5)})" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT CONTAINS(c/name/value, {Chain(Concat, "'x'", 6)})" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenEightConcatsOfEightArguments_WhenCompiling_ThenOnlyTheRepetitionBudgetRefusesThem()
+    {
+        // Seven arguments at eight levels spend 1,976 of 2,048 repeated terms; eight make it 2,223. The term limit is
+        // raised to 72 (eight calls of nine terms) so the repetition budget is the only one in play.
+        static string Eight(int arguments) =>
+            Chain($"CONCAT({{0}}{string.Concat(Enumerable.Repeat(", 'x'", arguments - 1))})", "'x'", 8);
+
+        var options = new SqlServerAqlOptions { MaxPredicateTerms = 72 };
+        Compile($"SELECT {Eight(7)}" + FromC, options: options).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Eight(8)}" + FromC, options: options))
+            .Message.ShouldContain("repeated function terms");
+    }
     [Theory]
     [InlineData("true", true)]
     [InlineData("false", false)]
