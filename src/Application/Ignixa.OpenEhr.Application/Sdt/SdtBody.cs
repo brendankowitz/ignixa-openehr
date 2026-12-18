@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Text.Json;
+using System.Text.Unicode;
 
 namespace Ignixa.OpenEhr.Application.Sdt;
 
@@ -48,6 +49,9 @@ public sealed class SdtBody
 
     /// <summary>Returns a copy of the body's UTF-8 JSON, the caller's to change.</summary>
     public byte[] ToArray() => (byte[])_utf8.Clone();
+
+    /// <summary>Returns whether the body's bytes are valid UTF-8 throughout.</summary>
+    internal bool IsValidUtf8() => Utf8.IsValid(_utf8);
 
     /// <summary>
     /// Parses the body's bytes with <paramref name="options"/> into a DOM that borrows them rather than copying them: the

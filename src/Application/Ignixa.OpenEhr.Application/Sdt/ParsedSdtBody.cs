@@ -9,8 +9,8 @@ namespace Ignixa.OpenEhr.Application.Sdt;
 /// <summary>
 /// An <see cref="SdtBody"/> parsed once into a DOM that every attempt of the command decodes, so a retry reads the very
 /// input the first attempt read. The size is checked before parsing (<see cref="MaxBytes"/>, rechecked here although the
-/// transport bounds the body) and the parser's depth is <see cref="MaxDepth"/>; duplicate properties are kept for the
-/// format to refuse. Owns its DOM: dispose it once the command has returned.
+/// transport bounds the body), then the UTF-8 of the whole body, and the parser's depth is <see cref="MaxDepth"/>;
+/// duplicate properties are kept for the format to refuse. Owns its DOM: dispose it once the command has returned.
 /// </summary>
 internal sealed class ParsedSdtBody : IDisposable
 {
@@ -51,7 +51,9 @@ internal sealed class ParsedSdtBody : IDisposable
     public static OpenEhrResult<ParsedSdtBody> Parse(SdtBody body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        if (body.Length > MaxBytes)
+        // The parser does not check the UTF-8 of property names and strings, and the formats would refuse a malformed
+        // one as content (422): the body is malformed JSON text, so it is checked whole, once, before it is parsed.
+        if (body.Length > MaxBytes || !body.IsValidUtf8())
         {
             return new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]);
         }

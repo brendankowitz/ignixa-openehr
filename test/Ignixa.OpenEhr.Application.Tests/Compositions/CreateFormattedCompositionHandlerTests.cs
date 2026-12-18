@@ -183,6 +183,30 @@ public sealed class CreateFormattedCompositionHandlerTests
         result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
     }
 
+    [Theory]
+    [InlineData("composer|na~me", "Test composer")]
+    [InlineData("_name", "Test~composition")]
+    [InlineData("_name", "Test composition~")]
+    public async Task GivenABodyThatIsNotValidUtf8InAFieldNameOrAValue_WhenCreated_ThenInvalidWithTheMalformedJsonSentence(string field, string value)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        Dictionary<string, string> fields = FlatFields();
+        fields.Remove($"{SdtTemplateId}/{field.Replace("~", string.Empty, StringComparison.Ordinal)}");
+        fields[$"{SdtTemplateId}/{field}"] = value;
+        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(fields);
+
+        // The marker becomes a lone continuation byte, or (at the end of a value) a lead byte its string ends after.
+        int marker = Array.IndexOf(utf8, (byte)'~');
+        utf8[marker] = value.EndsWith('~') ? (byte)0xC3 : (byte)0x80;
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(
+            ehr, new SdtBody(SdtTemplateId, SdtShape.Flat, utf8), new CompositionOutput.None());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
     [Fact]
     public async Task GivenABodyNestedDeeperThanTheLimit_WhenCreated_ThenInvalidBeforeAnyTemplateIsRead()
     {
