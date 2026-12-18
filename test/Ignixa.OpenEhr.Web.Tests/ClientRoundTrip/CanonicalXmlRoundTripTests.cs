@@ -22,7 +22,8 @@ public sealed class CanonicalXmlRoundTripTests
     public async Task GivenAnXmlClient_WhenAnEhrAndItsStatusAreCreatedReadAndUpdated_ThenEveryRepresentationIsXmlAndRoundTrips(OpenEhrXmlNamespace xmlNamespace)
     {
         await using WebFactory factory = ClientHosts.LocalDemo();
-        using HttpClient http = factory.CreateClient();
+        var recorder = new RecordingHandler();
+        using HttpClient http = factory.CreateDefaultClient(recorder);
         OpenEhrClient client = ClientHosts.XmlClient(http, factory, xmlNamespace);
 
         OpenEhrWriteResponse<Ehr> created = await client.CreateEhrAsync(ClientFixtures.StatusWithSubject("xml-ins01"), OpenEhrReturn.Representation);
@@ -34,6 +35,8 @@ public sealed class CanonicalXmlRoundTripTests
         OpenEhrWriteResponse<EhrStatus> updated = await client.UpdateEhrStatusAsync(ehrId, status.ETag!, changed, returnPreference: OpenEhrReturn.Representation);
         OpenEhrResponse<EhrStatus> reread = await client.GetEhrStatusAsync(ehrId);
 
+        AssertWrittenAsXml(recorder.Single(HttpMethod.Post, "/ehr"), xmlNamespace);
+        AssertWrittenAsXml(recorder.Single(HttpMethod.Put, "/ehr_status"), xmlNamespace);
         created.StatusCode.ShouldBe(HttpStatusCode.Created);
         created.MediaType.ShouldBe("application/xml");
         created.Representation.ShouldNotBeNull().EhrId!.Value.ShouldBe(ehrId);
@@ -58,7 +61,8 @@ public sealed class CanonicalXmlRoundTripTests
     public async Task GivenAnXmlClient_WhenACompositionIsCreatedReadAndUpdated_ThenEveryRepresentationIsXmlAndRoundTrips(OpenEhrXmlNamespace xmlNamespace)
     {
         await using WebFactory factory = ClientHosts.LocalDemo();
-        using HttpClient http = factory.CreateClient();
+        var recorder = new RecordingHandler();
+        using HttpClient http = factory.CreateDefaultClient(recorder);
         OpenEhrClient client = ClientHosts.XmlClient(http, factory, xmlNamespace);
         await client.UploadTemplateAsync(ClientFixtures.EvaluationTemplate);
         string ehrId = (await client.CreateEhrAsync()).ETag!;
@@ -73,6 +77,8 @@ public sealed class CanonicalXmlRoundTripTests
         OpenEhrResponse<Rm.Composition?> reread = await client.GetCompositionAsync(ehrId, objectUid);
         OpenEhrResponse<Rm.Composition?> firstVersion = await client.GetCompositionAsync(ehrId, first);
 
+        AssertWrittenAsXml(recorder.Single(HttpMethod.Post, "/composition"), xmlNamespace);
+        AssertWrittenAsXml(recorder.Single(HttpMethod.Put, $"/composition/{objectUid}"), xmlNamespace);
         created.StatusCode.ShouldBe(HttpStatusCode.Created);
         created.MediaType.ShouldBe("application/xml");
         created.Representation.ShouldNotBeNull().Uid!.Value.ShouldBe(first);
@@ -89,6 +95,18 @@ public sealed class CanonicalXmlRoundTripTests
         Quantity(reread.Value).ShouldBe(79.3);
         firstVersion.MediaType.ShouldBe("application/xml");
         Quantity(firstVersion.Value.ShouldNotBeNull()).ShouldBe(78.5);
+    }
+
+    // The server reads both namespaces and so does the client, so only the request itself shows which one was written.
+    private static void AssertWrittenAsXml(RecordingHandler.Written write, OpenEhrXmlNamespace xmlNamespace)
+    {
+        (string written, string other) = xmlNamespace == OpenEhrXmlNamespace.V2
+            ? (OpenEhrXml.V2NamespaceUri, OpenEhrXml.V1NamespaceUri)
+            : (OpenEhrXml.V1NamespaceUri, OpenEhrXml.V2NamespaceUri);
+
+        write.MediaType.ShouldBe("application/xml");
+        write.Body.ShouldContain(written);
+        write.Body.ShouldNotContain(other);
     }
 
     private static double Quantity(Rm.Composition composition) =>

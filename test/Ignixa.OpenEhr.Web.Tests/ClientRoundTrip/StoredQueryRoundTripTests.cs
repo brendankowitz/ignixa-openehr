@@ -4,6 +4,8 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using System.Text.Json;
+using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Client;
 
 namespace Ignixa.OpenEhr.Web.Tests.ClientRoundTrip;
@@ -126,9 +128,22 @@ public sealed class StoredQueryRoundTripTests
         result.Value.Rows.Select(row => row.Single().GetString()).ShouldBe(["row-a", "row-b"]);
         FixedAqlExecutor.Call call = executor.Calls.ShouldHaveSingleItem();
         (call.Offset, call.Fetch).ShouldBe((2, 3));
-        call.Parameters.ToDictionary(parameter => parameter.Key, parameter => parameter.Value!.ToString())
-            .ShouldBe(new Dictionary<string, string?> { ["skip"] = "p1", ["other"] = "5" }, ignoreOrder: true);
-        call.Query.From.EhrId.ShouldNotBeNull();
+        call.Parameters.Keys.ShouldBe(["skip", "other"], ignoreOrder: true);
+        call.Parameters["skip"].ShouldBe("p1");
+        if (post)
+        {
+            // A JSON number reaches the executor as the number it was, not as text.
+            JsonElement other = call.Parameters["other"].ShouldBeOfType<JsonElement>();
+            other.ValueKind.ShouldBe(JsonValueKind.Number);
+            other.GetInt32().ShouldBe(5);
+        }
+        else
+        {
+            // A query-string value has no type, so GET delivers it as text.
+            call.Parameters["other"].ShouldBe("5");
+        }
+
+        call.Query.From.EhrId.ShouldNotBeNull().Value.ShouldBeOfType<AqlStringLiteral>().Value.ShouldBe(ehrId);
     }
 
     private static string[] Listed(IReadOnlyList<OpenEhrStoredQuery> queries) => [.. queries.Select(query => $"{query.Name}@{query.Version}")];

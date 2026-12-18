@@ -33,9 +33,9 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteAqlAsync(
 ```
 
 :::note
-The client works against any openEHR REST 1.1 server. The Ignixa openEHR server implements every endpoint it covers;
-the AQL methods need the server's AQL endpoints enabled and its SQL Server store. See
-[REST API](/ignixa-openehr/server/rest-api/).
+The client works against any openEHR REST 1.1 server. The Ignixa openEHR server implements the endpoints it covers, with
+two conditions: the AQL methods need the server's AQL endpoints enabled and its SQL Server store, and stored queries
+need a store that supports them (see [Stored queries](#stored-queries)). See [REST API](/ignixa-openehr/server/rest-api/).
 :::
 
 ## Operations
@@ -74,6 +74,13 @@ Identifier answers, system options, the template list, item tags, AQL, stored qu
 templates are XML in either format. Every response body is decoded by its `Content-Type`, so a server that answers in
 the other format is still read, and `OpenEhrResponse.MediaType` reports what was actually received.
 
+- A contribution's commit body stays JSON in either format.
+- Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`, because an identifier answer is
+  JSON.
+- XML 1.0 cannot hold every string JSON can. With `Xml`, an RM object that has a control character other than tab, line
+  feed or carriage return, U+FFFE, U+FFFF or an unpaired surrogate makes the write throw `OpenEhrXmlException` before
+  anything is sent.
+
 ## Stored queries
 
 A stored query is AQL the server keeps under a qualified name and a version. Definitions and executions are JSON in
@@ -93,6 +100,10 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
 - `ExecuteStoredQueryAsync` (POST) requires `Fetch`; `ExecuteStoredQueryWithGetAsync` leaves paging to the server.
   Parameters and `EhrId` are validated like those of `OpenEhrAqlQuery`.
 
+On the Ignixa server, storing and reading definitions needs a store with stored-query support, and executing one also
+needs AQL enabled with an executor. No shipped storage provider has both today, so stored execution does not work on the
+shipped server yet; see [Known limitations](/ignixa-openehr/server/rest-api/#known-limitations).
+
 ## Unsupported AQL features
 
 A query the server refuses is an `OpenEhrApiException` with status 400. When the error body names the unsupported AQL
@@ -104,7 +115,9 @@ null. The Ignixa server currently names no feature, so it is null on its 400s.
 The item-tag routes tag a COMPOSITION or an EHR_STATUS and are JSON only. `Set...TagsAsync` replaces the target's whole
 list (an empty list clears it) and answers 204 by default, or the stored tags with `OpenEhrReturn.Representation`.
 `Delete...TagsAsync` removes every tag with exactly that key and is a 404 for a key the target does not have.
-`ListEhrTagsAsync` lists an EHR's tags across targets, with optional exact `key`, `value` and `targetPath` filters.
+`ListEhrTagsAsync` lists an EHR's tags across targets, with optional exact `key`, `value` and `targetPath` filters; a null
+or empty filter is omitted from the request. `OpenEhrReturn.Identifier` is refused with `ArgumentException` for tag
+writes, because the server defines no identifier for tags.
 
 ```csharp
 await client.SetCompositionTagsAsync(ehrId, versionedObjectUid,
