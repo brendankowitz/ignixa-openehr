@@ -15,9 +15,11 @@ using IgnixaFhirPathParser = Ignixa.FhirPath.Parser.FhirPathParser;
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
-/// The writer's FHIR path subset (see <see cref="FhirPathParser"/>) read through the published Ignixa.FhirPath
-/// tokenizer and parser: the same entry points, steps, chunks, completed prefix and refusal positions, with every step
-/// value taken from the published syntax tree.
+/// Parses the writer's FHIR path subset through the published Ignixa.FhirPath tokenizer and parser: dotted element
+/// names with <c>ofType(T)</c>, <c>as(T)</c> and <c>where(a.b = literal)</c>, where a type may carry the <c>FHIR.</c>
+/// namespace and a literal is a single-quoted string or a signed decimal number. Everything else (other functions,
+/// indexers, operators, variables such as <c>$resource</c> and <c>%resource</c>, the <c>^</c> parent operator) is
+/// refused with the position it starts at. Every step value is taken from the published syntax tree.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -30,7 +32,7 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// failure (<see cref="UnreachableException"/> with fixed text), never a fallback reading.
 /// </para>
 /// <para>
-/// A refused <c>where()</c> literal is diagnosed by scanning it with the legacy literal rules, which only words the
+/// A refused <c>where()</c> literal is diagnosed by scanning it with the dialect's literal rules, which only words the
 /// refusal: the tokenizer refuses a bad string as a whole at its opening quote and folds non-ASCII digits into a number.
 /// </para>
 /// <para>
@@ -439,7 +441,7 @@ internal sealed class PublishedFhirPathParser
     }
 
     // A string token, or an optional minus and a number token the dialect spells whole (not followed by '.' or by text
-    // the tokens stop agreeing on, where the legacy number rules decide instead).
+    // the tokens stop agreeing on, where the dialect's number rules decide instead).
     private bool TryTakeLiteral(out Lexeme literal)
     {
         literal = Current;
@@ -520,7 +522,7 @@ internal sealed class PublishedFhirPathParser
         char Unit(int escape) => (char)int.Parse(_text.AsSpan(escape + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
     }
 
-    // Words a refused where() literal as the legacy literal rules do. Only reached when the tokens refuse it; those rules
+    // Words a refused where() literal by the dialect's literal rules. Only reached when the tokens refuse it; those rules
     // accepting it instead would mean the two disagree, which the escape and number pins rule out.
     private string LiteralRefusal(int start)
     {
@@ -678,7 +680,7 @@ internal sealed class PublishedFhirPathParser
         return true;
     }
 
-    // Only ASCII spaces, as in the legacy dialect: whitespace lexemes are cut to them.
+    // Only ASCII spaces, as the dialect allows: whitespace lexemes are cut to them.
     private void SkipSpaces()
     {
         while (TryTake(FhirPathTokenKind.Whitespace))

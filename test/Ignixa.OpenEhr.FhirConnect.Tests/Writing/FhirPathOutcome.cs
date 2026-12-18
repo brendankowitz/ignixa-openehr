@@ -23,18 +23,25 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// <param name="Chunks">The anchored chunks on success; null for the whole-path entry points and on failure.</param>
 internal sealed record FhirPathOutcome(int? Start, string? Error, IReadOnlyList<string> Steps, IReadOnlyList<string>? Chunks)
 {
-    public static FhirPathOutcome Legacy(string text, int? start = null)
+    private static readonly Lazy<Dictionary<(string Text, int? Start), FhirPathOutcome>> RecordedOutcomes = new(() =>
     {
-        if (start is { } offset)
+        var outcomes = new Dictionary<(string Text, int? Start), FhirPathOutcome>();
+        foreach (var @case in LegacyFhirPathFixture.Load().Cases)
         {
-            var chunks = FhirPathParser.ParseChunks(text, offset, out var steps, out var error);
-            return new(start, error, Describe(steps), chunks is null ? null : Describe(chunks));
+            outcomes.TryAdd((@case.Input, @case.Start), @case.Legacy);
         }
 
-        return FhirPathParser.TryParse(text, out var parsed, out var refusal)
-            ? new(null, null, Describe(parsed), null)
-            : new(null, refusal, Describe(FhirPathParser.ParsedPrefix(text)), null);
-    }
+        return outcomes;
+    });
+
+    /// <summary>
+    /// The legacy parser's outcome for <paramref name="text"/> as recorded in <see cref="LegacyFhirPathFixture"/>; an
+    /// input that was never recorded is a test error, not an outcome.
+    /// </summary>
+    public static FhirPathOutcome Recorded(string text, int? start = null) =>
+        RecordedOutcomes.Value.TryGetValue((text, start), out var outcome)
+            ? outcome
+            : throw new KeyNotFoundException($"no recorded legacy outcome for start={start?.ToString(CultureInfo.InvariantCulture) ?? "-"} text={Printable(text)}");
 
     public static FhirPathOutcome Candidate(string text, int? start = null)
     {

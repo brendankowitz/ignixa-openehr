@@ -79,13 +79,13 @@ public sealed class PublishedFhirPathRouteTests
             .Site.ShouldBe(ForwardTargetPath.Site.Other);
     }
 
-    // Removed with the legacy parser: the deltas above are the legacy parser's acceptances, not artifacts of the inputs.
+    // The deltas above are the retired legacy parser's acceptances (as recorded), not artifacts of the inputs.
     [Theory]
     [InlineData(Overflowing + ".code", null)]
     [InlineData(Overflowing, null)]
     [InlineData("meta.div", null)]
     [InlineData("a.where(b=2147483648)", null)]
     [InlineData("$resource.a.where(b=2147483648)", 10)]
-    public void GivenARouteDelta_WhenTheLegacyParserReadsIt_ThenItAccepts(string text, int? start) =>
-        FhirPathOutcome.Legacy(text, start).Error.ShouldBeNull();
+    public void GivenARouteDelta_WhenTheLegacyParserRecordedIt_ThenItAccepted(string text, int? start) =>
+        FhirPathOutcome.Recorded(text, start).Error.ShouldBeNull();
 }

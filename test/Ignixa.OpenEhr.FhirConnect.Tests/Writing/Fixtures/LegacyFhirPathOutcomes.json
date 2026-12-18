@@ -1,7 +1,7 @@
 {
   "provenance": {
     "generator": "Ignixa.OpenEhr.FhirConnect.Tests.Writing.PublishedFhirPathDifferentialTests with IGNIXA_REGENERATE_FHIRPATH_FIXTURE=1",
-    "generatedFromCommit": "09b5d4c09298d6657f378db25682eb23302ae64af3fe62a88d8b0c5264ce5059",
+    "generatedFromCommit": "6d2d65f0ba12c5ce760736e15d42330f8d147bf70a57c25c6bcee1b6e12628ca",
     "legacySource": "src/Core/Ignixa.OpenEhr.FhirConnect/Writing/FhirPathParser.cs",
     "legacySourceCommit": "039829ca5a8dd1759e80f37ec7b8865ce6d2ea3bfdc71368f6f1486c0d6215b6",
     "legacySourceSha256": "5f19ee0dea974b6a12af9d26d7f5760565d417e8a7c9435761c153f409c03cce",
@@ -29849,6 +29849,6330 @@
         "identifier:identifier.where(system=\\'urn:x\\').where(use=-01.50)",
         "value:value"
       ],
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "_a.b",
+      "start": null,
+      "error": "unsupported construct at position 0",
+      "steps": [],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "\\u00E9.b",
+      "start": null,
+      "error": "unsupported construct at position 0",
+      "steps": [],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "%resource.a",
+      "start": null,
+      "error": "unsupported construct at position 0",
+      "steps": [],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "`a`.b",
+      "start": null,
+      "error": "unsupported construct at position 0",
+      "steps": [],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a | b",
+      "start": null,
+      "error": "unsupported construct at position 1",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a. b",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a._b",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a..b",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a..b.",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a..b.and",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.\\u0663",
+      "start": null,
+      "error": "unsupported construct at position 2",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "as"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.as(and)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(and)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(as)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(as)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(contains)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(contains)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(div)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(div)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(false)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(false)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.as)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(as)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.div)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(div)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.implies)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(implies)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.in)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(in)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.is)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(is)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.mod)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(mod)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.or)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(or)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.true)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(true)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.X.Y)",
+      "start": null,
+      "error": "as() takes a single type name; expected ')' at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.as(FHIR.xor)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(xor)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(implies)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(implies)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(in\\u0663)",
+      "start": null,
+      "error": "as() takes a single type name; expected ')' at position 7",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.as(is)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(is)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(mod)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(mod)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(or)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(or)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.as(X Y)",
+      "start": null,
+      "error": "as() takes a single type name; expected ')' at position 6",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.as(xor)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(xor)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.b",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "b"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.b.$c",
+      "start": null,
+      "error": "unsupported construct at position 4",
+      "steps": [
+        "a",
+        "b"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.b.and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "b",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 4,
+      "legacyPrefixSteps": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.b.where(c=1)d",
+      "start": null,
+      "error": "unsupported construct at position 14",
+      "steps": [
+        "a",
+        "b",
+        "where(c='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.contains",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "contains"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.div\\u0663.b",
+      "start": null,
+      "error": "unsupported construct at position 5",
+      "steps": [
+        "a",
+        "div"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.exists(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "the function 'exists()' is not supported (only ofType, as and where are)",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.exists(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b=\\'x\\')",
+      "start": null,
+      "error": "the function 'exists()' is not supported (only ofType, as and where are)",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.in",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "in"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.is",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "is"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.nowhere(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "the function 'nowhere()' is not supported (only ofType, as and where are)",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.nowhere(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b=\\'x\\')",
+      "start": null,
+      "error": "the function 'nowhere()' is not supported (only ofType, as and where are)",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType( Quantity)",
+      "start": null,
+      "error": "ofType() needs a type name at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType()",
+      "start": null,
+      "error": "ofType() needs a type name at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(`Quantity`)",
+      "start": null,
+      "error": "ofType() needs a type name at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(and)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(and)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(div)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(div)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(false)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(false)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR .Quantity)",
+      "start": null,
+      "error": "ofType() takes a single type name; expected ')' at position 13",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR. Quantity)",
+      "start": null,
+      "error": "ofType() needs a type name at position 14",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.)",
+      "start": null,
+      "error": "ofType() needs a type name at position 14",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.and)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(and)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.and\\u0663)",
+      "start": null,
+      "error": "ofType() takes a single type name; expected ')' at position 17",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.as)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(as)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.contains)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(contains)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.div)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(div)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.false)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(false)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.implies)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(implies)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.mod)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(mod)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.or)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(or)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.X.Y)",
+      "start": null,
+      "error": "ofType() takes a single type name; expected ')' at position 15",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIR.xor)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(xor)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(FHIRx.Quantity)",
+      "start": null,
+      "error": "ofType() takes a single type name; expected ')' at position 14",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(implies)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(implies)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(in)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(in)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(mod)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(mod)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(or)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(or)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(true)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(true)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(X())",
+      "start": null,
+      "error": "ofType() takes a single type name; expected ')' at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(X)(",
+      "start": null,
+      "error": "unsupported construct at position 11",
+      "steps": [
+        "a",
+        "ofType(X)"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.ofType(xor)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "ofType(xor)"
+      ],
+      "chunks": null,
+      "divergenceOffset": 9,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.true",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "true"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where.ofType.as(FHIR)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where",
+        "ofType",
+        "ofType(FHIR)"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where( = \\'x\\')",
+      "start": null,
+      "error": "where() needs an element path at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(%b=\\'x\\')",
+      "start": null,
+      "error": "where() needs an element path at position 8",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(`b`=\\'x\\')",
+      "start": null,
+      "error": "where() needs an element path at position 8",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where($this=\\'x\\')",
+      "start": null,
+      "error": "where() needs an element path at position 8",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(and=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(and='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(as=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(as='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b . c=\\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b \\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b!=1)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.and=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.and='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.as=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.as='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "where() needs an element path at position 134",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "where() needs an element path at position 136",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "where() needs an element path at position 138",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 136,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.and=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.and='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.as=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.as='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.contains=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.contains='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.div=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.div='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.false=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.false='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.in=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.in='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.is=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.is='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.mod=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.mod='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.or=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.or='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.true=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.true='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c.xor=1)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.c.xor='1')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.c()=\\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.contains=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.contains='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.false=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.false='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.implies=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.implies='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.in=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.in='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.is=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.is='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.mod=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.mod='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.or=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.or='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.true\\u0663=\\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 14",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b.xor=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b.xor='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=-\\u0663)",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=-0002147483648)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='-0002147483648')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=-02147483649)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='-02147483649')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=-100000000000000000000000000000.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='-100000000000000000000000000000.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=-2147483647)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='-2147483647')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\"x\")",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=@2020)",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\').where(c=0).where(d=-0.0)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='')",
+        "where(c='0')",
+        "where(d='-0.0')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\'\\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\ \\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\_\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\-\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\,\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\;\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\:\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\!\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\?\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\.\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\\"\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\"')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\(\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\)\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\[\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\]\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\{\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\}\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\@\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\*\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\/\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='/')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\\\'\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\'')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\\\\\\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\\\')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\&\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\#\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\%\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\`\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='`')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\^\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\+\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\<\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\=\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\>\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\|\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\~\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\$\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\0\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\1\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\2\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\3\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\4\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\5\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\6\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\7\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\8\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\9\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\a\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\A\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\b\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\B\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\c\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\C\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\d\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\D\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\e\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\E\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\f\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\u000C')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\F\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\g\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\G\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\h\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\H\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\i\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\I\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\j\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\J\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\k\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\K\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\l\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\L\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\m\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\M\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\n\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\u000A')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\N\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\o\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\O\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\p\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\P\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\q\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\Q\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\r\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\u000D')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\R\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\s\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\S\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\t\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\u0009')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\T\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u 041\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\U\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u+041\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u0\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u00\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u004\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u0041\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='A')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\U0041\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\u00e9\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\u00E9')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\uABCD\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\uABCD')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\v\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\V\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\w\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\W\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\x\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\X\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\y\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\Y\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\z\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\\\Z\\')",
+      "start": null,
+      "error": "unsupported escape at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'\\uD83D\\uDE00 raw \\u00E9 \\u000A x \\u0001 \" `\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='\\uD83D\\uDE00 raw \\u00E9 \\u000A x \\u0001 \" `')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\' c)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 14",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\').ofType(Y)garbage",
+      "start": null,
+      "error": "unsupported construct at position 24",
+      "steps": [
+        "a",
+        "where(b='x')",
+        "ofType(Y)"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\')(",
+      "start": null,
+      "error": "unsupported construct at position 14",
+      "steps": [
+        "a",
+        "where(b='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\')\\u000A",
+      "start": null,
+      "error": "unsupported construct at position 14",
+      "steps": [
+        "a",
+        "where(b='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\_y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\-y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\,y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\;y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\:y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\!y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\?y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\.y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\\"y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\"y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\(y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\)y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\[y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\]y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\{y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\}y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\@y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\*y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\/y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x/y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\\\'y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\'y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\\\\\y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\\\y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\&y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\#y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\%y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\`y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x`y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\^y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\+y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\<y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\=y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\>y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\|y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\~y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\$y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\0y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\1y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\2y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\3y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\4y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\5y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\6y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\7y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\8y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\9y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ay\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ay\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\by\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\By\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\cy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Cy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\dy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Dy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ey\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ey\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\fy\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\u000Cy')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Fy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\gy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Gy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\hy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Hy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\iy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Iy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\jy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Jy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ky\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ky\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ly\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ly\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\my\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\My\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ny\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\u000Ay')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ny\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\oy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Oy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\py\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Py\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\qy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Qy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ry\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\u000Dy')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ry\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\sy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Sy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\ty\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\u0009y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Ty\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u 041y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u+041y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u0041y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='xAy')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\U0041y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u004y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u00e9y\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\u00E9y')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u00y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u0y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\u12G4y\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\uABCDy\\').c",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\uABCDy')",
+        "c"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\uDBFF\\\\uDFFF\\\\uD800\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='x\\uDBFF\\uDFFF\\uD800')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 12,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\uy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Uy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\vy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Vy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\wy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Wy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\xy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Xy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\yy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Yy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\zy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\'x\\\\Zy\\').c",
+      "start": null,
+      "error": "unsupported escape at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=\\u0663)",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b==\\'x\\')",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1 \\'mg\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1 day)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 12",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1.5.3)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 13",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='1.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1.5\\u0663)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 13",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=1\\u0663)",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected ')' at position 11",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=99999999999999999999999999999999)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(b='99999999999999999999999999999999')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 10,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b=true)",
+      "start": null,
+      "error": "where() needs a single-quoted string or number at position 10",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(b~\\'x\\')",
+      "start": null,
+      "error": "where() supports only path = 'literal'; expected '=' at position 9",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(contains=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(contains='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(div=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(div='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(false=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(false='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(implies=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(implies='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(in=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(in='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(is=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(is='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(mod=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(mod='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a.where(or=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(or='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.where(xor=\\'x\\')",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "where(xor='x')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 8,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a.xor",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a",
+        "xor"
+      ],
+      "chunks": null,
+      "divergenceOffset": 2,
+      "legacyPrefixSteps": [
+        "a"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a//c",
+      "start": null,
+      "error": "unsupported construct at position 1",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a\\u00E9.b",
+      "start": null,
+      "error": "unsupported construct at position 1",
+      "steps": [
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a0.where(b=\\'0\\').ofType(T0).c.where(d=0.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a0",
+        "where(b='0')",
+        "ofType(T0)",
+        "c",
+        "where(d='0.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 42,
+      "legacyPrefixSteps": [
+        "a0",
+        "where(b='0')",
+        "ofType(T0)",
+        "c",
+        "where(d='0.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a1.where(b=\\'1\\').ofType(T1).c.where(d=1.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a1",
+        "where(b='1')",
+        "ofType(T1)",
+        "c",
+        "where(d='1.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a10.where(b=\\'10\\').ofType(T10).c.where(d=10.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a10",
+        "where(b='10')",
+        "ofType(T10)",
+        "c",
+        "where(d='10.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a11.where(b=\\'11\\').ofType(T11).c.where(d=11.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a11",
+        "where(b='11')",
+        "ofType(T11)",
+        "c",
+        "where(d='11.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a12.where(b=\\'12\\').ofType(T12).c.where(d=12.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a12",
+        "where(b='12')",
+        "ofType(T12)",
+        "c",
+        "where(d='12.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a12",
+        "where(b='12')",
+        "ofType(T12)",
+        "c",
+        "where(d='12.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a13.where(b=\\'13\\').ofType(T13).c.where(d=13.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a13",
+        "where(b='13')",
+        "ofType(T13)",
+        "c",
+        "where(d='13.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a14.where(b=\\'14\\').ofType(T14).c.where(d=14.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a14",
+        "where(b='14')",
+        "ofType(T14)",
+        "c",
+        "where(d='14.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a15.where(b=\\'15\\').ofType(T15).c.where(d=15.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a15",
+        "where(b='15')",
+        "ofType(T15)",
+        "c",
+        "where(d='15.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a15",
+        "where(b='15')",
+        "ofType(T15)",
+        "c",
+        "where(d='15.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a16.where(b=\\'16\\').ofType(T16).c.where(d=16.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a16",
+        "where(b='16')",
+        "ofType(T16)",
+        "c",
+        "where(d='16.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a17.where(b=\\'17\\').ofType(T17).c.where(d=17.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a17",
+        "where(b='17')",
+        "ofType(T17)",
+        "c",
+        "where(d='17.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a18.where(b=\\'18\\').ofType(T18).c.where(d=18.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a18",
+        "where(b='18')",
+        "ofType(T18)",
+        "c",
+        "where(d='18.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a18",
+        "where(b='18')",
+        "ofType(T18)",
+        "c",
+        "where(d='18.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a19.where(b=\\'19\\').ofType(T19).c.where(d=19.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a19",
+        "where(b='19')",
+        "ofType(T19)",
+        "c",
+        "where(d='19.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a2.where(b=\\'2\\').ofType(T2).c.where(d=2.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a2",
+        "where(b='2')",
+        "ofType(T2)",
+        "c",
+        "where(d='2.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a20.where(b=\\'20\\').ofType(T20).c.where(d=20.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a20",
+        "where(b='20')",
+        "ofType(T20)",
+        "c",
+        "where(d='20.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a21.where(b=\\'21\\').ofType(T21).c.where(d=21.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a21",
+        "where(b='21')",
+        "ofType(T21)",
+        "c",
+        "where(d='21.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a21",
+        "where(b='21')",
+        "ofType(T21)",
+        "c",
+        "where(d='21.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a22.where(b=\\'22\\').ofType(T22).c.where(d=22.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a22",
+        "where(b='22')",
+        "ofType(T22)",
+        "c",
+        "where(d='22.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a23.where(b=\\'23\\').ofType(T23).c.where(d=23.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a23",
+        "where(b='23')",
+        "ofType(T23)",
+        "c",
+        "where(d='23.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a24.where(b=\\'24\\').ofType(T24).c.where(d=24.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a24",
+        "where(b='24')",
+        "ofType(T24)",
+        "c",
+        "where(d='24.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a24",
+        "where(b='24')",
+        "ofType(T24)",
+        "c",
+        "where(d='24.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a25.where(b=\\'25\\').ofType(T25).c.where(d=25.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a25",
+        "where(b='25')",
+        "ofType(T25)",
+        "c",
+        "where(d='25.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a26.where(b=\\'26\\').ofType(T26).c.where(d=26.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a26",
+        "where(b='26')",
+        "ofType(T26)",
+        "c",
+        "where(d='26.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a27.where(b=\\'27\\').ofType(T27).c.where(d=27.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a27",
+        "where(b='27')",
+        "ofType(T27)",
+        "c",
+        "where(d='27.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a27",
+        "where(b='27')",
+        "ofType(T27)",
+        "c",
+        "where(d='27.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a28.where(b=\\'28\\').ofType(T28).c.where(d=28.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a28",
+        "where(b='28')",
+        "ofType(T28)",
+        "c",
+        "where(d='28.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a29.where(b=\\'29\\').ofType(T29).c.where(d=29.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a29",
+        "where(b='29')",
+        "ofType(T29)",
+        "c",
+        "where(d='29.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a3.where(b=\\'3\\').ofType(T3).c.where(d=3.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a3",
+        "where(b='3')",
+        "ofType(T3)",
+        "c",
+        "where(d='3.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 42,
+      "legacyPrefixSteps": [
+        "a3",
+        "where(b='3')",
+        "ofType(T3)",
+        "c",
+        "where(d='3.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a30.where(b=\\'30\\').ofType(T30).c.where(d=30.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a30",
+        "where(b='30')",
+        "ofType(T30)",
+        "c",
+        "where(d='30.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a30",
+        "where(b='30')",
+        "ofType(T30)",
+        "c",
+        "where(d='30.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a31.where(b=\\'31\\').ofType(T31).c.where(d=31.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a31",
+        "where(b='31')",
+        "ofType(T31)",
+        "c",
+        "where(d='31.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a32.where(b=\\'32\\').ofType(T32).c.where(d=32.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a32",
+        "where(b='32')",
+        "ofType(T32)",
+        "c",
+        "where(d='32.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a33.where(b=\\'33\\').ofType(T33).c.where(d=33.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a33",
+        "where(b='33')",
+        "ofType(T33)",
+        "c",
+        "where(d='33.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a33",
+        "where(b='33')",
+        "ofType(T33)",
+        "c",
+        "where(d='33.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a34.where(b=\\'34\\').ofType(T34).c.where(d=34.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a34",
+        "where(b='34')",
+        "ofType(T34)",
+        "c",
+        "where(d='34.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a35.where(b=\\'35\\').ofType(T35).c.where(d=35.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a35",
+        "where(b='35')",
+        "ofType(T35)",
+        "c",
+        "where(d='35.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a36.where(b=\\'36\\').ofType(T36).c.where(d=36.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a36",
+        "where(b='36')",
+        "ofType(T36)",
+        "c",
+        "where(d='36.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a36",
+        "where(b='36')",
+        "ofType(T36)",
+        "c",
+        "where(d='36.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a37.where(b=\\'37\\').ofType(T37).c.where(d=37.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a37",
+        "where(b='37')",
+        "ofType(T37)",
+        "c",
+        "where(d='37.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a38.where(b=\\'38\\').ofType(T38).c.where(d=38.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a38",
+        "where(b='38')",
+        "ofType(T38)",
+        "c",
+        "where(d='38.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a39.where(b=\\'39\\').ofType(T39).c.where(d=39.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a39",
+        "where(b='39')",
+        "ofType(T39)",
+        "c",
+        "where(d='39.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a39",
+        "where(b='39')",
+        "ofType(T39)",
+        "c",
+        "where(d='39.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a4.where(b=\\'4\\').ofType(T4).c.where(d=4.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a4",
+        "where(b='4')",
+        "ofType(T4)",
+        "c",
+        "where(d='4.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a40.where(b=\\'40\\').ofType(T40).c.where(d=40.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a40",
+        "where(b='40')",
+        "ofType(T40)",
+        "c",
+        "where(d='40.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a41.where(b=\\'41\\').ofType(T41).c.where(d=41.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a41",
+        "where(b='41')",
+        "ofType(T41)",
+        "c",
+        "where(d='41.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a42.where(b=\\'42\\').ofType(T42).c.where(d=42.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a42",
+        "where(b='42')",
+        "ofType(T42)",
+        "c",
+        "where(d='42.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a42",
+        "where(b='42')",
+        "ofType(T42)",
+        "c",
+        "where(d='42.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a43.where(b=\\'43\\').ofType(T43).c.where(d=43.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a43",
+        "where(b='43')",
+        "ofType(T43)",
+        "c",
+        "where(d='43.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a44.where(b=\\'44\\').ofType(T44).c.where(d=44.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a44",
+        "where(b='44')",
+        "ofType(T44)",
+        "c",
+        "where(d='44.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a45.where(b=\\'45\\').ofType(T45).c.where(d=45.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a45",
+        "where(b='45')",
+        "ofType(T45)",
+        "c",
+        "where(d='45.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a45",
+        "where(b='45')",
+        "ofType(T45)",
+        "c",
+        "where(d='45.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a46.where(b=\\'46\\').ofType(T46).c.where(d=46.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a46",
+        "where(b='46')",
+        "ofType(T46)",
+        "c",
+        "where(d='46.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a47.where(b=\\'47\\').ofType(T47).c.where(d=47.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a47",
+        "where(b='47')",
+        "ofType(T47)",
+        "c",
+        "where(d='47.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a48.where(b=\\'48\\').ofType(T48).c.where(d=48.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a48",
+        "where(b='48')",
+        "ofType(T48)",
+        "c",
+        "where(d='48.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a48",
+        "where(b='48')",
+        "ofType(T48)",
+        "c",
+        "where(d='48.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a49.where(b=\\'49\\').ofType(T49).c.where(d=49.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a49",
+        "where(b='49')",
+        "ofType(T49)",
+        "c",
+        "where(d='49.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a5.where(b=\\'5\\').ofType(T5).c.where(d=5.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a5",
+        "where(b='5')",
+        "ofType(T5)",
+        "c",
+        "where(d='5.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a50.where(b=\\'50\\').ofType(T50).c.where(d=50.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a50",
+        "where(b='50')",
+        "ofType(T50)",
+        "c",
+        "where(d='50.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a51.where(b=\\'51\\').ofType(T51).c.where(d=51.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a51",
+        "where(b='51')",
+        "ofType(T51)",
+        "c",
+        "where(d='51.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a51",
+        "where(b='51')",
+        "ofType(T51)",
+        "c",
+        "where(d='51.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a52.where(b=\\'52\\').ofType(T52).c.where(d=52.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a52",
+        "where(b='52')",
+        "ofType(T52)",
+        "c",
+        "where(d='52.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a53.where(b=\\'53\\').ofType(T53).c.where(d=53.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a53",
+        "where(b='53')",
+        "ofType(T53)",
+        "c",
+        "where(d='53.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a54.where(b=\\'54\\').ofType(T54).c.where(d=54.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a54",
+        "where(b='54')",
+        "ofType(T54)",
+        "c",
+        "where(d='54.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a54",
+        "where(b='54')",
+        "ofType(T54)",
+        "c",
+        "where(d='54.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a55.where(b=\\'55\\').ofType(T55).c.where(d=55.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a55",
+        "where(b='55')",
+        "ofType(T55)",
+        "c",
+        "where(d='55.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a56.where(b=\\'56\\').ofType(T56).c.where(d=56.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a56",
+        "where(b='56')",
+        "ofType(T56)",
+        "c",
+        "where(d='56.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a57.where(b=\\'57\\').ofType(T57).c.where(d=57.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a57",
+        "where(b='57')",
+        "ofType(T57)",
+        "c",
+        "where(d='57.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a57",
+        "where(b='57')",
+        "ofType(T57)",
+        "c",
+        "where(d='57.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a58.where(b=\\'58\\').ofType(T58).c.where(d=58.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a58",
+        "where(b='58')",
+        "ofType(T58)",
+        "c",
+        "where(d='58.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a59.where(b=\\'59\\').ofType(T59).c.where(d=59.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a59",
+        "where(b='59')",
+        "ofType(T59)",
+        "c",
+        "where(d='59.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a6.where(b=\\'6\\').ofType(T6).c.where(d=6.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a6",
+        "where(b='6')",
+        "ofType(T6)",
+        "c",
+        "where(d='6.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 42,
+      "legacyPrefixSteps": [
+        "a6",
+        "where(b='6')",
+        "ofType(T6)",
+        "c",
+        "where(d='6.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a60.where(b=\\'60\\').ofType(T60).c.where(d=60.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a60",
+        "where(b='60')",
+        "ofType(T60)",
+        "c",
+        "where(d='60.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a60",
+        "where(b='60')",
+        "ofType(T60)",
+        "c",
+        "where(d='60.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a61.where(b=\\'61\\').ofType(T61).c.where(d=61.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a61",
+        "where(b='61')",
+        "ofType(T61)",
+        "c",
+        "where(d='61.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a62.where(b=\\'62\\').ofType(T62).c.where(d=62.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a62",
+        "where(b='62')",
+        "ofType(T62)",
+        "c",
+        "where(d='62.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a63.where(b=\\'63\\').ofType(T63).c.where(d=63.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a63",
+        "where(b='63')",
+        "ofType(T63)",
+        "c",
+        "where(d='63.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 46,
+      "legacyPrefixSteps": [
+        "a63",
+        "where(b='63')",
+        "ofType(T63)",
+        "c",
+        "where(d='63.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "a7.where(b=\\'7\\').ofType(T7).c.where(d=7.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a7",
+        "where(b='7')",
+        "ofType(T7)",
+        "c",
+        "where(d='7.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a8.where(b=\\'8\\').ofType(T8).c.where(d=8.5)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a8",
+        "where(b='8')",
+        "ofType(T8)",
+        "c",
+        "where(d='8.5')"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "a9.where(b=\\'9\\').ofType(T9).c.where(d=9.5).and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "a9",
+        "where(b='9')",
+        "ofType(T9)",
+        "c",
+        "where(d='9.5')",
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 42,
+      "legacyPrefixSteps": [
+        "a9",
+        "where(b='9')",
+        "ofType(T9)",
+        "c",
+        "where(d='9.5')"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "and",
+      "start": null,
+      "error": null,
+      "steps": [
+        "and"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "and.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "and",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "as",
+      "start": null,
+      "error": null,
+      "steps": [
+        "as"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "as.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "as",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.b.",
+      "start": null,
+      "error": "the path ends with '.'",
+      "steps": [
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b"
+      ],
+      "chunks": null,
+      "divergenceOffset": 127,
+      "legacyPrefixSteps": [
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b",
+        "b"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "code.coding.where(code=2147483648)",
+      "start": null,
+      "error": null,
+      "steps": [
+        "code",
+        "coding",
+        "where(code='2147483648')"
+      ],
+      "chunks": null,
+      "divergenceOffset": 23,
+      "legacyPrefixSteps": [
+        "code",
+        "coding"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "code.coding.where(code=2147483648).code",
+      "start": null,
+      "error": null,
+      "steps": [
+        "code",
+        "coding",
+        "where(code='2147483648')",
+        "code"
+      ],
+      "chunks": null,
+      "divergenceOffset": 23,
+      "legacyPrefixSteps": [
+        "code",
+        "coding"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "contains",
+      "start": null,
+      "error": null,
+      "steps": [
+        "contains"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "contains.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "contains",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "div",
+      "start": null,
+      "error": null,
+      "steps": [
+        "div"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "div.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "div",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "false.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "false",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "implies",
+      "start": null,
+      "error": null,
+      "steps": [
+        "implies"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "implies.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "implies",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "in",
+      "start": null,
+      "error": null,
+      "steps": [
+        "in"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "in.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "in",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "is",
+      "start": null,
+      "error": null,
+      "steps": [
+        "is"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "is.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "is",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "meta.div",
+      "start": null,
+      "error": null,
+      "steps": [
+        "meta",
+        "div"
+      ],
+      "chunks": null,
+      "divergenceOffset": 5,
+      "legacyPrefixSteps": [
+        "meta"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "meta.security.and.code",
+      "start": null,
+      "error": null,
+      "steps": [
+        "meta",
+        "security",
+        "and",
+        "code"
+      ],
+      "chunks": null,
+      "divergenceOffset": 14,
+      "legacyPrefixSteps": [
+        "meta",
+        "security"
+      ]
+    },
+    {
+      "origin": "test",
+      "text": "mod",
+      "start": null,
+      "error": null,
+      "steps": [
+        "mod"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "mod.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "mod",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "or",
+      "start": null,
+      "error": null,
+      "steps": [
+        "or"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "or.a",
+      "start": null,
+      "error": null,
+      "steps": [
+        "or",
+        "a"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "xor",
+      "start": null,
+      "error": null,
+      "steps": [
+        "xor"
+      ],
+      "chunks": null,
+      "divergenceOffset": 0,
+      "legacyPrefixSteps": []
+    },
+    {
+      "origin": "test",
+      "text": "meta.security.code#x",
+      "start": 0,
+      "error": "unsupported construct at position 18",
+      "steps": [
+        "meta",
+        "security",
+        "code"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "meta.security.where(code=\\'\\\\q\\')",
+      "start": 0,
+      "error": "unsupported escape at position 26",
+      "steps": [
+        "meta",
+        "security"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "meta.security.where(code=\\'x\\\\u12\\')",
+      "start": 0,
+      "error": "unsupported escape at position 27",
+      "steps": [
+        "meta",
+        "security"
+      ],
+      "chunks": null,
+      "divergenceOffset": null,
+      "legacyPrefixSteps": null
+    },
+    {
+      "origin": "test",
+      "text": "$fhirRoot.meta.security.code#x",
+      "start": 10,
+      "error": "unsupported construct at position 28",
+      "steps": [
+        "meta",
+        "security",
+        "code"
+      ],
+      "chunks": null,
       "divergenceOffset": null,
       "legacyPrefixSteps": null
     }

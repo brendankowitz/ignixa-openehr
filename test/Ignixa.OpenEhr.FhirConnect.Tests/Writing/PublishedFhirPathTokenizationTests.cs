@@ -74,7 +74,7 @@ public class PublishedFhirPathTokenizationTests
     {
         var calls = 0;
         var tokenizer = FhirPathTokenizer.CreateWithTrivia();
-        var legacy = FhirPathOutcome.Legacy(text, start);
+        var legacy = FhirPathOutcome.Recorded(text, start);
 
         var chunks = Parse(text, source =>
         {

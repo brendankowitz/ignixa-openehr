@@ -38,7 +38,7 @@ public class PublishedFhirPathParserTests
         outcome.Error.ShouldBeNull();
         outcome.Steps.ShouldBe(["ofType(Reference)", "identifier", "where(system='urn:x')", "where(use='-01.50')", "value"]);
         outcome.Chunks.ShouldBe(["<anchor>:as(Reference)", "identifier:identifier.where(system=\\'urn:x\\').where(use=-01.50)", "value:value"]);
-        outcome.ShouldBe(FhirPathOutcome.Legacy(Text, start: 10));
+        outcome.ShouldBe(FhirPathOutcome.Recorded(Text, start: 10));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class PublishedFhirPathParserTests
 
         outcome.Error.ShouldBe(error);
         outcome.Steps.ShouldBe(prefix);
-        outcome.ShouldBe(FhirPathOutcome.Legacy(text) with { Error = error });
+        outcome.ShouldBe(FhirPathOutcome.Recorded(text) with { Error = error });
     }
 
     [Theory]
@@ -81,7 +81,7 @@ public class PublishedFhirPathParserTests
         outcome.Error.ShouldBe(error);
         outcome.Error!.ShouldNotContain("foo");
         outcome.Error!.ShouldNotContain("secret");
-        outcome.ShouldBe(FhirPathOutcome.Legacy(text, start) with { Error = error });
+        outcome.ShouldBe(FhirPathOutcome.Recorded(text, start) with { Error = error });
     }
 
     [Theory]
@@ -109,7 +109,7 @@ public class PublishedFhirPathParserTests
     [InlineData("a.ofType(FHIR.and\u0663)")]
     public void GivenLegacyPositionedRefusal_WhenParsing_ThenTheCandidateRefusesIdentically(string text)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
 
         legacy.Error.ShouldNotBeNull();
         FhirPathOutcome.Candidate(text).ShouldBe(legacy);
@@ -173,7 +173,7 @@ public class PublishedFhirPathParserTests
     [InlineData("a.as(FHIR.X.Y)")]
     public void GivenSpellingThePublishedGrammarWidens_WhenParsing_ThenTheCandidateRefusesItAsTheLegacyParserDoes(string text)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
 
         legacy.Error.ShouldNotBeNull();
         FhirPathOutcome.Candidate(text).ShouldBe(legacy);
@@ -193,7 +193,7 @@ public class PublishedFhirPathParserTests
     [InlineData("a.where(b='').where(c=0).where(d=-0.0)")]
     public void GivenSpellingBothDialectsAccept_WhenParsing_ThenTheCandidateMatchesTheLegacyParser(string text)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
 
         legacy.Error.ShouldBeNull();
         FhirPathOutcome.Candidate(text).ShouldBe(legacy);
@@ -211,7 +211,7 @@ public class PublishedFhirPathParserTests
         {
             foreach (var text in new[] { $"a.where(b='{escape}')", $"a.where(b='x{escape}y').c" })
             {
-                FhirPathOutcome.Candidate(text).ShouldBe(FhirPathOutcome.Legacy(text), text);
+                FhirPathOutcome.Candidate(text).ShouldBe(FhirPathOutcome.Recorded(text), text);
             }
         }
     }
@@ -268,7 +268,7 @@ public class PublishedFhirPathParserTests
     [InlineData("a.where(b='\\uD83D\\uD83D\\uDE00')", "where() compares with a string that escapes a lone UTF-16 surrogate at position 11")]
     public void GivenApprovedNarrowing_WhenParsing_ThenTheCandidateRefusesWithThePinnedMessage(string text, string error)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
         var candidate = FhirPathOutcome.Candidate(text);
 
         legacy.Error.ShouldBeNull();
@@ -284,7 +284,7 @@ public class PublishedFhirPathParserTests
     [InlineData("a.div\u0663.b", 2, 5)]
     public void GivenReservedElementNameCutFromALongerToken_WhenParsing_ThenItIsRefusedBeforeTheLegacyRefusal(string text, int reserved, int legacyPosition)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
         var candidate = FhirPathOutcome.Candidate(text);
 
         legacy.Error.ShouldBe($"unsupported construct at position {legacyPosition}");
@@ -323,7 +323,7 @@ public class PublishedFhirPathParserTests
     [MemberData(nameof(ReservedNameMatrix))]
     public void GivenReservedSpellingInEveryNamePosition_WhenParsing_ThenOnlyTheGrammarReservedPositionsAreRefused(string text, string? error)
     {
-        var legacy = FhirPathOutcome.Legacy(text);
+        var legacy = FhirPathOutcome.Recorded(text);
         var candidate = FhirPathOutcome.Candidate(text);
 
         legacy.Error.ShouldBeNull();
@@ -342,7 +342,7 @@ public class PublishedFhirPathParserTests
     public void GivenReservedNameAfterCompletedSteps_WhenTakingTheParsedPrefix_ThenOnlyTheStepsBeforeItRemain()
     {
         PublishedFhirPathParser.ParsedPrefix("meta.security.and.code").Select(FhirPathOutcome.Describe).ShouldBe(["meta", "security"]);
-        FhirPathParser.ParsedPrefix("meta.security.and.code").Select(FhirPathOutcome.Describe).ShouldBe(["meta", "security", "and", "code"]);
+        FhirPathOutcome.Recorded("meta.security.and.code").Steps.ShouldBe(["meta", "security", "and", "code"]);
     }
 
     // Oracle facts: the published parser itself refuses (or does not read as a name) each approved narrowing's step.
@@ -397,7 +397,7 @@ public class PublishedFhirPathParserTests
     {
         var text = $"a.where({string.Join('.', Enumerable.Repeat("n", PublishedFhirPathParser.MaxWherePathNames))}='x')";
 
-        FhirPathOutcome.Candidate(text).ShouldBe(FhirPathOutcome.Legacy(text));
+        FhirPathOutcome.Candidate(text).ShouldBe(FhirPathOutcome.Recorded(text));
         FhirPathOutcome.Candidate(text).Error.ShouldBeNull();
     }
 
@@ -425,8 +425,8 @@ public class PublishedFhirPathParserTests
         outcome.Error.ShouldBeNull();
         outcome.Steps.ShouldBe(names);
         outcome.Chunks!.Count.ShouldBe(5000);
-        outcome.ShouldBe(FhirPathOutcome.Legacy(text, start: 10));
-        FhirPathOutcome.Candidate(text[10..] + ".").ShouldBe(FhirPathOutcome.Legacy(text[10..] + ".") with { Error = $"the path ends with '.' at position {text.Length - 10}" });
+        outcome.ShouldBe(new FhirPathOutcome(10, null, names, [.. names.Select(name => $"{name}:{name}")]), "the legacy outcome: one step and one chunk per name");
+        FhirPathOutcome.Candidate(text[10..] + ".").ShouldBe(new FhirPathOutcome(null, $"the path ends with '.' at position {text.Length - 10}", names, null), "the legacy steps, with the message positioned");
     }
 
     [Fact]
@@ -465,7 +465,7 @@ public class PublishedFhirPathParserTests
 
         for (var index = 0; index < texts.Length; index++)
         {
-            var legacy = FhirPathOutcome.Legacy(texts[index]);
+            var legacy = FhirPathOutcome.Recorded(texts[index]);
             if (index % 3 == 0)
             {
                 outcomes[index].Error.ShouldBe($"the name at position {texts[index].Length - 3} is a reserved FHIRPath keyword");
