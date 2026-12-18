@@ -156,6 +156,20 @@ public class CompositionWriteTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenANullFlavourOutsideTheOpenEhrSet_WhenWritten_ThenUnrepresentableAtItsRmPathWithNoFragment(bool structured)
+    {
+        Rm.Composition composition = ObservationComposition;
+        var element = (Element)Tree(composition).Items![0];
+        element.Value = null;
+        element.NullFlavour = new DvCodedText { Value = "other", DefiningCode = new CodePhrase { TerminologyId = new TerminologyId { Value = "openehr" }, CodeString = "999" } };
+
+        WriteRefusal(Observation, composition, structured)
+            .ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/events[0]/data/items[0]/null_flavour"));
+    }
+
     [Fact]
     public void GivenAMissingMandatoryAttribute_WhenWritten_ThenMissingRequiredAtItsRmPath()
     {

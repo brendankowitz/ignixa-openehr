@@ -433,6 +433,13 @@ internal sealed class SdtEmitter
             return false;
         }
 
+        // Reading admits only the openEHR null flavours (SdtNullFlavours) for _null_flavour, its fragment included: any
+        // other code has no field form that reads back, and an owner's fragment would only smuggle it past that check.
+        if (spelling == SdtRmAttributes.NullFlavour && !(member is DvCodedText flavour && SdtNullFlavours.IsFlavour(flavour)))
+        {
+            throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null, path.ToString());
+        }
+
         IEnumerable items = attribute.IsContainer ? (IEnumerable)member : new[] { member };
         int index = 0;
         foreach (object? item in items)
