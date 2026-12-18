@@ -7,6 +7,8 @@ using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.EhrDirectory;
@@ -158,6 +160,29 @@ public sealed class GetDirectoryTests
         (EhrView ehr, _) = await _directory.CreateEhrWithDirectoryAsync(Tree());
 
         (await _directory.GetAsync(ehr.EhrId, path: path)).Problem.ShouldBe(new OpenEhrProblem.NotFound(NoFolderAtPath));
+    }
+
+    [Fact]
+    public async Task GivenAStoredFolderWithTwoSiblingsOfOneName_WhenAPathNamesThem_ThenNotFoundRatherThanEitherOne()
+    {
+        // The directory rules refuse such a FOLDER, so it is seeded through the store directly, as data written before the
+        // rules (or by another writer) could be.
+        EhrView ehr = await _directory.CreateEhrAsync();
+        var folderUid = Guid.NewGuid();
+        DateTimeOffset time = ehr.TimeCreated.AddMinutes(1);
+        ObjectVersionId uid = OpenEhrTestRm.VersionId(folderUid, 1);
+        Folder root = DirectoryHarness.Folder(
+            "root", DirectoryHarness.Folder("twin", DirectoryHarness.Folder("inner")), DirectoryHarness.Folder("twin"), DirectoryHarness.Folder("single"));
+        root.Uid = uid;
+        var write = new VersionWrite(
+            VersionedObjectKind.Folder, folderUid, VersionOperation.Create, uid, null, OpenEhrTestRm.Audit(time), OpenEhrTerms.Complete, time, root);
+        (await _directory.App.Store.CommitAsync(
+            DirectoryHarness.Tenant, OpenEhrTestWrites.Contribution(ehr.EhrId, time, [write]), null, CancellationToken.None))
+            .ShouldBeOfType<CommitResult.Committed>();
+
+        (await _directory.GetAsync(ehr.EhrId, path: "twin")).Problem.ShouldBe(new OpenEhrProblem.NotFound(NoFolderAtPath));
+        (await _directory.GetAsync(ehr.EhrId, path: "twin/inner")).Problem.ShouldBe(new OpenEhrProblem.NotFound(NoFolderAtPath));
+        (await _directory.GetAsync(ehr.EhrId, path: "single")).Value.Folder!.Name!.Value.ShouldBe("single");
     }
 
     // root / episodes / 2026 / january, and root / letters.
