@@ -48,8 +48,13 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 | Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
-Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, openEHR REST admin endpoints and the
-demographic API.
+Experimental standalone item tags use JSON and return 501 if the storage provider does not support item tags:
+
+- `GET /ehr/{ehr_id}/tags` lists tags across targets in the EHR.
+- `GET` and `PUT /ehr/{ehr_id}/{target}/{uid_based_id}/tags` list or replace the tag list for a `composition` or `ehr_status` target.
+- `DELETE /ehr/{ehr_id}/{target}/{uid_based_id}/tags/{key}` removes tags with that key from the target.
+
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, physical delete and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
@@ -61,6 +66,7 @@ outside its base routes, tenant-qualified only:
 | --- | --- |
 | `POST /tenant/{tenantId}/fhir-connect/$toopenehr`, `$commit` and `$tofhir`, and the admin `POST /tenant/{tenantId}/admin/fhir-connect/$reload` | Implemented; see [Operations](/ignixa-openehr/fhir-integration/operations/#endpoints) |
 | The admin `GET /tenant/{tenantId}/admin/fhir-sync/failed-receipts` | Implemented; see [Failed receipts](/ignixa-openehr/fhir-integration/operations/#failed-receipts) |
+| Admin `PUT` and `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replace (OPT XML) or delete an unreferenced template. Requires tenant and admin authorization; returns 501 if storage does not support safe template lifecycle operations. |
 
 ## `OPTIONS /` (system information)
 
@@ -365,7 +371,7 @@ gives the reasons.
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |
 | `openehr-audit-details` | `committer.external_ref.id` must be a `HIER_OBJECT_ID`; any other `OBJECT_ID` subtype is 400. |
 | Malformed identifiers | A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists only 200 and 404. |
-| Tags and directory | `openehr-item-tag` and `openehr-version-item-tag` are ignored; `/tags` and `/directory` are not mapped. |
+| Tags and directory | RM reads and writes ignore `openehr-item-tag` and `openehr-version-item-tag`; use the standalone `/tags` routes instead. `/directory` is not mapped. |
 | Contributions | `signature` and non-empty `attestations` are 400. Only on a version whose `_type` is `ORIGINAL_VERSION`, its `uid` and `contribution` are accepted: they must be a well-formed `OBJECT_VERSION_ID` and `OBJECT_REF` (else 400), and are then ignored, since the server assigns both and never stores or echoes the client's values. Elsewhere they are 400, as unknown attributes. The ORIGINAL_VERSION-only `other_input_version_uids` is 400. A version without `change_type` is 400; other missing required audit fields take the defaults. |
 | EHR_STATUS update | A new status whose `subject` another EHR of the tenant already has is 409 (`The EHR_STATUS subject already has an EHR.`, no `ETag`, nothing committed), although the spec's `ehr_status_update` lists only 200, 204, 400, 404 and 412. |
 | Deleted versions | A deleted ORIGINAL_VERSION omits `data`, which the spec's schema lists as required. |
