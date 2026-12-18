@@ -24,7 +24,7 @@ internal enum AqlTokenKind
     /// <summary>A node id holding '.' or '-', such as <c>id3.1</c>; lexed only as the first token of a predicate.</summary>
     NodeId,
 
-    /// <summary>An unsigned number, <c>digits[.digits][(e|E)[+|-]digits]</c>; an exponent is reported by the grammar.</summary>
+    /// <summary>An unsigned integer, decimal, or scientific literal; scientific mantissas may start with a dot.</summary>
     Number,
 
     /// <summary>A quoted string on one line, quotes included in the span.</summary>

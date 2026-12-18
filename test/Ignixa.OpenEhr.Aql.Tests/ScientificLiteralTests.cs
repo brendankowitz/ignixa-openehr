@@ -55,6 +55,11 @@ public class ScientificLiteralTests
     [InlineData("1e29")]
     [InlineData("1e+2147483647")]
     [InlineData("1e-2147483648")]
+    [InlineData("1e4294967296")]
+    [InlineData("1e4294967298")]
+    [InlineData("1e-4294967296")]
+    [InlineData("15e-4294967297")]
+    [InlineData("1e429496729600")]
     [InlineData("1e+99999999999999999999999999")]
     [InlineData("1e-99999999999999999999999999")]
     public void GivenInexactScientificLiteral_WhenParsed_ThenAFixedIssuePointsToItsStartNotTheLaterIllegalToken(string text)

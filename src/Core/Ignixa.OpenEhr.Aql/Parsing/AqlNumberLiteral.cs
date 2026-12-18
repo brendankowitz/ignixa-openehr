@@ -129,12 +129,13 @@ internal static class AqlNumberLiteral
         exponent = 0;
         foreach (char digit in digits)
         {
-            // The parser bounds input length; bound * 10 fits in an int.
-            exponent = (exponent * 10) + (digit - '0');
-            if (exponent > bound)
+            long next = (exponent * 10L) + (digit - '0');
+            if (next > bound)
             {
                 return false;
             }
+
+            exponent = checked((int)next);
         }
 
         exponent = negative ? -exponent : exponent;
