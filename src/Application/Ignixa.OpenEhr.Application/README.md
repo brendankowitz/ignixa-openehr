@@ -796,7 +796,61 @@ since no bootstrap runs for it to release it, and, in every tenant, every owner 
 `BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
 between its provisioning and its release. Compare with that constant, not a copy of its value.
 
+<a id="simplified-formats"></a>
+
+## Simplified formats
+
+The FLAT and STRUCTURED simplified data formats (`Ignixa.OpenEhr.Sdt`, C-SDT@1) are registered by
+`OpenEhrApplicationModule`: `FlatFormat` as `IFlatFormat` and `StructuredFormat` as `IStructuredFormat` (stateless,
+single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over it, each a single instance unless the
+host registered its own. Selection on the wire is by media type only (`application/openehr.wt.flat+json`,
+`application/openehr.wt.structured+json` in `Content-Type` and `Accept`); ITS-REST 1.1.0 defines no `format` parameter, and
+EHRbase's `format=` exists only on its ECIS URL and is not supported. A simplified composition names its template in the
+`openEHR-TEMPLATE_ID` header. Both belong to the Api owner (M1-10b); the composition and contribution requests that use
+the formats follow in a later slice, with their full request and outcome tables.
+
+> **Operator terminology interop dependency.** The server bundles no openEHR terminology (the terminology is CC BY-SA 3.0,
+> and the package must not carry its share-alike terms). A text-only `|mode` of a participation, which EHRbase writes
+> (for example `"not specified"`), and the other context short forms given by their display text (`setting`,
+> composition `category`, instruction `states`) resolve only through the template's own terms and the rows the operator
+> configures below. **With no rows configured, a text-only participation mode is refused with `unresolved-term`**
+> (the rest of the composition is unaffected), so an EHRbase-written document that carries one does not import until the
+> operator adds the rows. Operators who need that interoperability must configure them, and own the rights to the text.
+
+### Configuration (`OpenEhr:Application:Sdt`)
+
+`SdtOptions` is a mutable bag for binding; `SdtSettings` validates it (`SdtOptionsValidator`) and snapshots it as an
+immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so malformed configuration fails startup with
+the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
+on restart. The Web host binds the section; the module only validates what it is given. Default: no rows.
+
+| `TerminologyRows[i]` field | Rule |
+| --- | --- |
+| `Group` | exactly one of `participation mode`, `setting`, `composition category`, `instruction states` (ordinal) |
+| `Language` | non-blank, at most 16 characters |
+| `Code` | non-blank, at most 64 characters |
+| `Display` | non-blank, at most 512 characters |
+| every text field | no leading or trailing whitespace, no control characters |
+| the list | at most 4,096 rows and 1 MiB of UTF-8 in total (all four fields of all rows) |
+
+Refused: an exact duplicate row; two codes with one display in the same group and language (an ambiguous display
+lookup); one code and language in one group with two displays (a conflicting rubric); and a code that appears in more
+than one group, whatever the language. A list over 4,096 rows is refused as such, without checking its rows.
+
+`SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
+reads and writes alike use: a clock fixed at the attempt's captured UTC instant and the settings' rows, with the Sdt
+default limits. For `N` payloads of one attempt (a contribution's compositions, processed one after another) each gets the
+lesser of the default and its share of 8,000,000 work units, 400,000 nodes and 64 Mi UTF-16 code units of text, divided by
+`N` and rounded down; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web template) is
+a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no implementation and
+does not supply one.
+
+| Request | Success | Problems |
+| --- | --- | --- |
+| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument`: the tenant's web template of the template (exact, ordinal template id) as complete UTF-8 JSON bytes with media type `application/openehr.wt+json`, generated per request from the catalog's current revision (nothing is kept between requests) | `NotFound` (404) `The tenant has no template with this template id.`; `Unprocessable` (422) `The template cannot be expressed as a web template.` when the generator refuses it (a limit, an unresolved reference, a node id that is no path predicate). Cancellation and a stored template that no longer parses propagate. |
+
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
+
 
 ## FHIR Connect operations (Api contract)
 
