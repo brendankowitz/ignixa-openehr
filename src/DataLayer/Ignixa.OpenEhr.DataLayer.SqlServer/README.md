@@ -149,21 +149,41 @@ A binary that stores stored queries needs the `DomainPorts` migration (final num
 
 Run only one active SQL host per database. After optional schema deployment and host start, the SQL host tries to
 take the exclusive, session-owned `Ignixa.OpenEhr.TemplateAuthority` application lock under the database's `public`
-principal with zero acquisition wait. It uses a dedicated nonpooled connection with reconnect disabled. An offline
-database or another active holder leaves the new host live but not ready; acquisition retries with bounded attempts.
-The liveness probe remains available while readiness and API requests receive a fixed `503` with `Retry-After`.
+principal with zero acquisition wait on a dedicated nonpooled connection with reconnect disabled. The session claims
+the single row in `dbo.TemplateAuthorityLease`, creating a new owner and incrementing its generation. SQL Server UTC
+sets the expiry to `now + L` and persists the takeover deadline as `expiry + L + W`. A standby cannot shorten the
+holder's deadline with its own settings. The row can be cleared immediately only on orderly shutdown, after admission
+has closed and admitted requests and sync have drained, and only on the same verified, still-valid lease. Otherwise a
+standby waits out the durable deadline even when SQL Server has already released the session lock.
+
+An offline database or an unavailable lease leaves the host live but not ready; acquisition retries with bounded
+attempts. Liveness stays available while readiness and API requests receive a fixed `503` with `Retry-After`.
 
 Before SQL bootstrap or sync can run, the holding session reconciles the configured, served tenants: it removes
 abandoned owners with the exact pending prefix, and the exact stable `fhir-connect` owner only where integration
 is not configured. Protection and provisioning use that same verified session, taking its async gate before the
-ordinary transaction-owned tenant lock. The runtime principal needs `SELECT`, `INSERT` and `DELETE` on
-`dbo.TemplateProtection` in addition to the template store's existing permissions.
+ordinary transaction-owned tenant lock. Reconciliation yields on tenant lock contention rather than postponing
+renewal and retries classified transient failures only while the same lease remains valid; it never admits traffic
+in between. Each authority-bound transaction checks the durable owner, generation, and server expiry inside the
+transaction. The runtime principal needs `SELECT`, `INSERT` and `DELETE` on `dbo.TemplateProtection` and `SELECT`
+and `UPDATE` on `dbo.TemplateAuthorityLease` in addition to the template store's existing permissions.
 
-An idle ownership probe runs each second, with a five-second verification deadline that also bounds waiting for the
-session gate. Inability to verify is authority loss: the host closes admission and signals application stopping
-(including sync cancellation). A host that has held authority never reconnects or reacquires; replace it with a new
-process. A reload that has ended but cannot release its reservation reports a fixed diagnostic and keeps protection
-until its exact release succeeds or a later host reconciles it. Live processing never sweeps the pending namespace.
+Under `OpenEhr:Storage:SqlServer:Lease`, `LifetimeSeconds` (`L`, default 30), `RenewalIntervalSeconds` (`R`, default 5),
+and `SafetyMarginSeconds` (default 5) are positive whole seconds. `L` is 4–300 seconds, `R < L / 3`, and the margin
+is at least `R` and leaves more than two renewal intervals before the cutoff. `W` is the SQL connection string's
+positive `Command Timeout` (30 seconds by default); `0` (unbounded) is not accepted. The holder renews every `R` on
+the verified session. The local cutoff is `L - margin` from the process's **monotonic renewal-start** timestamp,
+published only after confirmed renewal; it does not depend on comparing the host's wall clock to SQL Server's.
+Failed or ambiguous renewal or reaching the local cutoff closes admission and signals application stopping, including
+sync cancellation. A host that has held authority never reconnects or reacquires. An ended reload's failed release is
+reported and keeps protection until its exact release succeeds or a replacement host reconciles it. Live processing
+does not sweep the pending namespace.
+
+This is not a global writer fence. `W` bounds an individual SQL command, not the end-to-end duration of an ordinary
+transaction or a sync turn. A long process pause, a discontinuity in SQL Server UTC, code that ignores cancellation,
+or multi-command work already admitted can exceed the quiet period. This contract assumes one consistent database and
+trusted runtime principals and operators who do not mutate the lease outside this mechanism. Do not mix it with older
+writers that do not honor the lease. A writer-generation fence for all write paths is deferred (M1-F43, M3–M4).
 
 ## Write-side node safety
 

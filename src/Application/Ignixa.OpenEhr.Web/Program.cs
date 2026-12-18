@@ -73,9 +73,23 @@ if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sq
 {
     app.Use(async (context, next) =>
     {
-        if (sqlAuthority.IsReady || context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
+        if (context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
         {
             await next(context);
+            return;
+        }
+
+        if (sqlAuthority.TryAdmit())
+        {
+            try
+            {
+                await next(context);
+            }
+            finally
+            {
+                sqlAuthority.EndRequest();
+            }
+
             return;
         }
 

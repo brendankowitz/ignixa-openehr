@@ -30,8 +30,9 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
     private const string ConnectionStringKey = $"{SqlServerSectionName}:{ConnectionStringSetting}";
     private const string ApplySchemaOnStartupSetting = "ApplySchemaOnStartup";
     private const string AqlSetting = "Aql";
+    private const string LeaseSetting = "Lease";
 
-    private static readonly string[] SqlServerSettings = [ConnectionStringSetting, ApplySchemaOnStartupSetting, AqlSetting];
+    private static readonly string[] SqlServerSettings = [ConnectionStringSetting, ApplySchemaOnStartupSetting, AqlSetting, LeaseSetting];
 
     /// <inheritdoc />
     /// <exception cref="OptionsValidationException">A setting is not valid or not known.</exception>
@@ -82,8 +83,9 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
         string? connectionString = ReadConnectionString(section.GetSection(ConnectionStringSetting), failures);
         bool applySchemaOnStartup = ReadApplySchemaOnStartup(section.GetSection(ApplySchemaOnStartupSetting), failures);
         SqlServerAqlOptions aql = new SqlServerAqlOptionsReader(section.GetSection(AqlSetting), failures).Read();
+        SqlTemplateLeaseOptions lease = new SqlTemplateLeaseOptionsReader(section.GetSection(LeaseSetting), failures).Read();
 
-        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString, applySchemaOnStartup, aql);
+        return connectionString is null ? null : new OpenEhrSqlServerStorageOptions(connectionString, applySchemaOnStartup, aql, lease);
     }
 
     private static bool ReadApplySchemaOnStartup(IConfigurationSection setting, List<string> failures)
@@ -123,9 +125,15 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
             return null;
         }
 
-        if (!IsWellFormed(setting.Value))
+        if (!IsWellFormed(setting.Value, out int commandTimeout))
         {
             failures.Add($"{ConnectionStringKey} is not a well-formed SQL Server connection string.");
+            return null;
+        }
+
+        if (commandTimeout == 0)
+        {
+            failures.Add($"{ConnectionStringKey} must specify a positive Command Timeout for the SQL template authority lease.");
             return null;
         }
 
@@ -137,17 +145,19 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
     // values; constructing a connection (which opens nothing) adds the checks across keywords, such as pool sizes. Every
     // exception means malformed, whatever its type: SqlClient also refuses some keywords with an InvalidOperationException
     // (Context Connection=true), and an exception that escaped here could carry the string to the logs.
-    private static bool IsWellFormed(string connectionString)
+    private static bool IsWellFormed(string connectionString, out int commandTimeout)
     {
         try
         {
-            _ = new SqlConnectionStringBuilder(connectionString);
+            var builder = new SqlConnectionStringBuilder(connectionString);
             using var connection = new SqlConnection(connectionString);
 
+            commandTimeout = builder.CommandTimeout;
             return true;
         }
         catch (Exception)
         {
+            commandTimeout = default;
             return false;
         }
     }

@@ -111,3 +111,21 @@ CREATE TABLE dbo.TemplateProtection
 
 CREATE NONCLUSTERED INDEX IX_TemplateProtection_Owner
     ON dbo.TemplateProtection (TenantId, OwnerIdHash);
+
+-- One database-wide lease. Clearing it on orderly shutdown never resets the fencing generation.
+CREATE TABLE dbo.TemplateAuthorityLease
+(
+    LeaseId              tinyint          NOT NULL,
+    OwnerId              uniqueidentifier NULL,
+    Generation           bigint           NOT NULL,
+    LeaseExpiresUtc      datetime2(7)      NULL,
+    TakeoverNotBeforeUtc datetime2(7)      NULL,
+    CONSTRAINT PK_TemplateAuthorityLease PRIMARY KEY (LeaseId),
+    CONSTRAINT CK_TemplateAuthorityLease_Singleton CHECK (LeaseId = 1 AND Generation >= 0),
+    CONSTRAINT CK_TemplateAuthorityLease_Ownership CHECK (
+        (OwnerId IS NULL AND LeaseExpiresUtc IS NULL AND TakeoverNotBeforeUtc IS NULL)
+        OR (OwnerId IS NOT NULL AND LeaseExpiresUtc IS NOT NULL AND TakeoverNotBeforeUtc IS NOT NULL
+            AND TakeoverNotBeforeUtc > LeaseExpiresUtc))
+);
+
+INSERT dbo.TemplateAuthorityLease (LeaseId, Generation) VALUES (1, 0);

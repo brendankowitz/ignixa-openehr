@@ -58,7 +58,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             FROM sys.tables AS t
             JOIN sys.indexes AS i ON i.object_id = t.object_id AND i.index_id > 0
             JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal = 1
-            WHERE t.name <> N'SchemaVersion' AND COL_NAME(ic.object_id, ic.column_id) <> N'TenantId'
+            WHERE t.name NOT IN (N'SchemaVersion', N'TemplateAuthorityLease') AND COL_NAME(ic.object_id, ic.column_id) <> N'TenantId'
             ORDER BY 1;
             """);
 
@@ -201,6 +201,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "SchemaVersion.AppliedAtUtc datetime2(7)",
             "StoredQuery.Saved datetime2(7)",
             "Template.CreatedTimestamp datetime2(7)",
+            "TemplateAuthorityLease.LeaseExpiresUtc datetime2(7)",
+            "TemplateAuthorityLease.TakeoverNotBeforeUtc datetime2(7)",
             "VersionedObject.TimeCreated datetime2(7)",
         ]);
     }

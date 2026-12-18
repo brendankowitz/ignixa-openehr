@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.SqlClient;
 
@@ -14,21 +15,29 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// The async gate owns all use of the nonpooled session. The only lock order is this gate, then a transaction-owned
 /// tenant lock. A timeout verifying authority (including waiting for the gate) is terminal, not permission to reconnect.
 /// </remarks>
-public sealed class SqlTemplateAuthority : IDisposable
+public sealed partial class SqlTemplateAuthority : IDisposable
 {
     private const string Resource = "Ignixa.OpenEhr.TemplateAuthority";
     private const string NotHeld = "SQL template authority is not available.";
     private static readonly TimeSpan VerificationDeadline = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _leaseClock = new();
     private readonly TaskCompletionSource _lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationToken _stopping;
     private readonly string _dedicatedConnectionString;
     private SqlConnection? _session;
+    private long _generation;
+    private long _lastRenewalStarted;
     private int _held;
 
     /// <summary>Creates a closed authority targeted at the store's single hosted database.</summary>
-    public SqlTemplateAuthority(string connectionString, string pendingOwnerPrefix, string stableOwner, CancellationToken stoppingToken)
+    public SqlTemplateAuthority(
+        string connectionString,
+        string pendingOwnerPrefix,
+        string stableOwner,
+        CancellationToken stoppingToken,
+        SqlTemplateLeaseOptions? lease = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(connectionString);
         ArgumentException.ThrowIfNullOrEmpty(pendingOwnerPrefix);
@@ -37,16 +46,23 @@ public sealed class SqlTemplateAuthority : IDisposable
         PendingOwnerPrefix = pendingOwnerPrefix;
         StableOwner = stableOwner;
         _stopping = stoppingToken;
-        _dedicatedConnectionString = new SqlConnectionStringBuilder(connectionString)
+        var dedicated = new SqlConnectionStringBuilder(connectionString)
         {
             Pooling = false,
             ConnectRetryCount = 0,
             Enlist = false,
-        }.ConnectionString;
+        };
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dedicated.CommandTimeout, nameof(connectionString));
+        _commandTimeout = dedicated.CommandTimeout;
+        _lease = lease ?? new SqlTemplateLeaseOptions();
+        _dedicatedConnectionString = dedicated.ConnectionString;
     }
 
     /// <summary>True only between acquisition and loss or shutdown.</summary>
-    public bool IsHeld => Volatile.Read(ref _held) == 1 && !_stopping.IsCancellationRequested;
+    public bool IsHeld => RemainingLease() > TimeSpan.Zero && !_stopping.IsCancellationRequested;
+
+    /// <summary>Gets the cadence for renewing the held lease.</summary>
+    public TimeSpan RenewalInterval => TimeSpan.FromSeconds(_lease.RenewalIntervalSeconds);
 
     /// <summary>Completes on the first observed loss or uncertainty, not on normal shutdown.</summary>
     public Task Lost => _lost.Task;
@@ -95,9 +111,21 @@ public sealed class SqlTemplateAuthority : IDisposable
                     throw new InvalidOperationException(NotHeld);
                 }
 
+                long started = Stopwatch.GetTimestamp();
+                if (await ClaimLeaseAsync(candidate, cancellationToken) is not long generation)
+                {
+                    return false;
+                }
+
                 _session = candidate;
                 candidate = null;
-                Volatile.Write(ref _held, 1);
+                _generation = generation;
+                lock (_leaseClock)
+                {
+                    _lastRenewalStarted = started;
+                    Volatile.Write(ref _held, 1);
+                }
+
                 return true;
             }
             finally
@@ -140,7 +168,11 @@ public sealed class SqlTemplateAuthority : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        Volatile.Write(ref _held, 2);
+        lock (_leaseClock)
+        {
+            Volatile.Write(ref _held, 2);
+        }
+
         _session?.Dispose();
         _gate.Dispose();
     }
@@ -190,7 +222,7 @@ public sealed class SqlTemplateAuthority : IDisposable
     {
         var command = session.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = (int)VerificationDeadline.TotalSeconds;
+        command.CommandTimeout = Math.Min(session.CommandTimeout, (int)VerificationDeadline.TotalSeconds);
         command.Parameters.Add(new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = Resource });
         return command;
     }
@@ -211,8 +243,7 @@ public sealed class SqlTemplateAuthority : IDisposable
 
         try
         {
-            await using SqlCommand command = AuthorityCommand(_session!, "SELECT APPLOCK_MODE(N'public', @resource, N'Session');");
-            if (await command.ExecuteScalarAsync(cancellationToken) is "Exclusive")
+            if (await OwnsSessionLockAsync(_session!, cancellationToken))
             {
                 return;
             }
@@ -227,9 +258,19 @@ public sealed class SqlTemplateAuthority : IDisposable
 
     private void MarkLost()
     {
-        if (!_stopping.IsCancellationRequested && Interlocked.CompareExchange(ref _held, 2, 1) == 1)
+        lock (_leaseClock)
         {
-            _lost.TrySetResult();
+            if (_held == 1)
+            {
+                Volatile.Write(ref _held, 2);
+                _lost.TrySetResult();
+            }
         }
+    }
+
+    private static async Task<bool> OwnsSessionLockAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = AuthorityCommand(connection, "SELECT APPLOCK_MODE(N'public', @resource, N'Session');");
+        return await command.ExecuteScalarAsync(cancellationToken) is "Exclusive";
     }
 }

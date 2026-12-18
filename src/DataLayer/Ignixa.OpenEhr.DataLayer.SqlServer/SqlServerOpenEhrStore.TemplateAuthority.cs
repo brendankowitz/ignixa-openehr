@@ -59,9 +59,12 @@ public sealed partial class SqlServerOpenEhrStore
         }
     }
 
-    private static Task<int> ReconcileTenantAsync(
-        SqlTemplateAuthority authority, TenantId tenant, byte[] prefix, byte[] stable, bool enabled, CancellationToken cancellationToken) =>
-        RunOnAuthorityAsync(
+    private static async Task ReconcileTenantAsync(
+        SqlTemplateAuthority authority, TenantId tenant, byte[] prefix, byte[] stable, bool enabled, CancellationToken cancellationToken)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attempt.CancelAfter(authority.RenewalInterval);
+        await RunOnAuthorityAsync(
             authority,
             tenant,
             async (transaction, ct) =>
@@ -81,7 +84,9 @@ public sealed partial class SqlServerOpenEhrStore
                     OwnerParameter(stable));
                 return await command.ExecuteNonQueryAsync(ct);
             },
-            cancellationToken);
+            attempt.Token,
+            reconciling: true);
+    }
 
     /// <summary>Retries at most one exact known-ended reservation; never scans the pending namespace.</summary>
     public async Task RetryPendingTemplateReleaseAsync(CancellationToken cancellationToken)
@@ -144,7 +149,8 @@ public sealed partial class SqlServerOpenEhrStore
         SqlTemplateAuthority authority,
         TenantId tenantId,
         Func<SqlTransaction, CancellationToken, Task<T>> work,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool reconciling = false)
     {
         TenantId.ThrowIfDefault(tenantId);
         return authority.RunAsync(
@@ -153,13 +159,49 @@ public sealed partial class SqlServerOpenEhrStore
                 // Same transaction ordering as RunInWriteTransactionAsync, without opening or owning a connection.
                 await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                 await TransactionSession.EnableXactAbortAsync(transaction, connection.CommandTimeout, ct);
-                await AcquireTenantWriteLockAsync(transaction, tenantId, ct);
+                if (reconciling)
+                {
+                    await AcquireReconciliationTenantLockAsync(transaction, tenantId, ct);
+                }
+                else
+                {
+                    await AcquireTenantWriteLockAsync(transaction, tenantId, ct);
+                }
+
+                await authority.RequireGenerationAsync(transaction, ct);
                 T result = await work(transaction, ct);
                 // A monitor that timed out waiting for the gate may already have fenced this incarnation.
-                authority.RequireHeld();
+                await authority.RequireGenerationAsync(transaction, ct);
                 await transaction.CommitAsync(ct);
                 return result;
             },
             cancellationToken);
+    }
+
+    private static async Task AcquireReconciliationTenantLockAsync(
+        SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        // Same lock as all tenant writers. Reconciliation alone yields rather than keeping the owning session
+        // occupied by an unbounded tenant-lock wait while its database lease needs renewal.
+        await using SqlCommand command = CreateCommand(
+            transaction,
+            tenantId,
+            """
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = N'Exclusive',
+                @LockOwner = N'Transaction', @LockTimeout = 0;
+            SELECT @result;
+            """,
+            new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = TenantWriteLockPrefix + tenantId.ToString() });
+        int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
+        if (status is -1 or -3)
+        {
+            throw new TimeoutException("SQL template reconciliation could not acquire the tenant write lock.");
+        }
+
+        if (status < 0)
+        {
+            throw new InvalidOperationException("SQL template reconciliation could not verify the tenant write lock.");
+        }
     }
 }

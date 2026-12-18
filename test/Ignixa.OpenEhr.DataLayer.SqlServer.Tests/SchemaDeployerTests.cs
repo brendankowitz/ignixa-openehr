@@ -151,6 +151,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ItemTag;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.CompositionTemplateReference;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1 AND Generation = 0 AND OwnerId IS NULL;")).ShouldBe(1);
         (await store.GetAsync(new TenantId(1), "kept", CancellationToken.None)).ShouldBe(template);
     }
 
@@ -176,6 +177,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "StoredQuery",
             "SubjectLink",
             "Template",
+            "TemplateAuthorityLease",
             "TemplateProtection",
             "VersionedObject",
         ]);
