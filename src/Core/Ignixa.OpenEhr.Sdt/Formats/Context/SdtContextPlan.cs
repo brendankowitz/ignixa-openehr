@@ -26,6 +26,7 @@ internal sealed class SdtContextPlan
         string language,
         bool composerSelf,
         SdtReferenceDefaults references,
+        SdtTerminologyIndex terminology,
         ImmutableArray<SdtContextTarget> targets,
         ImmutableArray<SdtContextDefault> createdLocatableDefaults,
         ImmutableArray<SdtIssue> warnings)
@@ -33,6 +34,7 @@ internal sealed class SdtContextPlan
         Language = language;
         ComposerSelf = composerSelf;
         References = references;
+        Terminology = terminology;
         Targets = targets;
         CreatedLocatableDefaults = createdLocatableDefaults;
         Warnings = warnings;
@@ -51,6 +53,12 @@ internal sealed class SdtContextPlan
 
     /// <summary>Gets the reference defaults (<c>ctx/id_namespace</c>, <c>ctx/id_scheme</c>) explicit references are read with.</summary>
     public SdtReferenceDefaults References { get; }
+
+    /// <summary>
+    /// Gets the operation's index of the caller's terminology rows, built at most once: every later scope of the
+    /// operation must be given it (<see cref="SdtValueScope.Terminology"/>) rather than index the rows again.
+    /// </summary>
+    public SdtTerminologyIndex Terminology { get; }
 
     /// <summary>Gets the staged objects that take defaults, in document order.</summary>
     public ImmutableArray<SdtContextTarget> Targets { get; }

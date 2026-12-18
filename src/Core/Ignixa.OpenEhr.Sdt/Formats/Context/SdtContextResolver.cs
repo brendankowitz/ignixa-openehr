@@ -55,12 +55,13 @@ internal sealed class SdtContextResolver
         _document = document;
         _ledger = ledger;
         _fields = new SdtContextFields(document.Context, ledger);
-        var bootstrap = new SdtValueScope(ledger);
+        var terminology = new SdtTerminologyIndex(ledger);
+        var bootstrap = new SdtValueScope(ledger) { Terminology = terminology };
         _contextLanguage = _fields.Text("language", bootstrap);
         _language = ExplicitLanguage(bootstrap) ?? _contextLanguage ?? throw Missing("/language");
         var references = new SdtReferenceDefaults(_fields.Text("id_namespace", bootstrap), _fields.Text("id_scheme", bootstrap));
         _fields.Use("language", "id_namespace", "id_scheme", "composer_self");
-        _scope = new SdtValueScope(ledger, _language) { References = references };
+        _scope = new SdtValueScope(ledger, _language) { References = references, Terminology = terminology };
         _values = SdtContextValues.Read(_fields, _scope, SettingNode(), document.Template.DefaultLanguage);
         foreach (SdtIssue warning in _scope.Warnings)
         {
@@ -88,7 +89,7 @@ internal sealed class SdtContextResolver
         ImmutableArray<SdtContextDefault> created = _values.Links is { } links
             ? [new SdtContextDefault(["links"], SdtContextSource.Context, links, Attribute("LOCATABLE", "links"))]
             : [];
-        return new SdtContextPlan(_language, _values.ComposerSelf, _scope.References, [.. _targets], created, [.. _warnings]);
+        return new SdtContextPlan(_language, _values.ComposerSelf, _scope.References, _scope.Terminology, [.. _targets], created, [.. _warnings]);
     }
 
     private void Visit(SdtStagedObject staged, string path)

@@ -20,7 +20,6 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
 {
     private readonly List<SdtIssue> _warnings = [];
     private readonly Dictionary<object, object> _indexes = new(ReferenceEqualityComparer.Instance);
-    private SdtTerminologyIndex? _terminology;
 
     public SdtLedger Ledger { get; } = ledger;
 
@@ -34,8 +33,11 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
     /// </summary>
     public SdtReferenceDefaults References { get; init; } = SdtReferenceDefaults.None;
 
-    /// <summary>Gets the caller's terminology rows, indexed and charged on first use.</summary>
-    public SdtTerminologyIndex Terminology => _terminology ??= SdtTerminologyIndex.Create(Ledger);
+    /// <summary>
+    /// Gets the caller's terminology rows, indexed and charged on first use; a scope of an operation that already has an
+    /// index (<c>SdtContextPlan.Terminology</c>) must be given it, so the rows are indexed once per operation.
+    /// </summary>
+    public SdtTerminologyIndex Terminology { get; init; } = new(ledger);
 
     /// <summary>Gets the warnings of the reads so far, in order.</summary>
     public IReadOnlyList<SdtIssue> Warnings => _warnings;

@@ -9,6 +9,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using Ignixa.OpenEhr.Sdt.Formats.Context;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Sdt.Formats.Values;
 
 namespace Ignixa.OpenEhr.Sdt.Tests.Context;
 
@@ -153,5 +154,38 @@ public class SdtContextBudgetTests
         refusal.Code.ShouldBe("text-limit");
         staged.Ledger.Text.ShouldBeLessThanOrEqualTo(options.MaxTextCharacters);
         allocated.ShouldBeLessThan(target.Length * sizeof(char));
+    }
+
+    [Fact]
+    public void GivenTerminologyRows_WhenLookedUpRepeatedly_ThenTheRowsAreIndexedOnceAndEveryLookupIsCharged()
+    {
+        var ledger = new SdtLedger(new SdtFormatOptions { TerminologyRows = [new("setting", "en", "225", "home"), new("setting", "en", "227", "emergency care")] });
+        var index = new SdtTerminologyIndex(ledger);
+        ledger.Work.ShouldBe(0);
+
+        index.ByCode("setting", "en", "225").ShouldNotBeNull().Display.ShouldBe("home");
+        long built = ledger.Work;
+        index.ByDisplay("setting", "en", "emergency care").ShouldNotBeNull().Code.ShouldBe("227");
+        index.ByCode("setting", "en", "999").ShouldBeNull();
+
+        // Two rows and a scan unit each, built once; then one unit and one started KiB of key per lookup.
+        built.ShouldBe(2 + 2 + 2);
+        ledger.Work.ShouldBe(built + 2 + 2);
+    }
+
+    [Fact]
+    public void GivenAResolvedPlan_WhenALaterScopeSharesItsTerminology_ThenTheRowsAreNotIndexedAgain()
+    {
+        System.Collections.Immutable.ImmutableArray<SdtTerminologyRow> rows = [.. Enumerable.Range(0, 1000).Select(code => new SdtTerminologyRow("setting", "en", code.ToString(CultureInfo.InvariantCulture), "s" + code.ToString(CultureInfo.InvariantCulture)))];
+        var options = new SdtFormatOptions { TerminologyRows = rows, Clock = new CountingClock(ContextHarness.Now) };
+        using JsonDocument document = JsonDocument.Parse("""{ "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/setting": "s7", "minimal_action.en.v1/minimal:0/ism_transition/current_state|code": "532" }""");
+        SdtStagingResult staged = SdtStaging.Flat(document.RootElement, ContextTemplates.Action, options);
+        SdtContextPlan plan = SdtContextResolver.Resolve(staged.Document!, staged.Ledger);
+
+        long before = staged.Ledger.Work;
+        var later = new SdtValueScope(staged.Ledger, plan.Language) { References = plan.References, Terminology = plan.Terminology };
+        later.Terminology.ByDisplay("setting", "en", "s9").ShouldNotBeNull().Code.ShouldBe("9");
+
+        (staged.Ledger.Work - before).ShouldBe(2);
     }
 }
