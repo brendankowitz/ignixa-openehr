@@ -66,7 +66,7 @@ public sealed class DirectoryWriteTests
     }
 
     [Fact]
-    public async Task GivenAnEhrThatIsNotModifiable_WhenItsDirectoryIsCreatedUpdatedOrDeleted_ThenNotModifiable()
+    public async Task GivenAnEhrThatIsNotModifiable_WhenItsDirectoryIsCreatedUpdatedOrDeleted_ThenNotModifiableBeforeAnyCommitIsAttempted()
     {
         EhrView locked = await _directory.CreateEhrAsync(OpenEhrTestRm.EhrStatus(isModifiable: false));
         (await _directory.CreateAsync(locked.EhrId, OpenEhrTestRm.Folder())).Problem
@@ -83,6 +83,9 @@ public sealed class DirectoryWriteTests
         (await _directory.DeleteAsync(ehr.EhrId, directory.Uid.Value!)).Problem
             .ShouldBe(new OpenEhrProblem.NotModifiable(ehr.EhrId));
         (await _directory.GetAsync(ehr.EhrId)).Value.Version.Uid.Value.ShouldBe(directory.Uid.Value);
+
+        // The committer's own check answered each one: the only directory write that reached the store is the create.
+        _directory.UnitOfWork.Commits.ShouldHaveSingleItem().Versions.ShouldHaveSingleItem().Uid.Value.ShouldBe(directory.Uid.Value);
     }
 
     [Fact]

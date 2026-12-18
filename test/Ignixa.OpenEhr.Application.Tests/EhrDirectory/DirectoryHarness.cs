@@ -13,8 +13,9 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application.Tests.EhrDirectory;
 
 /// <summary>
-/// The four directory handlers over the <see cref="ApplicationHarness"/>'s in-memory store, which is their unit of work
-/// too (the harness's recording unit of work is not an <c>IFolderStore</c>, so it cannot carry a directory write).
+/// The four directory handlers over the <see cref="ApplicationHarness"/>'s in-memory store. Their unit of work is a
+/// <see cref="RecordingFolderUnitOfWork"/> over that store (the harness's recording unit of work is not an
+/// <c>IFolderStore</c>, so it cannot carry a directory write), so a test sees which writes reached the store.
 /// </summary>
 public sealed class DirectoryHarness
 {
@@ -22,13 +23,17 @@ public sealed class DirectoryHarness
 
     public DirectoryHarness()
     {
-        Create = new CreateDirectoryHandler(App.Store, App.Store, App.Store, App.SystemIds, App.Options, App.Time, Guardrails);
-        Update = new UpdateDirectoryHandler(App.Store, App.Store, App.Store, App.SystemIds, App.Options, App.Time, Guardrails);
-        Delete = new DeleteDirectoryHandler(App.Store, App.Store, App.Store, App.SystemIds, App.Options, App.Time);
+        UnitOfWork = new RecordingFolderUnitOfWork(App.Store);
+        Create = new CreateDirectoryHandler(App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time, Guardrails);
+        Update = new UpdateDirectoryHandler(App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time, Guardrails);
+        Delete = new DeleteDirectoryHandler(App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time);
         Get = new GetDirectoryHandler(App.Store, App.Store);
     }
 
     public ApplicationHarness App { get; } = new();
+
+    /// <summary>Gets the unit of work of the writing handlers, which records what reached the store.</summary>
+    public RecordingFolderUnitOfWork UnitOfWork { get; }
 
     /// <summary>Gets the bounds of the writing handlers: the defaults unless a test changes them.</summary>
     public DirectoryGuardrailOptions Guardrails { get; } = new();
