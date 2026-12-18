@@ -316,6 +316,8 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   are mapped tenant-qualified only, in every mode: the FHIR integration is
   configured per tenant, and these routes are not part of the openEHR REST API that `/openehr/v1` stands in for. They use
   the same tenant scope (see [FHIR Connect](#fhir-connect) and [FHIR sync job](#fhir-sync-job)).
+- The [template admin extension](#template-admin-extension) also uses that tenant scope and has no unqualified alias,
+  even in `SingleTenant` mode.
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
@@ -371,6 +373,25 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
   An encoding .NET does not support, or one that cannot encode the text (a character ISO-8859-1 lacks), has its
   declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
   always agree.
+
+### Template admin extension
+
+These are Ignixa extensions, not openEHR ITS-REST template lifecycle routes. [ADR 2613](../../../docs/adr/adr-2613-competitive-cdr-fhir-bridge.md)
+limits replacement and deletion to unreferenced templates; [EHRbase Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
+is precedent for exposing template management as an admin operation, not a compatibility guarantee.
+Both methods require tenant access and the `OpenEhrAdmin` policy.
+Under `ReplaceUnreferenced`, ordinary POST re-upload is intentionally not admin-gated, as described in ADR 2613.
+
+| Endpoint | Answer |
+| --- | --- |
+| `PUT /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replaces an existing OPT. The `application/xml` body uses the same byte limit and strict decoding as POST; the OPT must be valid and name the same id as the route. Returns 200 with the current `TemplateMetadata`. Identical decoded XML is a no-op, even for an in-use template, and keeps its timestamp. |
+| `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Takes no body. Returns 200 with the deleted template's `TemplateMetadata`. It does not delete EHRs, compositions, or their histories. |
+
+Both return one `application/json` object using the Definition list projection (`template_id`, `concept`, `archetype_id`,
+`created_timestamp`). JSON must be acceptable before dispatch (406 otherwise); `Prefer` does not change the response.
+An actual change to a template referenced by a stored composition or protected by FHIR Connect bootstrap returns 409.
+An unknown template returns 404; storage without safe template lifecycle support returns 501. Invalid PUT input
+returns 400, an oversized OPT returns 413, and an unsupported request media type or a DELETE body returns 415.
 
 ## EHR endpoints
 
@@ -429,7 +450,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Order of checks.** The content negotiation filter runs before the endpoint: an `Accept` that allows no
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
   answered first, so a 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
-  a `return=identifier` that `Accept` refuses (406, on every write), then route identifiers, then
+  for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on
@@ -438,6 +459,28 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
   `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
   after its EHR's creation, so the two never share an instant.
+
+### Item tags
+
+The experimental ITS-REST 1.1.0 ITEM_TAG routes (`ehr-validation.openapi.yaml`, specifications-ITS-REST
+`9d25ea783f790512e05f908ef743626b4f7e8d2c`) are available under the same authenticated tenant bases as the other EHR
+routes. They use JSON only and require a store that implements item tags (otherwise 501).
+
+| Endpoint | Answer |
+| --- | --- |
+| `GET /ehr/{ehr_id}/tags` | 200 with the EHR's tags across targets, or `[]`. The optional filters `tag_key`, `tag_value`, and `tag_target_path` can be combined; each may appear at most once (400 otherwise). |
+| `GET /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags` | 200 with the target's tags, or `[]` for an existing target with none. A container UUID and a version UID address separate tag lists. |
+| `PUT /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags` | Replaces the target's whole list; `[]` clears it. Default or `return=minimal`: bodyless 204. `return=representation`: 200 with the stored `ITEM_TAG[]`, and `Accept` is checked before any write. `return=identifier` falls back to 204 without `Preference-Applied`; explicit supported return preferences are acknowledged. |
+| `DELETE /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags/{key}` | Removes every tag with that exact key on the target, regardless of `target_path`, and returns bodyless 204. A missing key returns 404. |
+
+PUT accepts an array of up to 100 `UPDATE_ITEM_TAG` objects, each with a string `key` and optional strings `value` and
+`target_path`. The JSON byte limit (`Api:MaxJsonBodyBytes` or the server's lower limit) applies. Unknown or repeated
+properties, nulls and wrong JSON types return 400; the server supplies `target` and `owner_id` in responses. Both are
+references in the `local` namespace. The target id identifies the container (`HIER_OBJECT_ID`) or version
+(`OBJECT_VERSION_ID`); the owner id is the EHR's `HIER_OBJECT_ID`. Absent `value` and `target_path` are omitted.
+Tag keys are case-sensitive. DELETE returns 400 if the bound key contains literal `%2F` (either case): routing
+preserves encoded slashes, so the key is ambiguous and is not decoded again. These tags can still be stored, replaced,
+or removed using whole-list PUT. RM read/write tag headers are not part of this feature.
 
 ### Representations
 
@@ -449,10 +492,14 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 - **Answers.** Every RM answer above: the EHR (by id, by subject, and a create's `return=representation`), the
   EHR_STATUS (latest, at a time, by version, and an update's representation), the COMPOSITION (read, and a create's or
   update's representation), VERSIONED_EHR_STATUS, VERSIONED_COMPOSITION, REVISION_HISTORY, the ORIGINAL_VERSIONs, and the
-  CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: without one, JSON;
+  CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: when absent or empty, JSON;
   otherwise the media type with the highest `q`, then the one a more specific range matched (so `application/xml, */*`
-  is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. An `Accept` that allows neither (`text/xml`, the web
-  template media types, `application/*;q=0`) is 406 `The requested media type is not supported; this resource
+  is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. A malformed comma-separated member is ignored whole;
+  other members still apply. A weight uses `q=` with no spaces or tabs around `=`, followed by an unquoted RFC 9110
+  qvalue between 0 and 1 with at most three fractional digits. A repeated weight invalidates the member. A valid
+  specific `q=0` still excludes its media type even if a wildcard allows it.
+  An `Accept` with no valid range allowing either type (`text/xml`, `application/*;q=0`, or just malformed weights)
+  is 406 `The requested media type is not supported; this resource
   produces application/json, application/xml.` JSON is `application/json; charset=utf-8` from `OpenEhrJson`; XML is
   `application/xml; charset=utf-8` from `OpenEhrXml` (UTF-8 with a declaration, no indentation, in the namespace
   `Api:CanonicalXmlNamespace` names; `V2` by default). `ETag`, `Last-Modified`, `Location` and `Preference-Applied` are
@@ -1126,8 +1173,9 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
-**Admin endpoints** (the FHIR Connect reload and the FHIR sync failed-receipts listing) additionally require the `OpenEhrAdmin` policy: an authenticated
-caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
+**Admin endpoints** (the FHIR Connect reload, the FHIR sync failed-receipts listing, and
+[template replacement and deletion](#template-admin-extension)) additionally require the `OpenEhrAdmin` policy:
+an authenticated caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
 `openehr.admin`) among the values of its `AdminRoleClaim` claims (default `roles`; the claim may repeat and each value
 may hold a space-separated list; exact strings). Without the role the caller gets **403** with the fixed
 `You are not authorized to access this resource.`, after the 401 and tenant-claim checks above. In `LocalDemo` the role is
@@ -1196,8 +1244,8 @@ parses client XML answers the client's errors itself (template upload: the Appli
   no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR returns 404, addressing the behavior recorded as NE-008.
   Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
   among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
-- The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
-  request headers are ignored. `/directory` is not mapped.
+- Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
+  `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
   `_type: ORIGINAL_VERSION`, where (and only where) the ORIGINAL_VERSION `uid` and `contribution` are also accepted;
