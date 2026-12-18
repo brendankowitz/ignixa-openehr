@@ -6,6 +6,8 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Binding;
+using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
@@ -21,8 +23,10 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// change. A reference range carries
 /// <c>/meaning</c> (text or coded, required) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
 /// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type. A bound
-/// without a template node of its own takes the slot's template evidence: an ordered value's range passes the value's,
-/// so an ordinal bound in <c>_normal_range</c> derives its terminology from the element's rows.
+/// keyed at a template node of its own (the interval value node's <c>lower</c> or <c>upper</c> child) takes that node and
+/// its constraint, on reading and on writing alike, so an ordinal bound's terminology comes from the bound's own rows both
+/// ways. A bound without one takes the slot's template evidence: an ordered value's range passes the value's, so an
+/// ordinal bound in <c>_normal_range</c> derives its terminology from the element's rows.
 /// </summary>
 internal static class SdtIntervalCodec
 {
@@ -97,9 +101,31 @@ internal static class SdtIntervalCodec
     private static SdtValueSlot RangeSlot(SdtValueSlot slot) =>
         slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>") with { Node = slot.Node, Constraint = slot.Constraint };
 
-    /// <summary>The slot of a bound: its own template node and constraint when it came from a bound node, else the interval's.</summary>
-    private static SdtValueSlot BoundSlot(SdtValueSlot slot, string side, SdtValueInput? boundInput) =>
-        slot.Member(side, BoundType(slot)) with { Node = boundInput?.Node ?? slot.Node, Constraint = boundInput?.Constraint ?? slot.Constraint };
+    /// <summary>
+    /// The slot of a bound: the template node it is keyed at and that node's constraint when it has one, else the
+    /// interval's evidence. Reading and writing pass the same node, so a bound derives its parts from the same constraint.
+    /// </summary>
+    private static SdtValueSlot BoundSlot(SdtValueSlot slot, string side, WebTemplateNode? node, CObject? constraint) =>
+        slot.Member(side, BoundType(slot)) with { Node = node ?? slot.Node, Constraint = constraint ?? slot.Constraint };
+
+    /// <summary>
+    /// The bound node a bound written at <paramref name="at"/> is keyed at, as binding resolves it: the child of the
+    /// interval's value node with the bound's id, only when the interval is that node's value itself (a range's bounds
+    /// are a sub-path, keyed at no node). <see langword="null"/> when there is none.
+    /// </summary>
+    private static WebTemplateNode? KeyedBoundNode(SdtValueSlot slot, string side, ImmutableArray<SdtValueStep> at, SdtValueWriter writer)
+    {
+        if (!at.IsEmpty || slot.Node is not { } node)
+        {
+            return null;
+        }
+
+        writer.Scope.Ledger.ChargeWork(1 + node.Children.Count);
+        return node.Children.FirstOrDefault(child => child.Id == side);
+    }
+
+    /// <summary>The effective constraint staging gives a bound node's object, which reading takes from the staged bound.</summary>
+    private static CObject? StagedConstraint(WebTemplateNode node) => node.Route[SdtRmPath.ObjectStep(node)].Effective;
 
     private static void ReadBounds(object interval, SdtValueSlot slot, SdtValueInput input, int levels, SdtValueScope scope)
     {
@@ -115,7 +141,7 @@ internal static class SdtIntervalCodec
         string attribute = levels == 2 ? Range + "/" + side : side;
         if (input.Child(side, attribute, levels) is { } boundInput)
         {
-            bound = SdtValueCodec.Read(boundInput, BoundSlot(slot, side, boundInput), scope);
+            bound = SdtValueCodec.Read(boundInput, BoundSlot(slot, side, boundInput.Node, boundInput.Constraint), scope);
         }
 
         bool unbounded = SdtScalars.Boolean(input, unboundedKey, scope) ?? false;
@@ -152,7 +178,8 @@ internal static class SdtIntervalCodec
             return false;
         }
 
-        writer.Value(at.Then(side, false), bound, BoundSlot(slot, side, null));
+        WebTemplateNode? node = KeyedBoundNode(slot, side, at, writer);
+        writer.Value(at.Then(side, false), bound, BoundSlot(slot, side, node, node is null ? null : StagedConstraint(node)));
         if (unbounded)
         {
             writer.Boolean(at, side + "_unbounded", true);

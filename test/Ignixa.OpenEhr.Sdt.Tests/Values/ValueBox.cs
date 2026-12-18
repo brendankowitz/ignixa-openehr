@@ -10,7 +10,8 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Values;
 /// <summary>
 /// A box cluster with one element per data value type the value descriptors cover (original MIT test content). Coded
 /// values list local, openEHR and external codes; the merged element has a coded and a text alternative; the ordinal
-/// lists two local rows and one external row.
+/// lists two local rows and one external row. The quantity and ordinal intervals have bound nodes of their own; the
+/// ordinal interval's bounds list rows of their own, local and external on the lower, external only on the upper.
 /// </summary>
 internal static class ValueBox
 {
@@ -46,6 +47,11 @@ internal static class ValueBox
             "DV_INTERVAL&lt;DV_QUANTITY&gt;",
             string.Empty,
             Single("lower", Complex("DV_QUANTITY", string.Empty, lower: 1)) + Single("upper", Complex("DV_QUANTITY", string.Empty, lower: 1)),
+            lower: 1)),
+        ("at0026", "Ordinal interval", Complex(
+            "DV_INTERVAL&lt;DV_ORDINAL&gt;",
+            string.Empty,
+            Single("lower", Ordinal(("local", "at0101", 1), ("SNOMED-CT", "999", 3))) + Single("upper", Ordinal(("SNOMED-CT", "998", 4), ("LOINC", "LA1", 5))),
             lower: 1)),
     ];
 

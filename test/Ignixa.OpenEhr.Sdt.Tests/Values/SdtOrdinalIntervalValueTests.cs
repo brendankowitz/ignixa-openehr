@@ -192,6 +192,110 @@ public class SdtOrdinalIntervalValueTests
             UpperIncluded = true,
         }).ShouldBe(["""/lower|raw {"_type":"DV_DATE","value":"not a date"}""", "/upper \"2021\""]);
 
+    [Fact]
+    public void GivenOrdinalIntervalBoundNodes_WhenRead_ThenEachBoundTakesItsTerminologyFromItsOwnRows() =>
+        Read("ordinal_interval", """{ "/lower|code": "999", "/lower|value": "Severe", "/upper|code": "LA1", "/upper|value": "Worst" }""").Json()
+            .ShouldBe(
+                """{"_type":"DV_INTERVAL","lower":{"_type":"DV_ORDINAL","symbol":{"_type":"DV_CODED_TEXT","value":"Severe","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"SNOMED-CT"},"code_string":"999"}},"value":3},"""
+                + "\"" + """upper":{"_type":"DV_ORDINAL","symbol":{"_type":"DV_CODED_TEXT","value":"Worst","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"LOINC"},"code_string":"LA1"}},"value":5},"""
+                + "\"" + """lower_unbounded":false,"upper_unbounded":false,"lower_included":true,"upper_included":true}""");
+
+    [Fact]
+    public void GivenOrdinalIntervalWithExternalRowBounds_WhenRoundTripped_ThenTheBoundNodesCarryThemAsFields() =>
+        RoundTrip("ordinal_interval", new DvInterval<DvOrdinal>
+        {
+            Lower = Ordinal("SNOMED-CT", "999", "Severe", 3),
+            Upper = Ordinal("SNOMED-CT", "998", "Worse", 4),
+            LowerIncluded = true,
+            UpperIncluded = true,
+        }).ShouldBe(["/lower|ordinal 3", "/lower|code \"999\"", "/lower|value \"Severe\"", "/upper|ordinal 4", "/upper|code \"998\"", "/upper|value \"Worse\""]);
+
+    [Fact]
+    public void GivenOrdinalIntervalBoundWithALocalCodeOfAnExternalRow_WhenRoundTripped_ThenThatBoundIsAFragment() =>
+        RoundTrip("ordinal_interval", new DvInterval<DvOrdinal>
+        {
+            Lower = Ordinal("local", "999", "Severe", 3),
+            Upper = Ordinal("SNOMED-CT", "998", "Worse", 4),
+            LowerIncluded = true,
+            UpperIncluded = true,
+        }).ShouldBe(
+        [
+            "/lower|raw " + """{"_type":"DV_ORDINAL","symbol":{"_type":"DV_CODED_TEXT","value":"Severe","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"999"}},"value":3}""",
+            "/upper|ordinal 4",
+            "/upper|code \"998\"",
+            "/upper|value \"Worse\"",
+        ]);
+
+    [Fact]
+    public void GivenTheValueBox_WhenItsIntervalsWithBoundNodesAreListed_ThenTheGuardCoversQuantityAndOrdinalBounds() =>
+        IntervalsWithBoundNodes().ShouldBe(["quantity_interval", "ordinal_interval"], ignoreOrder: true);
+
+    /// <summary>
+    /// A generic guard over every interval whose bounds have template nodes of their own: each bound written from its own
+    /// node's constraint reads back canonically equal, whether the symbol agrees with the bound's row (carried as fields)
+    /// or not (carried as a fragment of the bound).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(IntervalsWithBoundNodes))]
+    public void GivenAnIntervalWithBoundNodes_WhenEachBoundSampleIsRoundTripped_ThenItReadsBackEqual(string element)
+    {
+        WebTemplateNode node = Node(ValueBox.Template, element);
+        foreach ((object interval, bool fieldsAlone) in BoundSamples(node))
+        {
+            string[] keys = RoundTrip(element, interval);
+            keys.Any(key => key.Contains("|raw", StringComparison.Ordinal)).ShouldBe(!fieldsAlone, Json(interval));
+        }
+    }
+
+    public static TheoryData<string> IntervalsWithBoundNodes() =>
+    [
+        .. ValueBox.Template.Tree.SelfAndDescendants()
+            .Where(node => node.Kind == WebTemplateNodeKind.ElementValue && node.RmType.StartsWith("DV_INTERVAL<", StringComparison.Ordinal))
+            .Where(node => BoundNode(node, "lower") is { RmType: "DV_QUANTITY" or "DV_ORDINAL" } && BoundNode(node, "upper") is not null)
+            .Select(node => node.Id),
+    ];
+
     internal static DvOrdinal Ordinal(string terminology, string code, string display, int value) =>
         new() { Value = value, Symbol = Coded(terminology, code, display) };
+
+    private static WebTemplateNode? BoundNode(WebTemplateNode interval, string side) => interval.Children.FirstOrDefault(child => child.Id == side);
+
+    /// <summary>
+    /// Intervals of the bound type of <paramref name="interval"/>'s bound nodes, each flagged with whether fields alone
+    /// carry it. An ordinal bound takes every row of its own node, once with the row's terminology and once with another.
+    /// </summary>
+    private static IEnumerable<(object Interval, bool FieldsAlone)> BoundSamples(WebTemplateNode interval)
+    {
+        WebTemplateNode lower = BoundNode(interval, "lower")!;
+        WebTemplateNode upper = BoundNode(interval, "upper")!;
+        if (lower.RmType == "DV_QUANTITY")
+        {
+            yield return (new DvInterval<DvQuantity> { Lower = new DvQuantity { Magnitude = 1, Units = "kg" }, Upper = new DvQuantity { Magnitude = 2, Units = "kg" }, LowerIncluded = true, UpperIncluded = true }, true);
+            yield return (new DvInterval<DvQuantity> { Lower = new DvQuantity { Magnitude = 1 }, UpperUnbounded = true, LowerIncluded = true }, false);
+            yield break;
+        }
+
+        IReadOnlyList<Templates.Ordinal> lowerRows = Rows(lower);
+        IReadOnlyList<Templates.Ordinal> upperRows = Rows(upper);
+        for (int index = 0; index < Math.Max(lowerRows.Count, upperRows.Count); index++)
+        {
+            Templates.Ordinal low = lowerRows[index % lowerRows.Count];
+            Templates.Ordinal high = upperRows[index % upperRows.Count];
+            foreach (bool agrees in new[] { true, false })
+            {
+                string lowTerminology = agrees ? low.Symbol.TerminologyId : Other(low.Symbol.TerminologyId);
+                yield return (new DvInterval<DvOrdinal>
+                {
+                    Lower = Ordinal(lowTerminology, low.Symbol.CodeString, "Low", low.Value),
+                    Upper = Ordinal(high.Symbol.TerminologyId, high.Symbol.CodeString, "High", high.Value),
+                    LowerIncluded = true,
+                    UpperIncluded = true,
+                }, agrees);
+            }
+        }
+    }
+
+    private static IReadOnlyList<Templates.Ordinal> Rows(WebTemplateNode bound) => ((Templates.CDvOrdinal)bound.Route[^1].Effective!).List;
+
+    private static string Other(string terminology) => terminology == "local" ? "SNOMED-CT" : "local";
 }
