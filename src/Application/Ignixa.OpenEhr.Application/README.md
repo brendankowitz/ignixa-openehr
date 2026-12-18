@@ -269,11 +269,16 @@ ITS-REST POST response set lists no 409), also after the directory was deleted. 
 restores the same versioned object as its next version, with content. ITS-REST 1.1.0 says nothing about writing a
 deleted directory; restoring it is a deliberate choice, the same the composition route makes (updating a deleted
 composition restores it) and the precedent the design cites from EHRbase (not verified against EHRbase's source here).
-A physical delete (not implemented) is the only way to remove the link.
+A physical delete (not implemented) is the only way to remove the link: of the directory (with its versions and
+contributions) or of the EHR, which must remove that EHR's link in the same lock or transaction, else an EHR created
+again with the same id inherits a dangling link.
 
 **If-Match.** Update and delete name the version the client says is the latest. A stale one, or a version of another
 object, is `VersionConflict` with the latest version uid: 412 with that `ETag`, for `DELETE` too (ITS-REST answers this
-route 412, never the composition delete's 409 `NotLatest`, which the handler converts). An `If-Match` that is not an
+route 412, never the composition delete's 409 `NotLatest`, which the handler converts). So the Api answers both `PUT` and
+`DELETE /ehr/{ehr_id}/directory` with its `IfMatchUpdate` problem context (412 and the `ETag` for a stale `If-Match`), and
+`POST` and `PUT` with `UnprocessableAsBadRequest` too, since their content errors must be 400 (`PUT` takes both contexts,
+as `PUT /ehr/{ehr_id}/ehr_status` does). An `If-Match` that is not an
 OBJECT_VERSION_ID is `Invalid`. A delete of a directory whose latest version is already a deletion is `Invalid`
 (`The directory is already deleted.`, 400), as a composition's is.
 
@@ -324,7 +329,7 @@ preceding version, the store's atomic repeat and its one-directory check). A dir
 | The FOLDER breaks a bound, an RM rule or a directory rule | `Unprocessable` | 400 on these routes | see **Content** |
 | The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
 | The EHR has no directory (update, delete) | `NotFound` | 404 | `The EHR has no directory.` |
-| The EHR is not modifiable | `NotModifiable` | 409 | (the Api's) |
+| The EHR is not modifiable | `NotModifiable` | 409 | (the Api's; its fixed text, `The EHR is not modifiable, so its compositions cannot be changed.`, names compositions, so these routes need a directory-appropriate wording) |
 | `If-Match` is stale or names another object (update, delete) | `VersionConflict` | 412, `ETag` = latest version uid | `The preceding version is not the latest version of the versioned object.` |
 | The latest version is already a deletion (delete) | `Invalid` | 400 | `The directory is already deleted.` |
 | `If-Match` is the latest and numbered `int.MaxValue` | `Invalid` | 400 | `The preceding version is the last version a versioned object can have; no version can follow it.` |
@@ -388,7 +393,8 @@ Server store may implement the capability:
   same lock) answering `CommitResult.DirectoryAlreadyExists` with nothing applied, ahead of the object-uid uniqueness
   (`VersionedObjectAlreadyExists`), so a create reusing the directory's uid answers it too; `GetDirectoryUidAsync` reads it; a
   logical delete leaves it; a physical delete must remove it with the directory's versions and contributions in one
-  transaction;
+  transaction, and a physical delete of the EHR must remove the EHR's row in the same transaction (else an EHR created
+  again with the same id inherits a dangling link);
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
   delete, two deletes, two restores, a write and an EHR_STATUS lock) pin the serialisation.
 

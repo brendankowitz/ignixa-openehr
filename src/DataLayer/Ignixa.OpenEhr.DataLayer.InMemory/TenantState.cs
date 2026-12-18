@@ -35,8 +35,9 @@ internal sealed class TenantState
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
 
     // Each EHR's directory (IFolderStore): the uid of its one FOLDER versioned object, set with the commit that creates it
-    // and never removed (a logical delete keeps it). A physical delete of a directory must remove the link together with
-    // its versions and contributions, under this same lock.
+    // and never removed by a logical delete. A physical delete of a directory must remove the link together with its
+    // versions and contributions, and a physical delete of an EHR must remove that EHR's link, under this same lock (else an
+    // EHR created again with the same id would inherit a dangling link).
     private readonly Dictionary<Guid, Guid> _directoryByEhr = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
     // Each template with the revision of its text, taken when it was stored (StoredTemplate), so commits never hash text.

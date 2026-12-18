@@ -55,7 +55,8 @@ every directory request 501 first), so it keeps its behaviour.
 | `IFolderStore.GetDirectoryUidAsync` | The EHR's directory uid, or null when the EHR has none or does not exist (callers check the EHR first). |
 
 A physical delete (not implemented) must remove the directory's link, versions and contributions in one lock or
-transaction. Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
+transaction, and a physical delete of an EHR must remove that EHR's link in the same lock or transaction (else an EHR
+created again with the same id inherits a dangling link). Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
 Contract suite: `DirectoryStoreContractTests` (the link, restore after delete, versioned reads, tenant isolation, the
 modifiability lock, and the races of two creates, two updates, an update and a delete, two deletes, two restores, and a
 write and an EHR_STATUS lock); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the
