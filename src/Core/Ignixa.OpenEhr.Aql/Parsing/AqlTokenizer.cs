@@ -99,8 +99,9 @@ internal sealed class AqlTokenizer : Tokenizer<AqlTokenKind>
 
     /// <summary>
     /// True when <paramref name="prefix"/> is a whole literal or parameter (<c>$name</c>, TRUE, FALSE, NULL, or a
-    /// number the grammar accepts without an exponent). Only after one of these does "--" in a MATCHES item start a
-    /// line comment; anywhere else in the item it is text, so a URI with "--" is not split.
+    /// number). Only after a complete value does "--" in a MATCHES item start a line comment; anywhere else it is
+    /// text, so a URI with "--" is not split. A complete scientific token wins even if its value is out of range:
+    /// the grammar reports the numeric issue at that token.
     /// </summary>
     private static bool IsCompleteValue(ReadOnlySpan<char> prefix)
     {
@@ -125,12 +126,9 @@ internal sealed class AqlTokenizer : Tokenizer<AqlTokenKind>
         }
 
         ReadOnlySpan<char> digits = prefix.StartsWith('-') ? prefix[1..] : prefix;
-        int dot = digits.IndexOf('.');
-        ReadOnlySpan<char> whole = dot < 0 ? digits : digits[..dot];
-        ReadOnlySpan<char> fraction = dot < 0 ? "0" : digits[(dot + 1)..];
-        return !whole.IsEmpty && !whole.ContainsAnyExceptInRange('0', '9')
-            && !fraction.IsEmpty && !fraction.ContainsAnyExceptInRange('0', '9')
-            && AqlNumberLiteral.Create(prefix.ToString(), AqlPosition.None).Literal is not null;
+        return !digits.IsEmpty && NumberLength(digits) == digits.Length
+            && (AqlNumberLiteral.HasExponent(digits)
+                || AqlNumberLiteral.Create(prefix.ToString(), AqlPosition.None).Literal is not null);
     }
 
     // Lists cannot nest. Avoid rescanning the same suffix for every '{' in repeated malformed MATCHES runs.
@@ -228,10 +226,15 @@ internal sealed class AqlTokenizer : Tokenizer<AqlTokenKind>
             return AqlTokenKind.Identifier;
         }
 
-        if (char.IsAsciiDigit(c))
+        if (char.IsAsciiDigit(c) || (c == '.' && char.IsAsciiDigit(Next)))
         {
-            ReadNumber();
-            return AqlTokenKind.Number;
+            int length = NumberLength(_text.AsSpan(_offset));
+            if (length > 0)
+            {
+                _offset += length;
+                _column += length; // Numbers contain no line breaks.
+                return AqlTokenKind.Number;
+            }
         }
 
         switch (c)
@@ -273,31 +276,44 @@ internal sealed class AqlTokenizer : Tokenizer<AqlTokenKind>
     }
 
     /// <summary>
-    /// Reads <c>digits[.digits]</c> and an exponent when digits follow 'e' or 'E' and its optional sign; the exponent
-    /// stays in the token so the grammar can report the whole literal as unsupported. Otherwise 'e' starts the next token.
+    /// Finds the unsigned numeric prefix. AQL 1.1 §4 allows a leading dot in SCI_REAL; keep it invalid in plain
+    /// numbers. An incomplete exponent is left for the next token.
     /// </summary>
-    private void ReadNumber()
+    private static int NumberLength(ReadOnlySpan<char> text)
     {
-        AdvanceWhile(char.IsAsciiDigit);
-        if (Current == '.' && char.IsAsciiDigit(Next))
+        int whole = EndOfDigits(text, 0);
+        int mantissa = whole;
+        if (whole + 1 < text.Length && text[whole] == '.' && char.IsAsciiDigit(text[whole + 1]))
         {
-            Advance();
-            AdvanceWhile(char.IsAsciiDigit);
+            mantissa = EndOfDigits(text, whole + 1);
         }
 
-        if (Current is 'e' or 'E')
+        if (mantissa > 0 && mantissa < text.Length && text[mantissa] is 'e' or 'E')
         {
-            int digit = _offset + (Next is '+' or '-' ? 2 : 1);
-            if (digit < _text.Length && char.IsAsciiDigit(_text[digit]))
+            int start = mantissa + 1;
+            if (start < text.Length && text[start] is '+' or '-')
             {
-                while (_offset < digit)
-                {
-                    Advance();
-                }
+                start++;
+            }
 
-                AdvanceWhile(char.IsAsciiDigit);
+            int end = EndOfDigits(text, start);
+            if (end > start)
+            {
+                return end;
             }
         }
+
+        return whole == 0 ? 0 : mantissa;
+    }
+
+    private static int EndOfDigits(ReadOnlySpan<char> text, int start)
+    {
+        while (start < text.Length && char.IsAsciiDigit(text[start]))
+        {
+            start++;
+        }
+
+        return start;
     }
 
     /// <summary>

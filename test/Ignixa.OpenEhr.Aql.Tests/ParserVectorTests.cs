@@ -89,14 +89,14 @@ public class ParserVectorTests
     }
 
     // Classified F18 exception (legacy diagnostic -> fixed Syntax): a URI-like run without a complete value before '--'
-    // gets fixed Syntax at its start. The legacy parser echoed an identifier, or reported a parameter, number or
-    // exponent problem about the prefix. Both refuse, so there is no structure to compare.
+    // gets fixed Syntax at its start. The legacy parser echoed an identifier or reported a parameter or number problem
+    // about the prefix. Both refuse, so there is no structure to compare.
     [Theory]
     [InlineData("private--note/path")]
     [InlineData("a--b:x%ZZ")]
     [InlineData("$--note:x")]
     [InlineData("1.--note:x")]
-    [InlineData("1e3--note:x")]
+    [InlineData("1e--note:x")]
     [InlineData("9223372036854775808--note/x")]
     [InlineData("0.00000000000000000000000000001--note:x")]
     public void GivenInvalidPrefix_WhenDoubleHyphenPrecedesUriPunctuation_ThenSyntaxDoesNotEchoText(string item)
@@ -130,7 +130,7 @@ public class ParserVectorTests
     [InlineData("SELECT a FROM X a WHERE a= -$", "Syntax 1:29 Expected a number after '-', found 'Expected a parameter name after '$'.'.")]
     [InlineData("SELECT a FROM X a WHERE a= -'unclosed", "Syntax 1:29 Expected a number after '-', found 'Unterminated string; strings end on the line they start.'.")]
     [InlineData("SELECT a FROM X a WHERE a= -\r\n", "Syntax 2:1 Expected a number after '-', found end of query.")]
-    [InlineData("SELECT a FROM X a WHERE a= -1E+5#", "Unsupported 1:28 [exponent notation] Number -1E+5 uses exponent notation, which is not supported; write the value out in full.")]
+    [InlineData("SELECT a FROM X a WHERE a= -1E+5#", "Syntax 1:33 Unexpected character '#'.")]
     [InlineData("SELECT a FROM X a WHERE a MATCHES {a--b:c} AND a MATCHES {trueX--y:z}", "ok: SELECT a FROM X a WHERE a MATCHES {a--b:c} AND a MATCHES {trueX--y:z}")]
     [InlineData("SELECT a FROM X a WHERE a MATCHES {--comment:\r\n'v'--next:/\r}", "ok: SELECT a FROM X a WHERE a MATCHES {'v'}")]
     [InlineData("SELECT a FROM X a WHERE a MATCHES {false--note/x\n}", "ok: SELECT a FROM X a WHERE a MATCHES {false}")]
@@ -140,7 +140,7 @@ public class ParserVectorTests
     [InlineData("SELECT c FROM X c WHERE TRUE#", "Syntax 1:25 Expected an identified path on the left of a condition, found 'TRUE'.")]
     [InlineData("SELECT c FROM X c WHERE c MATCHES {1,unknown}", "Syntax 1:38 Expected a literal, parameter, or TERMINOLOGY() in MATCHES, found 'unknown'.")]
     [InlineData("SELECT c FROM X c WHERE c MATCHES {1,}", "Syntax 1:38 Expected a literal, parameter, or TERMINOLOGY() in MATCHES, found '}'.")]
-    [InlineData("SELECT c FROM X c WHERE c MATCHES {1e2#}", "Unsupported 1:36 [exponent notation] Number 1e2 uses exponent notation, which is not supported; write the value out in full.")]
+    [InlineData("SELECT c FROM X c WHERE c MATCHES {1e2#}", "Syntax 1:39 Unexpected character '#'.")]
     [InlineData("SELECT c FROM X c WHERE c MATCHES {TERMINOLOGY('x',1,#)}", "Syntax 1:52 TERMINOLOGY arguments are strings or parameters, found '1'.")]
     [InlineData("SELECT $p#", "Unsupported 1:8 [parameter column] A parameter is not supported as a column; select a literal or path.")]
     [InlineData("SELECT unknown(#", "Unsupported 1:8 [UNKNOWN() function] UNKNOWN() is not supported here.")]
@@ -150,7 +150,7 @@ public class ParserVectorTests
     [InlineData("SELECT COUNT(DISTINCT *) FROM X", "Syntax 1:23 '*' is only valid as COUNT(*).")]
     [InlineData("SELECT TOP 4 c FROM X c LIMIT #", "Syntax 1:25 TOP cannot be combined with LIMIT; use one or the other.")]
     [InlineData("SELECT c FROM X c OFFSET #", "Syntax 1:19 OFFSET requires a preceding LIMIT.")]
-    [InlineData("SELECT c FROM X c LIMIT -1e3#", "Unsupported 1:25 [exponent notation] Number -1e3 uses exponent notation, which is not supported; write the value out in full.")]
+    [InlineData("SELECT c FROM X c LIMIT -1e3#", "Syntax 1:25 LIMIT takes an integer of at least 1; scientific notation is not allowed.")]
     [InlineData("SELECT 9223372036854775808#", "Syntax 1:8 Integer literal 9223372036854775808 is out of range.")]
     [InlineData("SELECT -1.23456789012345678901234567891#", "Unsupported 1:8 [real literal beyond decimal precision] Real literal -1.23456789012345678901234567891 has more precision than a decimal holds (28 fractional digits, 96-bit significand); it would be rounded.")]
     [InlineData("SELECT c/a[at1 AND archetype_node_id=$p AND #] FROM X c", "Unsupported 1:38 [multiple archetype node ids in predicate] A predicate may constrain the archetype node id only once.")]
