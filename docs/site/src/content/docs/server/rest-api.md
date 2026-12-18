@@ -264,7 +264,8 @@ A `200` is `application/json; charset=utf-8`:
  "q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"],["b"]]}
 ```
 
-- `fetch` and `offset` appear only when the request gave them; `resultsize` is the number of rows returned.
+- `fetch` appears when the request supplied it or the server applied `DefaultFetch`. `offset` appears only when the
+  request supplied it. `resultsize` is the number of rows returned.
 - `_href` is written for `GET` only: the request's path and query string under the base route it used. Like `q`, it
   echoes the request to the caller who sent it.
 - `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
@@ -356,7 +357,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Only canonical JSON on the EHR API. Canonical XML, `application/openehr.wt.flat+json` and `application/openehr.wt.structured+json` are 406 for `Accept` and 415 for a request body. |
+| Representations | Supported RM routes negotiate canonical JSON or XML. The simplified FLAT and STRUCTURED media types are not supported: 406 if `Accept` has no supported alternative, and 415 for an unsupported request body media type. |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |

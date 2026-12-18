@@ -104,7 +104,7 @@ otherwise the host fails to start. An unset AQL guardrail imposes no application
 | --- | --- | --- | --- |
 | `Api:MaxTemplateUploadBytes` | 16777216 (16 MiB) | 1 to 209,715,200 | Largest template upload; over it, 413. Keep it below `Kestrel:Limits:MaxRequestBodySize`, so the template-specific 413 applies. |
 | `Api:MaxContributionVersions` | 500 | 1 to 10,000 | Most versions in one contribution; over it, 400. |
-| `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution, AQL `POST`), or the server's request body limit if that is lower; over it, 413. |
+| `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Caps canonical JSON request bodies (including AQL `POST`), canonical XML on supported RM routes, and `text/plain` stored-query definition `PUT` bodies. A lower server request-body limit takes precedence; over the effective limit, 413. |
 | `Api:MaxFhirConnectBodyBytes` | 8388608 (8 MiB) | 1 to 104,857,600 | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`), or the server's request body limit if that is lower; over it, 413. `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`. The default is the engine's own bound, so raising it does not let the engine read more. |
 | `Api:Aql:Enabled` | `false` | `true` or `false` | Maps both ad-hoc and stored query execution routes under `/query`. Stored query definition routes under `/definition/query` are unaffected. See [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
 | `Api:Aql:MaxQueryLength`, `MaxQueryParameters`, `MaxQueryParameterValueLength` | 16384, 64, 4096 | | The AQL request bounds; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
