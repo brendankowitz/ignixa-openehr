@@ -15,6 +15,9 @@ namespace Ignixa.OpenEhr.Application.Templates;
 public sealed class GetTemplateHandler(ITemplateStore templates)
     : IRequestHandler<GetTemplateQuery, OpenEhrResult<TemplateDocument>>
 {
+    /// <summary>The message of the <see cref="OpenEhrProblem.NotFound"/> for a template id the tenant does not have.</summary>
+    internal const string NoSuchTemplate = "The tenant has no template with this template id.";
+
     private readonly ITemplateStore _templates = templates ?? throw new ArgumentNullException(nameof(templates));
 
     public async Task<OpenEhrResult<TemplateDocument>> HandleAsync(GetTemplateQuery request, CancellationToken cancellationToken)
@@ -23,7 +26,7 @@ public sealed class GetTemplateHandler(ITemplateStore templates)
         ArgumentNullException.ThrowIfNull(request.TemplateId);
         TemplateRecord? record = await _templates.GetAsync(request.TenantId, request.TemplateId, cancellationToken);
         return record is null
-            ? new OpenEhrProblem.NotFound("The tenant has no template with this template id.")
+            ? new OpenEhrProblem.NotFound(NoSuchTemplate)
             : new TemplateDocument(TemplateView.From(record), record.OptXml);
     }
 }

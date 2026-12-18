@@ -5,7 +5,9 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
 using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
@@ -53,6 +55,44 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
         if (stores.TemplateSummaries is { } summaries)
         {
             calls["TemplateSummaries.ListSummariesAsync"] = () => summaries.ListSummariesAsync(none, token);
+        }
+
+        // Likewise for the stored query port (StoredQueryStoreContractTests requires it).
+        if (stores.StoredQueries is { } storedQueries)
+        {
+            var queryName = QualifiedQueryName.Parse("q");
+            calls["StoredQueries.AddAsync"] = () => storedQueries.AddAsync(
+                none, new StoredQueryRecord(queryName, default, "AQL", "SELECT 1", TestRm.At(1)), token);
+            calls["StoredQueries.GetAsync"] = () => storedQueries.GetAsync(none, queryName, QueryVersionPattern.Any, token);
+            calls["StoredQueries.ListAsync"] = () => storedQueries.ListAsync(none, null, token);
+        }
+
+        // Likewise for the item tag port (ItemTagStoreContractTests requires it).
+        if (stores.ItemTags is { } itemTags)
+        {
+            var tagTarget = new ItemTagTarget(VersionedObjectKind.Composition, uid);
+            calls["ItemTags.ReplaceAsync"] = () => itemTags.ReplaceAsync(none, ehrId, tagTarget, [new ItemTag("k", null, null)], token);
+            calls["ItemTags.ListAsync"] = () => itemTags.ListAsync(none, ehrId, tagTarget, token);
+            calls["ItemTags.DeleteAsync"] = () => itemTags.DeleteAsync(none, ehrId, tagTarget, "k", token);
+            calls["ItemTags.ListByEhrAsync"] = () => itemTags.ListByEhrAsync(none, ehrId, new ItemTagFilter(null, null, null), token);
+        }
+
+        // Likewise for the template lifecycle port (TemplateLifecycleContractTests requires it).
+        if (stores.TemplateLifecycle is { } lifecycle)
+        {
+            calls["TemplateLifecycle.ReplaceAsync"] = () => lifecycle.ReplaceAsync(
+                none, new TemplateRecord("t", "<t/>", "c", null, TestRm.At(1)), token);
+            calls["TemplateLifecycle.DeleteAsync"] = () => lifecycle.DeleteAsync(none, "t", token);
+            calls["TemplateLifecycle.ProtectAsync"] = () => lifecycle.ProtectAsync(
+                none, "fhir-connect", new Dictionary<string, TemplateRevision> { ["t"] = TemplateRevision.Of("<t/>") }, token);
+            calls["TemplateLifecycle.ProvisionAsync"] = () => lifecycle.ProvisionAsync(
+                none, "fhir-connect", [new TemplateRecord("t", "<t/>", "c", null, TestRm.At(1))], token);
+        }
+
+        // Likewise for the directory capability (DirectoryStoreContractTests requires it).
+        if (stores.Folders is { } folders)
+        {
+            calls["Folders.GetDirectoryUidAsync"] = () => folders.GetDirectoryUidAsync(none, ehrId, token);
         }
 
         foreach ((string name, Func<Task> call) in calls)

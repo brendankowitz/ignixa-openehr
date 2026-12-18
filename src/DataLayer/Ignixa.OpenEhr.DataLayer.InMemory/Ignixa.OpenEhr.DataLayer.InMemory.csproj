@@ -10,6 +10,12 @@
     <PackageReference Include="Autofac" />
   </ItemGroup>
 
+  <!-- ProtectionOwners: tests assert that released protection owners leave no entry behind. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.DataLayer.InMemory.Tests" />
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Application.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\Application\Ignixa.OpenEhr.Domain\Ignixa.OpenEhr.Domain.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />

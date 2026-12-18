@@ -28,7 +28,7 @@ public sealed class ExecuteAqlQueryHandlerTests
 
     public ExecuteAqlQueryHandlerTests()
     {
-        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time);
+        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(new AqlGuardrailOptions()));
     }
 
     public static TheoryData<string, string> InvalidQueries() => new()

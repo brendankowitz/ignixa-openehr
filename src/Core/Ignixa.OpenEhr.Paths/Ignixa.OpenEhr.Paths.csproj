@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Superpower" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Ignixa.OpenEhr.Paths.Tests" />
   </ItemGroup>
 

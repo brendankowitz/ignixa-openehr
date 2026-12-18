@@ -1,0 +1,254 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Paths;
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Sdt.Tests;
+
+/// <summary>
+/// Every generation limit at its boundary (design E): the amount a successful run used passes, one less is refused
+/// with the limit's code and no web template.
+/// </summary>
+public class WebTemplateGeneratorBudgetTests
+{
+    private const string ShapesClusterId = "openEHR-EHR-CLUSTER.sdt_shapes.v1";
+
+    [Fact]
+    public void GivenBloodPressure_WhenDepthLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    {
+        var need = Usage(OptFixtures.BloodPressure).Depth;
+
+        need.ShouldBe(6);
+        AssertBoundary(OptFixtures.BloodPressure, need, limit => new WebTemplateOptions { MaxDepth = limit }, "depth-limit");
+    }
+
+    [Fact]
+    public void GivenBloodPressure_WhenNodeLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    {
+        var need = Usage(OptFixtures.BloodPressure).Nodes;
+
+        need.ShouldBeGreaterThan(WebTemplateTrees.Generate(OptFixtures.BloodPressure).Tree.SelfAndDescendants().Count());
+        AssertBoundary(OptFixtures.BloodPressure, need, limit => new WebTemplateOptions { MaxNodes = limit }, "node-limit");
+    }
+
+    [Fact]
+    public void GivenBloodPressure_WhenWorkLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    {
+        var need = Usage(OptFixtures.BloodPressure).WorkUnits;
+
+        AssertBoundary(OptFixtures.BloodPressure, need, limit => new WebTemplateOptions { MaxWorkUnits = limit }, "work-limit");
+    }
+
+    [Fact]
+    public void GivenBloodPressure_WhenTextLimitIsWhatItNeeds_ThenItGeneratesAndOneLessIsRefused()
+    {
+        var need = Usage(OptFixtures.BloodPressure).TextCharacters;
+        var template = OptFixtures.Load(OptFixtures.BloodPressure);
+
+        Should.NotThrow(() => WebTemplateGenerator.Generate(template, new WebTemplateOptions { MaxTextCharacters = need }));
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxTextCharacters = need - 1 }).Code.ShouldBe("text-limit");
+    }
+
+    [Fact]
+    public void GivenReferenceChains_WhenTheLongestFollowsAsManyReferencesAsTheResolverAllows_ThenItGeneratesAndOneMoreIsRefused()
+    {
+        const int need = WebTemplateReferences.MaxReferenceHops;
+
+        var template = WebTemplateGenerator.Generate(ReferenceChain(need));
+        var issue = WebTemplateTrees.Refusal(ReferenceChain(need + 1));
+
+        template.ByPath(OptXml.Cluster + $"/items[at1{need:D3}]/value").RmType.ShouldBe("DV_TEXT");
+        issue.ShouldBe(new WebTemplateIssue(OptXml.Cluster + "/items", "reference-limit", "An internal reference follows more references than the limit allows."));
+    }
+
+    [Fact]
+    public void GivenPathsUpToTheArchetypePathLimit_WhenGenerated_ThenTheyPassAndOneCharacterMoreIsRefused()
+    {
+        var shortest = WebTemplateGenerator.Generate(OptFixtures.Parse(ShapesWithClusterConcept(1)));
+        var fits = 1 + ArchetypePath.MaxLength - shortest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length);
+
+        var longest = WebTemplateGenerator.Generate(OptFixtures.Parse(ShapesWithClusterConcept(fits)));
+        longest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length).ShouldBe(ArchetypePath.MaxLength);
+
+        var issue = WebTemplateTrees.Refusal(OptFixtures.Parse(ShapesWithClusterConcept(fits + 1)));
+        issue.Code.ShouldBe("path-limit");
+        issue.Message.ShouldBe("A web template path is longer than an archetype path may be.");
+        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
+    }
+
+    [Fact]
+    public void GivenComponentOntologiesThatRepeatAnArchetypeId_WhenGenerated_ThenIndexingTheirTermsIsChargedBeforeAnyNode()
+    {
+        const int terms = 500;
+        const string unused = "openEHR-EHR-CLUSTER.sdt_unused.v1";
+        var merged = InlineCluster(OptXml.Ontology(unused, "en", Terms("1", terms)) + OptXml.Ontology(unused, "en", Terms("2", terms)));
+
+        var need = Work(merged);
+
+        // One unit per ontology and per language of each; merging the second into the first copies the first's terms once and adds each of its own.
+        (need - Work(InlineCluster())).ShouldBe(2 + 2 + terms + terms);
+        AssertWorkBoundary(merged, need);
+        var refusal = WebTemplateTrees.Refusal(merged, new WebTemplateOptions { MaxWorkUnits = 2 + 2 + terms + terms - 1 });
+        refusal.ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
+    }
+
+    [Fact]
+    public void GivenManyTemplateDefaultsThatMatchNoNode_WhenGenerated_ThenIndexingThemByPathIsChargedBeforeAnyNode()
+    {
+        const int defaults = 300;
+        var constraints = string.Concat(Enumerable.Range(0, defaults).Select(index =>
+            "<attributes><rm_attribute_name>value</rm_attribute_name>"
+            + "<children><default_value xsi:type=\"DV_COUNT\"><magnitude>7</magnitude></default_value></children>"
+            + $"<differential_path>[openEHR-EHR-COMPOSITION.sdt_inline.v1]/content[{OptXml.ClusterId}]/items[at9{index:D3}]</differential_path></attributes>"));
+        var template = InlineCluster(constraints: constraints);
+        var indexing = template.DefaultValues.Sum(value => 1 + value.DifferentialPath.Length + value.RmAttributeName.Length);
+
+        var need = Work(template);
+
+        // One unit per default plus one per character its canonical path is built from.
+        template.DefaultValues.Count.ShouldBe(defaults);
+        (need - Work(InlineCluster())).ShouldBe(indexing);
+        AssertWorkBoundary(template, need);
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = indexing - 1 })
+            .ShouldBe(new WebTemplateIssue("/", "work-limit", "The web template work limit was exceeded."));
+    }
+
+    [Fact]
+    public void GivenReferenceWhoseTargetPathPassesManySiblings_WhenGenerated_ThenTheResolverWorkIsCharged()
+    {
+        const int siblings = 200;
+        var single = ReferenceWork(siblings);
+        var doubled = ReferenceWork(2 * siblings);
+
+        // Per sibling on the target path, the resolver passes it once resolving the reference.
+        (doubled - single).ShouldBe(siblings);
+        var template = ReferenceThroughSiblings(siblings, withReference: true);
+        AssertWorkBoundary(template, Work(template));
+    }
+
+    [Fact]
+    public void GivenANamePredicateWhoseEscapedNameReachesThePathLimit_WhenGenerated_ThenItPassesAndOneCharacterMoreIsRefused()
+    {
+        // Each quote is written escaped as two characters, so the limit is reached by the escaped length of the name.
+        var shortest = WebTemplateGenerator.Generate(NamedTwice("'")).Tree.SelfAndDescendants().Max(node => node.AqlPath.Length);
+        var extra = ArchetypePath.MaxLength - shortest;
+        var quotes = new string('\'', extra / 2);
+        var name = quotes + new string('x', extra - (2 * quotes.Length));
+
+        var longest = WebTemplateGenerator.Generate(NamedTwice("'" + name));
+        longest.Tree.SelfAndDescendants().Max(node => node.AqlPath.Length).ShouldBe(ArchetypePath.MaxLength);
+
+        var issue = WebTemplateTrees.Refusal(NamedTwice("'" + name + "x"));
+        issue.Code.ShouldBe("path-limit");
+        issue.Path.Length.ShouldBe(WebTemplateIssue.MaxPathLength);
+        issue.Path.ShouldStartWith(OptXml.Cluster + "/items[at0001,'\\'\\'");
+    }
+
+    [Fact]
+    public void GivenANamePredicateFarPastThePathLimit_WhenGenerated_ThenItIsRefusedWithoutBuildingThePath()
+    {
+        const int length = 4 * 1024 * 1024;
+        var template = NamedTwice(new string('x', length));
+        WebTemplateGenerator.Generate(NamedTwice("warm-up"));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var refusal = Should.Throw<WebTemplateGenerationException>(() => WebTemplateGenerator.Generate(template));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        refusal.Issue.Code.ShouldBe("path-limit");
+
+        // The path would hold the 4 Mi character name (8 MiB of UTF-16); the refusal allocates less than half of that.
+        allocated.ShouldBeLessThan(length);
+    }
+
+    [Fact]
+    public void GivenTermBindingsWithLongKeys_WhenGenerated_ThenHashingEachKeyIsChargedOneUnitPerKiB()
+    {
+        const int kib = 4;
+        var shortKeys = Bound("SNOMED-CT", "at9999");
+        var longKeys = Bound(new string('S', kib * 1024), new string('a', kib * 1024));
+
+        var need = Work(longKeys);
+
+        // The unmatched code is hashed when the cluster's bindings are indexed, the terminology when the element's binding is read.
+        (need - Work(shortKeys)).ShouldBe(kib + kib);
+        AssertWorkBoundary(longKeys, need);
+    }
+
+    private static WebTemplateUsage Usage(string file) => WebTemplateTrees.Generate(file).Usage;
+
+    /// <summary>The inline cluster with one element, whose code and the unmatched code <paramref name="unmatched"/> are bound in <paramref name="terminology"/>.</summary>
+    private static OperationalTemplate Bound(string terminology, string unmatched) =>
+        OptFixtures.Parse(OptXml.Composition(OptXml.Root(
+            "CLUSTER",
+            OptXml.ClusterId,
+            OptXml.Multiple("items", OptXml.Element("at0001")),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text") + OptXml.TermBindings(terminology, ("at0001", "1"), (unmatched, "2")))));
+
+    /// <summary>An element of the inline cluster whose name is constrained to <paramref name="name"/> or <c>o</c>, so its path carries the name.</summary>
+    private static OperationalTemplate NamedTwice(string name) =>
+        OptFixtures.Parse(OptXml.Template(
+            OptXml.Element("at0001", attributes: OptXml.NameList(false, name, "o")),
+            OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Named")));
+
+    /// <summary>The work a reference whose target path passes <paramref name="siblings"/> elements adds to a template without it.</summary>
+    private static int ReferenceWork(int siblings) =>
+        Work(ReferenceThroughSiblings(siblings, withReference: true)) - Work(ReferenceThroughSiblings(siblings, withReference: false));
+
+    /// <summary>
+    /// An element followed by <paramref name="references"/> named references, each to the one before it (the first to the
+    /// element), so resolving the last follows all of them.
+    /// </summary>
+    private static OperationalTemplate ReferenceChain(int references)
+    {
+        var chain = Enumerable.Range(1, references).Select(index => OptXml.Reference("ELEMENT", $"at1{index:D3}", index == 1 ? "/items[at0001]" : $"/items[at1{index - 1:D3}]"));
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Leaf")
+            + string.Concat(Enumerable.Range(1, references).Select(index => OptXml.Term($"at1{index:D3}", "Copy " + index)));
+        return OptFixtures.Parse(OptXml.Template(OptXml.Element("at0001") + string.Concat(chain), terms));
+    }
+
+    private static OperationalTemplate ReferenceThroughSiblings(int siblings, bool withReference)
+    {
+        var fillers = string.Concat(Enumerable.Range(0, siblings).Select(index => OptXml.Element($"at1{index:D3}")));
+        var items = fillers
+            + OptXml.Complex("CLUSTER", "at0001", OptXml.Multiple("items", OptXml.Element("at0002")))
+            + (withReference ? OptXml.Reference("ELEMENT", "at0003", "/items[at0001]/items[at0002]") : string.Empty);
+        var terms = OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Holder") + OptXml.Term("at0002", "Leaf") + OptXml.Term("at0003", "Leaf copy")
+            + string.Concat(Enumerable.Range(0, siblings).Select(index => OptXml.Term($"at1{index:D3}", "Filler " + index)));
+        return OptFixtures.Parse(OptXml.Template(items, terms));
+    }
+
+    private static int Work(OperationalTemplate template) => WebTemplateGenerator.Generate(template).Usage.WorkUnits;
+
+    /// <summary>Generates within a work limit of exactly <paramref name="need"/>, and refuses one unit less with <c>work-limit</c>.</summary>
+    private static void AssertWorkBoundary(OperationalTemplate template, int need)
+    {
+        Should.NotThrow(() => WebTemplateGenerator.Generate(template, new WebTemplateOptions { MaxWorkUnits = need }));
+        WebTemplateTrees.Refusal(template, new WebTemplateOptions { MaxWorkUnits = need - 1 }).Code.ShouldBe("work-limit");
+    }
+
+    /// <summary>A composition holding the inline cluster with one element, plus <paramref name="ontologies"/> and <paramref name="constraints"/>.</summary>
+    private static OperationalTemplate InlineCluster(string ontologies = "", string constraints = "") =>
+        OptFixtures.Parse(OptXml.Composition(
+            OptXml.Root("CLUSTER", OptXml.ClusterId, OptXml.Multiple("items", OptXml.Element("at0001")), OptXml.Term("at0000", "Inline cluster") + OptXml.Term("at0001", "Text")),
+            ontologies: ontologies,
+            constraints: constraints));
+
+    private static IEnumerable<(string Code, string Text)> Terms(string prefix, int count) =>
+        Enumerable.Range(0, count).Select(index => ($"at{prefix}{index:D4}", "Term " + index));
+
+    private static void AssertBoundary(string file, int need, Func<int, WebTemplateOptions> options, string code)
+    {
+        var template = OptFixtures.Load(file);
+
+        Should.NotThrow(() => WebTemplateGenerator.Generate(template, options(need)));
+        var issue = WebTemplateTrees.Refusal(template, options(need - 1));
+        issue.Code.ShouldBe(code);
+    }
+
+    private static string ShapesWithClusterConcept(int length) =>
+        OptFixtures.Text(OptFixtures.GeneratorShapes).Replace(ShapesClusterId, "openEHR-EHR-CLUSTER." + new string('x', length) + ".v1", StringComparison.Ordinal);
+}
