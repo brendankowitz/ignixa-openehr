@@ -4,8 +4,10 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.Abstractions;
 using Ignixa.OpenEhr.Application.FhirIntegration;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Fhir.DataTypes;
 using Ignixa.OpenEhr.FhirConnect;
@@ -140,6 +142,14 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// still pending is <see cref="FhirSyncItemOutcome.Deferred"/>: nothing is written or recorded, and it holds the
 /// checkpoint like that failure, so the next run reads both again and applies them in order. An older version that
 /// failed for good (poison) defers nothing.
+/// </para>
+/// <para>
+/// Erased sources. An entry whose source version, resource or Patient a physical delete erased
+/// (<see cref="IPhysicalDelete"/>) is refused by the store, at its commit (<see cref="CommitResult.SourcePurged"/>, which
+/// the committer answers with <see cref="ContributionCommitter.SourcePurgedMessage"/>) or, when it fails before any commit,
+/// at its failure record (<see cref="SourcePurgedException"/>), and counts <see cref="FhirSyncItemOutcome.Purged"/>:
+/// nothing is written or recorded (no receipt names the erased source), it is never retried, it holds no checkpoint and
+/// defers no newer version, each of which meets the store's check in its turn.
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient
@@ -343,6 +353,9 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
         OpenEhrProblem.VersionConflict { Message: UnorderedError } => Step.Fail(UnorderedError),
         OpenEhrProblem.VersionConflict { Message: NoSourceVersionError } => Step.Fail(NoSourceVersionError),
         OpenEhrProblem.Unprocessable => Step.Fail(RefusedError),
+
+        // The store refused an erased source (or its Patient): terminal, nothing to record (FhirSyncItemOutcome.Purged).
+        OpenEhrProblem.AlreadyExists { Message: ContributionCommitter.SourcePurgedMessage } => Step.Done(FhirSyncItemOutcome.Purged),
         OpenEhrProblem.AlreadyExists => Step.Fail(ContendedError),
         OpenEhrProblem.NotModifiable => Step.Fail(NotModifiableError),
         _ => Step.Fail(NotCommittedError),
@@ -543,9 +556,20 @@ internal sealed class RunFhirSyncHandler : IRequestHandler<RunFhirSyncCommand, O
             // A standing refusal is never replaced: whatever this attempt failed for (a stored version it cannot be ordered
             // against, contention, anything but a supersession, which is not a failure), the receipt keeps the refusal's
             // text, so the next attempt refuses again instead of planning afresh against whatever the store holds then.
-            SourceReceipt failed = await _ingestion
-                .RecordFailureAsync(tenant.TenantId, key, standing ?? error, tenant.MaxAttempts, cancellationToken)
-                .ConfigureAwait(false);
+            SourceReceipt failed;
+            try
+            {
+                failed = await _ingestion
+                    .RecordFailureAsync(tenant.TenantId, key, standing ?? error, tenant.MaxAttempts, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (SourcePurgedException)
+            {
+                // A physical delete erased the source version or its resource: the store records nothing for it (no
+                // receipt names it again), so the entry ends here, terminal and holding nothing.
+                run.Count(FhirSyncItemOutcome.Purged);
+                return null;
+            }
 
             // The receipt was neither committed nor failed when read above: Failed now is this attempt's doing (poison, once
             // per source version), and Committed means another writer ($commit) committed this very version meanwhile, which

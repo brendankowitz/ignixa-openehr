@@ -51,4 +51,12 @@ public enum FhirSyncItemOutcome
     /// applied in the order they were made.
     /// </summary>
     Deferred,
+
+    /// <summary>
+    /// The source version, its resource or its Patient was erased by a physical delete, so the store refused it, at the
+    /// commit or at the failure record (tag <c>purged</c>): nothing was written or recorded (no receipt names the erased
+    /// source), and it is terminal: it is not retried, does not hold the checkpoint and defers no newer version, which a
+    /// later entry of the same source meets in its turn.
+    /// </summary>
+    Purged,
 }
