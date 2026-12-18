@@ -24,6 +24,9 @@ internal sealed record WebTemplateDraft(int Serial, string IdSource, string RmTy
 
     public string? NodeId { get; init; }
 
+    /// <summary>Gets the local at-code of a name listed by a coded name constraint (see <see cref="WebTemplateName.Code"/>).</summary>
+    public string? NameCode { get; init; }
+
     public IReadOnlyDictionary<string, string> LocalizedNames { get; init; } = WebTemplateCollections.EmptyMap<string>();
 
     public IReadOnlyDictionary<string, string> LocalizedDescriptions { get; init; } = WebTemplateCollections.EmptyMap<string>();
@@ -56,6 +59,7 @@ internal sealed record WebTemplateDraft(int Serial, string IdSource, string RmTy
             Name = Name,
             LocalizedName = LocalizedName,
             NodeId = NodeId,
+            NameCode = NameCode,
             DependsOn = dependsOn,
             LocalizedNames = LocalizedNames,
             LocalizedDescriptions = LocalizedDescriptions,

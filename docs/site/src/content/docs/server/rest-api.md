@@ -44,6 +44,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | COMPOSITION | `DELETE /ehr/{ehr_id}/composition/{preceding_version_uid}` | Implemented |
 | COMPOSITION | `GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}`, `.../revision_history`, `.../version[?version_at_time=]`, `.../version/{version_uid}` | Implemented |
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
+| DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | DIRECTORY | `POST`, `PUT`, `DELETE /ehr/{ehr_id}/directory`; `GET /ehr/{ehr_id}/directory` (latest or `version_at_time`) or `GET /ehr/{ehr_id}/directory/{version_uid}`; either GET accepts `path` | In-memory only for now; 501 without directory storage. SQL Server directory support is planned. Repeating DELETE with the current deletion version returns 400. |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
@@ -58,7 +59,9 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
-endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
+compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
 outside its base routes, tenant-qualified only:

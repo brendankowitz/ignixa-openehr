@@ -11,6 +11,8 @@ namespace Ignixa.OpenEhr.Client;
 /// <summary>The client's half of an <c>AUDIT_DETAILS</c> (<c>UPDATE_AUDIT</c>); the server fills in the commit time.</summary>
 public sealed class OpenEhrUpdateAudit
 {
+    private readonly string? _systemId;
+
     public OpenEhrUpdateAudit(DvCodedText changeType, PartyProxy committer)
     {
         ArgumentNullException.ThrowIfNull(changeType);
@@ -23,7 +25,13 @@ public sealed class OpenEhrUpdateAudit
 
     public PartyProxy Committer { get; }
 
-    public string? SystemId { get; init; }
+    /// <summary>The id of the system the commit comes from; left out of the body when null.</summary>
+    /// <exception cref="ArgumentException">The value holds an unpaired surrogate, which the JSON writer would send as U+FFFD. The value is not quoted.</exception>
+    public string? SystemId
+    {
+        get => _systemId;
+        init => _systemId = value is null ? null : Utf8Text.RequireValid(value, nameof(value));
+    }
 
     public DvText? Description { get; init; }
 
