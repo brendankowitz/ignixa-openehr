@@ -137,7 +137,7 @@ internal sealed class SdtContextValues
         }
 
         int ordinal = fields.Fields(family, index)[0].Ordinal;
-        return SdtPartyReferences.Create(id, scope.References.Namespace, scope.References.Scheme, role, SdtIssueCodes.RootPath, ordinal, scope)
+        return SdtPartyReferences.Create(id, scope.References.TakeNamespace(), scope.References.TakeScheme(), role, SdtIssueCodes.RootPath, ordinal, scope)
             ?? throw SdtRefusals.Refuse(SdtIssueCodes.MissingRequired, SdtIssueCodes.MissingRequiredMessage, ordinal);
     }
 

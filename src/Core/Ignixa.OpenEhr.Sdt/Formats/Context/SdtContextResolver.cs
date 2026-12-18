@@ -59,7 +59,10 @@ internal sealed class SdtContextResolver
         var bootstrap = new SdtValueScope(ledger) { Terminology = terminology };
         _contextLanguage = _fields.Text("language", bootstrap);
         _language = ExplicitLanguage(bootstrap) ?? _contextLanguage ?? throw Missing("/language");
-        var references = new SdtReferenceDefaults(_fields.Text("id_namespace", bootstrap), _fields.Text("id_scheme", bootstrap));
+        var references = new SdtReferenceDefaults(
+            _fields.Text("id_namespace", bootstrap), _fields.Text("id_scheme", bootstrap), _fields.Ordinal("id_namespace"), _fields.Ordinal("id_scheme"));
+        // Whether a reference takes id_namespace or id_scheme is known only once every reference is read, explicit ones too:
+        // they are reported by SdtContextPlan.UnusedReferenceWarnings, not with the families resolution leaves unused.
         _fields.Use("language", "id_namespace", "id_scheme", "composer_self");
         _scope = new SdtValueScope(ledger, _language) { References = references, Terminology = terminology };
         _values = SdtContextValues.Read(_fields, _scope, SettingNode(), document.Template.DefaultLanguage);

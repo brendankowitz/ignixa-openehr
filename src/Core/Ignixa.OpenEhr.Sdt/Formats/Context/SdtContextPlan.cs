@@ -16,7 +16,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Context;
 /// materializer creates beyond the staged ones takes (<see cref="CreatedLocatableDefaults"/>); how explicit fields
 /// read in context (<see cref="Language"/>, <see cref="References"/>, <see cref="ComposerSelf"/>); and the warnings.
 /// Explicit fields always win: no default targets a slot the document assigns. An event context is created exactly
-/// when the root's defaults reach through <c>context</c>. Immutable and call-local.
+/// when the root's defaults reach through <c>context</c>. Call-local; immutable except for which reference defaults the
+/// operation's references have taken (<see cref="References"/>).
 /// </summary>
 internal sealed class SdtContextPlan
 {
@@ -51,7 +52,10 @@ internal sealed class SdtContextPlan
     /// </summary>
     public bool ComposerSelf { get; }
 
-    /// <summary>Gets the reference defaults (<c>ctx/id_namespace</c>, <c>ctx/id_scheme</c>) explicit references are read with.</summary>
+    /// <summary>
+    /// Gets the reference defaults (<c>ctx/id_namespace</c>, <c>ctx/id_scheme</c>) explicit references are read with; a
+    /// reference that fills a part takes it (see <see cref="UnusedReferenceWarnings"/>).
+    /// </summary>
     public SdtReferenceDefaults References { get; }
 
     /// <summary>
@@ -71,4 +75,13 @@ internal sealed class SdtContextPlan
 
     /// <summary>Returns the defaults of <paramref name="target"/>; empty when it takes none.</summary>
     public ImmutableArray<SdtContextDefault> DefaultsFor(SdtStagedObject target) => _byObject.GetValueOrDefault(target, []);
+
+    /// <summary>
+    /// Returns a <c>context-unused</c> warning for each of <c>ctx/id_namespace</c> and <c>ctx/id_scheme</c> that no
+    /// reference has taken, in visit order. Explicit references are read after resolution, so these are not among
+    /// <see cref="Warnings"/>: the materializer calls this once every explicit field has been read with
+    /// <see cref="References"/>, and appends the result within the same issue budget.
+    /// </summary>
+    public ImmutableArray<SdtIssue> UnusedReferenceWarnings() =>
+        [.. References.Untaken().Select(ordinal => new SdtIssue(SdtIssueCodes.RootPath, SdtIssueCodes.ContextUnused, SdtIssueCodes.ContextUnusedMessage, SdtIssueSeverity.Warning, FieldOrdinal: ordinal))];
 }

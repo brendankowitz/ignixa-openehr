@@ -113,7 +113,8 @@ public class SdtContextCompositionTests
 
         outcome.Accepted().ShouldContain("""/ composer Context {"_type":"PARTY_SELF","external_ref":{"_type":"PARTY_REF","namespace":"HOSPITAL-NS","type":"PERSON","id":{"_type":"GENERIC_ID","value":"123","scheme":"HS"}}}""");
         outcome.Warnings.ShouldBe(["assumed-reference / 3"]);
-        outcome.Plan!.References.ShouldBe(new Formats.Values.SdtReferenceDefaults("HOSPITAL-NS", "HS"));
+        (outcome.Plan!.References.Namespace, outcome.Plan.References.Scheme).ShouldBe(("HOSPITAL-NS", "HS"));
+        outcome.Plan.UnusedReferenceWarnings().ShouldBeEmpty();
     }
 
     [Fact]
@@ -364,6 +365,27 @@ public class SdtContextCompositionTests
         outcome.Warnings.ShouldBe(["assumed-terminology /context/setting 4"]);
     }
 
+    [Fact]
+    public void GivenIdNamespaceAndSchemeNoReferenceTakes_WhenResolved_ThenTheyAreUnusedOnceEveryReferenceIsRead()
+    {
+        ContextOutcome outcome = Resolve(Action, $$"""{ {{Base}}, "ctx/time": "{{Time}}", "ctx/id_namespace": "N", "ctx/id_scheme": "S", {{ActionField}} }""");
+
+        outcome.Warnings.ShouldBeEmpty();
+        Render(outcome.Plan!.UnusedReferenceWarnings()).ShouldBe(["context-unused / 4", "context-unused / 5"]);
+    }
+
+    [Fact]
+    public void GivenIdNamespaceAndScheme_WhenAnExplicitReferenceReadAfterResolutionTakesTheNamespace_ThenOnlyTheSchemeIsUnused()
+    {
+        SdtContextPlan plan = Resolve(Action, $$"""{ {{Base}}, "ctx/time": "{{Time}}", "ctx/id_namespace": "N", "ctx/id_scheme": "S", {{ActionField}} }""").Plan!;
+
+        plan.References.TakeNamespace().ShouldBe("N");
+
+        Render(plan.UnusedReferenceWarnings()).ShouldBe(["context-unused / 5"]);
+    }
+
+    private static string[] Render(IEnumerable<SdtIssue> warnings) =>
+        [.. warnings.Select(warning => $"{warning.Code} {warning.Path} {warning.FieldOrdinal?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"}")];
     private static string Local(string display, string code) =>
         $$$"""{"_type":"DV_CODED_TEXT","value":"{{{display}}}","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"{{{code}}}"}}""";
 }

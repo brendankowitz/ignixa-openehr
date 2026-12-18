@@ -39,12 +39,12 @@ internal static class SdtObjectRefCodec
         string id = SdtScalars.String(input, Id, scope) ?? throw input.Missing();
         return new ObjectRef
         {
-            Namespace = SdtScalars.String(input, Namespace, scope) ?? scope.References.Namespace ?? throw input.Missing(),
+            Namespace = SdtScalars.String(input, Namespace, scope) ?? scope.References.TakeNamespace() ?? throw input.Missing(),
             Type = SdtScalars.String(input, Type, scope) ?? throw input.Missing(),
             Id = new GenericId
             {
                 Value = id,
-                Scheme = SdtScalars.String(input, Scheme, scope) ?? SdtScalars.String(input, IdScheme, scope) ?? scope.References.Scheme ?? throw input.Missing(),
+                Scheme = SdtScalars.String(input, Scheme, scope) ?? SdtScalars.String(input, IdScheme, scope) ?? scope.References.TakeScheme() ?? throw input.Missing(),
             },
         };
     }

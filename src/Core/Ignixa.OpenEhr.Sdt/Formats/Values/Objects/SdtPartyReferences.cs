@@ -50,8 +50,8 @@ internal static class SdtPartyReferences
             return input.Field(Namespace) is null && input.Field(Scheme) is null ? null : throw input.Missing();
         }
 
-        string space = SdtScalars.String(input, Namespace, scope) ?? scope.References.Namespace ?? throw input.Missing();
-        string? scheme = SdtScalars.String(input, Scheme, scope) ?? scope.References.Scheme;
+        string space = SdtScalars.String(input, Namespace, scope) ?? scope.References.TakeNamespace() ?? throw input.Missing();
+        string? scheme = SdtScalars.String(input, Scheme, scope) ?? scope.References.TakeScheme();
         return Create(id, space, scheme, role, path, input.Field(Id)!.Ordinal, scope)!;
     }
 

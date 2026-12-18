@@ -68,6 +68,31 @@ public class SdtPartyObjectTests
     }
 
     [Theory]
+    [InlineData("""{ "|id": "1" }""", new int[0])]
+    [InlineData("""{ "|id": "1", "|id_scheme": "S" }""", new[] { 8 })]
+    [InlineData("""{ "|id": "1", "|id_namespace": "N" }""", new[] { 7 })]
+    [InlineData("""{ "|id": "1", "|id_namespace": "N", "|id_scheme": "S" }""", new[] { 7, 8 })]
+    [InlineData("""{ "|name": "A" }""", new[] { 7, 8 })]
+    public void GivenContextReferenceParts_WhenAnExplicitReferenceIsRead_ThenOnlyThePartsItLacksAreTaken(string fields, int[] untaken)
+    {
+        var references = new SdtReferenceDefaults("CTX-NS", "CTX-S", namespaceOrdinal: 7, schemeOrdinal: 8);
+
+        Read(Composer, fields, references: references).Issue.ShouldBeNull();
+
+        references.Untaken().ShouldBe(untaken);
+    }
+
+    [Fact]
+    public void GivenContextReferenceParts_WhenAWorkflowIdLackingBothIsRead_ThenBothAreTaken()
+    {
+        var references = new SdtReferenceDefaults("CTX-NS", "CTX-S", 1, 2);
+
+        Read(ObjectTarget.WorkflowId, """{ "|id": "1", "|type": "T" }""", references: references).Issue.ShouldBeNull();
+
+        references.Untaken().ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("""{ "|name": "A", "|id_namespace": "N" }""")]
     [InlineData("""{ "|name": "A", "|id_scheme": "S" }""")]
     public void GivenNamespaceOrSchemeWithoutId_WhenRead_ThenMissingRequired(string fields) =>
