@@ -73,7 +73,7 @@ internal static class SdtHistoryTimes
             throw Unsupported(path);
         }
 
-        if (Minimum(constraint, path) is not { } seconds || seconds.Value == 0)
+        if (Minimum(constraint, path) is not { } seconds || seconds is { Whole: 0, Fraction: 0m })
         {
             return origin;
         }
@@ -110,8 +110,20 @@ internal static class SdtHistoryTimes
             throw Unsupported(path);
         }
 
-        decimal total = ((((minimum.Weeks ?? 0) * 7m) + (minimum.Days ?? 0)) * 86_400m) + ((minimum.Hours ?? 0) * 3_600m) + ((minimum.Minutes ?? 0) * 60m) + (minimum.Seconds ?? 0m);
-        return new Seconds(minimum.IsNegative ? -total : total, Scale(minimum.Seconds ?? 0m));
+        decimal secondsPart = minimum.Seconds ?? 0m;
+        decimal fraction = secondsPart - decimal.Truncate(secondsPart);
+        long whole;
+        try
+        {
+            whole = checked(((((minimum.Weeks ?? 0) * 7L) + (minimum.Days ?? 0)) * 86_400L) + ((minimum.Hours ?? 0) * 3_600L) + ((minimum.Minutes ?? 0) * 60L) + (long)decimal.Truncate(secondsPart));
+        }
+        catch (OverflowException)
+        {
+            // More whole seconds than any representable date-time can be moved by.
+            throw Unsupported(path);
+        }
+
+        return minimum.IsNegative ? new Seconds(-whole, -fraction, Scale(secondsPart)) : new Seconds(whole, fraction, Scale(secondsPart));
     }
 
     /// <summary>Adds <paramref name="offset"/> to a full-precision <paramref name="origin"/> exactly, or returns <see langword="null"/>.</summary>
@@ -132,14 +144,18 @@ internal static class SdtHistoryTimes
 
         try
         {
+            // Whole seconds stay a long and only the fractions are decimals: a fraction of 18 digits next to ~11 digits of
+            // seconds since year 1 would exceed decimal's 28-29 significant digits after year 2500 and round.
+            decimal originFraction = fraction.Length == 0 ? 0m : decimal.Parse("0." + fraction, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+            decimal fractions = originFraction + offset.Fraction;
+            long carry = (long)decimal.Floor(fractions);
             long whole = new DateTime(date.Year, month, day, time.Hour, minute, second, DateTimeKind.Unspecified).Ticks / TimeSpan.TicksPerSecond;
-            decimal total = whole + (fraction.Length == 0 ? 0m : decimal.Parse("0." + fraction, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)) + offset.Value;
-            decimal seconds = decimal.Floor(total);
-            var result = new DateTime(checked((long)seconds * TimeSpan.TicksPerSecond), DateTimeKind.Unspecified);
+            long seconds = checked(whole + offset.Whole + carry);
+            var result = new DateTime(checked(seconds * TimeSpan.TicksPerSecond), DateTimeKind.Unspecified);
             string text = result.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
             if (digits > 0)
             {
-                long scaled = (long)((total - seconds) * Pow10(digits));
+                long scaled = (long)((fractions - carry) * Pow10(digits));
                 text += "." + scaled.ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0');
             }
 
@@ -229,6 +245,6 @@ internal static class SdtHistoryTimes
     /// <summary>An instant to the second in UTC, the fraction digits as written, and whether it was written with an offset.</summary>
     private readonly record struct Instant(long UtcSeconds, string Fraction, bool HasOffset);
 
-    /// <summary>An exact offset in seconds and the number of fraction digits it was written with.</summary>
-    private readonly record struct Seconds(decimal Value, int Scale);
+    /// <summary>An exact offset: whole seconds, the fraction of a second (of the same sign) and the fraction digits it was written with.</summary>
+    private readonly record struct Seconds(long Whole, decimal Fraction, int Scale);
 }

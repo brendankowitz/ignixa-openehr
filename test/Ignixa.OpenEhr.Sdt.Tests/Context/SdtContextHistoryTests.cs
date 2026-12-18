@@ -55,6 +55,7 @@ public class SdtContextHistoryTests
     [InlineData("20210101T080000Z", "2021-01-01T08:00:01Z", "20210101T080000Z")]
     [InlineData("2021-01-01T09:00:00", "2021-01-01T08:59:59.999", "2021-01-01T08:59:59.999")]
     [InlineData("2021-01-01T08:00Z", "2021-01-01T08:00Z", "2021-01-01T08:00Z")]
+    [InlineData("2600-01-01T08:00:00.123456789012345679Z", "2600-01-01T08:00:00.123456789012345678Z", "2600-01-01T08:00:00.123456789012345678Z")]
     public void GivenEventTimesWithoutOrigin_WhenResolved_ThenTheEarliestInstantIsCopiedAsWritten(string first, string second, string origin)
     {
         ContextOutcome outcome = Resolve(Events(), $$"""{ {{Base}}, "ctx/end_time": "2021-02-01T00:00:00Z", {{FirstTime(first)}}, {{SecondTime(second)}} }""");
@@ -92,6 +93,9 @@ public class SdtContextHistoryTests
     [InlineData("P1W", "2021-01-01T10:00:00", "2021-01-08T10:00:00")]
     [InlineData("PT0S", "20210101T100000Z", "20210101T100000Z")]
     [InlineData("PT30M", "2021-01-01T10:00:00.25-03:30", "2021-01-01T10:30:00.25-03:30")]
+    [InlineData("PT1H", "2600-01-01T00:00:00.123456789012345678Z", "2600-01-01T01:00:00.123456789012345678Z")]
+    [InlineData("PT0.000000000000000001S", "2600-12-31T23:59:59.999999999999999999Z", "2601-01-01T00:00:00.000000000000000000Z")]
+    [InlineData("PT0.5S", "9999-12-31T23:59:58.99999999999999999+14:00", "9999-12-31T23:59:59.49999999999999999+14:00")]
     public void GivenEventMinimumOffset_WhenResolved_ThenTheEventTimeIsTheOriginPlusTheOffset(string offset, string origin, string time) =>
         History(Resolve(Events(firstOffset: Offset(offset)), $$"""{ {{Base}}, "ctx/history_origin": "{{origin}}", {{First}}, {{Second}} }""")).ShouldBe(
         [
@@ -114,6 +118,7 @@ public class SdtContextHistoryTests
     [InlineData("P1M", true)]
     [InlineData("P1Y", true)]
     [InlineData("PT1H", false)]
+    [InlineData("PT99999999999999999999S", true)]
     public void GivenCalendarOrExcludedOffset_WhenResolved_ThenUnsupportedOffset(string offset, bool included) =>
         Resolve(Events(firstOffset: Offset(offset, included)), $$"""{ {{Base}}, "ctx/history_origin": "{{Origin}}", {{First}} }""").Refused()
             .ShouldBe(Issue("unsupported-offset", "Event offset cannot be applied.", "/content/data/events[0]/time"));
