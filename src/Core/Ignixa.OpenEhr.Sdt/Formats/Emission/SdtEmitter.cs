@@ -12,7 +12,6 @@ using Ignixa.OpenEhr.Sdt.Formats.Construction;
 using Ignixa.OpenEhr.Sdt.Formats.Context;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 using Ignixa.OpenEhr.Sdt.Formats.Values;
-using Ignixa.OpenEhr.Serialization;
 using Ignixa.OpenEhr.Templates;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
@@ -576,19 +575,95 @@ internal sealed class SdtEmitter
         return positions[node];
     }
 
-    /// <summary>True when both are absent or have the same canonical JSON.</summary>
+    /// <summary>
+    /// True when both are absent or equal member by member through their registered attributes, an empty list counting as
+    /// absent as in canonical JSON. Each pair of strings is charged as text before it is compared and nothing is
+    /// serialized, so a value with no canonical form (an unpaired surrogate) only differs; the preflight has bounded the
+    /// graph's depth and refused cycles.
+    /// </summary>
     private bool Same(object? actual, object? derived)
     {
-        if (actual is null || derived is null)
+        var pending = new Stack<(object? Left, object? Right)>();
+        pending.Push((actual, derived));
+        while (pending.TryPop(out (object? Left, object? Right) pair))
         {
-            return actual is null && derived is null;
+            _ledger.ChargeWork(1);
+            if (IsAbsent(pair.Left) || IsAbsent(pair.Right))
+            {
+                if (IsAbsent(pair.Left) && IsAbsent(pair.Right))
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            object left = pair.Left!;
+            object right = pair.Right!;
+            if (left.GetType() != right.GetType())
+            {
+                return false;
+            }
+
+            switch (left)
+            {
+                case string text:
+                    _ledger.ChargeText((long)text.Length + ((string)right).Length);
+                    if (!string.Equals(text, (string)right, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    break;
+                case byte[] octets:
+                    _ledger.ChargeWork(SdtLedger.ScanUnits(octets.Length));
+                    if (!octets.AsSpan().SequenceEqual((byte[])right))
+                    {
+                        return false;
+                    }
+
+                    break;
+                case IList list:
+                    var other = (IList)right;
+                    if (list.Count != other.Count)
+                    {
+                        return false;
+                    }
+
+                    _ledger.ChargeWork(list.Count);
+                    for (int index = 0; index < list.Count; index++)
+                    {
+                        pending.Push((list[index], other[index]));
+                    }
+
+                    break;
+                case var scalar when scalar.GetType().IsValueType:
+                    if (!scalar.Equals(right))
+                    {
+                        return false;
+                    }
+
+                    break;
+                default:
+                    if (!RmTypeRegistry.TryGetByClrType(left.GetType(), out RmTypeInfo? info))
+                    {
+                        return false;
+                    }
+
+                    _ledger.ChargeWork(info.Attributes.Count);
+                    foreach (RmAttributeInfo attribute in info.Attributes)
+                    {
+                        pending.Push((attribute.Get(left), attribute.Get(right)));
+                    }
+
+                    break;
+            }
         }
 
-        string left = OpenEhrJson.Serialize(actual);
-        string right = OpenEhrJson.Serialize(derived);
-        _ledger.ChargeText(left.Length + right.Length);
-        return string.Equals(left, right, StringComparison.Ordinal);
+        return true;
     }
+
+    private static bool IsAbsent(object? member) => member is null or ICollection { Count: 0 };
 
     private void Add(ImmutableArray<SdtValueStep> at, string? suffix, SdtValueToken value)
     {

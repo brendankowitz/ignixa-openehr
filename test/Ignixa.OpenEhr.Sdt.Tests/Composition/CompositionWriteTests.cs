@@ -97,6 +97,43 @@ public class CompositionWriteTests
         Canonical(ReadFlat(Observation, flat).Accepted()).ShouldBe(Canonical(composition));
     }
 
+    [Theory]
+    [InlineData("name", false)]
+    [InlineData("name", true)]
+    [InlineData("rm_version", false)]
+    [InlineData("rm_version", true)]
+    public void GivenIdentityTextWithAnUnpairedSurrogate_WhenWritten_ThenUnrepresentableAsAWriteRefusal(string member, bool structured)
+    {
+        Rm.Composition composition = ObservationComposition;
+        var observation = (Observation)composition.Content![0];
+        if (member == "name")
+        {
+            observation.Name = new DvText { Value = "Minimal \uD800" };
+        }
+        else
+        {
+            observation.ArchetypeDetails!.RmVersion = "1.0.\uD800";
+        }
+
+        WriteRefusal(Observation, composition, structured).Code.ShouldBe("unrepresentable");
+    }
+
+    [Fact]
+    public void GivenAHugeNameAndASmallTextLimit_WhenWritten_ThenTextLimitBeforeTheNameIsSerialized()
+    {
+        Rm.Composition composition = ObservationComposition;
+        ((Observation)composition.Content![0]).Name = new DvText { Value = new string('x', 4_000_000) };
+        var options = new SdtFormatOptions { MaxTextCharacters = 10_000 };
+        WriteRefusal(Observation, composition, options: options);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SdtIssue refusal = WriteRefusal(Observation, composition, options: options);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        refusal.ShouldBe(new SdtIssue("/", "text-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
+        allocated.ShouldBeLessThan(512 * 1024, "the 8 MB name must not be copied or serialized before it is charged");
+    }
+
     [Fact]
     public void GivenAMissingMandatoryAttribute_WhenWritten_ThenMissingRequiredAtItsRmPath()
     {

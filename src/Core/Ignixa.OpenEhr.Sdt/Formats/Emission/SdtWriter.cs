@@ -7,6 +7,7 @@ using System.Collections;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 
@@ -34,6 +35,11 @@ internal static class SdtWriter
         catch (SdtRefusalException refusal)
         {
             throw new SdtWriteException(refusal.Issue);
+        }
+        catch (OpenEhrJsonException)
+        {
+            // A member with no canonical form (an unpaired surrogate, a non-finite real); its message may quote data.
+            throw new SdtWriteException(new SdtIssue(SdtIssueCodes.RootPath, SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, SdtIssueSeverity.Error));
         }
     }
 
