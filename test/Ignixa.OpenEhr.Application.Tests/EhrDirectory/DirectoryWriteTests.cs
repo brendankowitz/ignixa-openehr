@@ -9,6 +9,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.EhrDirectory;
@@ -217,6 +218,37 @@ public sealed class DirectoryWriteTests
     }
 
     [Fact]
+    public async Task GivenACompetingVersionCommittedAfterTheDeleteWasPlanned_WhenTheStoreAnswersNotLatest_ThenVersionConflictCarriesTheNewLatest()
+    {
+        // The committer finds the If-Match the latest; the competing version lands before the delete reaches the store,
+        // so the stale answer is the store's NotLatest, which this route answers as the 412 VersionConflict.
+        (EhrView ehr, VersionView first) = await _directory.CreateEhrWithDirectoryAsync();
+        ObjectVersionId competing = CompeteBeforeNextCommit(ehr, first);
+
+        OpenEhrResult<VersionView> stale = await _directory.DeleteAsync(ehr.EhrId, first.Uid.Value!);
+
+        OpenEhrProblem.VersionConflict conflict = stale.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>();
+        conflict.LatestVersionUid.Value.ShouldBe(competing.Value);
+        conflict.Message.ShouldBe("The preceding version is not the latest version of the versioned object.");
+        DirectoryView latest = (await _directory.GetAsync(ehr.EhrId)).Value;
+        latest.IsDeleted.ShouldBeFalse();
+        latest.Version.Uid.Value.ShouldBe(competing.Value);
+    }
+
+    [Fact]
+    public async Task GivenACompetingVersionCommittedAfterTheUpdateWasPlanned_WhenTheStoreAnswersVersionConflict_ThenVersionConflictCarriesTheNewLatest()
+    {
+        (EhrView ehr, VersionView first) = await _directory.CreateEhrWithDirectoryAsync();
+        ObjectVersionId competing = CompeteBeforeNextCommit(ehr, first);
+
+        OpenEhrResult<VersionView> stale = await _directory.UpdateAsync(ehr.EhrId, first.Uid.Value!, OpenEhrTestRm.Folder("mine"));
+
+        OpenEhrProblem.VersionConflict conflict = stale.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>();
+        conflict.LatestVersionUid.Value.ShouldBe(competing.Value);
+        (await _directory.GetAsync(ehr.EhrId)).Value.Folder!.Name!.Value.ShouldBe("competing");
+    }
+
+    [Fact]
     public async Task GivenADeletedDirectory_WhenItIsDeletedAgain_ThenInvalidAlreadyDeleted()
     {
         (EhrView ehr, VersionView first) = await _directory.CreateEhrWithDirectoryAsync();
@@ -243,5 +275,20 @@ public sealed class DirectoryWriteTests
         DirectoryView latest = (await _directory.GetAsync(ehr.EhrId)).Value;
         latest.IsDeleted.ShouldBeFalse();
         latest.Folder!.Name!.Value.ShouldBe("restored");
+    }
+
+    // Arranges a competing update of the directory, committed straight to the store just before the handler's own commit
+    // reaches it (after the handler read the latest version), and returns the uid that is then the latest.
+    private ObjectVersionId CompeteBeforeNextCommit(EhrView ehr, VersionView first)
+    {
+        Guid folderUid = Guid.Parse(first.Uid.ObjectIdPart);
+        ContributionWrite competing = OpenEhrTestWrites.Contribution(
+            ehr.EhrId,
+            first.TimeCommitted.AddMinutes(1),
+            [OpenEhrTestWrites.UpdateFolderVersion(folderUid, 2, first.TimeCommitted.AddMinutes(1), "competing", first.Uid)]);
+        _directory.UnitOfWork.BeforeNextCommit = async () =>
+            (await _directory.App.Store.CommitAsync(DirectoryHarness.Tenant, competing, null, CancellationToken.None))
+                .ShouldBeOfType<CommitResult.Committed>();
+        return competing.Versions[0].Uid;
     }
 }

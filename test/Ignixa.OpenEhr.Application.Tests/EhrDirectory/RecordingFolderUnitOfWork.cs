@@ -22,11 +22,23 @@ public sealed class RecordingFolderUnitOfWork(IFolderStore inner) : IFolderStore
     /// <summary>Gets the contributions passed to <see cref="CommitAsync"/>, in call order, whatever the result.</summary>
     public IReadOnlyList<ContributionWrite> Commits => _commits;
 
-    public Task<CommitResult> CommitAsync(
+    /// <summary>
+    /// Gets or sets a step run once, just before the next commit is forwarded (then cleared): a competing write that lands
+    /// after the handler read the latest version and before its own commit reaches the store.
+    /// </summary>
+    public Func<Task>? BeforeNextCommit { get; set; }
+
+    public async Task<CommitResult> CommitAsync(
         TenantId tenantId, ContributionWrite contribution, IngestionWrite? ingestion, CancellationToken cancellationToken)
     {
         _commits.Add(contribution);
-        return inner.CommitAsync(tenantId, contribution, ingestion, cancellationToken);
+        if (BeforeNextCommit is { } competing)
+        {
+            BeforeNextCommit = null;
+            await competing();
+        }
+
+        return await inner.CommitAsync(tenantId, contribution, ingestion, cancellationToken);
     }
 
     public Task<Guid?> GetDirectoryUidAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken) =>
