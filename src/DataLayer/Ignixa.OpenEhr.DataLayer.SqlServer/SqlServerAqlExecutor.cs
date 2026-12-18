@@ -55,6 +55,22 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             _options.MaxConcurrentQueries, _options.MaxConcurrentQueriesPerTenant, _options.AdmissionWaitTimeout);
     }
 
+    /// <summary>
+    /// Reads the current database's READ_COMMITTED_SNAPSHOT flag for diagnostics, or <see langword="null"/> if
+    /// no flag is returned. Connection and query failures propagate. This does not establish the isolation level
+    /// or capability of any query's connection.
+    /// </summary>
+    public static async Task<bool?> ReadRcsiAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        // A failed diagnostic login must not put the application's connection pool into its blocking period.
+        var settings = new SqlConnectionStringBuilder(connectionString) { Pooling = false };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID()";
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as bool?;
+    }
+
     /// <inheritdoc />
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled by AqlSqlCompiler from fixed fragments and generated aliases only; every query-derived value is a bound parameter.")]
     public async Task<AqlExecutionResult> ExecuteAsync(

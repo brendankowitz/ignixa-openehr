@@ -51,6 +51,8 @@ section is read only when the provider is `SqlServer`.
 | `SqlServer:ApplySchemaOnStartup` | `false` | `true` applies pending schema migrations before the host serves requests; `false` leaves the schema to an out-of-band deployment. Only `true` or `false`, in any case. |
 | `SqlServer:Aql:*` | | The AQL executor's limits; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
 
+Eligible population AQL counts use the numeric path index only when `READ_COMMITTED_SNAPSHOT` is on. Azure SQL Database enables it by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. The server does not change this setting: when it is off, population queries use the JSON evaluator.
+
 ## Application
 
 `OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Startup fails on an unknown key,

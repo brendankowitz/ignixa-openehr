@@ -88,5 +88,7 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
             builder.RegisterInstance<SchemaDeployment>(SchemaDeployer.DeployAsync);
             builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
         }
+
+        builder.RegisterType<SqlServerRcsiDiagnosticService>().As<IHostedService>().SingleInstance();
     }
 }
