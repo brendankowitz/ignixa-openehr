@@ -316,6 +316,8 @@ digits; time spans are `[d.]hh:mm:ss[.fffffff]`. A result that would exceed a re
   are mapped tenant-qualified only, in every mode: the FHIR integration is
   configured per tenant, and these routes are not part of the openEHR REST API that `/openehr/v1` stands in for. They use
   the same tenant scope (see [FHIR Connect](#fhir-connect) and [FHIR sync job](#fhir-sync-job)).
+- The [template admin extension](#template-admin-extension) also uses that tenant scope and has no unqualified alias,
+  even in `SingleTenant` mode.
 - `tenantId` must be a canonical positive integer (ASCII digits, no leading zero, at least 1). `/tenant/0/...`,
   `/tenant/00/...`, `/tenant/-1/...` and `/tenant/abc/...` match no route (404 for an authenticated caller; 401 without a
   token, as for any unmatched route); tenant 0 is never addressable.
@@ -371,6 +373,24 @@ tenant's templates is returned whatever they say. Supporting them is a tracked f
   An encoding .NET does not support, or one that cannot encode the text (a character ISO-8859-1 lacks), has its
   declaration rewritten to `encoding="UTF-8"` and is served as UTF-8. So the declaration, the `charset` and the bytes
   always agree.
+
+### Template admin extension
+
+These are Ignixa extensions, not openEHR ITS-REST template lifecycle routes. [ADR 2613](../../../docs/adr/adr-2613-competitive-cdr-fhir-bridge.md)
+limits replacement and deletion to unreferenced templates; [EHRbase Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
+is precedent for exposing template management as an admin operation, not a compatibility guarantee.
+Both methods require tenant access and the `OpenEhrAdmin` policy.
+
+| Endpoint | Answer |
+| --- | --- |
+| `PUT /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Replaces an existing OPT. The `application/xml` body uses the same byte limit and strict decoding as POST; the OPT must be valid and name the same id as the route. Returns 200 with the current `TemplateMetadata`. Identical decoded XML is a no-op, even for an in-use template, and keeps its timestamp. |
+| `DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}` | Takes no body. Returns 200 with the deleted template's `TemplateMetadata`. It does not delete EHRs, compositions, or their histories. |
+
+Both return one `application/json` object using the Definition list projection (`template_id`, `concept`, `archetype_id`,
+`created_timestamp`). JSON must be acceptable before dispatch (406 otherwise); `Prefer` does not change the response.
+An actual change to a template referenced by a stored composition or protected by FHIR Connect bootstrap returns 409.
+An unknown template returns 404; storage without safe template lifecycle support returns 501. Invalid PUT input
+returns 400, an oversized OPT returns 413, and an unsupported request media type or a DELETE body returns 415.
 
 ## EHR endpoints
 
