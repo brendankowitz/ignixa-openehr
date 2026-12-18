@@ -468,8 +468,11 @@ is refused until that receipt settles.' A receipt is attributed to a target thro
 association, or one pointing elsewhere, never blocks, and the tenant is never blocked as a whole. A Failed receipt does
 not block. A Pending or Failed receipt is removed by the purge only when its source is associated into the target, or
 when the purge erases its source at resource scope; any other one is kept (the purge cannot attribute it), such as the
-sync job's failures for an erased Patient's resources that were never committed. Such a receipt goes when its next
-ingestion attempt is refused (`SourcePurged` removes the refused version's own unsettled receipt).
+sync job's failures for an erased Patient's resources that were never committed. Such a receipt goes when an ingestion
+attempt of that version reaches the store's commit and is refused (`SourcePurged` removes the refused version's own
+unsettled receipt): a `Failed` one only through `$commit`, since the sync job skips `Failed` receipts before the store,
+and a `Pending` one through a retry that reaches the commit (one that fails before it is recorded as an ordinary
+failure).
 
 **Bound (`PhysicalDeleteOptions`).** `MaxRowsPerPurge` (default 10000, a positive integer validated when set, read per
 request) bounds the rows one synchronous purge removes, as `PurgeCounts.Rows` counts them: every row of the closure, one
@@ -566,8 +569,10 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 - **Known M1 limit: unattributable failures.** A purge removes a Pending or Failed receipt only when its source is
   associated into the target or erased at resource scope. The raw keys of failures the purge cannot attribute (an
   erased Patient's resources the sync job failed and never committed) remain until that version is attempted again and
-  refused, and are listed by `ListFailedFhirReceiptsQuery` (when `Failed`) until then. A `Failed` receipt is not retried
-  by the job, so its key stays until a later `$commit` or sync entry of that very version is refused.
+  refused, and are listed by `ListFailedFhirReceiptsQuery` (when `Failed`) until then. A `Failed` receipt is cleared
+  only by a `$commit` of that version the store refuses: the sync job skips a `Failed` receipt before the store. A
+  `Pending` receipt is cleared only when its retry reaches the store's commit and is refused; a retry that fails before
+  the commit (its Patient missing, say) is recorded as an ordinary failure on that receipt.
 - **Purges under a running ingestion.** The FHIR committer plans again (within its attempts) when a purge removed an EHR,
   composition, association or receipt it read, so the replan meets the store's answer rather than an exception; see
   `$commit` below.
@@ -620,7 +625,11 @@ answers 501 for it. Before it may:
 - enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
   tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
   and kept key id), at the same point of the commit order (after the programmer-error checks, before every
-  precondition), applying nothing on a refusal;
+  precondition), applying nothing of the write on a refusal. A `SourcePurged` refusal of `CommitAsync` deletes the
+  refused version's own Pending or Failed receipt and commits that deletion (the transaction is not rolled back). The
+  same removal in `RecordFailureAsync` is defensive: while the purge contract holds it is unreachable (an erased
+  version's receipt was committed and went with the purge, and an erased source's unsettled receipts go with the purge
+  that erases it), so rolling it back together with the `SourcePurgedException` is acceptable;
 - subscribe to `PhysicalDeleteContractTests` (and the port guard), whose races (a stale update, a second purge, a
   re-create of the EHR id, a tag write, a directory write, an ingestion, a failure record and a replay of the same source)
   pin that the tenant lock serialises them; its ingestion part (`PhysicalDeleteIngestionContractTests.cs`) pins the

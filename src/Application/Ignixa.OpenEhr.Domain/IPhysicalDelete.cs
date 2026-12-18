@@ -97,7 +97,7 @@ namespace Ignixa.OpenEhr.Domain;
 /// <b>Ingestion enforcement.</b> The store refuses to ingest an erased source again, under the same lock (or transaction)
 /// that applies the write, so a purge and an ingestion of the same source are serialised: the ingestion either committed
 /// first and the purge removed it, or it is refused. <see cref="IOpenEhrUnitOfWork.CommitAsync"/> answers
-/// <see cref="CommitResult.SourcePurged"/>, applying nothing (no version, contribution, receipt, association or
+/// <see cref="CommitResult.SourcePurged"/>, applying nothing of the write (no version, contribution, receipt, association or
 /// checkpoint), when the <see cref="IngestionWrite.Receipt"/> names a version whose version digest, or whose source's
 /// resource digest, is kept (<see cref="IsSourceVersionTombstonedAsync"/>); when
 /// <see cref="ContributionWrite.IngestedSource"/> (a source without a version id, so without a receipt) has a kept

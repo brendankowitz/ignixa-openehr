@@ -134,9 +134,11 @@ Patient its EHR_STATUS history names even when it has no receipt or association)
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,
 or one pointing elsewhere, never blocks; neither does a Failed receipt. A Pending or Failed receipt is removed by the
 purge only when its source is associated into the target or the purge erases its source at resource scope; any other is
-kept, unattributable (an erased Patient's never-committed resources the sync job failed), and goes when its next
-ingestion attempt is refused (below). Until then its raw key remains, and a Failed one stays listed by
-`ListFailedFhirReceiptsQuery`: a known M1 limit.
+kept, unattributable (an erased Patient's never-committed resources the sync job failed), and goes when an ingestion
+attempt of that version reaches the store's commit and is refused (below): a Failed one only through `$commit`, since
+the sync job skips Failed receipts before the store, and a Pending one through a retry that reaches the commit (a retry
+that fails before the commit is recorded as an ordinary failure). Until then its raw key remains, and a Failed one stays
+listed by `ListFailedFhirReceiptsQuery`: a known M1 limit.
 
 **Reserved ids.** A purged EHR id and the uid of every versioned object a purge removed are never created again in the
 tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`. A commit planned against the target before
@@ -147,7 +149,7 @@ fails on its EHR or objects).
 
 **Ingestion enforcement.** An `IPhysicalDelete` store refuses to ingest an erased source again, in the lock or
 transaction that applies the write, so a purge and an ingestion of the same source serialise. `CommitAsync` answers
-`SourcePurged`, applying nothing, when the `IngestionWrite`'s receipt names a version whose version digest, or whose
+`SourcePurged`, applying nothing of the write, when the `IngestionWrite`'s receipt names a version whose version digest, or whose
 source's resource digest, is kept; when `IngestedSource` has a kept resource digest; or when a FHIR writer's contribution
 (one with an ingestion write, an `IngestedSource` or a stated `ExpectedSubjectLink`) creates a new EHR whose EHR_STATUS
 names a FHIR Patient link (`FhirPatientSource`) whose resource digest is kept. Checked in that order, after the
