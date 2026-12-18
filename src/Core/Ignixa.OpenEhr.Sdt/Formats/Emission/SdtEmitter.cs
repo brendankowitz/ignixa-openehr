@@ -214,10 +214,13 @@ internal sealed class SdtEmitter
             {
                 _ledger.ChargeWork(1 + candidates.Length);
                 string elementPath = Append(path, group.Key, attribute.IsContainer ? position++ : null);
-                if (element is null || !RmTypeRegistry.TryGetByClrType(element.GetType(), out RmTypeInfo? elementInfo))
+                if (element is null)
                 {
                     return Fail(_fields.Count, elementPath);
                 }
+
+                // A primitive (an action archetype id string) has no registered type; only a value route can take it.
+                RmTypeRegistry.TryGetByClrType(element.GetType(), out RmTypeInfo? elementInfo);
 
                 (WebTemplateNode Node, int Step)[] fitting = [.. candidates.Where(route => Fits(route.Node.Route[route.Step], element, elementInfo))];
                 (WebTemplateNode Node, int Step)[] occurrences = [.. fitting.Where(route => route.Step == SdtRmPath.ObjectStep(route.Node))];
@@ -227,7 +230,7 @@ internal sealed class SdtEmitter
                     key = Position(retained, node);
                     matches.Add(new Match(node, element, attribute, elementPath));
                 }
-                else if (occurrences.Length == 0 && fitting.Length > 0)
+                else if (occurrences.Length == 0 && fitting.Length > 0 && elementInfo is not null)
                 {
                     WebTemplateRouteStep step = fitting[0].Node.Route[fitting[0].Step];
                     if (fitting.Any(route => !SameStep(route.Node.Route[route.Step], step)) || !levels.Add(step.UseSite ?? (object)step))
@@ -345,17 +348,22 @@ internal sealed class SdtEmitter
         _ledger.ChargeNode();
         WebTemplateNode node = match.Node;
         object value = match.Value;
-        RmTypeInfo info = Info(value);
-        if (node.Kind == WebTemplateNodeKind.ElementValue)
+        RmTypeRegistry.TryGetByClrType(value.GetType(), out RmTypeInfo? info);
+        if (node.Kind == WebTemplateNodeKind.ElementValue && info is not null)
         {
-            return Structure(value, info, node, node.Route[SdtRmPath.ObjectStep(node)], at, match.Path);
+            int mark = _fields.Count;
+            return Structure(value, info, node, node.Route[SdtRmPath.ObjectStep(node)], at, match.Path)
+                && (_fields.Count > mark || Presence(value, at) || Fail(mark, match.Path));
         }
 
-        if (node.Kind != WebTemplateNodeKind.ElementChoice && SdtRmAttributes.IsStructural(node.RmType))
+        if (node.Kind != WebTemplateNodeKind.ElementChoice && SdtRmAttributes.IsStructural(node.RmType) && info is not null)
         {
+            int mark = _fields.Count;
             if (Structure(value, info, node, node.Route[SdtRmPath.ObjectStep(node)], at, match.Path))
             {
-                return true;
+                // An occurrence with nothing but derived identity (an empty section) would not be read back at all:
+                // its explicit name marks it present (design section 6).
+                return _fields.Count > mark || Presence(value, at) || Fail(mark, match.Path);
             }
 
             // The smallest addressable fragment: this occurrence, as one complete object.
@@ -372,7 +380,7 @@ internal sealed class SdtEmitter
 
         if (node.Kind == WebTemplateNodeKind.ElementChoice)
         {
-            return SdtValueSlot.ForValueNode(node, info.RmName) is { } choice ? Value(at, value, choice) || Fail(_fields.Count, match.Path) : Fail(_fields.Count, match.Path);
+            return info is not null && SdtValueSlot.ForValueNode(node, info.RmName) is { } choice ? Value(at, value, choice) || Fail(_fields.Count, match.Path) : Fail(_fields.Count, match.Path);
         }
 
         if (match.Attribute.Name == "subject" && SdtContextInverse.OmitsSubject(value as PartyProxy))
@@ -395,6 +403,11 @@ internal sealed class SdtEmitter
             : null;
         return attributeSlot is not null && Value(at, value, attributeSlot) || Fail(_fields.Count, match.Path);
     }
+
+    /// <summary>Emits a LOCATABLE's name as <c>_name</c>, the field that makes an occurrence with no other field present.</summary>
+    private bool Presence(object value, ImmutableArray<SdtValueStep> at) =>
+        value is Locatable { Name: { } name } locatable
+        && Value(at.Then(NameAttribute, true), name, SdtValueSlot.Of(Info(locatable).FindAttribute(NameAttribute)!, "DV_TEXT")! with { AcceptsCodedText = true });
 
     /// <summary>Emits an element's value with the descriptor of its template branch; a value of no branch cannot be carried.</summary>
     private bool ElementValue(object value, WebTemplateNode node, ImmutableArray<SdtValueStep> at, string path)
@@ -496,11 +509,17 @@ internal sealed class SdtEmitter
     /// True when <paramref name="element"/> can be the object a route step reaches: its node id is the step's predicate
     /// (for a LOCATABLE) and it conforms to the step's RM type, its logical members included.
     /// </summary>
-    private bool Fits(WebTemplateRouteStep step, object element, RmTypeInfo info)
+    private bool Fits(WebTemplateRouteStep step, object element, RmTypeInfo? info)
     {
         if (step.Predicate is { } predicate && (element is not Locatable locatable || locatable.ArchetypeNodeId != predicate))
         {
             return false;
+        }
+
+        if (info is null)
+        {
+            // A primitive fits only a step that is not a registered RM type (a STRING value).
+            return step.RmType is not { } primitive || !RmTypeRegistry.TryGet(primitive, out _);
         }
 
         return step.RmType is not { } type || (RmTypeRegistry.TryGet(type, out RmTypeInfo? declared) ? info.Conforms(declared.RmGenericName) && SdtLogicalTypes.Conforms(element, declared, _ledger) : info.Conforms(type));
@@ -510,7 +529,7 @@ internal sealed class SdtEmitter
     /// Chooses the node of an element several child nodes fit: the value choice of exactly its type, else the one whose
     /// derived name is the element's name (same-id siblings told apart by name).
     /// </summary>
-    private WebTemplateNode? Choose((WebTemplateNode Node, int Step)[] candidates, object element, RmTypeInfo info)
+    private WebTemplateNode? Choose((WebTemplateNode Node, int Step)[] candidates, object element, RmTypeInfo? info)
     {
         if (candidates.Length == 1)
         {
@@ -522,7 +541,7 @@ internal sealed class SdtEmitter
             return null;
         }
 
-        (WebTemplateNode Node, int Step)[] exact = [.. candidates.Where(route => route.Node.Route[route.Step].RmType == info.RmName)];
+        (WebTemplateNode Node, int Step)[] exact = [.. candidates.Where(route => route.Node.Route[route.Step].RmType == info?.RmName)];
         if (exact.Length == 1)
         {
             return exact[0].Node;

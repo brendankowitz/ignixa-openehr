@@ -123,6 +123,25 @@ public class CompositionWriteTests
     }
 
     [Fact]
+    public void GivenAnEmptySection_WhenWritten_ThenItsNameMarksItPresentAndReadingRestoresIt()
+    {
+        WebTemplate template = Template(OptFixtures.ClinicalContentValidation);
+        Rm.Composition composition = ReadFlat(template, """
+            {
+              "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "Silvia Blake", "ctx/time": "2021-01-01T10:00:00Z",
+              "clinical_content_validation/category|code": "433", "clinical_content_validation/category|value": "event", "clinical_content_validation/category|terminology": "openehr",
+              "clinical_content_validation/validation_section_test:0/_name": "Validation section test"
+            }
+            """).Accepted();
+        ((Section)composition.Content![0]).Items.ShouldBeNull();
+
+        string flat = WriteFlat(template, composition);
+
+        Keys(flat).ShouldContain("clinical_content_validation/validation_section_test:0/_name");
+        Canonical(ReadFlat(template, flat).Accepted()).ShouldBe(Canonical(composition));
+    }
+
+    [Fact]
     public void GivenOneFormatInstanceUsedConcurrently_WhenWritten_ThenEveryDocumentIsIndependentAndEqual()
     {
         WebTemplate template = Observation;
