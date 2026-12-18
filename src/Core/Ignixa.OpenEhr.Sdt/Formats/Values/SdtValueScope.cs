@@ -20,12 +20,22 @@ internal sealed class SdtValueScope(SdtLedger ledger, string? language = null)
 {
     private readonly List<SdtIssue> _warnings = [];
     private readonly Dictionary<object, object> _indexes = new(ReferenceEqualityComparer.Instance);
+    private SdtTerminologyIndex? _terminology;
 
     public SdtLedger Ledger { get; } = ledger;
 
     public string? Language { get; } = language;
 
     public SdtFormatOptions Options => Ledger.Options;
+
+    /// <summary>
+    /// Gets the namespace and scheme <c>ctx/id_namespace</c> and <c>ctx/id_scheme</c> supply to an external reference
+    /// read with an id but without its own; empty on write, which never relies on context.
+    /// </summary>
+    public SdtReferenceDefaults References { get; init; } = SdtReferenceDefaults.None;
+
+    /// <summary>Gets the caller's terminology rows, indexed and charged on first use.</summary>
+    public SdtTerminologyIndex Terminology => _terminology ??= SdtTerminologyIndex.Create(Ledger);
 
     /// <summary>Gets the warnings of the reads so far, in order.</summary>
     public IReadOnlyList<SdtIssue> Warnings => _warnings;

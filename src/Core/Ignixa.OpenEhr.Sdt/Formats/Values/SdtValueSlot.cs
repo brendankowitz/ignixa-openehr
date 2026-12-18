@@ -59,6 +59,15 @@ internal sealed record SdtValueSlot
     /// </summary>
     public bool AcceptsCodedText { get; init; }
 
+    /// <summary>Gets the registered RM attribute the slot is a value of, such as <c>composer</c>; <see langword="null"/> when unknown.</summary>
+    public string? AttributeName { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether context declares the party in this slot a <c>PARTY_SELF</c> (<c>ctx/composer_self</c>),
+    /// as an explicit <c>|_type</c> would: its fields are read as a self party's reference, and a self party is written without <c>|_type</c>.
+    /// </summary>
+    public bool IsPartySelf { get; init; }
+
     /// <summary>
     /// Gets the type a canonical fragment must conform to: the logical type, or for a merged coded leaf the text type
     /// both alternatives conform to, since a fragment selects the alternative by its own <c>_type</c>.
@@ -78,10 +87,12 @@ internal sealed record SdtValueSlot
         ArgumentNullException.ThrowIfNull(attribute);
         if (logicalType is StringType or "String")
         {
-            return attribute.ClrType == typeof(string) ? new SdtValueSlot(StringType, null) : null;
+            return attribute.ClrType == typeof(string) ? new SdtValueSlot(StringType, null) { AttributeName = attribute.Name } : null;
         }
 
-        return attribute.TryResolveValueType(logicalType, out RmValueTypeResolution? resolution) ? new SdtValueSlot(resolution.Logical.RmName, resolution) : null;
+        return attribute.TryResolveValueType(logicalType, out RmValueTypeResolution? resolution)
+            ? new SdtValueSlot(resolution.Logical.RmName, resolution) { AttributeName = attribute.Name }
+            : null;
     }
 
     /// <summary>

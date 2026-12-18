@@ -89,19 +89,37 @@ internal sealed class SdtValueInput
     }
 
     /// <summary>
+    /// Returns the input of one <c>ctx/</c> family (one index of an indexed family): its suffixes are own parts, a field
+    /// without suffixes the bare value. <paramref name="path"/> is where refusals point, usually <c>/</c>.
+    /// </summary>
+    public static SdtValueInput FromContext(IEnumerable<SdtStagedContextField> fields, string path, SdtLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var input = new SdtValueInput(path, 0, null, null);
+        foreach (SdtStagedContextField field in fields)
+        {
+            SdtFieldAddress address = SdtFieldAddress.Create(null, null, [], field.Suffixes, isRaw: false, ledger, field.Ordinal);
+            input.Add(new SdtStagedField(address, field.Value, field.Ordinal), attributeOwned: false, ledger);
+        }
+
+        return input;
+    }
+
+    /// <summary>
     /// Refuses the lowest-ordinal part that <paramref name="shape"/> does not read: a suffix (<c>unknown-suffix</c>), a
     /// bare value or segment (<c>unknown-key</c>).
     /// </summary>
     public void Expect(SdtValueShape shape)
     {
         SdtStagedField? unknownField = null;
+        string? unknownKey = null;
         Entry? unknownChild = null;
         int lowest = int.MaxValue;
         foreach ((string key, SdtStagedField field) in _own)
         {
-            if (!shape.Own.Contains(key) && field.Ordinal < lowest)
+            if (!shape.ReadsOwn(key) && field.Ordinal < lowest)
             {
-                (unknownField, lowest) = (field, field.Ordinal);
+                (unknownField, unknownKey, lowest) = (field, key, field.Ordinal);
             }
         }
 
@@ -122,7 +140,8 @@ internal sealed class SdtValueInput
 
         if (unknownField is not null)
         {
-            throw unknownField.Address is { Attribute: null, Suffixes: [var suffix, ..] }
+            // A suffix key starts with '|'; an attribute field that reached a value's own parts keeps its full key.
+            throw unknownKey is ['|', ..] && unknownField.Address.Suffixes is [var suffix, ..]
                 ? SdtRefusals.Refuse(SdtIssueCodes.UnknownSuffix, SdtIssueCodes.UnknownSuffixMessage, lowest, Path, SdtIssueKind.Suffix, suffix.Span)
                 : SdtRefusals.Refuse(SdtIssueCodes.UnknownKey, SdtIssueCodes.UnknownKeyMessage, lowest, Path);
         }
@@ -194,6 +213,40 @@ internal sealed class SdtValueInput
 
     /// <summary>A refusal of a value that lacks a part its descriptor requires (<c>missing-required</c>).</summary>
     public SdtRefusalException Missing() => Refuse(SdtIssueCodes.MissingRequired, SdtIssueCodes.MissingRequiredMessage, Ordinal);
+
+    /// <summary>
+    /// Returns the own fields of the indexed suffixes <paramref name="names"/> (<c>identifiers_id</c>, without <c>|</c>)
+    /// as one index group, such as the identifiers of an inlined performer: the number of indices, which must be exactly
+    /// 0 to the highest (<c>cardinality</c> at <paramref name="attribute"/>'s highest position otherwise).
+    /// </summary>
+    public int IndexedCount(IReadOnlySet<string> names, string attribute, SdtLedger ledger)
+    {
+        ledger.ChargeWork(_own.Count);
+        var seen = new HashSet<int>();
+        (int Index, SdtStagedField Field, Ast.FlatSuffix Suffix)? highest = null;
+        foreach (SdtStagedField field in _own.Values)
+        {
+            if (!field.Address.IsRaw && field.Address.Suffixes is [{ Index: { } index } suffix] && names.Contains(suffix.Name))
+            {
+                seen.Add(index);
+                highest = highest is { } top && top.Index >= index ? top : (index, field, suffix);
+            }
+        }
+
+        if (highest is not { } last)
+        {
+            return 0;
+        }
+
+        if (seen.Count != last.Index + 1)
+        {
+            var path = new StringBuilder(Path == SdtIssueCodes.RootPath ? string.Empty : Path);
+            SdtRmPath.Append(path, attribute, last.Index);
+            throw SdtRefusals.Refuse(SdtIssueCodes.Cardinality, SdtIssueCodes.CardinalityMessage, last.Field.Ordinal, path.ToString(), SdtIssueKind.Index, last.Suffix.IndexSpan);
+        }
+
+        return seen.Count;
+    }
 
     /// <summary>A refusal of a part whose JSON value is not valid for it (<c>invalid-value</c>); the value is never repeated.</summary>
     public SdtRefusalException Invalid(SdtStagedField field) => Refuse(SdtIssueCodes.InvalidValue, SdtIssueCodes.InvalidValueMessage, field.Ordinal);

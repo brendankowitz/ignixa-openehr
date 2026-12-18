@@ -5,6 +5,7 @@
 
 using System.Collections.Immutable;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Sdt.Formats.Values.Objects;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
@@ -50,6 +51,14 @@ internal static class SdtValueCodec
             "DV_MULTIMEDIA" => SdtEncapsulatedCodec.ReadMultimedia(input, slot, scope),
             "DV_INTERVAL" => SdtIntervalCodec.ReadInterval(input, slot, scope),
             "REFERENCE_RANGE" => SdtIntervalCodec.ReadReferenceRange(input, slot, scope),
+            "UID_BASED_ID" or "HIER_OBJECT_ID" or "OBJECT_VERSION_ID" => SdtUidCodec.Read(input, scope),
+            "OBJECT_REF" => SdtObjectRefCodec.Read(input, scope),
+            "PARTY_PROXY" or "PARTY_SELF" or "PARTY_IDENTIFIED" or "PARTY_RELATED" => SdtPartyCodec.Read(input, slot, scope),
+            "PARTICIPATION" => SdtParticipationCodec.Read(input, scope),
+            "LINK" => SdtLinkCodec.Read(input, scope),
+            "FEEDER_AUDIT" => SdtFeederAuditCodec.ReadAudit(input, slot, scope),
+            "FEEDER_AUDIT_DETAILS" => SdtFeederAuditCodec.ReadDetails(input, slot, scope),
+            "INSTRUCTION_DETAILS" => SdtInstructionDetailsCodec.Read(input, scope),
             _ => FragmentRequired(input),
         };
     }
@@ -95,6 +104,14 @@ internal static class SdtValueCodec
             "DV_MULTIMEDIA" => SdtEncapsulatedCodec.WriteMultimedia(value, slot, writer, at),
             "DV_INTERVAL" => SdtIntervalCodec.WriteInterval(value, slot, writer, at),
             "REFERENCE_RANGE" => SdtIntervalCodec.WriteReferenceRange(value, slot, writer, at),
+            "UID_BASED_ID" or "HIER_OBJECT_ID" or "OBJECT_VERSION_ID" => SdtUidCodec.Write(value, writer, at),
+            "OBJECT_REF" => SdtObjectRefCodec.Write(value, writer, at),
+            "PARTY_PROXY" or "PARTY_SELF" or "PARTY_IDENTIFIED" or "PARTY_RELATED" => SdtPartyCodec.Write(value, slot, writer, at),
+            "PARTICIPATION" => SdtParticipationCodec.Write(value, writer, at),
+            "LINK" => SdtLinkCodec.Write(value, writer, at),
+            "FEEDER_AUDIT" => SdtFeederAuditCodec.WriteAudit(value, slot, writer, at),
+            "FEEDER_AUDIT_DETAILS" => SdtFeederAuditCodec.WriteDetails(value, slot, writer, at),
+            "INSTRUCTION_DETAILS" => SdtInstructionDetailsCodec.Write(value, writer, at),
             _ => false,
         };
 
