@@ -1,0 +1,120 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Diagnostics;
+using Ignixa.FhirPath.Parser;
+using Ignixa.OpenEhr.FhirConnect.Writing;
+using Superpower.Model;
+
+namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
+
+/// <summary>
+/// The candidate tokenizes its text once and, when the tokenizer refuses it, once more up to the reported offset; a
+/// tokenizer result that cannot happen fails loudly instead of silently dropping the completed prefix.
+/// </summary>
+public class PublishedFhirPathTokenizationTests
+{
+    private const string Text = "meta.security.code";
+
+    [Fact]
+    public void GivenTokenizerThatRefusesEveryText_WhenParsing_ThenItStopsAfterOneRecoveryWithAFixedFailure()
+    {
+        var calls = 0;
+
+        var thrown = Should.Throw<UnreachableException>(() => Parse(Text, source =>
+        {
+            calls++;
+            return Refused(source, source.Length - 1);
+        }));
+
+        calls.ShouldBe(2);
+        thrown.Message.ShouldBe("The published tokenizer refused the text before the offset it reported.");
+        thrown.Message.ShouldNotContain(Text);
+    }
+
+    [Fact]
+    public void GivenTokenizerFailureWithoutAPosition_WhenParsing_ThenItFailsWithoutRetrying()
+    {
+        var calls = 0;
+
+        var thrown = Should.Throw<UnreachableException>(() => Parse(Text, _ =>
+        {
+            calls++;
+            return Result.Empty<TokenList<FhirPathTokenKind>>(TextSpan.None);
+        }));
+
+        calls.ShouldBe(1);
+        thrown.Message.ShouldBe("The published tokenizer refused the text without an offset inside it.");
+    }
+
+    [Fact]
+    public void GivenTokenizerFailureAtTheEnd_WhenParsing_ThenItFailsWithoutRetrying()
+    {
+        var calls = 0;
+
+        var thrown = Should.Throw<UnreachableException>(() => Parse(Text, source =>
+        {
+            calls++;
+            return Refused(source, source.Length);
+        }));
+
+        calls.ShouldBe(1);
+        thrown.Message.ShouldBe("The published tokenizer refused the text without an offset inside it.");
+        thrown.Message.ShouldNotContain(Text);
+    }
+
+    [Theory]
+    [InlineData("meta.security.code#x", 0)]
+    [InlineData("meta.security.where(code='\\q')", 0)]
+    [InlineData("meta.security.where(code='x\\u12')", 0)]
+    [InlineData("$fhirRoot.meta.security.code#x", 10)]
+    public void GivenRecoverableBadTail_WhenParsing_ThenItTokenizesAtMostTwiceAndKeepsTheCompletedSecuritySteps(string text, int start)
+    {
+        var calls = 0;
+        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
+        var legacy = FhirPathOutcome.Recorded(text, start);
+
+        var chunks = Parse(text, source =>
+        {
+            calls++;
+            return tokenizer.TryTokenize(source);
+        }, start, out var steps, out var error);
+
+        calls.ShouldBe(2);
+        chunks.ShouldBeNull();
+        error.ShouldBe(legacy.Error);
+        FhirPathOutcome.Describe(steps).ShouldBe(legacy.Steps);
+        FhirPathOutcome.Describe(steps).Take(2).ShouldBe(["meta", "security"]);
+    }
+
+    [Fact]
+    public void GivenAcceptedPath_WhenParsing_ThenItTokenizesOnce()
+    {
+        var calls = 0;
+        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
+
+        Parse(Text, source =>
+        {
+            calls++;
+            return tokenizer.TryTokenize(source);
+        }).ShouldNotBeNull();
+
+        calls.ShouldBe(1);
+    }
+
+    private static IReadOnlyList<FhirPathChunk>? Parse(string text, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) =>
+        Parse(text, tokenize, 0, out _, out _);
+
+    private static IReadOnlyList<FhirPathChunk>? Parse(
+        string text,
+        Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize,
+        int start,
+        out IReadOnlyList<PathStep> steps,
+        out string? error) =>
+        PublishedFhirPathParser.ParseChunks(text, start, tokenize, out steps, out error);
+
+    private static Result<TokenList<FhirPathTokenKind>> Refused(string source, int offset) =>
+        Result.Empty<TokenList<FhirPathTokenKind>>(new TextSpan(source, new Position(offset, 1, offset + 1), source.Length - offset));
+}
