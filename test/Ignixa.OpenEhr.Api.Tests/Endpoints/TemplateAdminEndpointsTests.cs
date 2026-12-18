@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -12,6 +13,7 @@ using Autofac;
 using Ignixa.OpenEhr.Api.Authorization;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Tenancy;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
@@ -43,12 +45,13 @@ public sealed class TemplateAdminEndpointsTests
         clock.Now = clock.Now.AddMinutes(5);
         byte[] replacement = ChangedOpt();
 
-        using HttpResponseMessage put = await SendAsync(client, "PUT", Admin + Id, replacement, token: token1, accept: "application/json");
+        using HttpResponseMessage put = await SendAsync(
+            client, "PUT", Admin + Id, replacement, token: token1, accept: "application/json", prefer: "return=minimal");
         await AssertMetadataAsync(put, "2026-12-17T09:35:00.000Z");
         using HttpResponseMessage updated = await client.GetTemplateAsync(Definition, Id, token: token1);
         (await updated.Content.ReadAsByteArrayAsync()).ShouldBe(replacement);
 
-        using HttpResponseMessage delete = await SendAsync(client, "DELETE", Admin + Id, token: token1, accept: "*/*");
+        using HttpResponseMessage delete = await SendAsync(client, "DELETE", Admin + Id, token: token1, accept: "*/*", prefer: "return=minimal");
         await AssertMetadataAsync(delete, "2026-12-17T09:35:00.000Z");
         using HttpResponseMessage gone = await client.GetTemplateAsync(Definition, Id, token: token1);
         gone.StatusCode.ShouldBe(HttpStatusCode.NotFound);
@@ -65,13 +68,16 @@ public sealed class TemplateAdminEndpointsTests
     [InlineData("DELETE", "2", "openehr.admin", 403)]
     public async Task GivenACallerWithoutBothPolicies_WhenMutating_ThenAccessIsDenied(string method, string? tenant, string? role, int status)
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.MultiTenantJwt();
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.MultiTenantJwt()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await SendAsync(
             client, method, Admin + Id, method == "PUT" ? ChangedOpt() : null, token: tenant is null ? null : Token(tenant, role!));
 
         await response.ShouldBeOpenEhrErrorAsync(status);
+        AssertNoTemplateMutation(requests);
     }
 
     [Theory]
@@ -84,12 +90,15 @@ public sealed class TemplateAdminEndpointsTests
     [InlineData("GET", Admin, 405)]
     public async Task GivenSingleTenantMode_WhenUsingAnUnsupportedPathOrMethod_ThenThereIsNoMutationRoute(string method, string prefix, int status)
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
 
-        using HttpResponseMessage response = await SendAsync(client, method, prefix + Id);
+        using HttpResponseMessage response = await SendAsync(client, method, prefix + Id, method == "PUT" ? ChangedOpt() : null);
 
         ((int)response.StatusCode).ShouldBe(status);
+        AssertNoTemplateMutation(requests);
     }
 
     [Fact]
@@ -200,13 +209,17 @@ public sealed class TemplateAdminEndpointsTests
     public async Task GivenIncompatibleMedia_WhenMutating_ThenTheFixedRejectionLeavesTheTemplateUntouched(
         string method, string accept, string? contentType, int status, string message)
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
         await UploadAsync(client);
 
-        using HttpResponseMessage response = await SendAsync(client, method, Admin + Id, contentType is null ? null : ChangedOpt(), contentType, accept);
+        using HttpResponseMessage response = await SendAsync(
+            client, method, Admin + Id, contentType is null ? null : ChangedOpt(), contentType, accept, prefer: status == 406 ? "return=minimal" : null);
 
         (await response.ShouldBeOpenEhrErrorAsync(status)).ShouldBe(message);
+        AssertNoTemplateMutation(requests);
         using HttpResponseMessage untouched = await client.GetTemplateAsync(Definition, Id);
         (await untouched.Content.ReadAsByteArrayAsync()).ShouldBe(Templates.Bytes(Evaluation));
     }
@@ -216,14 +229,17 @@ public sealed class TemplateAdminEndpointsTests
     [InlineData(true)]
     public async Task GivenTheXmlByteLimit_WhenReplacing_ThenExactLimitSucceedsAndOneByteMoreIsRejected(bool chunked)
     {
+        ConcurrentQueue<object> requests = new();
         byte[] replacement = ChangedOpt();
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests))
             .WithSetting("OpenEhr:Api:MaxTemplateUploadBytes", replacement.Length.ToString(CultureInfo.InvariantCulture));
         using HttpClient client = factory.CreateClient();
         await UploadAsync(client);
 
         using HttpResponseMessage over = await SendAsync(client, "PUT", Admin + Id, [.. replacement, (byte)'\n'], chunked: chunked);
         (await over.ShouldBeOpenEhrErrorAsync(413)).ShouldBe($"The template is larger than the {replacement.Length} bytes this server accepts.");
+        AssertNoTemplateMutation(requests);
         using HttpResponseMessage unchanged = await client.GetTemplateAsync(Definition, Id);
         (await unchanged.Content.ReadAsByteArrayAsync()).ShouldBe(Templates.Bytes(Evaluation));
         using HttpResponseMessage exact = await SendAsync(client, "PUT", Admin + Id, replacement, chunked: chunked);
@@ -235,7 +251,9 @@ public sealed class TemplateAdminEndpointsTests
     [Fact]
     public async Task GivenInvalidEncodingOrMismatchedOptId_WhenReplacing_Then400DoesNotChangeTheTemplate()
     {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
         using HttpClient client = factory.CreateClient();
         await UploadAsync(client);
 
@@ -243,15 +261,21 @@ public sealed class TemplateAdminEndpointsTests
         (string message, IReadOnlyList<string> errors) = await invalidBytes.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe("The request is not valid.");
         errors.ShouldBe(["The template's bytes are not valid in its character encoding."]);
+        AssertNoTemplateMutation(requests);
+
         using HttpResponseMessage mismatch = await SendAsync(client, "PUT", Admin + Id, Templates.Bytes("minimal_observation.opt"));
         (message, errors) = await mismatch.ShouldBeOpenEhrErrorWithItemsAsync(400);
         message.ShouldBe("The request is not valid.");
         errors.ShouldBe(["The template's template id is not the template id of the request."]);
+        requests.OfType<ReplaceTemplateCommand>().ShouldHaveSingleItem();
         using HttpResponseMessage stored = await client.GetTemplateAsync(Definition, Id);
         (await stored.Content.ReadAsByteArrayAsync()).ShouldBe(Templates.Bytes(Evaluation));
     }
 
     private static byte[] ChangedOpt() => Encoding.UTF8.GetBytes(Templates.Text(Evaluation) + "\n");
+
+    private static void AssertNoTemplateMutation(ConcurrentQueue<object> requests) =>
+        requests.ShouldNotContain(request => request is ReplaceTemplateCommand || request is DeleteTemplateCommand);
 
     private static string Token(string tenant, string role) =>
         TestTokens.Valid(TestTokens.Claim("tenant_id", tenant), TestTokens.Claim("roles", role));
@@ -284,7 +308,8 @@ public sealed class TemplateAdminEndpointsTests
         string? contentType = "application/xml",
         string? accept = null,
         string? token = null,
-        bool chunked = false)
+        bool chunked = false,
+        string? prefer = null)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), route);
         if (body is not null)
@@ -306,6 +331,11 @@ public sealed class TemplateAdminEndpointsTests
         if (token is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        if (prefer is not null)
+        {
+            request.Headers.Add("Prefer", prefer);
         }
 
         return await client.SendAsync(request);

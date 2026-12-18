@@ -1171,8 +1171,9 @@ Order of outcomes for a tenant-qualified request:
    tenant existence is not revealed.
 3. **404** `Tenant N was not found.` authorized, but the tenant is not served by this host.
 
-**Admin endpoints** (the FHIR Connect reload and the FHIR sync failed-receipts listing) additionally require the `OpenEhrAdmin` policy: an authenticated
-caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
+**Admin endpoints** (the FHIR Connect reload, the FHIR sync failed-receipts listing, and
+[template replacement and deletion](#template-admin-extension)) additionally require the `OpenEhrAdmin` policy:
+an authenticated caller who passes the tenant check above for the route's tenant and holds the admin role, `AdminRole` (default
 `openehr.admin`) among the values of its `AdminRoleClaim` claims (default `roles`; the claim may repeat and each value
 may hold a space-separated list; exact strings). Without the role the caller gets **403** with the fixed
 `You are not authorized to access this resource.`, after the 401 and tenant-claim checks above. In `LocalDemo` the role is
