@@ -884,7 +884,7 @@ clock is one read of the injected `TimeProvider` for the command, not the commit
 | --- | --- |
 | Not one well-formed JSON value in valid UTF-8 within the size and depth limits | `Invalid` 400 (fixed sentence) |
 | Key syntax, shape, duplicate field, unknown root, key, context field or suffix | `Invalid` 400, `{sentence} ({code})` |
-| Unknown template id; a template with no web template; every other read refusal; template findings | `Unprocessable` 422 (read refusals as `{sentence} ({code})`) |
+| Unknown template id; a template with no web template; a body that decodes to a composition of another template (checked ordinally before planning, the other id never looked up); every other read refusal; template findings | `Unprocessable` 422 (read refusals as `{sentence} ({code})`) |
 | The format cannot write the composition, or canonical XML cannot carry it | `NotAcceptable` 406 `The composition cannot be represented in the requested format; nothing was committed.` |
 | Template changed meanwhile | as under [Revision precondition](#template-lifecycle): retried once; another meaning or a second race is 409 |
 

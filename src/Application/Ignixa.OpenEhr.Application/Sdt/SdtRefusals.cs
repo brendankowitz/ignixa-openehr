@@ -27,6 +27,12 @@ internal static class SdtRefusals
     public const string NotRenderable = "The composition cannot be represented in the requested format; nothing was committed.";
 
     /// <summary>
+    /// The <see cref="OpenEhrProblem.Unprocessable"/> error of a body that decodes to a composition naming another template
+    /// than the one the request names, which the template check would otherwise validate it against. It names neither.
+    /// </summary>
+    public const string OtherTemplate = "The body decodes to a composition of another template than the one the request names.";
+
+    /// <summary>
     /// The <see cref="OpenEhrProblem.AlreadyExists"/> (409) message of a body that, decoded again after its template changed
     /// during the commit, decodes to another composition under the new template: it is not committed with a meaning the
     /// client did not send. It names neither the template nor anything of the body.

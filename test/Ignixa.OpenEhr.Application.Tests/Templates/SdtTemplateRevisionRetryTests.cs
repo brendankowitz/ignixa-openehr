@@ -54,6 +54,7 @@ public sealed class SdtTemplateRevisionRetryTests
 
         FormattedCompositionView view = result.Value;
         publishing.Reads.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        ShouldHaveRenderedWithEachAttemptsDecodingWebTemplate(publishing);
         recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull().ShouldHaveSingleItem())
             .ShouldBe([Expected(OptXml), Expected(Conforming)]);
         UidOf(view.Document.ShouldNotBeNull()).ShouldBe(view.Version.Uid.Value);
@@ -71,6 +72,7 @@ public sealed class SdtTemplateRevisionRetryTests
 
         FormattedCompositionView view = result.Value;
         reading.Reads.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        ShouldHaveRenderedWithEachAttemptsDecodingWebTemplate(reading);
         recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull().ShouldHaveSingleItem())
             .ShouldBe([Expected(OptXml), Expected(Conforming)]);
         UidOf(view.Document.ShouldNotBeNull()).ShouldBe(view.Version.Uid.Value);
@@ -194,6 +196,18 @@ public sealed class SdtTemplateRevisionRetryTests
 
     private static KeyValuePair<string, TemplateRevision> Expected(string optXml) => new(SdtTemplateId, TemplateRevision.Of(optXml));
 
+    // Each attempt generates the web template of the revision it pinned and renders with that very instance: the writer
+    // never gets the web template another attempt (another revision) decoded with.
+    private static void ShouldHaveRenderedWithEachAttemptsDecodingWebTemplate(AfterFirstReadFlatFormat format)
+    {
+        format.ReadWith[1].ShouldNotBeSameAs(format.ReadWith[0]);
+        format.WrittenWith.Count.ShouldBe(format.ReadWith.Count);
+        for (int attempt = 0; attempt < format.ReadWith.Count; attempt++)
+        {
+            format.WrittenWith[attempt].ShouldBeSameAs(format.ReadWith[attempt]);
+        }
+    }
+
     // Writes over the bytes behind every public property and parameterless method of the body that yields a byte array or
     // memory, as a caller holding one could; at least one accessor must yield bytes, or the test proves nothing.
     private static void WriteOverPublicBytes(SdtBody body, string text, string replacement)
@@ -286,17 +300,27 @@ public sealed class SdtTemplateRevisionRetryTests
         }
     }
 
-    /// <summary>Reads FLAT, counting the reads, and runs an action once, right after the first read.</summary>
+    /// <summary>
+    /// Reads FLAT, counting the reads and keeping the web template of every read and write, and runs an action once,
+    /// right after the first read.
+    /// </summary>
     private sealed class AfterFirstReadFlatFormat(System.Action afterFirstRead) : IFlatFormat
     {
         private readonly FlatFormat _inner = new();
+        private readonly List<WebTemplate> _readWith = [];
+        private readonly List<WebTemplate> _writtenWith = [];
 
-        public int Reads { get; private set; }
+        public int Reads => _readWith.Count;
+
+        public IReadOnlyList<WebTemplate> ReadWith => _readWith;
+
+        public IReadOnlyList<WebTemplate> WrittenWith => _writtenWith;
 
         public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
         {
             SdtReadResult read = _inner.Read(input, webTemplate, options);
-            if (++Reads == 1)
+            _readWith.Add(webTemplate);
+            if (Reads == 1)
             {
                 afterFirstRead();
             }
@@ -304,7 +328,10 @@ public sealed class SdtTemplateRevisionRetryTests
             return read;
         }
 
-        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
-            _inner.Write(composition, webTemplate, options);
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            _writtenWith.Add(webTemplate);
+            return _inner.Write(composition, webTemplate, options);
+        }
     }
 }

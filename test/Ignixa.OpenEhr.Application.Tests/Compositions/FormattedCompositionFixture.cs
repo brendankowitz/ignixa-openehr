@@ -100,7 +100,7 @@ public sealed class FormattedCompositionFixture
     }
 
     public CreateFormattedCompositionHandler CreateHandler(
-        IOpenEhrUnitOfWork? unitOfWork = null, IFlatFormat? flat = null, TimeProvider? time = null) =>
+        IOpenEhrUnitOfWork? unitOfWork = null, IFlatFormat? flat = null, TimeProvider? time = null, TemplateCatalog? templates = null) =>
         new(
             App.Store,
             App.Store,
@@ -108,7 +108,7 @@ public sealed class FormattedCompositionFixture
             App.SystemIds,
             App.Options,
             time ?? App.Time,
-            App.Templates,
+            templates ?? App.Templates,
             App.CodeMemberships,
             flat ?? new FlatFormat(),
             new StructuredFormat(),

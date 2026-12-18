@@ -40,9 +40,10 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
 
     /// <summary>
     /// Decodes <paramref name="body"/> with the web template of the template its id names, as the attempt pins it: the
-    /// composition (a fresh graph, before any server uid) and the web template it was read with, or the body's problem
-    /// (see <see cref="SdtRefusals"/>): <see cref="SdtRefusals.UnknownTemplate"/> when the tenant has no such template,
-    /// <see cref="GetWebTemplateHandler.NotExpressible"/> when it has no web template, both
+    /// composition (a fresh graph, before any server uid, naming the template it was decoded with) and the web template it
+    /// was read with, or the body's problem (see <see cref="SdtRefusals"/>): <see cref="SdtRefusals.UnknownTemplate"/> when
+    /// the tenant has no such template, <see cref="GetWebTemplateHandler.NotExpressible"/> when it has no web template,
+    /// <see cref="SdtRefusals.OtherTemplate"/> when the composition names another template, all
     /// <see cref="OpenEhrProblem.Unprocessable"/>.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
@@ -82,6 +83,14 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
         if (!read.IsSuccess)
         {
             return SdtRefusals.Of(read.Issues[0]);
+        }
+
+        // The template check validates a composition against the template its archetype details name: one that names
+        // another than the template it was decoded with would be validated against a template this attempt did not
+        // decode it with, so it is refused before it is planned, and the other id is never looked up.
+        if (!string.Equals(read.Composition.ArchetypeDetails?.TemplateId?.Value, body.Body.TemplateId, StringComparison.Ordinal))
+        {
+            return new OpenEhrProblem.Unprocessable([SdtRefusals.OtherTemplate]);
         }
 
         _warnings.AddRange(read.Issues);

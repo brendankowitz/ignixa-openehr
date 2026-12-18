@@ -7,6 +7,7 @@ using System.Text.Json;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Sdt;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
@@ -299,6 +300,24 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenABodyThatDecodesToACompositionNamingAnotherTemplate_WhenCreated_ThenUnprocessableWithNoSecondLookupAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var store = new CountingTemplateStore(_fixture.App.Store);
+        var templates = new TemplateCatalog(store, _fixture.App.Options);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(
+            flat: new RenamingTemplateFlatFormat("secret_other.en.v1"), templates: templates).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Unprocessable([SdtRefusals.OtherTemplate]), new UnprocessableComparer());
+        store.Reads.ShouldBe([(Tenant, SdtTemplateId)]);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+        ShouldNotEcho(SdtRefusals.OtherTemplate, "secret_other", SdtTemplateId);
+    }
+
+    [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenCreated_ThenEhrNotFound()
     {
         _ = await _fixture.ProvisionAsync(OptXml);
@@ -411,6 +430,22 @@ public sealed class CreateFormattedCompositionHandlerTests
             Writes++;
             throw new SdtWriteException(new SdtIssue("/", "unrepresentable", "No lossless field representation.", SdtIssueSeverity.Error));
         }
+    }
+
+    /// <summary>Reads FLAT, then has the composition name another template, as a format that misreads the body could.</summary>
+    private sealed class RenamingTemplateFlatFormat(string templateId) : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            read.Composition.ShouldNotBeNull().ArchetypeDetails.ShouldNotBeNull().TemplateId = new TemplateId { Value = templateId };
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
     }
 
     /// <summary>Reads FLAT, then cancels the request, as a client abandoning it while the codec runs.</summary>
