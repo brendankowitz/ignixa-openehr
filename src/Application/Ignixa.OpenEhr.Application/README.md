@@ -872,7 +872,8 @@ CompositionOutput)` commit a composition from a simplified-format body, with the
 update (201; 200/204 by `Prefer`; headers and ETag from the `VersionView`), and answer `FormattedCompositionView`: the
 version, the committed composition in the requested `CompositionOutput` (`None`, `CanonicalJson`, `CanonicalXml(namespace)`,
 `Flat` or `Structured`) as a `CompositionDocument` (media type and UTF-8 bytes; null for `None`), and the read's warnings
-as `SdtWarningCount`s by allowlisted code. `SdtBody(TemplateId, SdtShape, Utf8)` copies its bytes; the template id is the
+as `SdtWarningCount`s by allowlisted code. `SdtBody(TemplateId, SdtShape, Utf8)` copies its bytes and hands out only
+their `Length` and copies (`ToArray`), so no caller can change them between attempts; the template id is the
 `openEHR-TEMPLATE_ID` header value, compared ordinally. The body is parsed once (at most 64 MiB, depth 128); each attempt
 decodes it with the web template of its pinned template (generated and cached within the attempt only), plans and
 validates the composition as the canonical writes do, and renders the output from the copy carrying the uid the commit

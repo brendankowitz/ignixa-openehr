@@ -2,6 +2,8 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Ehrs;
@@ -170,7 +172,64 @@ public sealed class SdtTemplateRevisionRetryTests
             .ShouldBe([TemplateRevision.Of(moved), TemplateRevision.Of(moved + "\n<!-- revised -->")]);
     }
 
+    [Fact]
+    public async Task GivenEveryPublicByteAccessorOfTheBodyWrittenOverBetweenAttempts_WhenCreating_ThenTheRetryDecodesTheBodyAsGiven()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        SdtBody body = FlatBody(FlatFields("Original"));
+        var recorded = new RecordingUnitOfWork(App.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, Once(async () =>
+        {
+            await ReplaceInStoreAsync(Conforming);
+            WriteOverPublicBytes(body, "Original", "Mutated!");
+        }));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(racing).HandleAsync(
+            Command(ehr, body, new CompositionOutput.None()), CancellationToken.None);
+
+        result.ToString().ShouldStartWith("Success(");
+        recorded.Commits.Count.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        result.Value.Version.Data.ShouldBeOfType<Composition>().Name.ShouldNotBeNull().Value.ShouldBe("Original");
+    }
+
     private static KeyValuePair<string, TemplateRevision> Expected(string optXml) => new(SdtTemplateId, TemplateRevision.Of(optXml));
+
+    // Writes over the bytes behind every public property and parameterless method of the body that yields a byte array or
+    // memory, as a caller holding one could; at least one accessor must yield bytes, or the test proves nothing.
+    private static void WriteOverPublicBytes(SdtBody body, string text, string replacement)
+    {
+        byte[] from = System.Text.Encoding.UTF8.GetBytes(text);
+        byte[] to = System.Text.Encoding.UTF8.GetBytes(replacement);
+        int written = 0;
+        foreach (MemberInfo member in typeof(SdtBody).GetMembers(BindingFlags.Public | BindingFlags.Instance))
+        {
+            object? value = member switch
+            {
+                PropertyInfo property when property.GetIndexParameters().Length == 0 => property.GetValue(body),
+                MethodInfo method when method.DeclaringType == typeof(SdtBody) && !method.IsSpecialName && method.GetParameters().Length == 0
+                    => method.Invoke(body, null),
+                _ => null,
+            };
+            ArraySegment<byte> bytes = value switch
+            {
+                byte[] array => array,
+                ReadOnlyMemory<byte> memory when MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment) => segment,
+                Memory<byte> memory when MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)memory, out ArraySegment<byte> segment) => segment,
+                _ => default,
+            };
+            if (bytes.Array is null)
+            {
+                continue;
+            }
+
+            int at = bytes.AsSpan().IndexOf(from);
+            at.ShouldBeGreaterThanOrEqualTo(0);
+            to.CopyTo(bytes.AsSpan(at));
+            written++;
+        }
+
+        written.ShouldBeGreaterThan(0);
+    }
 
     private static string? UidOf(CompositionDocument flat)
     {

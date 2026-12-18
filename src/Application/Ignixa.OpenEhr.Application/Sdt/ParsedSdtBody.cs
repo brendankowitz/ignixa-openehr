@@ -51,15 +51,14 @@ internal sealed class ParsedSdtBody : IDisposable
     public static OpenEhrResult<ParsedSdtBody> Parse(SdtBody body)
     {
         ArgumentNullException.ThrowIfNull(body);
-        if (body.Utf8.Length > MaxBytes)
+        if (body.Length > MaxBytes)
         {
             return new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]);
         }
 
         try
         {
-            // The body owns its bytes and never changes them, so the DOM may borrow them rather than copy.
-            return new ParsedSdtBody(body, JsonDocument.Parse(body.Utf8, ParseOptions));
+            return new ParsedSdtBody(body, body.Parse(ParseOptions));
         }
         catch (JsonException)
         {
