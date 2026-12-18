@@ -16,14 +16,13 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 /// at its position becomes one terminal invalid token and tokenizing stops there, so no token is built beyond what the
 /// grammar can accept. It follows the grammar's <c>component "::" component "::" id "::" component</c> row shape by
 /// counting the separators of the current row, which is why one row never holds more than seven tokens.
+/// Its work, one unit per scalar read and per token produced, is passed to <c>spend</c> before the scalar is consumed or
+/// the token produced, so a spend that refuses stops tokenizing before the work it would pay for.
 /// One instance tokenizes one text; it is not thread-safe.
 /// </summary>
-internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdentifierTokenKind>
+internal sealed class FlatIdentifierTokenizer(int maxRows, Action<long> spend) : Tokenizer<FlatIdentifierTokenKind>
 {
     private const int SeparatorsPerRow = 3;
-
-    /// <summary>Gets one unit per scalar read and per token produced.</summary>
-    public long WorkUnits { get; private set; }
 
     /// <summary>True for the kinds that end tokenization because the text is malformed or over a limit.</summary>
     public static bool IsInvalid(FlatIdentifierTokenKind kind) => kind >= FlatIdentifierTokenKind.StrayColon;
@@ -92,7 +91,7 @@ internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdent
                     break;
             }
 
-            WorkUnits++;
+            spend(1);
             yield return Result.Value(kind, Here(text, start), Here(text, offset));
             if (IsInvalid(kind))
             {
@@ -112,7 +111,7 @@ internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdent
         while (Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed) == OperationStatus.Done
             && rune.Value is not (FlatIdentifierSyntax.Colon or FlatIdentifierSyntax.RowSeparator))
         {
-            WorkUnits++;
+            spend(1);
             offset += consumed;
             rest = rest[consumed..];
         }

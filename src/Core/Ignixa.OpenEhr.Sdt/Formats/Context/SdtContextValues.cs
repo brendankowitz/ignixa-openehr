@@ -232,13 +232,18 @@ internal sealed class SdtContextValues
         };
     }
 
-    /// <summary>Parses compact identifier rows; a parser refusal keeps its fixed code, kind and span, at the field's property visit.</summary>
+    /// <summary>
+    /// Parses compact identifier rows, debiting the grammar's work as it reads, so a long list under a small work limit is
+    /// refused before its tokens and rows are built; a parser refusal keeps its fixed code, kind and span, at the field's
+    /// property visit.
+    /// </summary>
     private static List<DvIdentifier> Compact(SdtStagedContextField field, SdtValueScope scope)
     {
         SdtValueInput input = SdtValueInput.FromContext([field], SdtIssueCodes.RootPath, scope.Ledger);
         string text = SdtScalars.String(input, SdtValueShape.Bare, scope)!;
-        FlatIdentifierListParseResult parsed = FlatIdentifierListParser.Parse(text, scope.Options, out long work);
-        scope.Ledger.ChargeWork(work, field.Ordinal);
+        SdtLedger ledger = scope.Ledger;
+        int ordinal = field.Ordinal;
+        FlatIdentifierListParseResult parsed = FlatIdentifierListParser.Parse(text, scope.Options, units => ledger.ChargeWork(units, ordinal));
         if (parsed.List is not { } list)
         {
             throw SdtRefusals.AtField(parsed.Issue!, field.Ordinal);

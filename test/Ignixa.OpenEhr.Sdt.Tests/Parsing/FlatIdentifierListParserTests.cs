@@ -165,7 +165,8 @@ public class FlatIdentifierListParserTests
     {
         long[] work = [.. Enumerable.Range(1, 200).Select(count =>
         {
-            FlatIdentifierListParser.Parse(Rows(count), null, out long workUnits).IsSuccess.ShouldBeTrue();
+            long workUnits = 0;
+            FlatIdentifierListParser.Parse(Rows(count), null, units => workUnits += units).IsSuccess.ShouldBeTrue();
             return workUnits;
         })];
 

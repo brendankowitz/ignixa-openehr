@@ -18,26 +18,28 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 /// Predictive token grammar of a compact identifier list (see <see cref="FlatIdentifierSyntax"/>):
 /// <c>row { ";" row } EOF</c>, <c>row = component "::" component "::" requiredId "::" component</c>. Committed like
 /// <see cref="FlatKeyGrammar"/>: one-token decisions, an explicit row loop, the first unusable token ends the parse with
-/// one positioned issue. One instance parses one text; it is not thread-safe.
+/// one positioned issue. One unit of work per token consumed is passed to <c>spend</c> before the token is taken, so a
+/// spend that refuses stops the parse before the rows it would pay for are built. One instance parses one text; it is
+/// not thread-safe.
 /// </summary>
 internal sealed class FlatIdentifierGrammar
 {
     private static readonly TokenListParser<K, Lexeme>[] Terminals = [.. Enum.GetValues<K>().Select(kind => Match.EqualTo(kind))];
 
     private readonly int _end;
+    private readonly Action<long> _spend;
     private readonly TokenListParser<K, FlatIdentifierRow> _row;
     private readonly TokenListParser<K, FlatIdentifierList> _list;
 
     /// <param name="end">The length of the text: where end-of-input issues point.</param>
-    public FlatIdentifierGrammar(int end)
+    /// <param name="spend">Debits work units; a refusal it throws ends the parse.</param>
+    public FlatIdentifierGrammar(int end, Action<long> spend)
     {
         _end = end;
+        _spend = spend;
         _row = Row;
         _list = List;
     }
-
-    /// <summary>Gets one unit per token consumed.</summary>
-    public long WorkUnits { get; private set; }
 
     /// <summary>Parses a whole list.</summary>
     /// <exception cref="FlatParseAbortedException">The text is malformed; carries the one issue.</exception>
@@ -113,13 +115,13 @@ internal sealed class FlatIdentifierGrammar
 
     private TokenList<K> Take(K kind, TokenList<K> input)
     {
+        _spend(1);
         TokenListParserResult<K, Lexeme> result = Terminals[(int)kind](input);
         if (!result.HasValue)
         {
             throw new UnreachableException("The identifier list grammar consumed a token it had not peeked.");
         }
 
-        WorkUnits++;
         return result.Remainder;
     }
 

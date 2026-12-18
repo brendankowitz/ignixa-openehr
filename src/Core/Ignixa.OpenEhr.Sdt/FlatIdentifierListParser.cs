@@ -26,22 +26,25 @@ public static class FlatIdentifierListParser
     /// <param name="options">Limits; <see langword="null"/> uses the defaults.</param>
     /// <returns>The list, or the one issue that refused it.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is <see langword="null"/>.</exception>
-    public static FlatIdentifierListParseResult Parse(string text, SdtFormatOptions? options = null) => Parse(text, options, out _);
+    public static FlatIdentifierListParseResult Parse(string text, SdtFormatOptions? options = null) => Parse(text, options, static _ => { });
 
-    /// <summary>As <see cref="Parse(string, SdtFormatOptions?)"/>, also reporting the work units spent (tokens and characters read).</summary>
-    internal static FlatIdentifierListParseResult Parse(string text, SdtFormatOptions? options, out long workUnits)
+    /// <summary>
+    /// As <see cref="Parse(string, SdtFormatOptions?)"/>, passing each unit of work (a character read, a token produced
+    /// or consumed) to <paramref name="spend"/> before it is done. A refusal <paramref name="spend"/> throws propagates
+    /// unchanged and ends the parse before the tokens and rows it would pay for are built.
+    /// </summary>
+    internal static FlatIdentifierListParseResult Parse(string text, SdtFormatOptions? options, Action<long> spend)
     {
         ArgumentNullException.ThrowIfNull(text);
         options ??= SdtFormatOptions.Default;
-        workUnits = 0;
         int overflow = ValueLimitOffset(text, options.MaxValueBytes);
         if (overflow >= 0)
         {
             return new FlatIdentifierListParseResult(SdtIssueCodes.LimitExceeded(SdtIssueCodes.ValueLimit, new SdtSpan(overflow, text.Length - overflow)));
         }
 
-        var tokenizer = new FlatIdentifierTokenizer(options.MaxArrayLength);
-        var grammar = new FlatIdentifierGrammar(text.Length);
+        var tokenizer = new FlatIdentifierTokenizer(options.MaxArrayLength, spend);
+        var grammar = new FlatIdentifierGrammar(text.Length, spend);
         try
         {
             return new FlatIdentifierListParseResult(grammar.Parse(tokenizer.Tokenize(text)));
@@ -49,10 +52,6 @@ public static class FlatIdentifierListParser
         catch (FlatParseAbortedException aborted)
         {
             return new FlatIdentifierListParseResult(aborted.Issue);
-        }
-        finally
-        {
-            workUnits = tokenizer.WorkUnits + grammar.WorkUnits;
         }
     }
 

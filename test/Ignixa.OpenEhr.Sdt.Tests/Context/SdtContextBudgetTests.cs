@@ -92,6 +92,32 @@ public class SdtContextBudgetTests
         return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 
+    /// <summary>A document whose one context participation carries <paramref name="rows"/> compact identifier rows.</summary>
+    private static string Identifiers(int rows)
+    {
+        string list = string.Join(';', Enumerable.Repeat("i::a::x::t", rows));
+        return $$"""
+            { "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/time": "{{SdtContextCompositionTests.Time}}",
+              "ctx/participation_function:0": "f", "ctx/participation_name:0": "A", "ctx/participation_identifiers:0": "{{list}}",
+              {{SdtContextCompositionTests.ActionField}} }
+            """;
+    }
+
+    /// <summary>
+    /// The refusal of resolving <paramref name="flat"/>'s context and creating its defaults under <paramref name="maxWorkUnits"/>,
+    /// and the bytes this thread allocates doing so; staging is done beforehand, outside the measurement.
+    /// </summary>
+    private static (SdtIssue Issue, long Allocated) ResolveRefusal(string flat, int maxWorkUnits)
+    {
+        var options = new SdtFormatOptions { MaxWorkUnits = maxWorkUnits, Clock = new CountingClock(ContextHarness.Now) };
+        using JsonDocument document = JsonDocument.Parse(flat);
+        SdtStagingResult staged = SdtStaging.Flat(document.RootElement, ContextTemplates.Action, options);
+        staged.IsSuccess.ShouldBeTrue();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SdtIssue issue = Should.Throw<SdtRefusalException>(() => Materialize(SdtContextResolver.Resolve(staged.Document, staged.Ledger), staged.Ledger)).Issue;
+        return (issue, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     [Fact]
     public void GivenExplicitLinksOnManyActionsAndManyContextLinks_WhenResolved_ThenAllocationGrowsWithTheirSumNotTheirProduct()
     {
@@ -154,6 +180,34 @@ public class SdtContextBudgetTests
         refusal.Code.ShouldBe("text-limit");
         staged.Ledger.Text.ShouldBeLessThanOrEqualTo(options.MaxTextCharacters);
         allocated.ShouldBeLessThan(target.Length * sizeof(char));
+    }
+
+    [Fact]
+    public void GivenCompactIdentifiers_WhenResolvedAtTheMeasuredWorkAndOneLess_ThenOnlyTheSmallerIsRefused()
+    {
+        string flat = Identifiers(100);
+        long need = Run(flat).Ledger!.Work;
+
+        Run(flat, new SdtFormatOptions { MaxWorkUnits = (int)need }).Issue.ShouldBeNull();
+        Run(flat, new SdtFormatOptions { MaxWorkUnits = (int)need - 1 }).Issue.ShouldNotBeNull().Code.ShouldBe("work-limit");
+    }
+
+    /// <summary>
+    /// The compact identifier grammar is paid for as it reads: under a work limit just past what a one-row list needs,
+    /// a long list is refused while it is tokenized, so doubling its rows grows the refusal's allocation only by the
+    /// decoded value itself (two bytes per UTF-16 unit), never by its tokens or rows.
+    /// </summary>
+    [Fact]
+    public void GivenCompactIdentifiersUnderATinyWorkLimit_WhenResolved_ThenWorkLimitBeforeTheRowsAreMaterialized()
+    {
+        int limit = (int)Run(Identifiers(1)).Ledger!.Work + 1000;
+        (SdtIssue warm, _) = ResolveRefusal(Identifiers(2000), limit);
+        (SdtIssue single, long singleBytes) = ResolveRefusal(Identifiers(2000), limit);
+        (SdtIssue doubled, long doubledBytes) = ResolveRefusal(Identifiers(4000), limit);
+
+        (warm.Code, single.Code, doubled.Code).ShouldBe(("work-limit", "work-limit", "work-limit"));
+        long decoded = (Identifiers(4000).Length - Identifiers(2000).Length) * sizeof(char);
+        (doubledBytes - singleBytes).ShouldBeLessThan(2 * decoded, $"n: {singleBytes} B, 2n: {doubledBytes} B, decoded growth {decoded} B");
     }
 
     [Fact]
