@@ -44,8 +44,9 @@ namespace Ignixa.OpenEhr.FhirConnect.Writing;
 /// rule (e): a <c>where()</c> path of more than <see cref="MaxWherePathNames"/> names.
 /// </para>
 /// <para>
-/// Messages carry a source-relative position (also for <see cref="ParseChunks"/>) and never the input text. Each call
-/// owns its tokens and parser and runs under <see cref="CultureNeutral"/>, so calls are independent and thread-safe.
+/// Messages carry a source-relative position (also for <see cref="ParseChunks"/>) and never the input text. Each
+/// synchronous call owns its tokens, cursor and ASTs and runs under <see cref="CultureNeutral"/>. Only the published
+/// grammar objects are reused, on the thread that created them.
 /// </para>
 /// </remarks>
 internal sealed class PublishedFhirPathParser
@@ -59,9 +60,16 @@ internal sealed class PublishedFhirPathParser
 
     private const string FhirNamespace = "FHIR.";
 
+    // Both 0.6.108 factories build a tokenizer; the parser holds configuration and builds a new AST per invocation.
+    // Keep these synchronous engines thread-local without retaining any adapter invocation's source or cursor.
+    [ThreadStatic]
+    private static Func<string, Result<TokenList<FhirPathTokenKind>>>? _publishedTokenizer;
+
+    [ThreadStatic]
+    private static IgnixaFhirPathParser? _publishedParser;
+
     private readonly string _text;
     private readonly List<Lexeme> _lexemes;
-    private readonly IgnixaFhirPathParser _parser = new(preserveTrivia: false);
     private int _index;
 
     private PublishedFhirPathParser(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
@@ -112,8 +120,9 @@ internal sealed class PublishedFhirPathParser
         return steps;
     }
 
-    // One tokenizer per call: the published tokenizer with trivia, so spaces are tokens the dialect can position.
-    private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() => FhirPathTokenizer.CreateWithTrivia().TryTokenize;
+    // Include trivia so spaces are tokens the dialect can position.
+    private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() =>
+        _publishedTokenizer ??= FhirPathTokenizer.CreateWithTrivia().TryTokenize;
 
     private static (List<PathStep> Steps, string? Error) Run(
         string text,
@@ -658,7 +667,11 @@ internal sealed class PublishedFhirPathParser
         return PathStep.Where(names, _text[(start + from)..(start + digits.RawPosition + digits.Length)]);
     }
 
-    private Expression? ReadStep(int start, int end) => _parser.TryParse(_text[start..end], out var tree, out _) ? tree : null;
+    private Expression? ReadStep(int start, int end)
+    {
+        var parser = _publishedParser ??= new IgnixaFhirPathParser(preserveTrivia: false);
+        return parser.TryParse(_text[start..end], out var tree, out _) ? tree : null;
+    }
 
     private static UnreachableException Mismatch(int start) =>
         new($"the published FHIRPath parser does not read the matched step at position {start} as its shape");
