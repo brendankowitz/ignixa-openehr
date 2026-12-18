@@ -116,7 +116,9 @@ version id has no receipt (every receipt key names a version) and so no associat
 stands for both, no version digest arises from it, and only the resource rule applies, through that ordinary
 versionless provenance (a candidate and an owner as above) as well as, for a Patient, through a subject link. A
 re-ingest of it, with or without a version id, is refused once the purge that removes its last owner writes the
-resource digest, and allowed while another owner survives. So, exactly: no resource digest is written while, at
+resource digest. While another owner survives the purge writes no resource digest, so nothing is refused resource-wide,
+but a retry naming a version whose committed receipt a purge removed is still refused by that version's digest. So,
+exactly: no resource digest is written while, at
 purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link of the source survives the purge; and
 none is ever removed, so an owner created later does not lift it. Surviving data without such an owner does not hold its
 source back: when one contribution under one receipt created two compositions and one is purged, the receipt goes with
