@@ -19,8 +19,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Construction;
 /// An object no route reaches (the web template retains only what fields can address) is admitted only where the
 /// operational template itself admits it, and its subtree is checked against what admitted it:
 /// <list type="bullet">
-/// <item>the child constraint of its node id and RM type, whose identity it keeps, and below it that constraint's
-/// attributes (internal references resolved);</item>
+/// <item>the one child constraint of its node id and RM type, whose identity it keeps, and below it that constraint's
+/// attributes (internal references resolved); same-id children no route told apart by name refuse it;</item>
 /// <item>an archetype slot whose include and exclude assertions admit its archetype id (only the
 /// <c>archetype_id/value matches {/pattern/}</c> form, which template validation evaluates; any other is
 /// <c>unsupported-template</c>);</item>
@@ -264,7 +264,8 @@ internal sealed class SdtFragmentRoutes(SdtRouteMatch match, OperationalTemplate
         {
             if (node.Effective is not ArchetypeSlot && (node.NodeId == locatable.ArchetypeNodeId || node.UseSite.NodeId == locatable.ArchetypeNodeId) && Conforms(info, node.Effective.RmTypeName))
             {
-                same ??= node;
+                // Same-id children no route told apart by name: which constraint, if any, admits it is unknown.
+                same = same is null ? node : throw refuse.Off(path);
             }
         }
 

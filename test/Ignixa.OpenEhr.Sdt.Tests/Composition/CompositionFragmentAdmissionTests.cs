@@ -41,6 +41,11 @@ public class CompositionFragmentAdmissionTests
     /// <summary>The admin entry's tree holds only the slot <c>at0003</c>, so no route passes the tree.</summary>
     private static WebTemplate Unrouted { get; } = Generate(OptXml.Multiple("items", OptXml.Slot("CLUSTER", "at0003", Includes, Excludes)));
 
+    /// <summary>The admin entry's tree holds two text elements <c>at0002</c> told apart by their names, First and Second.</summary>
+    private static WebTemplate Siblings { get; } = Generate(OptXml.Multiple(
+        "items",
+        OptXml.Element("at0002", attributes: OptXml.NameList(false, "First")) + OptXml.Element("at0002", attributes: OptXml.NameList(false, "Second"))));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -221,6 +226,45 @@ public class CompositionFragmentAdmissionTests
         (refusal.Code, refusal.Path).ShouldBe(("template-mismatch", "/content[0]/data/items[1]"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnElementNamedLikeNeitherOfItsSameIdSiblings_WhenWritten_ThenUnrepresentable(bool structured)
+    {
+        // The tree's name forces the admin entry's fragment; the element matches no sibling by name.
+        Rm.Composition composition = SiblingComposition();
+        Tree(composition).Items!.Add(new Element { ArchetypeNodeId = "at0002", Name = new DvText { Value = "Third" }, Value = new DvText { Value = "c" } });
+
+        WriteRefusal(Siblings, composition, structured)
+            .ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/content[0]/data/items[2]"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenAnElementNamedLikeNeitherOfItsSameIdSiblings_WhenRead_ThenTemplateMismatch(bool structured)
+    {
+        Rm.Composition composition = SiblingComposition();
+        JsonObject document = JsonNode.Parse(structured ? WriteStructured(Siblings, composition) : WriteFlat(Siblings, composition))!.AsObject();
+        RawFragment(document)["data"]!["items"]!.AsArray().Add(JsonNode.Parse(
+            """{ "_type": "ELEMENT", "archetype_node_id": "at0002", "name": { "_type": "DV_TEXT", "value": "Third" }, "value": { "_type": "DV_TEXT", "value": "c" } }"""));
+
+        SdtIssue refusal = Read(Siblings, document, structured).Refused();
+
+        (refusal.Code, refusal.Path).ShouldBe(("template-mismatch", "/content[0]/data/items[2]"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenSameIdSiblingsInAFragment_WhenRoundTripped_ThenEachKeepsItsName(bool structured)
+    {
+        Rm.Composition composition = SiblingComposition();
+
+        RoundTrip(Siblings, composition, structured);
+        Tree(composition).Items!.Select(item => item.Name!.Value).ShouldBe(["First", "Second"]);
+    }
+
     private static WebTemplate Generate(string treeItems) =>
         WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Composition(OptXml.Root(
             "ADMIN_ENTRY",
@@ -237,6 +281,23 @@ public class CompositionFragmentAdmissionTests
             { {{Base}}, "{{template.Tree.Id}}/category|code": "433", "{{template.Tree.Id}}/category|value": "event", "{{template.Tree.Id}}/category|terminology": "openehr",
               "{{text}}": "Some text" }
             """).Accepted();
+    }
+
+    /// <summary>
+    /// The admin entry of <see cref="Siblings"/> with both elements, read from fields, whose tree then takes a name no
+    /// field carries, so the entry is written as its whole fragment.
+    /// </summary>
+    private static Rm.Composition SiblingComposition()
+    {
+        WebTemplate template = Siblings;
+        string[] keys = [.. template.Tree.SelfAndDescendants().Where(node => node.Kind == WebTemplateNodeKind.ElementValue).Select(node => NestedClusters.Key(template, node))];
+        keys.Length.ShouldBe(2);
+        Rm.Composition composition = ReadFlat(template, $$"""
+            { {{Base}}, "{{template.Tree.Id}}/category|code": "433", "{{template.Tree.Id}}/category|value": "event", "{{template.Tree.Id}}/category|terminology": "openehr",
+              "{{keys[0]}}": "a", "{{keys[1]}}": "b" }
+            """).Accepted();
+        Tree(composition).Name = new DvText { Value = "Renamed tree" };
+        return composition;
     }
 
     /// <summary>The admin entry of <see cref="Unrouted"/> holding <paramref name="item"/>, read from its fragment.</summary>
