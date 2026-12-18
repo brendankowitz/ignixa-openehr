@@ -15,7 +15,6 @@ public sealed class OpenEhrAcceptTests
     private const string Xml = "application/xml";
 
     [Theory]
-    [InlineData("")]
     [InlineData("broken application/json")]
     [InlineData("""broken "quote\", application/json, end" """)]
     [InlineData("application/json;q =0.8")]
@@ -44,6 +43,8 @@ public sealed class OpenEhrAcceptTests
 
     [Theory]
     [InlineData(null, null, true, true, Json)]
+    [InlineData("", null, true, true, Json)]
+    [InlineData("", "application/xml", false, true, Xml)]
     [InlineData("broken application/json, application/xml;q=0.5", null, false, true, Xml)]
     [InlineData("application/json;q = 0.9, application/xml;q=0.5", null, false, true, Xml)]
     [InlineData("""broken "quote\", application/json, end", application/xml;q=0.5""", null, false, true, Xml)]

@@ -14,7 +14,7 @@ public static class OpenEhrAccept
 {
     /// <summary>
     /// Returns whether <paramref name="request"/> accepts <paramref name="mediaType"/>: true without an <c>Accept</c>
-    /// header; otherwise the most specific valid matching range decides, and q=0 means "not acceptable". Ranges with
+    /// header or with an empty one; otherwise the most specific valid matching range decides, and q=0 means "not acceptable". Ranges with
     /// invalid or repeated q parameters are ignored, as are parameters other than q.
     /// </summary>
     public static bool Allows(HttpRequest request, string mediaType)
@@ -22,12 +22,13 @@ public static class OpenEhrAccept
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrEmpty(mediaType);
 
-        return !request.Headers.TryGetValue(HeaderNames.Accept, out var accept) || Preference(ParseRanges(accept), mediaType).Quality > 0;
+        var accept = request.Headers.Accept;
+        return accept.All(string.IsNullOrEmpty) || Preference(ParseRanges(accept), mediaType).Quality > 0;
     }
 
     /// <summary>
     /// Selects the representation of <paramref name="produced"/> that <paramref name="request"/> prefers, or null when it
-    /// accepts none. Without an <c>Accept</c> header the first is selected. Otherwise each media type is weighted as
+    /// accepts none. With an absent or empty <c>Accept</c> header the first is selected. Otherwise each media type is weighted as
     /// <see cref="Allows"/> does (the most specific matching range gives its quality), and the highest quality wins, then
     /// the more specific range that gave it (so <c>application/xml, */*</c> selects XML over JSON), then the order of
     /// <paramref name="produced"/>, which is the server's preference.
@@ -37,7 +38,8 @@ public static class OpenEhrAccept
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(produced);
 
-        if (!request.Headers.TryGetValue(HeaderNames.Accept, out var accept))
+        var accept = request.Headers.Accept;
+        if (accept.All(string.IsNullOrEmpty))
         {
             return produced.Count == 0 ? null : produced[0];
         }
