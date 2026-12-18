@@ -16,11 +16,12 @@ namespace Ignixa.OpenEhr.Application.EhrDirectory;
 /// <remarks>
 /// The RM validator, which runs first, already requires each folder's name to have a value that is not blank, and each
 /// item to be an OBJECT_REF with a namespace and a type that are not blank and a well-formed id; what an item refers to is
-/// not checked (it may name something outside this server, and a COMPOSITION it names may be deleted later). On top of
-/// that, a folder's name contains no <c>/</c>, the sub-folders of one folder have ordinally distinct names, and no entry of
-/// a folder's <c>folders</c> or <c>items</c> is missing, so a <c>path</c> of names separated by <c>/</c> names at most one
-/// folder. The bounds come from <see cref="DirectoryGuardrailOptions"/>, and every FOLDER's content errors, the RM
-/// validator's included, are listed up to <see cref="MaxErrors"/>.
+/// not checked (it may name something outside this server, and a COMPOSITION it names may be deleted later). A missing
+/// (null) entry of a folder's <c>folders</c> or <c>items</c> has no canonical JSON form, so the copy refuses it before any
+/// rule runs. On top of that, a folder's name contains no <c>/</c> and the sub-folders of one folder have ordinally
+/// distinct names, so a <c>path</c> of names separated by <c>/</c> names at most one folder. The bounds come from
+/// <see cref="DirectoryGuardrailOptions"/>, and every FOLDER's content errors, the RM validator's included, are listed up
+/// to <see cref="MaxErrors"/>.
 /// </remarks>
 internal sealed class DirectoryRules
 {
@@ -46,7 +47,7 @@ internal sealed class DirectoryRules
     /// Checks the bounds of <paramref name="root"/>, the caller's object, before anything copies or serialises it: returns
     /// the fixed sentence of the first bound broken, or null. The walk visits at most the bound's number of folders and
     /// counts sub-folders before it visits them, so its cost is bounded whatever the object holds (a FOLDER that contains
-    /// itself included). A missing (null) sub-folder counts as a folder here and is reported by <see cref="CheckStructure"/>.
+    /// itself included). A missing (null) sub-folder counts as a folder here; the copy refuses it afterwards.
     /// </summary>
     public string? CheckBounds(Folder root)
     {
@@ -104,7 +105,6 @@ internal sealed class DirectoryRules
                 errors.Add($"{entry.Path}/name/value: A folder name must not contain '/'.");
             }
 
-            CheckItems(entry.Folder.Items, entry.Path, errors);
             CheckChildren(entry.Folder.Folders, entry.Path, errors, pending);
         }
     }
@@ -148,19 +148,9 @@ internal sealed class DirectoryRules
         return current;
     }
 
-    private static void CheckItems(List<ObjectRef>? items, string path, List<string> errors)
-    {
-        for (int i = 0; i < (items?.Count ?? 0); i++)
-        {
-            if (items![i] is null)
-            {
-                errors.Add(string.Create(CultureInfo.InvariantCulture, $"{path}/items[{i}]: The item is missing."));
-            }
-        }
-    }
-
     // Sibling names are compared as given (ordinal), so two that differ only in case or spacing are distinct. The children
-    // are pushed in reverse, so they are popped, and their errors listed, in document order.
+    // are pushed in reverse, so they are popped, and their errors listed, in document order. The copy came from canonical
+    // JSON, which has no missing (null) entries: a FOLDER with one is refused before these rules run.
     private static void CheckChildren(
         List<Folder>? children, string path, List<string> errors, Stack<(Folder Folder, string Path)> pending)
     {
@@ -172,23 +162,16 @@ internal sealed class DirectoryRules
         HashSet<string> names = new(StringComparer.Ordinal);
         for (int i = 0; i < children.Count; i++)
         {
-            string at = string.Create(CultureInfo.InvariantCulture, $"{path}/folders[{i}]");
-            if (children[i] is not { } child)
+            if (children[i].Name?.Value is { } name && !names.Add(name))
             {
-                errors.Add($"{at}: The folder is missing.");
-            }
-            else if (child.Name?.Value is { } name && !names.Add(name))
-            {
-                errors.Add($"{at}/name/value: Another folder of the same parent folder has this name.");
+                errors.Add(string.Create(
+                    CultureInfo.InvariantCulture, $"{path}/folders[{i}]/name/value: Another folder of the same parent folder has this name."));
             }
         }
 
         for (int i = children.Count - 1; i >= 0; i--)
         {
-            if (children[i] is { } child)
-            {
-                pending.Push((child, string.Create(CultureInfo.InvariantCulture, $"{path}/folders[{i}]")));
-            }
+            pending.Push((children[i], string.Create(CultureInfo.InvariantCulture, $"{path}/folders[{i}]")));
         }
     }
 }

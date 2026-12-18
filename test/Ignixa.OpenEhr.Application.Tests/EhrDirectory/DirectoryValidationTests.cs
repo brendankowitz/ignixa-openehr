@@ -67,8 +67,10 @@ public sealed class DirectoryValidationTests
         OpenEhrResult<VersionView> missingFolder = await _directory.CreateAsync(ehr.EhrId, withMissingFolder);
         OpenEhrResult<VersionView> missingItem = await _directory.CreateAsync(ehr.EhrId, withMissingItem);
 
-        missingFolder.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/folders[1]");
-        missingItem.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldStartWith("/items[1]");
+        missingFolder.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/folders[1]: the content cannot be represented in canonical JSON."]);
+        missingItem.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors
+            .ShouldBe(["/items[1]: the content cannot be represented in canonical JSON."]);
         (await _directory.App.Store.GetDirectoryUidAsync(DirectoryHarness.Tenant, ehr.EhrId, CancellationToken.None)).ShouldBeNull();
     }
 
