@@ -42,18 +42,23 @@ public sealed class SqlServerStoredQueryStoreContractTests(SqlServerContractData
     {
         OpenEhrStoreSet stores = await database.AllocateStoresAsync();
         IStoredQueryStore queries = stores.StoredQueries.ShouldNotBeNull();
-        foreach (string name in (string[])["a_b", "axb", "a-b", "a_b.c"])
+        foreach (string name in (string[])["a_b", "axb", "a-b", "a_b.c", "a_b::a_b"])
         {
             await queries.AddAsync(stores.Tenant1, Record(name, "1.0.0"), CancellationToken.None);
         }
 
         // '_', '%' and '[' are not LIKE wildcards here: "a_" selects only names that begin with those two characters.
         (await queries.ListAsync(stores.Tenant1, "a_", CancellationToken.None))
-            .Select(record => record.Name.Value).ShouldBe(["a_b", "a_b.c"]);
+            .Select(record => record.Name.Value).ShouldBe(["a_b", "a_b.c", "a_b::a_b"]);
         (await queries.ListAsync(stores.Tenant1, "a%", CancellationToken.None)).ShouldBeEmpty();
         (await queries.ListAsync(stores.Tenant1, "a[x-z]b", CancellationToken.None)).ShouldBeEmpty();
+
+        // SQL string comparison pads with spaces, so a pattern with trailing spaces would equal the unpadded name
+        // without the byte-length guard.
         (await queries.ListAsync(stores.Tenant1, "a_b ", CancellationToken.None)).ShouldBeEmpty();
-        (await queries.ListAsync(stores.Tenant1, "a_b ::a_b", CancellationToken.None)).ShouldBeEmpty();
+        (await queries.ListAsync(stores.Tenant1, "a_b::a_b", CancellationToken.None))
+            .Select(record => record.Name.Value).ShouldBe(["a_b::a_b"]);
+        (await queries.ListAsync(stores.Tenant1, "a_b::a_b ", CancellationToken.None)).ShouldBeEmpty();
     }
 
     private static StoredQueryRecord Record(string name, string version, string q = "SELECT e/ehr_id/value FROM EHR e") =>
