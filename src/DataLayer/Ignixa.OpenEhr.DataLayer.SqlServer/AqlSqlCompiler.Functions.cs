@@ -20,7 +20,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// use), or a boolean. An argument of the wrong type, a NULL literal or a date-time parameter is refused by name. A
 /// path argument is read as the call's type, so a stored value of another type, like a missing one, is NULL and so
 /// is the call. Arguments are let-bound (<c>(SELECT body FROM (SELECT arg AS x0, ...) AS q)</c>) wherever the body
-/// reads them more than once, so the statement grows linearly with nesting rather than exponentially.
+/// reads them more than once, so the emitted statement grows linearly with nesting. SQL Server may still inline a
+/// let-bound column at every reference while optimizing, so the work it does grows with the product of those reads
+/// along each nesting path; <see cref="ArgumentReads"/> states them and <see cref="AqlSqlShapeBudget"/> bounds the product.
 /// </para>
 /// <para>
 /// Strings count Unicode code points: lengths, positions and substrings use a supplementary-character collation, and
@@ -172,6 +174,32 @@ internal sealed partial class AqlSqlCompiler
 
     private static bool IsInstantClock(AqlFunctionCall call) => call.Function is AqlFunction.Now or AqlFunction.CurrentDateTime;
 
+    /// <summary>
+    /// How many times the SQL of <paramref name="call"/> reads argument <paramref name="index"/> once SQL Server inlines
+    /// its let-bound columns, including those of the derived tables inside the body (POSITION's <c>p.i</c>, bounded
+    /// SUBSTRING's <c>m.s</c> and <c>m.e</c>). Keep it in step with the bodies in <see cref="Call"/>: the shape budget
+    /// multiplies these counts along each nesting path, and an undercount lets a nested call past it.
+    /// </summary>
+    internal static int ArgumentReads(AqlFunctionCall call, int index) => call.Function switch
+    {
+        AqlFunction.Length or AqlFunction.Abs => 1,
+        AqlFunction.Contains => index == 0 ? 2 : 5,
+        AqlFunction.Position => index == 0 ? 6 : 4,
+        AqlFunction.Substring when call.Arguments.Length == 3 => index switch { 0 => 3, 1 => 15, _ => 6 },
+        AqlFunction.Substring => index == 0 ? 3 : 5,
+        AqlFunction.Concat => call.Arguments.Length == 1 ? 1 : 2,
+
+        // The separator is read once for the NULL test and once between each pair of values.
+        AqlFunction.ConcatWs => index == 0 ? call.Arguments.Length - 1 : 2,
+        AqlFunction.Mod or AqlFunction.Ceil or AqlFunction.Floor => 3,
+
+        // ROUND's digits are bound once as a parameter; with 18 or more, or -21 or fewer, places the number is read once.
+        AqlFunction.Round => index == 0 ? 3 : 1,
+
+        // The clocks take no arguments; TERMINOLOGY is refused when it lowers.
+        _ => 1,
+    };
+
     /// <summary>Lowers one call; each function has its own explicit arm, so no function is emitted as another.</summary>
     private Typed Call(AqlFunctionCall call)
     {
@@ -250,7 +278,7 @@ internal sealed partial class AqlSqlCompiler
         {
             AqlScalar.TextValue value => new(Text(value.Value), FunctionType.Text),
             AqlScalar.NumberValue number => new(Decimal(number.Value), FunctionType.Number),
-            AqlScalar.BooleanValue boolean => new(boolean.Value ? "1" : "0", FunctionType.Boolean),
+            AqlScalar.BooleanValue boolean => new(Bit(boolean.Value), FunctionType.Boolean),
             _ => throw new AqlNotSupportedException(
                 $"{operand} is a date-time; {where} takes text or numbers. Compare a date-time path with it directly instead."),
         };

@@ -1660,7 +1660,7 @@ internal sealed partial class AqlSqlCompiler
         AqlStringLiteral text => Text(text.Value),
         AqlIntegerLiteral integer => AddParameter(n => SqlParameters.BigInt(n, integer.Value)),
         AqlRealLiteral real => Decimal(((AqlScalar.NumberValue)AqlScalar.FromLiteral(real)).Value),
-        AqlBooleanLiteral boolean => AddParameter(n => new SqlParameter(n, SqlDbType.Bit) { Value = boolean.Value }),
+        AqlBooleanLiteral boolean => Bit(boolean.Value),
         AqlNullLiteral => AddParameter(n => SqlParameters.NVarCharMax(n, null)),
         _ => throw new AqlNotSupportedException($"The literal {literal} cannot be selected."),
     };
@@ -1804,6 +1804,8 @@ internal sealed partial class AqlSqlCompiler
     }
 
     private string Text(string value) => AddParameter(n => SqlParameters.NVarCharMax(n, value));
+
+    private string Bit(bool value) => AddParameter(n => new SqlParameter(n, SqlDbType.Bit) { Value = value });
 
     // Bound as a SqlDecimal already at scale 18: SqlClient rescales a System.Decimal in System.Decimal arithmetic,
     // which overflows for magnitudes of 1e10 and over, while every value in the domain fits decimal(38,18).

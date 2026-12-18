@@ -16,10 +16,15 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     // Calls nested inside calls. Each level adds a derived table to the statement.
     private const int MaxFunctionNesting = 8;
 
+    // Terms SQL Server may copy beyond the emitted ones when it inlines let-bound arguments. Fixed: every CONCAT chain
+    // within the default term budget fits, and the multiplying shapes (POSITION and SUBSTRING alternated) stop at three levels.
+    private const int MaxRepeatedTerms = 2048;
+
     private int _containmentLeft = options.MaxContainmentNodes;
     private int _joinsLeft = options.MaxJoinUnits;
     private int _termsLeft = options.MaxPredicateTerms;
     private int _projectedLeft = options.MaxProjectedPaths;
+    private int _repeatedLeft = MaxRepeatedTerms;
 
     public void Check(AqlQuery query, CancellationToken cancellationToken)
     {
@@ -128,16 +133,30 @@ internal sealed class AqlSqlShapeBudget(SqlServerAqlOptions options)
     /// <see cref="MaxFunctionNesting"/>, and each path argument's steps as join work. A selected call's path arguments
     /// are also projected, so each spends a projected path.
     /// </summary>
+    /// <remarks>
+    /// The emitted SQL holds each argument once, but SQL Server may inline a let-bound argument at every place the
+    /// body reads it, so a nested call is evaluated as often as the product of
+    /// <see cref="AqlSqlCompiler.ArgumentReads"/> along its path from the outermost call. Each nested call spends its
+    /// terms once per copy beyond the first against <see cref="MaxRepeatedTerms"/>. The outermost call counts as one
+    /// copy: the two or three times its result is read are a constant factor of what the term budget already bounds.
+    /// A CONCAT_WS separator is read between every pair of values, a factor no constant bounds, so it cannot be a call.
+    /// </remarks>
     private void CheckOperand(AqlOperand operand, bool projected, CancellationToken cancellationToken) =>
-        Walk(
-            operand,
+        Walk<(AqlOperand Node, long Copies)>(
+            (operand, 1),
             node =>
             {
-                switch (node)
+                switch (node.Node)
                 {
+                    case AqlFunctionCall { Function: AqlFunction.ConcatWs, Arguments: [AqlFunctionCall, ..] }:
+                        throw new AqlNotSupportedException(
+                            "A CONCAT_WS separator must be a literal, a parameter or a path, not a function call: it is repeated "
+                            + "between every pair of values. Pass the separator as a parameter instead.");
                     case AqlFunctionCall call:
                         Spend(ref _termsLeft, 1L + call.Arguments.Length, "predicate terms");
-                        return call.Arguments;
+                        Spend(ref _repeatedLeft, (node.Copies - 1) * (1L + call.Arguments.Length), "repeated function terms");
+                        return [.. call.Arguments.Select((argument, i) =>
+                            (argument, node.Copies * AqlSqlCompiler.ArgumentReads(call, i)))];
                     case AqlIdentifiedPath path:
                         if (projected)
                         {

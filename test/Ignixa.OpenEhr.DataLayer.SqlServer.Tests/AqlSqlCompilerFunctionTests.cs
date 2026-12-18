@@ -73,7 +73,7 @@ public sealed class AqlSqlCompilerFunctionTests
     }
 
     [Fact]
-    public void GivenNestedFunctionsThatReuseTheirArguments_WhenCompiling_ThenTheStatementGrowsLinearly()
+    public void GivenNestedFunctionsThatReuseTheirArguments_WhenCompiling_ThenTheEmittedStatementGrowsLinearly()
     {
         int Length(int depth)
         {
@@ -86,12 +86,96 @@ public sealed class AqlSqlCompilerFunctionTests
             return Compile($"SELECT {expression} FROM EHR e CONTAINS COMPOSITION c CONTAINS OBSERVATION o[{BloodPressure}]").Sql.Length;
         }
 
-        int two = Length(1);
-        int four = Length(2);
-        int eight = Length(4);
+        int one = Length(1);
+        int two = Length(2);
+        int three = Length(3);
 
-        // Linear growth doubles the increment when the depth step doubles; argument duplication would square it.
-        (eight - four).ShouldBeLessThan(3 * (four - two));
+        // Each level emits its arguments once, so each adds about the same text; copying them would triple the step.
+        (three - two).ShouldBeLessThan(2 * (two - one));
+    }
+
+    [Theory]
+    [InlineData("SELECT CONCAT_WS(CONCAT('a', 'b'), c/name/value, 'x')" + FromC)]
+    [InlineData("SELECT CONCAT_WS(SUBSTRING(c/name/value, 1, 1), c/name/value, 'x')" + FromC)]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE CONCAT_WS(CURRENT_DATE(), 'a', 'b') = 'x'")]
+    [InlineData("SELECT LENGTH(CONCAT_WS(CONCAT('a', 'b'), 'c', 'd'))" + FromC)]
+    public void GivenACallAsTheConcatWsSeparator_WhenCompiling_ThenItIsRefusedByName(string statement)
+    {
+        AqlNotSupportedException error = Should.Throw<AqlNotSupportedException>(() => Compile(statement));
+
+        error.Message.ShouldContain("CONCAT_WS");
+        error.Message.ShouldContain("separator");
+    }
+
+    [Theory]
+    [InlineData("SELECT CONCAT_WS('-', CONCAT('a', 'b'), c/name/value)" + FromC)]
+    [InlineData("SELECT CONCAT_WS($sep, c/name/value, SUBSTRING(c/name/value, 1, 1))" + FromC)]
+    [InlineData("SELECT CONCAT_WS(c/name/value, CONCAT('a', 'b'), 'x')" + FromC)]
+    [InlineData("SELECT c/name/value" + FromC + " WHERE CONCAT_WS('/', c/name/value, 'x', SUBSTRING('yz', 1, 1)) = 'x'")]
+    public void GivenALiteralParameterOrPathConcatWsSeparator_WhenCompiling_ThenCallsInTheOtherArgumentsAreAdmitted(string statement)
+    {
+        Compile(statement, new Dictionary<string, object?> { ["sep"] = "-" }).Sql.ShouldNotBeNullOrEmpty();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public void GivenConcatNestedToTheFunctionNestingLimit_WhenCompiling_ThenItIsAdmitted(int extraArguments)
+    {
+        // Eight levels of seven arguments spend exactly the default 64 predicate terms, so any CONCAT chain the term
+        // budget admits also fits the repetition budget.
+        string tail = string.Concat(Enumerable.Repeat(", 'x'", extraArguments));
+        string expression = "'x'";
+        for (int i = 0; i < 8; i++)
+        {
+            expression = $"CONCAT({expression}{tail})";
+        }
+
+        Compile($"SELECT {expression}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+
+        // The comparison itself is one more term.
+        Compile("SELECT c/name/value" + FromC + $" WHERE {expression} = 'x'", options: new SqlServerAqlOptions { MaxPredicateTerms = 65 })
+            .Sql.ShouldNotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public void GivenCallsWhoseArgumentsAreReadManyTimes_WhenNestedFourDeep_ThenTheRepetitionBudgetRefusesThem()
+    {
+        // POSITION reads its first argument six times and SUBSTRING its start fifteen times once SQL Server inlines
+        // their let-bound columns, so alternating them multiplies the work by 90 every two levels.
+        static string Chain(int calls)
+        {
+            string expression = calls % 2 == 1 ? "POSITION('a', c/name/value)" : "SUBSTRING(c/name/value, 1, 1)";
+            for (int level = calls - 1; level >= 1; level--)
+            {
+                expression = level % 2 == 1
+                    ? $"POSITION({expression}, c/name/value)"
+                    : $"SUBSTRING(c/name/value, {expression}, 1)";
+            }
+
+            return expression;
+        }
+
+        Compile($"SELECT {Chain(3)}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Chain(4)}" + FromC))
+            .Message.ShouldContain("repeated function terms");
+        Should.Throw<AqlNotSupportedException>(() => Compile("SELECT c/name/value" + FromC + $" WHERE {Chain(4)} = 1"))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("$flag", true)]
+    public void GivenABooleanComparedWithABooleanFunction_WhenCompiling_ThenItIsBoundAsABit(string operand, bool expected)
+    {
+        CompiledAqlQuery compiled = Compile(
+            "SELECT c/name/value" + FromC + $" WHERE CONTAINS(c/name/value, 'a') = {operand}",
+            new Dictionary<string, object?> { ["flag"] = true });
+
+        SqlParameter bit = compiled.Parameters.Single(p => p.SqlDbType == System.Data.SqlDbType.Bit);
+        bit.Value.ShouldBe(expected);
+        compiled.Sql.ShouldContain(bit.ParameterName + " AS r");
     }
 
     [Theory]

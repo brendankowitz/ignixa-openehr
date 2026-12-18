@@ -58,9 +58,9 @@ internal static class EhrScopedAqlCases
         new("WHERE-local optional chain", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, Systolic + " > 100"),
         new("NOT EXISTS optional chain", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, "NOT EXISTS " + Systolic),
         new("correlated AND", "SELECT c/name/value", "COMPOSITION c CONTAINS " + Bp, Systolic + " > 100 AND " + Diastolic + " > 60"),
-        new("COUNT", "SELECT COUNT(*)", "COMPOSITION c CONTAINS " + Bp,         Systolic + " >= 100", Serial: false),
-                new("DISTINCT", "SELECT DISTINCT c/name/value", "COMPOSITION c", Serial: false),
-                new("all versions", "SELECT v/uid/value, c/name/value", "VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c", Serial: false),
+        new("COUNT", "SELECT COUNT(*)", "COMPOSITION c CONTAINS " + Bp, Systolic + " >= 100", Serial: false),
+        new("DISTINCT", "SELECT DISTINCT c/name/value", "COMPOSITION c", Serial: false),
+        new("all versions", "SELECT v/uid/value, c/name/value", "VERSION v[ALL_VERSIONS] CONTAINS COMPOSITION c", Serial: false),
         new("versioned object", "SELECT o/uid/value, v/uid/value", "VERSIONED_OBJECT o CONTAINS VERSION v CONTAINS COMPOSITION c"),
         new(
             "anonymous version and uid test",

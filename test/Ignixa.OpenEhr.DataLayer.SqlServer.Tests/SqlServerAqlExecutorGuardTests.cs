@@ -104,6 +104,25 @@ public sealed class SqlServerAqlExecutorGuardTests
     }
 
     [Fact]
+    public void GivenTheExpressionServicesLimitError_WhenClassifying_ThenItIsAFixedNotSupportedReason()
+    {
+        string? reason = SqlServerAqlExecutor.DescribeQueryLimit(8632);
+
+        reason.ShouldNotBeNull();
+        reason.ShouldContain("too complex");
+        reason.ShouldNotContain("8632");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(245)]
+    [InlineData(1205)]
+    [InlineData(8623)]
+    [InlineData(-2)]
+    public void GivenAnyOtherSqlError_WhenClassifying_ThenItIsNotALimit(int errorNumber) =>
+        SqlServerAqlExecutor.DescribeQueryLimit(errorNumber).ShouldBeNull();
+
+    [Fact]
     public async Task GivenDefaultTenant_WhenExecuting_ThenThrowsWithoutResolving()
     {
         await Should.ThrowAsync<ArgumentException>(() => ExecuteAsync("SELECT c/name/value FROM EHR e CONTAINS COMPOSITION c", tenant: default(TenantId)));
