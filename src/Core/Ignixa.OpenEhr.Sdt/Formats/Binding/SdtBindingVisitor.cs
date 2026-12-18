@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 /// <summary>
 /// Binds one parsed key to the web template (design section 3): the root (the template id, or the root archetype's
 /// term, one spelling per document), then each segment as a final child by exact id with its index discipline, an
-/// allowlisted <c>_</c> attribute, or the start of a value's descriptor-owned sub-path; finally the suffixes. Under the
+/// allowlisted <c>_</c> attribute, or the start of a value's descriptor-owned sub-path, which must follow the closed
+/// table of <see cref="SdtValueTails"/>; finally the suffixes. Under the
 /// archetype-term root only, the read-only aliases apply: root <c>start_time</c>, <c>setting</c> and
 /// <c>_participation:i</c> address the context, and <c>base2</c> addresses the second of two generated same-named
 /// siblings. The visitor is stateless and folds an immutable <see cref="SdtBindingState"/> through the key.
@@ -31,10 +32,6 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
     private const string ElementType = "ELEMENT";
 
     private static readonly FrozenSet<string> CodedParts = FrozenSet.Create(StringComparer.Ordinal, "code", "value", "terminology", "preferred_term");
-
-    /// <summary>Sub-paths the value descriptors repeat with <c>:i</c>; a sole STRUCTURED item of one of them is index 0.</summary>
-    private static readonly FrozenSet<string> RepeatedTails = FrozenSet.Create(
-        StringComparer.Ordinal, "_mapping", "_other_reference_ranges", "_identifier", "originating_system_item_id", "feeder_system_item_id");
 
     private SdtBindingVisitor()
     {
@@ -169,6 +166,14 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
         }
 
         WebTemplateNode node = state.Node;
+        if (node.Kind == WebTemplateNodeKind.ElementChoice && SdtRmAttributes.Resolve(segment.Name, ElementType) is not null)
+        {
+            // Design section 3: element metadata spelled on a retained choice belongs to the parent element, the choice's
+            // own occurrence parent, so it meets the element's other metadata and its null-flavour check.
+            state = state with { Occurrence = state.Occurrence!.Parent };
+            node = state.Node;
+        }
+
         RmAttributeInfo? attribute = node.Kind == WebTemplateNodeKind.ElementChoice ? null : SdtRmAttributes.Resolve(segment.Name, MetadataOwner(node));
         if (attribute is not null)
         {
@@ -186,6 +191,7 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
                 AttributeIndex = index,
                 AttributeSpan = segment.Span,
                 AttributeIndexSpan = segment.IndexSpan ?? new SdtSpan(segment.Span.End, 0),
+                TailType = SdtRmAttributes.SubPathOf(segment.Name),
             };
         }
 
@@ -196,6 +202,7 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
                 Phase = SdtBindingPhase.Tail,
                 Target = node.Kind == WebTemplateNodeKind.ElementValue ? SdtBoundTarget.Value : SdtBoundTarget.Occurrence,
                 TailStart = state.Part - 1,
+                TailType = SdtValueTails.Of(node.RmType),
             };
         }
 
@@ -293,7 +300,11 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
     private static SdtBindingState Bound(SdtBindingState state, SdtFieldAddress address, SdtValueBranch branch = SdtValueBranch.Either) =>
         state with { Bound = new SdtBoundField(state.Field, state.Occurrence, state.Target, address, branch, state.History, state.AttributeIndexSpan) };
 
-    /// <summary>The descriptor-owned sub-path; a sole STRUCTURED item of a sub-path that does not repeat has no index.</summary>
+    /// <summary>
+    /// The descriptor-owned sub-path, walked through <see cref="SdtValueTails"/>' closed table: a segment it does not list
+    /// below the type reached so far is an unknown field, a repeated segment requires an index and a single one refuses it
+    /// (a sole STRUCTURED item of a single segment has none).
+    /// </summary>
     private static ImmutableArray<SdtFieldStep> Tail(FlatCompositionKey key, SdtBindingState state)
     {
         if (state.TailStart < 0)
@@ -303,12 +314,20 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
 
         state.Context.Ledger.ChargeWork(key.Segments.Length - state.TailStart, state.Ordinal);
         var tail = ImmutableArray.CreateBuilder<SdtFieldStep>(key.Segments.Length - state.TailStart);
+        SdtTailType? type = state.TailType;
         for (int position = state.TailStart; position < key.Segments.Length; position++)
         {
             FlatSegment segment = key.Segments[position];
+            SdtBindingState at = state with { Part = position + 1 };
+            if (type is not { } owner || !SdtValueTails.TryStep(owner, segment, out SdtTailType reached, out bool repeats))
+            {
+                throw at.Refuse(SdtIssueCodes.UnknownKey, SdtIssueCodes.UnknownKeyMessage, SdtIssueKind.Segment, segment.Span);
+            }
+
             bool implied = state.Field.IsIndexImplied(position);
-            int? index = implied && segment.Index == 0 && !RepeatedTails.Contains(segment.IsRmAttribute ? "_" + segment.Name : segment.Name) ? null : segment.Index;
+            int? index = repeats ? Required(segment, at) : Prohibited(segment, implied, at);
             tail.Add(new SdtFieldStep(segment.Name, segment.IsRmAttribute, index, implied, segment.Span, state.Field.OrdinalOf(position + 1)));
+            type = reached;
         }
 
         return tail.MoveToImmutable();

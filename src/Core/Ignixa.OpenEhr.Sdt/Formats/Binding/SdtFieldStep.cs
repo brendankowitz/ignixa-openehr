@@ -9,8 +9,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 
 /// <summary>
 /// One segment of a field below the part of the key that binding resolves: an RM sub-path that the value descriptors
-/// own (<c>_normal_range/lower</c>, <c>_participation:0/relationship</c>, <c>_mapping:0/target</c>). Binding keeps it as
-/// spelled; the descriptors decide whether it exists.
+/// own (<c>_normal_range/lower</c>, <c>_participation:0/relationship</c>, <c>_mapping:0/target</c>). Binding checks it
+/// against the closed table of <see cref="SdtValueTails"/> and keeps it as spelled; the descriptors check its suffixes and value.
 /// </summary>
 /// <param name="Name">The name as supplied, without its <c>_</c> marker.</param>
 /// <param name="IsRmAttribute">True for an <c>_</c> segment.</param>

@@ -51,6 +51,9 @@ internal sealed record SdtBindingState(SdtContext Context, SdtTemplateIndex Inde
     /// <summary>Gets the zero-based segment where the descriptor-owned sub-path starts, or -1.</summary>
     public int TailStart { get; init; } = -1;
 
+    /// <summary>Gets the type the sub-path starts from, or <see langword="null"/> when no segment may follow the bound part.</summary>
+    public SdtTailType? TailType { get; init; }
+
     /// <summary>Gets the bound composition field, once the key is complete.</summary>
     public SdtBoundField? Bound { get; init; }
 

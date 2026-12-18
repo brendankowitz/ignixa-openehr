@@ -12,8 +12,8 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 /// The explicit allowlist of <c>_</c> RM attribute segments on structural owners (design section 3, RM access surface):
 /// each spelling names one registered attribute of one owner class, and is verified against
 /// <see cref="RmTypeRegistry"/> for the owner's actual type. This is not general attribute access: names outside the
-/// list (<c>_archetype_node_id</c>, <c>_items</c>, <c>_data</c>, ...) are unknown fields. The sub-paths of data values
-/// and helper objects belong to the value descriptors, not to this list.
+/// list (<c>_archetype_node_id</c>, <c>_items</c>, <c>_data</c>, ...) are unknown fields. Which segments may follow an
+/// attribute or a value is <see cref="SdtValueTails"/>' closed table, not this list.
 /// </summary>
 internal static class SdtRmAttributes
 {
@@ -28,27 +28,33 @@ internal static class SdtRmAttributes
 
     private const string IntervalEvent = "INTERVAL_EVENT";
 
-    private static readonly FrozenDictionary<string, (string Owner, string Attribute)> Allowlist = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+    /// <summary>
+    /// Each spelling's owner class, registered attribute and the type its descriptor-owned sub-path starts from, or
+    /// <see langword="null"/> for a leaf that takes suffixes only. Identifiers, times, the string location, references and
+    /// the null flavour and reason are leaves; <c>_name</c> is text, so it takes the text sub-paths (mappings, language,
+    /// encoding) a coded name may carry.
+    /// </summary>
+    private static readonly FrozenDictionary<string, (string Owner, string Attribute, string? SubPath)> Allowlist = new Dictionary<string, (string, string, string?)>(StringComparer.Ordinal)
     {
-        ["uid"] = ("LOCATABLE", "uid"),
-        ["link"] = ("LOCATABLE", "links"),
-        ["feeder_audit"] = ("LOCATABLE", "feeder_audit"),
-        ["name"] = ("LOCATABLE", "name"),
-        [ArchetypeDetails] = ("LOCATABLE", ArchetypeDetails),
-        ["end_time"] = ("EVENT_CONTEXT", "end_time"),
-        ["location"] = ("EVENT_CONTEXT", "location"),
-        ["health_care_facility"] = ("EVENT_CONTEXT", "health_care_facility"),
-        ["participation"] = ("EVENT_CONTEXT", "participations"),
-        ["provider"] = ("ENTRY", "provider"),
-        ["other_participation"] = ("ENTRY", "other_participations"),
-        ["work_flow_id"] = ("ENTRY", "workflow_id"),
-        ["guideline_id"] = ("CARE_ENTRY", "guideline_id"),
-        ["expiry_time"] = ("INSTRUCTION", "expiry_time"),
-        ["wf_definition"] = ("INSTRUCTION", "wf_definition"),
-        ["reason"] = ("ISM_TRANSITION", "reason"),
-        ["instruction_details"] = ("ACTION", "instruction_details"),
-        [NullFlavour] = ("ELEMENT", NullFlavour),
-        ["null_reason"] = ("ELEMENT", "null_reason"),
+        ["uid"] = ("LOCATABLE", "uid", null),
+        ["link"] = ("LOCATABLE", "links", null),
+        ["feeder_audit"] = ("LOCATABLE", "feeder_audit", "FEEDER_AUDIT"),
+        ["name"] = ("LOCATABLE", "name", "DV_TEXT"),
+        [ArchetypeDetails] = ("LOCATABLE", ArchetypeDetails, null),
+        ["end_time"] = ("EVENT_CONTEXT", "end_time", null),
+        ["location"] = ("EVENT_CONTEXT", "location", null),
+        ["health_care_facility"] = ("EVENT_CONTEXT", "health_care_facility", "PARTY_IDENTIFIED"),
+        ["participation"] = ("EVENT_CONTEXT", "participations", "PARTICIPATION"),
+        ["provider"] = ("ENTRY", "provider", "PARTY_PROXY"),
+        ["other_participation"] = ("ENTRY", "other_participations", "PARTICIPATION"),
+        ["work_flow_id"] = ("ENTRY", "workflow_id", null),
+        ["guideline_id"] = ("CARE_ENTRY", "guideline_id", null),
+        ["expiry_time"] = ("INSTRUCTION", "expiry_time", null),
+        ["wf_definition"] = ("INSTRUCTION", "wf_definition", "DV_PARSABLE"),
+        ["reason"] = ("ISM_TRANSITION", "reason", "DV_TEXT"),
+        ["instruction_details"] = ("ACTION", "instruction_details", null),
+        [NullFlavour] = ("ELEMENT", NullFlavour, null),
+        ["null_reason"] = ("ELEMENT", "null_reason", null),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> StructuralTypes = FrozenSet.Create(StringComparer.Ordinal, "EVENT_CONTEXT", "ISM_TRANSITION", "INSTRUCTION_DETAILS");
@@ -58,10 +64,19 @@ internal static class SdtRmAttributes
     /// <paramref name="ownerRmType"/>, or <see langword="null"/> when the spelling is not allowlisted for that owner.
     /// </summary>
     public static RmAttributeInfo? Resolve(string spelling, string ownerRmType) =>
-        Allowlist.TryGetValue(spelling, out (string Owner, string Attribute) entry)
+        Allowlist.TryGetValue(spelling, out (string Owner, string Attribute, string? SubPath) entry)
         && RmTypeRegistry.TryGet(ownerRmType, out RmTypeInfo? owner)
         && owner.Conforms(entry.Owner)
             ? owner.FindAttribute(entry.Attribute)
+            : null;
+
+    /// <summary>
+    /// Returns the type the sub-path below allowlisted <paramref name="spelling"/> starts from, or <see langword="null"/>
+    /// when the attribute is a leaf (no segment may follow it).
+    /// </summary>
+    public static SdtTailType? SubPathOf(string spelling) =>
+        Allowlist.TryGetValue(spelling, out (string Owner, string Attribute, string? SubPath) entry) && entry.SubPath is { } type
+            ? SdtValueTails.Of(type)
             : null;
 
     /// <summary>
