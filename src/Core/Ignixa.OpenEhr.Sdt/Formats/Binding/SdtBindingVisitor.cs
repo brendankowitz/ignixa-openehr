@@ -77,7 +77,7 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
             throw (context with { Part = 1 }).Refuse(SdtIssueCodes.InvalidRaw, SdtIssueCodes.InvalidRawMessage, SdtIssueKind.Suffix, key.Suffixes[0].Span);
         }
 
-        return context with { ContextField = new SdtStagedContextField(field.Name, index, key.Suffixes, context.Field.Value, context.Field.Ordinal) };
+        return context with { ContextField = SdtStagedContextField.Create(field.Name, index, key.Suffixes, context.Field.Value, context.Field.Ordinal, context.Context.Ledger) };
     }
 
     public SdtBindingState VisitSegment(FlatSegment segment, SdtBindingState context)
@@ -225,7 +225,7 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
             SdtBindingPhase.Nodes when IsStructural(state.Node) => Bound(state, StructureSlot(key, state, raw)),
             SdtBindingPhase.Nodes => ValueSlot(state, suffixes, raw),
             SdtBindingPhase.Attribute => Bound(state, AttributeSlot(key, state, suffixes, raw)),
-            _ => Bound(state, new SdtFieldAddress(null, null, Tail(key, state), suffixes, raw)),
+            _ => Bound(state, Address(state, null, null, Tail(key, state), suffixes, raw)),
         };
     }
 
@@ -246,12 +246,12 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
     {
         if (raw)
         {
-            return new SdtFieldAddress(null, null, [], [], isRaw: true);
+            return Address(state, null, null, [], [], isRaw: true);
         }
 
         if (key.Suffixes is [{ Name: SdtRmAttributes.SampleCount, Index: null }] && SdtRmAttributes.SampleCountOf(state.Node.RmType) is { } sampleCount)
         {
-            return new SdtFieldAddress(sampleCount.Name, null, [], [], isRaw: false);
+            return Address(state, sampleCount.Name, null, [], [], isRaw: false);
         }
 
         throw key.Suffixes.IsEmpty
@@ -282,7 +282,7 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
 
         SdtValueBranch branch = merged ? Classify(suffixes, raw) : SdtValueBranch.Either;
         SdtBoundTarget target = node.Kind == WebTemplateNodeKind.ElementValue ? SdtBoundTarget.Value : SdtBoundTarget.Occurrence;
-        return Bound(state with { Target = target }, new SdtFieldAddress(null, null, [], suffixes, raw), branch);
+        return Bound(state with { Target = target }, Address(state, null, null, [], suffixes, raw), branch);
     }
 
     private static SdtFieldAddress AttributeSlot(FlatCompositionKey key, SdtBindingState state, ImmutableArray<FlatSuffix> suffixes, bool raw)
@@ -294,8 +294,11 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
                 SdtIssueCodes.UnknownKey, SdtIssueCodes.UnknownKeyMessage, SdtIssueKind.Segment, state.AttributeSpan);
         }
 
-        return new SdtFieldAddress(state.Attribute, state.AttributeIndex, tail, suffixes, raw);
+        return Address(state, state.Attribute, state.AttributeIndex, tail, suffixes, raw);
     }
+
+    private static SdtFieldAddress Address(SdtBindingState state, string? attribute, int? attributeIndex, ImmutableArray<SdtFieldStep> tail, ImmutableArray<FlatSuffix> suffixes, bool isRaw) =>
+        SdtFieldAddress.Create(attribute, attributeIndex, tail, suffixes, isRaw, state.Context.Ledger, state.Field.Ordinal);
 
     private static SdtBindingState Bound(SdtBindingState state, SdtFieldAddress address, SdtValueBranch branch = SdtValueBranch.Either) =>
         state with { Bound = new SdtBoundField(state.Field, state.Occurrence, state.Target, address, branch, state.History, state.AttributeIndexSpan) };

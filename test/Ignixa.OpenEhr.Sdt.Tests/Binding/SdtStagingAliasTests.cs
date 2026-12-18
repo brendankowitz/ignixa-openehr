@@ -3,6 +3,8 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
+using Ignixa.OpenEhr.Sdt.Formats.Binding;
 using static Ignixa.OpenEhr.Sdt.Tests.Binding.Staged;
 
 namespace Ignixa.OpenEhr.Sdt.Tests.Binding;
@@ -100,6 +102,19 @@ public class SdtStagingAliasTests
     public void GivenSiblingsWhoseIdsAreLiteral_WhenSpelledWithATrailingTwo_ThenUnknownKey() =>
         FlatRefusal(Siblings("Minimal", "Other"), """{ "inline/minimal2/text": "t" }""")
             .ShouldBe(Issue("unknown-key", "Unknown field.", "/", SdtIssueKind.Segment, (7, 8), 0));
+
+    [Fact]
+    public void GivenTemplateWhoseRootTermSpellsItsId_WhenStaged_ThenTheRootIsTheTemplateIdAndAliasesAreOff()
+    {
+        // Blood Pressure's root term "Blood Pressure" generates "blood_pressure", its template id: one spelling is both
+        // roots, so a document cannot opt into the EHRbase aliases by its root and is read as the template-id root.
+        WebTemplate bloodPressure = WebTemplateTrees.Generate(OptFixtures.BloodPressure);
+        using JsonDocument document = JsonDocument.Parse("""{ "blood_pressure/context/start_time": "2026-12-18T10:00:00Z" }""");
+
+        SdtStaging.Flat(document.RootElement, bloodPressure).Document!.UsesArchetypeRoot.ShouldBeFalse();
+        FlatRefusal(bloodPressure, """{ "blood_pressure/start_time": "2026-12-18T10:00:00Z" }""")
+            .ShouldBe(Issue("unknown-key", "Unknown field.", "/", SdtIssueKind.Segment, (15, 10), 0));
+    }
 
     /// <summary>A composition whose content holds one cluster per name, each with a text element.</summary>
     private static WebTemplate Siblings(params string[] names) =>

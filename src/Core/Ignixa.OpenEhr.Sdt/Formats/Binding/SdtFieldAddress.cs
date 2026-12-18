@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Ignixa.OpenEhr.Sdt.Ast;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 
@@ -17,19 +18,16 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 /// </summary>
 internal sealed class SdtFieldAddress
 {
-    /// <param name="attribute">The registered RM attribute, or <see langword="null"/> for the object's own value.</param>
-    /// <param name="attributeIndex">The attribute's list index, for a container attribute.</param>
-    /// <param name="tail">The descriptor-owned sub-path below the object or attribute.</param>
-    /// <param name="suffixes">The suffixes, after normalization; never <c>|raw</c>.</param>
-    /// <param name="isRaw">True for a canonical fragment.</param>
-    public SdtFieldAddress(string? attribute, int? attributeIndex, ImmutableArray<SdtFieldStep> tail, ImmutableArray<FlatSuffix> suffixes, bool isRaw)
+    private const string RawSuffix = "|raw";
+
+    private SdtFieldAddress(string? attribute, int? attributeIndex, ImmutableArray<SdtFieldStep> tail, ImmutableArray<FlatSuffix> suffixes, bool isRaw, int keyLength)
     {
         Attribute = attribute;
         AttributeIndex = attributeIndex;
         Tail = tail;
         Suffixes = suffixes;
         IsRaw = isRaw;
-        var builder = new StringBuilder();
+        var builder = new StringBuilder(keyLength);
         if (attribute is not null)
         {
             builder.Append(attribute);
@@ -47,7 +45,7 @@ internal sealed class SdtFieldAddress
         Prefix = builder.ToString();
         if (isRaw)
         {
-            builder.Append("|raw");
+            builder.Append(RawSuffix);
         }
 
         foreach (FlatSuffix suffix in suffixes)
@@ -79,10 +77,53 @@ internal sealed class SdtFieldAddress
     /// <summary>Gets the slot, such as <c>links:0|type</c> or <c>|magnitude</c>; equal keys are the same slot.</summary>
     public string Key { get; }
 
-    /// <summary>True when this address lies at or below <paramref name="prefix"/>.</summary>
-    public bool IsWithin(string prefix) =>
-        prefix.Length == 0
-        || (Prefix.StartsWith(prefix, StringComparison.Ordinal) && (Prefix.Length == prefix.Length || Prefix[prefix.Length] == '/'));
+    /// <summary>
+    /// Returns the address, its <see cref="Prefix"/> and <see cref="Key"/> charged to <paramref name="ledger"/> as text
+    /// before either string is built (<c>text-limit</c>).
+    /// </summary>
+    /// <param name="attribute">The registered RM attribute, or <see langword="null"/> for the object's own value.</param>
+    /// <param name="attributeIndex">The attribute's list index, for a container attribute.</param>
+    /// <param name="tail">The descriptor-owned sub-path below the object or attribute.</param>
+    /// <param name="suffixes">The suffixes, after normalization; never <c>|raw</c>.</param>
+    /// <param name="isRaw">True for a canonical fragment.</param>
+    /// <param name="ledger">The operation's budget.</param>
+    /// <param name="ordinal">The property visit of the field.</param>
+    public static SdtFieldAddress Create(
+        string? attribute, int? attributeIndex, ImmutableArray<SdtFieldStep> tail, ImmutableArray<FlatSuffix> suffixes, bool isRaw, SdtLedger ledger, int ordinal)
+    {
+        long prefixLength = (attribute?.Length ?? 0) + IndexLength(attributeIndex);
+        foreach (SdtFieldStep step in tail)
+        {
+            prefixLength += 1 + (step.IsRmAttribute ? 1 : 0) + step.Name.Length + IndexLength(step.Index);
+        }
+
+        long keyLength = prefixLength + (isRaw ? RawSuffix.Length : 0);
+        foreach (FlatSuffix suffix in suffixes)
+        {
+            keyLength += 1 + suffix.Name.Length + IndexLength(suffix.Index);
+        }
+
+        ledger.ChargeText(prefixLength + keyLength, ordinal);
+        return new SdtFieldAddress(attribute, attributeIndex, tail, suffixes, isRaw, (int)keyLength);
+    }
 
     public override string ToString() => Key;
+
+    /// <summary>The length of <c>:i</c> for <paramref name="index"/>, or zero without one.</summary>
+    internal static int IndexLength(int? index)
+    {
+        if (index is not { } value)
+        {
+            return 0;
+        }
+
+        int digits = 1;
+        while (value >= 10)
+        {
+            value /= 10;
+            digits++;
+        }
+
+        return 1 + digits;
+    }
 }

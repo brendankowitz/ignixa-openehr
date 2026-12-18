@@ -23,6 +23,8 @@ internal sealed class SdtTemplateIndex
 
     private readonly SdtContext _context;
     private readonly Dictionary<WebTemplateNode, Dictionary<string, int>> _positions = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<WebTemplateNode, Dictionary<string, WebTemplateNode>> _attributeChildren = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<WebTemplateNode, (WebTemplateRouteStep? Step, bool IsAmbiguous)> _histories = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<WebTemplateNode, Dictionary<string, List<WebTemplateNode>>> _sameBase = new(ReferenceEqualityComparer.Instance);
 
     private SdtTemplateIndex(SdtContext context, string? archetypeRoot)
@@ -36,7 +38,7 @@ internal sealed class SdtTemplateIndex
 
     /// <summary>
     /// Gets the id of the root archetype's term in the template's default language (the EHRbase root spelling), or
-    /// <see langword="null"/> when the term is missing.
+    /// <see langword="null"/> when the term is missing or generates the template id itself.
     /// </summary>
     public string? ArchetypeRoot { get; }
 
@@ -60,6 +62,14 @@ internal sealed class SdtTemplateIndex
             archetypeRoot = WebTemplateIds.FromName(term);
         }
 
+        // When the root term generates the template id itself (Blood Pressure: "Blood Pressure" and "blood_pressure"),
+        // the one spelling cannot tell an EHRbase document from a native one. It is read as the template-id root, so the
+        // read-only aliases stay off: an alias then needs the explicit context path, and nothing native is reinterpreted.
+        if (archetypeRoot == context.Template.Tree.Id)
+        {
+            archetypeRoot = null;
+        }
+
         if (context.Template.Tree.Id == FlatContextPrefix || archetypeRoot == FlatContextPrefix)
         {
             throw Unsupported();
@@ -80,12 +90,28 @@ internal sealed class SdtTemplateIndex
 
     /// <summary>
     /// Returns the child the template generates for RM attribute <paramref name="attribute"/> of <paramref name="parent"/>
-    /// itself (a one-step route), so an <c>_</c> spelling of that attribute addresses the template's node.
+    /// itself (a one-step route), so an <c>_</c> spelling of that attribute addresses the template's node. The first such
+    /// child per attribute wins; the lookup is built once per parent.
     /// </summary>
     public WebTemplateNode? AttributeChild(WebTemplateNode parent, string attribute, int ordinal)
     {
-        _context.Ledger.ChargeWork(parent.Children.Count, ordinal);
-        return parent.Children.FirstOrDefault(child => child.Route is [{ } step] && step.Attribute == attribute);
+        _context.Ledger.ChargeWork(1, ordinal);
+        if (!_attributeChildren.TryGetValue(parent, out Dictionary<string, WebTemplateNode>? children))
+        {
+            _context.Ledger.ChargeWork(parent.Children.Count, ordinal);
+            children = new Dictionary<string, WebTemplateNode>(StringComparer.Ordinal);
+            foreach (WebTemplateNode child in parent.Children)
+            {
+                if (child.Route is [{ } step])
+                {
+                    children.TryAdd(step.Attribute, child);
+                }
+            }
+
+            _attributeChildren.Add(parent, children);
+        }
+
+        return children.GetValueOrDefault(attribute);
     }
 
     /// <summary>Returns the composition's <c>context</c> node, the target of the root context aliases, or <see langword="null"/>.</summary>
@@ -118,9 +144,25 @@ internal sealed class SdtTemplateIndex
 
     /// <summary>
     /// Returns the route step to the one history of <paramref name="observation"/>, taken from its children's routes when
-    /// any pass through it, else from the template; <see langword="null"/> when it has none, and a refusal when it has several.
+    /// any pass through it, else from the template; <see langword="null"/> when it has none, and a refusal when it has
+    /// several. Resolved once per observation.
     /// </summary>
     public WebTemplateRouteStep? History(WebTemplateNode observation, int ordinal, Func<SdtRefusalException> ambiguous)
+    {
+        _context.Ledger.ChargeWork(1, ordinal);
+        if (!_histories.TryGetValue(observation, out (WebTemplateRouteStep? Step, bool IsAmbiguous) history))
+        {
+            history = FindHistory(observation, ordinal);
+            _histories.Add(observation, history);
+        }
+
+        return history.IsAmbiguous ? throw ambiguous() : history.Step;
+    }
+
+    private static SdtRefusalException Unsupported() =>
+        SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
+
+    private (WebTemplateRouteStep? Step, bool IsAmbiguous) FindHistory(WebTemplateNode observation, int ordinal)
     {
         _context.Ledger.ChargeWork(observation.Children.Count, ordinal);
         WebTemplateRouteStep? found = null;
@@ -128,13 +170,18 @@ internal sealed class SdtTemplateIndex
         {
             if (child.Route is [{ Attribute: DataAttribute, RmType: HistoryType } step, ..])
             {
-                found = found is null || ReferenceEquals(found.UseSite, step.UseSite) ? step : throw ambiguous();
+                if (found is not null && !ReferenceEquals(found.UseSite, step.UseSite))
+                {
+                    return (null, true);
+                }
+
+                found = step;
             }
         }
 
         if (found is not null || observation.Route is not [.., { Effective: { } effective } owner])
         {
-            return found;
+            return (found, false);
         }
 
         CObject[] histories = [.. effective.Children.Where(attribute => attribute.RmAttributeName == DataAttribute)
@@ -142,14 +189,11 @@ internal sealed class SdtTemplateIndex
         _context.Ledger.ChargeWork(histories.Length, ordinal);
         return histories switch
         {
-            [] => null,
-            [var history] => new WebTemplateRouteStep(DataAttribute, effective.Children.First(attribute => attribute.Children.Contains(history)), history, history, owner.OwningRoot, history.NodeId),
-            _ => throw ambiguous(),
+            [] => (null, false),
+            [var history] => (new WebTemplateRouteStep(DataAttribute, effective.Children.First(attribute => attribute.Children.Contains(history)), history, history, owner.OwningRoot, history.NodeId), false),
+            _ => (null, true),
         };
     }
-
-    private static SdtRefusalException Unsupported() =>
-        SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
 
     private Dictionary<string, int> Positions(WebTemplateNode parent, int ordinal)
     {

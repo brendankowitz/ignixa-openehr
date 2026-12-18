@@ -47,7 +47,7 @@ internal sealed class SdtStagingDriver
         SdtBindingState bound = SdtBindingVisitor.Bind(field, _context, _index, _rootName);
         if (bound.ContextField is { } contextField)
         {
-            Ledger.ChargeText(contextField.Key.Length, field.Ordinal);
+            Ledger.ChargeWork(1 + SdtLedger.ScanUnits(contextField.Key.Length), field.Ordinal);
             if (!_contextFields.TryAdd(contextField.Key, contextField))
             {
                 throw SdtRefusals.Refuse(SdtIssueCodes.DuplicateField, SdtIssueCodes.DuplicateFieldMessage, field.Ordinal);

@@ -132,7 +132,7 @@ internal sealed class SdtStagingObject
     {
         SdtFieldAddress address = bound.Address;
         SdtField field = bound.Field;
-        driver.Ledger.ChargeText(address.Key.Length, field.Ordinal);
+        driver.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(address.Key.Length), field.Ordinal);
         if (_fields.ContainsKey(address.Key))
         {
             throw SdtRefusals.Refuse(SdtIssueCodes.DuplicateField, SdtIssueCodes.DuplicateFieldMessage, field.Ordinal, Path());
@@ -253,25 +253,59 @@ internal sealed class SdtStagingObject
 
     /// <summary>
     /// Refuses a fragment that overlaps another assignment: a fragment of the whole object beside any other field or
-    /// object below, or a fragment of an attribute or sub-path beside anything within it (<c>conflict</c>).
+    /// object below, or a fragment of an attribute or sub-path beside anything within it (<c>conflict</c>). Linear in the
+    /// fields' prefix lengths: each field looks up its own <c>/</c>-bounded prefixes in the set of fragment prefixes,
+    /// instead of every fragment scanning every field.
     /// </summary>
     private void CheckFragments(SdtStagingDriver driver)
     {
-        foreach (SdtStagedField raw in _fields.Values.Where(field => field.Address.IsRaw))
+        Dictionary<string, SdtStagedField>? fragments = null;
+        foreach (SdtStagedField field in _fields.Values)
         {
-            foreach (SdtStagedField other in _fields.Values)
+            if (field.Address.IsRaw)
             {
-                driver.Ledger.ChargeWork(1);
-                if (!ReferenceEquals(other, raw) && other.Address.IsWithin(raw.Address.Prefix))
-                {
-                    throw driver.Conflict(this, Math.Max(raw.Ordinal, other.Ordinal));
-                }
+                (fragments ??= new Dictionary<string, SdtStagedField>(StringComparer.Ordinal)).Add(field.Address.Prefix, field);
+            }
+        }
+
+        if (fragments is null)
+        {
+            return;
+        }
+
+        Dictionary<string, SdtStagedField>.AlternateLookup<ReadOnlySpan<char>> lookup = fragments.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (SdtStagedField field in _fields.Values)
+        {
+            CheckWithinFragment(field, lookup, driver);
+        }
+
+        if (fragments.TryGetValue(string.Empty, out SdtStagedField? whole) && _childList.Count > 0)
+        {
+            throw driver.Conflict(this, Math.Max(whole.Ordinal, _childList.Max(child => child.MaxOrdinal)));
+        }
+    }
+
+    /// <summary>Refuses <paramref name="field"/> when a fragment other than itself sits at one of its prefixes: empty, each <c>/</c> boundary, or whole.</summary>
+    private void CheckWithinFragment(SdtStagedField field, Dictionary<string, SdtStagedField>.AlternateLookup<ReadOnlySpan<char>> fragments, SdtStagingDriver driver)
+    {
+        ReadOnlySpan<char> prefix = field.Address.Prefix;
+        driver.Ledger.ChargeWork(SdtLedger.ScanUnits(prefix.Length));
+        int end = 0;
+        while (true)
+        {
+            driver.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(end));
+            if (fragments.TryGetValue(prefix[..end], out SdtStagedField? fragment) && !ReferenceEquals(fragment, field))
+            {
+                throw driver.Conflict(this, Math.Max(fragment.Ordinal, field.Ordinal));
             }
 
-            if (raw.Address.Prefix.Length == 0 && _childList.Count > 0)
+            if (end == prefix.Length)
             {
-                throw driver.Conflict(this, Math.Max(raw.Ordinal, _childList.Max(child => child.MaxOrdinal)));
+                return;
             }
+
+            int next = prefix[(end + 1)..].IndexOf('/');
+            end = next < 0 ? prefix.Length : end + 1 + next;
         }
     }
 

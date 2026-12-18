@@ -194,6 +194,35 @@ public class SdtFieldLimitTests
     }
 
     [Fact]
+    public void GivenDeeperSubPathBesideAFragment_WhenStaged_ThenWorkGrowsLinearlyWithDepth()
+    {
+        // Depths 5, 10 and 15 keep every charged string under 1 KiB, so ScanUnits' per-KiB rounding cannot add a step.
+        long[] work = [.. Enumerable.Range(1, 3).Select(step => Flat(Eva, DeepRange(step * 5), new SdtFormatOptions()).Ledger.Work)];
+
+        (work[2] - work[1]).ShouldBe(work[1] - work[0]);
+    }
+
+    [Fact]
+    public void GivenManyFragmentsOnOneValue_WhenStaged_ThenFragmentOverlapWorkHasNoQuadraticTerm()
+    {
+        const int Step = 100;
+        long[] work = [.. Enumerable.Range(1, 3).Select(step => Flat(Eva, Ranges(step * Step), new SdtFormatOptions()).Ledger.Work)];
+
+        // Linear terms cancel in the second difference; what remains is the n log n sort of the object's fields. A
+        // pairwise overlap check would add 2 * Step^2 = 20,000.
+        long secondDifference = work[2] - (2 * work[1]) + work[0];
+        secondDifference.ShouldBeLessThan(1_000);
+    }
+
+    [Fact]
+    public void GivenMoreRootChildren_WhenAttributeFieldsAreStaged_ThenOnlyAOneTimeIndexCostGrows()
+    {
+        static long Extra(int fields) => Flat(Clusters(20), Links(fields), new SdtFormatOptions()).Ledger.Work - Flat(Clusters(2), Links(fields), new SdtFormatOptions()).Ledger.Work;
+
+        Extra(20).ShouldBe(Extra(10));
+    }
+
+    [Fact]
     public void GivenHugeEscapedPropertyName_WhenStaged_ThenRefusedBeforeDecodingIt()
     {
         var options = new SdtFormatOptions { MaxKeyLength = 64 };
@@ -249,6 +278,31 @@ public class SdtFieldLimitTests
 
     private static string Many(int count) =>
         "{" + string.Join(',', Enumerable.Range(0, count).Select(index => $"\"sdt_inline.v1/box/many:{index}\":\"v\"")) + "}";
+
+    private const string Quantity = "obs_eva.en.v1/minimal_1:0/quantity";
+
+    private static WebTemplate Eva => WebTemplateTrees.Generate(ObsEva);
+
+    /// <summary>One quantity range bound <paramref name="depth"/> intervals deep, beside a fragment of another range of the same value.</summary>
+    private static string DeepRange(int depth) =>
+        $$"""{"{{Quantity}}/_normal_range/upper|raw":{"_type":"DV_QUANTITY"},"{{Quantity}}{{string.Concat(Enumerable.Repeat("/_normal_range/lower", depth))}}|magnitude":1}""";
+
+    /// <summary><paramref name="count"/> reference-range fragments of one quantity, each its own prefix of the value.</summary>
+    private static string Ranges(int count) =>
+        "{" + string.Join(',', Enumerable.Range(0, count).Select(index => $$"""
+            "{{Quantity}}/_other_reference_ranges:{{index}}|raw":{"_type":"REFERENCE_RANGE"}
+            """)) + "}";
+
+    private static string Links(int count) =>
+        "{" + string.Join(',', Enumerable.Range(0, count).Select(index => $"\"sdt_inline.v1/_link:{index}|type\":\"t\"")) + "}";
+
+    /// <summary>A composition whose content holds <paramref name="count"/> clusters, so its root has that many more children.</summary>
+    private static WebTemplate Clusters(int count) =>
+        WebTemplateGenerator.Generate(OptFixtures.Parse(OptXml.Composition(string.Concat(Enumerable.Range(0, count).Select(index => OptXml.Root(
+            "CLUSTER",
+            $"openEHR-EHR-CLUSTER.sibling_{index}.v1",
+            OptXml.Multiple("items", OptXml.Element("at0001")),
+            OptXml.Term("at0000", $"Cluster {index}") + OptXml.Term("at0001", "Text")))))));
 
     private static string EscapedName(int units) => "{\"" + string.Concat(Enumerable.Repeat("\\u0061", units)) + "\":\"a\"}";
 }
