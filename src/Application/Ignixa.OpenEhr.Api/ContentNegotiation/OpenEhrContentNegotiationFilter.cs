@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Headers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
@@ -13,7 +14,8 @@ namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 
 /// <summary>
 /// Enforces the endpoint's media types: 406 when no <c>Accept</c> range (with q &gt; 0) matches a produced type (not
-/// checked for an endpoint without representation), and 415 when a request body has a content type the endpoint does not
+/// checked for a response without representation on routes that opt out or require <c>return=representation</c>),
+/// and 415 when a request body has a content type the endpoint does not
 /// consume, or, for an endpoint that consumes nothing, any request body (<see cref="NoBodyAccepted"/>). Media type
 /// parameters are ignored. An endpoint that produces more than one media type answers with <c>Vary: Accept</c>, its
 /// negotiation errors included.
@@ -39,8 +41,10 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
             VaryByAccept(http.Response);
         }
 
-        // An endpoint without representation produces nothing to negotiate, so any Accept is fine.
-        if (mediaTypes.Produces.Count > 0 && !IsAcceptable(http.Request, mediaTypes.Produces))
+        bool negotiateAccept = mediaTypes.Produces.Count > 0
+            && (!mediaTypes.AcceptOnlyForReturnRepresentation
+                || OpenEhrPrefer.From(http.Request).Return == OpenEhrReturnPreference.Representation);
+        if (negotiateAccept && !IsAcceptable(http.Request, mediaTypes.Produces))
         {
             await OpenEhrErrors.WriteAsync(
                 http,

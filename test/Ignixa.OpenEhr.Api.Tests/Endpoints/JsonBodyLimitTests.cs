@@ -235,12 +235,4 @@ public sealed class JsonBodyLimitTests
         ifMatch is null
             ? client.SendJsonAsync(new HttpMethod(method), uri, body)
             : client.SendJsonAsync(new HttpMethod(method), uri, body, Header("If-Match", ifMatch));
-
-    // A stream whose length is unknown, so the client sends no Content-Length.
-    private sealed class UnknownLengthStream(byte[] bytes) : MemoryStream(bytes)
-    {
-        public override bool CanSeek => false;
-
-        public override long Length => throw new NotSupportedException();
-    }
 }
