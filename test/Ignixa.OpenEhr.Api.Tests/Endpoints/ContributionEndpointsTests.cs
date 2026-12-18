@@ -10,9 +10,18 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.EhrDirectory;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
+using Medino;
+using Microsoft.Extensions.DependencyInjection;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -29,8 +38,76 @@ public sealed class ContributionEndpointsTests
     private const string LaterCommit = "2026-04-02T10:30:00.500+00:00";
     private const string ContributionUid = "0826851c-c4c2-4d61-92b9-410fb8275ff0";
     private const string Secret = "Zq7Secret";
+    private const string DirectoryFolder = """
+        {"_type":"FOLDER","archetype_node_id":"at0000","name":{"_type":"DV_TEXT","value":"root"}}
+        """;
 
     private readonly ManualClock _clock = new(At(Commit));
+
+    [Theory]
+    [InlineData("application/json", false)]
+    [InlineData("application/json", true)]
+    [InlineData("application/xml", false)]
+    [InlineData("application/xml", true)]
+    public async Task GivenADirectoryContribution_WhenRead_ThenItReferencesTheCommittedFolderVersion(string mediaType, bool deleted)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        VersionView version = await CommitDirectoryVersionAsync(factory, Guid.Parse(ehrId), deleted);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{version.ContributionUid:D}", null, Header("Accept", mediaType));
+
+        string body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(mediaType);
+        if (mediaType == "application/json")
+        {
+            using JsonDocument document = JsonDocument.Parse(body);
+            JsonElement reference = document.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem();
+            reference.GetProperty("_type").GetString().ShouldBe("OBJECT_REF");
+            reference.GetProperty("type").GetString().ShouldBe("FOLDER");
+            reference.GetProperty("namespace").GetString().ShouldBe("local");
+            JsonElement id = reference.GetProperty("id");
+            id.GetProperty("_type").GetString().ShouldBe("OBJECT_VERSION_ID");
+            id.GetProperty("value").GetString().ShouldBe(version.Uid.Value);
+        }
+        else
+        {
+            XNamespace rm = OpenEhrXml.V2NamespaceUri;
+            XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
+            XElement root = XDocument.Parse(body).Root.ShouldNotBeNull();
+            root.Name.ShouldBe(rm + "contribution");
+            XElement reference = root.Elements(rm + "versions").ShouldHaveSingleItem();
+            reference.Element(rm + "type").ShouldNotBeNull().Value.ShouldBe("FOLDER");
+            reference.Element(rm + "namespace").ShouldNotBeNull().Value.ShouldBe("local");
+            XElement id = reference.Element(rm + "id").ShouldNotBeNull();
+            id.Attribute(xsi + "type").ShouldNotBeNull().Value.ShouldBe("OBJECT_VERSION_ID");
+            id.Element(rm + "value").ShouldNotBeNull().Value.ShouldBe(version.Uid.Value);
+        }
+    }
+
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData("application/xml")]
+    public async Task GivenAFolderVersion_WhenPosted_ThenItIsRejectedWithoutCommitting(string mediaType)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Body([Contributions.Create(DirectoryFolder)], uid: ContributionUid);
+        using HttpRequestMessage request = new(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution")
+        {
+            Content = new StringContent(mediaType == "application/xml" ? Contributions.Xml(body) : body, Encoding.UTF8, mediaType),
+        };
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+
+        await ShouldBeInvalidAsync(response, "versions[0]: data must be a COMPOSITION or an EHR_STATUS.");
+        (await read.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no contribution with this uid.");
+    }
 
     [Theory]
     [InlineData("/openehr/v1")]
@@ -1248,6 +1325,27 @@ public sealed class ContributionEndpointsTests
     }
 
     private static DateTimeOffset At(string time) => DateTimeOffset.Parse(time, CultureInfo.InvariantCulture);
+
+    private static async Task<VersionView> CommitDirectoryVersionAsync(OpenEhrFactory factory, Guid ehrId, bool deleted)
+    {
+        using IServiceScope scope = factory.Services.CreateScope();
+        IMediator mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        TenantId tenant = new(1);
+        OpenEhrResult<VersionView> creation = await mediator.SendAsync(
+            new CreateDirectoryCommand(tenant, ehrId, OpenEhrJson.Deserialize<Folder>(DirectoryFolder), AuditInput.Empty), CancellationToken.None);
+        creation.IsSuccess.ShouldBeTrue();
+        VersionView created = creation.Value;
+        if (!deleted)
+        {
+            return created;
+        }
+
+        OpenEhrResult<VersionView> deletion = await mediator.SendAsync(
+            new DeleteDirectoryCommand(tenant, ehrId, created.Uid.Value!, AuditInput.Empty), CancellationToken.None);
+        deletion.IsSuccess.ShouldBeTrue();
+        deletion.Value.IsDeleted.ShouldBeTrue();
+        return deletion.Value;
+    }
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string ehrId, string body, params (string Name, string Value)[] headers) =>
         client.SendJsonAsync(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution", body, headers);
