@@ -141,6 +141,52 @@ public sealed class GetWebTemplateHandlerTests
     }
 
     [Fact]
+    public async Task GivenATokenCanceledJustAfterTheTemplateIsFound_WhenItsWebTemplateIsRequested_ThenItIsCanceledNotSucceeded()
+    {
+        await UploadAsync(TenantA, Original);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => RequestWithTokenCanceledAfterLookupAsync());
+    }
+
+    [Fact]
+    public async Task GivenATokenCanceledJustAfterTheTemplateIsFound_WhenItCannotBeExpressed_ThenItIsCanceledNotUnprocessable()
+    {
+        await UploadAsync(TenantA, NodeIdThatIsNoPathPredicate(TemplateId));
+
+        await Should.ThrowAsync<OperationCanceledException>(() => RequestWithTokenCanceledAfterLookupAsync());
+    }
+
+    // A cold catalog finishes its lookup on the thread pool, so the handler resumes through the caller's synchronization
+    // context: this one cancels the token as the handler is resumed, after the lookup and before it generates anything.
+    private async Task<OpenEhrResult<WebTemplateDocument>> RequestWithTokenCanceledAfterLookupAsync()
+    {
+        using var source = new CancellationTokenSource();
+        var handler = new GetWebTemplateHandler(new TemplateCatalog(_app.Store, _app.Options));
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new CancelingSynchronizationContext(source));
+        Task<OpenEhrResult<WebTemplateDocument>> pending;
+        try
+        {
+            pending = handler.HandleAsync(new GetWebTemplateQuery(TenantA, TemplateId), source.Token);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        return await pending;
+    }
+
+    private sealed class CancelingSynchronizationContext(CancellationTokenSource source) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            source.Cancel();
+            d(state);
+        }
+    }
+
+    [Fact]
     public async Task GivenAColdLoadStillReading_WhenTheTokenIsCanceled_ThenTheRequestIsCanceledAndALaterOneStillSucceeds()
     {
         var gate = new TaskCompletionSource();

@@ -15,7 +15,8 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// generated is kept between requests. An unknown template id (compared ordinally) is <see cref="OpenEhrProblem.NotFound"/>,
 /// whose message does not repeat the id. A template whose web template cannot be generated or written (a limit is
 /// exceeded, a reference does not resolve, a node id is no path predicate) is <see cref="OpenEhrProblem.Unprocessable"/>
-/// with one fixed message that quotes neither the template nor the generator's exception. Cancellation, and a stored
+/// with one fixed message that quotes neither the template nor the generator's exception, unless the request was canceled
+/// meanwhile. Cancellation (observed up to the moment the document is complete), and a stored
 /// template that no longer parses (<see cref="StoredTemplateUnparseableException"/>, a server fault), propagate as they
 /// do for every catalog lookup.
 /// </summary>
@@ -38,14 +39,21 @@ public sealed class GetWebTemplateHandler(TemplateCatalog catalog)
             return new OpenEhrProblem.NotFound(GetTemplateHandler.NoSuchTemplate);
         }
 
+        // Generation and serialization are synchronous and take no token: it is checked between and after them, so that a
+        // request canceled meanwhile is never answered with a document, nor with a problem its cancellation caused.
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            WebTemplate webTemplate = WebTemplateGenerator.Generate(template.Template);
+            cancellationToken.ThrowIfCancellationRequested();
             using var utf8 = new MemoryStream();
-            WebTemplateJson.Serialize(WebTemplateGenerator.Generate(template.Template), utf8);
+            WebTemplateJson.Serialize(webTemplate, utf8);
+            cancellationToken.ThrowIfCancellationRequested();
             return new WebTemplateDocument(WebTemplateJson.MediaType, utf8.ToArray());
         }
         catch (WebTemplateGenerationException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return new OpenEhrProblem.Unprocessable([NotExpressible]);
         }
     }
