@@ -79,6 +79,25 @@ The template catalog caches each tenant's parsed templates by template id. A sto
 never goes stale; an unknown id is not cached, so a template uploaded later is found. An upload hands its parsed template
 to the catalog.
 
+### Application guardrails and template reupload
+
+These settings are under `OpenEhr:Application`. Omit a setting to keep its default. Each subsection rejects unknown
+keys and non-empty scalar values, and each setting must be a scalar with no child keys. Integer values must be positive
+32-bit integers. `Reupload` accepts either policy name, case-insensitively.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `AqlGuardrails:DefaultFetch` | unset | Fetch to apply to an ad-hoc or stored query when the request has no `fetch` and the query has no `LIMIT`. |
+| `AqlGuardrails:MaxFetch` | unset | Largest explicit `fetch` a query request may ask for. |
+| `AqlGuardrails:MaxLimit` | unset | Largest `LIMIT` a query may specify. |
+| `TemplateUpload:Reupload` | `ReplaceUnreferenced` | Identical reuploads succeed without changes; different content can replace a template only if it is unreferenced, not needed by FHIR Connect bootstrap, and storage supports replacement. `Reject` refuses all reuploads of an existing id. |
+| `DirectoryGuardrails:MaxDepth` | 32 | Maximum DIRECTORY nesting depth; the root folder is depth 1. |
+| `DirectoryGuardrails:MaxItemsPerFolder` | 1000 | Maximum item references in any one DIRECTORY folder. |
+| `DirectoryGuardrails:MaxFolders` | 1000 | Maximum total folders in one DIRECTORY, including the root. |
+
+When both `AqlGuardrails:DefaultFetch` and `AqlGuardrails:MaxFetch` are set, `DefaultFetch` must not exceed `MaxFetch`;
+otherwise the host fails to start. An unset AQL guardrail imposes no application limit of its own.
+
 ## Api
 
 | Setting | Default | Range | Meaning |
