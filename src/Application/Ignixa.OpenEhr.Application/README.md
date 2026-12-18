@@ -482,8 +482,9 @@ README ("C-DOMAIN@3 (physical delete)") and `IPhysicalDelete`: for a composition
 (logical deletions included), the item tags on it and its versions, its references from contributions (a contribution
 left with other references keeps its uid, audit, time and their order; one left empty is removed), the associations
 pointing at it and the receipts attributable to it (a committed receipt by the contribution it committed, never by an
-association that may since have moved to another EHR; a Failed one by its source's association), and its template
-references; the EHR stays. For an EHR, every
+association that may since have moved to another EHR; a Failed one by its source's association), the versionless
+ingestion provenance of every contribution holding a removed version (removed with the contribution, cleared from a
+trimmed one), and its template references; the EHR stays. For an EHR, every
 versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
 subject link and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, every
 other EHR. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary
@@ -499,22 +500,26 @@ No clinical content, no raw source identifier.
 - A *version digest* of every committed receipt the purge removes (the source version it committed), always, whatever
   else survives.
 - A *resource digest* of each candidate source (the source of an association or committed receipt the purge removes,
-  and, for an EHR purge, the FHIR Patient of every subject link in its EHR_STATUS history), written only when the purge
-  removes its last owner. Owners, judged when the purge runs: an association of the source the purge does not remove; a
-  committed receipt of the source (any version, any EHR) the purge does not remove; and, for a Patient-typed source
+  the source a removed or trimmed contribution recorded as ingested without a version id, and, for an EHR purge, the
+  FHIR Patient of every subject link in its EHR_STATUS history), written only when the purge removes its last owner.
+  Owners, judged when the purge runs: an association of the source the purge does not remove; a committed receipt of
+  the source (any version, any EHR) the purge does not remove; a versionless provenance of the source on a contribution
+  the purge neither removes nor trims; and, for a Patient-typed source
   however it became a candidate, an EHR subject link with its subject key (endpoint as namespace, logical id as id) the
   purge does not remove.
 
 Pending and Failed receipts are neither candidates nor owners and leave no version digest; a source ingested without a
-version id has no receipt, so only the resource rule applies to it (as a Patient through a subject link). The guarantees,
-exactly: no resource digest is written while, at purge time, an association, a committed receipt or (for a Patient) a
-subject link of the source survives the purge, so erasing one EHR never stops ingestion of a source another EHR still
+version id has no receipt, so only the resource rule applies to it: the store keeps its key with the committed
+contribution (`ContributionWrite.IngestedSource`, the *versionless provenance*), so a purge of that data finds it and a
+later re-ingest, with or without a version id, is refused. The guarantees, exactly: no resource digest is written
+while, at purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link
+of the source survives the purge, so erasing one EHR never stops ingestion of a source another EHR still
 holds through one of them. Surviving data without such an owner does not hold its source back: when one contribution
 under one receipt created two compositions and one is purged, that receipt goes with the trimmed contribution, so the
 source is tombstoned although the other composition survives (its data stays; only a re-ingest of the source is
 refused). An owner created after the purge does not lift a digest (digests are never removed). A version digest
 refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; no digest is
-written when there is no qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (data
+written when there is no qualifying receipt, association, versionless provenance, or FHIR Patient subject link in the purged data's history (data
 written through the openEHR API under a subject that is not a FHIR Patient link leaves none; an EHR purge still digests the
 FHIR Patient its EHR_STATUS history names, even with no receipt or association). `IPhysicalDelete.IsSourceVersionTombstonedAsync`
 matches either kind for a source version (`IsSourceTombstonedAsync` matches the resource digest alone); the store makes
@@ -580,8 +585,8 @@ answers 501 for it. Before it may:
 - keep the tombstones (tenant, target kind, EHR id, composition uid, time, actor, reason) and their digests of both kinds
   (tenant, key id, HMAC, kind; indexed for the lookup by tenant, key id and HMAC, so a lookup costs one indexed seek per
   digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
-  transaction for the purge's candidate sources only, by indexed seeks (receipts and associations by tenant and source
-  resource, subject links by subject key). The in-memory store keeps no receipt index by source, so its owner discovery
+  transaction for the purge's candidate sources only, by indexed seeks (receipts, associations and versionless
+  provenance by tenant and source resource, subject links by subject key). The in-memory store keeps no receipt index by source, so its owner discovery
   scans every receipt of the tenant under the lock whenever a candidate stays unowned (that is, whenever the purge writes a
   resource digest), and none when the purge has no candidate, and the reserved ids (tenant, EHR id or versioned object
   uid) that `CommitAsync`'s existence checks consult, answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
@@ -589,6 +594,9 @@ answers 501 for it. Before it may:
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
   SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
   and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
+- keep `ContributionWrite.IngestedSource` with the committed contribution (a nullable source endpoint, resource type and
+  logical id on the contribution row, indexed by tenant and source), delete it with the contribution and clear it when a
+  purge trims the contribution, all in the purge's transaction; it is not a row of its own in `PurgeCounts`;
 - enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
   tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
   and kept key id), at the same point of the commit order (after the programmer-error checks, before every

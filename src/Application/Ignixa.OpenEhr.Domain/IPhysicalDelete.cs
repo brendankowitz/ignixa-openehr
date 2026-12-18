@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// ingestion receipts attributable to it (a committed receipt by the contribution it committed: one that held a removed
 /// version, whether the contribution goes or is trimmed, whatever its source's association says now, since that may have
 /// moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association pointing at
-/// it); one template reference per removed COMPOSITION version
+/// it); the versionless ingestion provenance (<see cref="ContributionWrite.IngestedSource"/>) of every contribution
+/// holding a removed version (gone with a removed contribution, cleared from a trimmed one, which counts no extra row);
+/// one template reference per removed COMPOSITION version
 /// that names a template (a template left unreferenced can be replaced and deleted again); and any data the store
 /// derives per version (a node index, a path-index side table). The EHR stays. An EHR purge removes every versioned
 /// object of the EHR (compositions, EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the
@@ -48,23 +50,26 @@ namespace Ignixa.OpenEhr.Domain;
 /// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceVersionKey, string)"/>) of every committed receipt the purge
 /// removes, always, whatever else survives. A <em>resource digest</em>
 /// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceResourceKey, string)"/>) of each candidate source resource (the
-/// source of an association the purge removes, the source of a committed receipt it removes, and, for an EHR purge, the
+/// source of an association the purge removes, the source of a committed receipt it removes, the source a removed or
+/// trimmed contribution recorded as ingested without a version id, and, for an EHR purge, the
 /// FHIR Patient of every subject link its EHR_STATUS versions name, <see cref="SubjectLinkIdentity.FhirPatientSource"/>),
 /// written only when the purge removes the candidate's last owner. Its owners, judged under the purge's lock against the
 /// removal it plans: an association of that source the purge does not remove; a committed receipt of that source (any
-/// version, any EHR) the purge does not remove; and, for a Patient-typed source however it became a candidate, an EHR
+/// version, any EHR) the purge does not remove; a versionless provenance of that source on a contribution the purge
+/// neither removes nor trims; and, for a Patient-typed source however it became a candidate, an EHR
 /// subject link with that subject key (namespace = endpoint, id = logical id, whatever the scheme) the purge does not
 /// remove (any EHR's for a composition purge, another EHR's for an EHR purge). Pending and Failed receipts are neither
 /// candidates nor owners and leave no version digest. A source ingested without a version id has no receipt (every
-/// receipt key names a version) and so no association: only the resource rule applies to it, as a Patient through a
-/// subject link. The guarantee is exactly this: no resource digest is written while, at purge time, one of those owners
-/// survives (an association, a committed receipt or, for a Patient, a subject link the purge does not remove). Surviving
+/// receipt key names a version) and so no association: its provenance stands for both, and only the resource rule
+/// applies to it. The guarantee is exactly this: no resource digest is written while, at purge time, one of those owners
+/// survives (an association, a committed receipt, a versionless provenance or, for a Patient, a subject link the purge
+/// does not remove). Surviving
 /// data without such an owner does not hold its source back: when one contribution under one receipt created two
 /// compositions and one of them is purged, the receipt goes with the trimmed contribution, so the source is tombstoned
 /// although the other composition survives (its data stays; a re-ingest of the source is what is refused). An owner
 /// created after the purge does not lift a digest: digests are never removed. A version digest refuses that version
 /// only, never the source's surviving versions (their receipts still replay) nor a new version; no digest is written when
-/// there is no qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (an EHR purge
+/// there is no qualifying receipt, association, versionless provenance, or FHIR Patient subject link in the purged data's history (an EHR purge
 /// digests the FHIR Patient its EHR_STATUS history names even without a receipt or association).
 /// <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
 /// <see cref="IsSourceTombstonedAsync"/> the resource digest only.

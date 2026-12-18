@@ -109,6 +109,22 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task GivenASourceFirstCommittedWithoutAVersionIdAndThenPurged_WhenItIsCommittedAgainWithOrWithoutOne_ThenBothAreRefusedWithNoReceipt()
+    {
+        CommitFhirView committed = (await HandleAsync(Body(versionId: null))).Value;
+        committed.ReceiptRecorded.ShouldBeFalse();
+        await PurgeCompositionAsync(committed.EhrId, ObjectUid(committed));
+
+        OpenEhrResult<CommitFhirView> versionless = await HandleAsync(Body(versionId: null));
+        OpenEhrResult<CommitFhirView> versioned = await HandleAsync(Body());
+
+        versionless.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
+        versioned.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
+        (await _harness.Store.GetReceiptAsync(Tenant, Receipt("2"), CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenTheAssociatedCompositionPurgedAfterTheAssociationRead_WhenALaterVersionIsCommitted_ThenItIsReplannedAndAnsweredAsPurged()
     {
         CommitFhirView committed = (await HandleAsync(Body())).Value;

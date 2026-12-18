@@ -83,13 +83,13 @@ reads nothing), so it keeps its behaviour. ADR 2613 Goals M1.4 and decision 3.
 | `IPurgeKeyProvider` / `PurgeKey` / `NoPurgeKeys` | The host-owned key source: each tenant's current key and its retained keys by id. `PurgeKey` holds at least 32 bytes, copied, never printed. `NoPurgeKeys` (no key for any tenant) is the default, so a purge fails closed until the host supplies keys. |
 | `SubjectLinkIdentity.FhirPatientSource` | A FHIR Patient link (scheme `fhir`, party type `PERSON`) as the source key ingestion uses for that Patient: the namespace as endpoint, `Patient`, the id value. |
 | `CommitResult.SourcePurged(Key)` | Additive (a new case of the closed hierarchy; only an `IPhysicalDelete` store answers it): the commit ingests a source a physical delete erased, nothing applied. `Key` is the source refused (the receipt's resource, the ingested source, or the Patient). |
-| `ContributionWrite.IngestedSource` | Additive, optional: the FHIR source a contribution without an `IngestionWrite` ingests (a source without a version id gets no receipt), so an `IPhysicalDelete` store checks its resource digest; any other store ignores it. |
+| `ContributionWrite.IngestedSource` | Additive, optional: the FHIR source a contribution without an `IngestionWrite` ingests (a source without a version id gets no receipt), so an `IPhysicalDelete` store checks its resource digest and keeps it with the committed contribution as the source's provenance (a purge candidate and owner, below); any other store ignores it. `ContributionRecord` does not carry it. |
 | `SourcePurgedException` | Additive: what `IIngestionStore.RecordFailureAsync` of an `IPhysicalDelete` store throws for an erased source version, recording nothing. Fixed message, no source named. |
 
 **Physical-delete closure.** A COMPOSITION purge removes the versioned object and all its versions (logical deletions
 included); the item tags on the object and on each version; its references from every contribution (a contribution
 left with other references keeps its uid, audit, time and the order of the rest; one left empty is removed); the
-associations pointing at it; the receipts attributable to it (a committed receipt by the contribution it committed:
+associations pointing at it; the versionless ingestion provenance of every contribution holding a removed version (removed with it, or cleared from a trimmed one; no row of its own in `PurgeCounts`); the receipts attributable to it (a committed receipt by the contribution it committed:
 one that held a removed version, removed or trimmed, whatever its source's association says now, since that may have
 moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association); one template reference per removed
 COMPOSITION version naming a template; and any data the store derives per version (a node index, a path-index side
@@ -103,24 +103,24 @@ every other EHR's data.
 - *Version digests*: one for every committed receipt the purge removes (the source version that receipt committed),
   always, whatever else survives. `IsSourceVersionTombstonedAsync` matches it for that version only.
 - *Resource digests*: for each candidate source resource (the source of an association the purge removes, the source of
-  a committed receipt it removes, and, for an EHR purge, the FHIR Patient (`FhirPatientSource`) of every subject link its
+  a committed receipt it removes, the source a removed or trimmed contribution recorded as ingested without a version id, and, for an EHR purge, the FHIR Patient (`FhirPatientSource`) of every subject link its
   EHR_STATUS versions name), written only when the purge removes the candidate's last owner. Its owners, judged under
   the purge's lock after the removal it plans, are: an association of that source the purge does not remove; a committed
-  receipt of that source the purge does not remove (any version, in any EHR); and, for a Patient-typed source however it
+  receipt of that source the purge does not remove (any version, in any EHR); a versionless provenance of that source on a contribution the purge neither removes nor trims; and, for a Patient-typed source however it
   became a candidate, an EHR subject link with that subject key (namespace = endpoint, id = logical id, whatever the
   scheme) the purge does not remove (any EHR's for a composition purge, another EHR's for an EHR purge).
   `IsSourceTombstonedAsync` and `IsSourceVersionTombstonedAsync` match it for every version of the source.
 
 Pending and Failed receipts are neither candidates nor owners, and leave no version digest. A source ingested without a
-version id has no receipt (every receipt key names a version) and so no association: no version digest arises from it,
+version id has no receipt (every receipt key names a version) and so no association: its provenance on the contribution stands for both, no version digest arises from it,
 and only the resource rule applies, as a Patient through a subject link. So, exactly: no resource digest is written while, at
-purge time, an association, a committed receipt or (for a Patient) a subject link of the source survives the purge; and
+purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link of the source survives the purge; and
 none is ever removed, so an owner created later does not lift it. Surviving data without such an owner does not hold its
 source back: when one contribution under one receipt created two compositions and one is purged, the receipt goes with
 the trimmed contribution, so the source is tombstoned although the other composition survives (its data stays; only a
 re-ingest of the source is refused). A version digest refuses only that version, never the
 source's surviving versions (their receipts still replay) or a new version; no digest is written when there is no
-qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (an EHR purge digests the FHIR
+qualifying receipt, association, versionless provenance, or FHIR Patient subject link in the purged EHR's history (an EHR purge digests the FHIR
 Patient its EHR_STATUS history names even when it has no receipt or association).
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source

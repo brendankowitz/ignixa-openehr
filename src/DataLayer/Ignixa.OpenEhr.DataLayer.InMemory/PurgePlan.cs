@@ -19,6 +19,10 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// <param name="TagTargets">The tagged targets (objects and versions) whose tag lists are removed.</param>
 /// <param name="Receipts">The receipts removed.</param>
 /// <param name="Associations">The associations removed: the keys of the source resources associated into the target.</param>
+/// <param name="Provenance">
+/// The versionless ingestion provenance removed: each removed or trimmed contribution that recorded an ingested source,
+/// with that source.
+/// </param>
 /// <param name="TemplateReferences">The template reference count each template loses (one per removed COMPOSITION version naming it).</param>
 /// <param name="Counts">The rows removed, by class.</param>
 internal sealed record PurgePlan(
@@ -28,5 +32,6 @@ internal sealed record PurgePlan(
     IReadOnlyList<ItemTagTarget> TagTargets,
     IReadOnlyList<SourceVersionKey> Receipts,
     IReadOnlyList<SourceResourceKey> Associations,
+    IReadOnlyList<(Guid Contribution, SourceResourceKey Source)> Provenance,
     IReadOnlyDictionary<string, int> TemplateReferences,
     PurgeCounts Counts);

@@ -60,6 +60,10 @@ internal sealed class TenantState
     private readonly Dictionary<ItemTagTarget, ItemTag[]> _itemTags = [];
     private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
     private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
+
+    // The contributions that recorded each source ingested without a version id (StoredContribution.IngestedSource), never
+    // empty: the purge's owner rule looks a candidate up here instead of scanning the contributions.
+    private readonly Dictionary<SourceResourceKey, HashSet<Guid>> _provenance = [];
     private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
 
     // Physical delete (IPhysicalDelete). The tombstone of each purged EHR, by EHR id; every versioned object uid a purge
@@ -785,9 +789,15 @@ internal sealed class TenantState
             }
             else
             {
-                trimmed.Add(contribution with { Versions = remaining });
+                // The provenance goes with the removed versions, as the trimmed contribution's receipt does.
+                trimmed.Add(contribution with { Versions = remaining, IngestedSource = null });
             }
         }
+
+        (Guid Contribution, SourceResourceKey Source)[] provenance =
+        [
+            .. touched.Where(contribution => contribution.IngestedSource is not null).Select(contribution => (contribution.Uid, contribution.IngestedSource!)),
+        ];
 
 
         // A committed receipt is attributed by the contribution it committed: one that held a version the purge removes,
@@ -819,15 +829,16 @@ internal sealed class TenantState
             Ehrs: target.IsEhr ? 1 : 0,
             DirectoryLinks: target.IsEhr && _directoryByEhr.ContainsKey(target.EhrId) ? 1 : 0,
             SubjectLinks: target.IsEhr && _subjectByEhr.ContainsKey(target.EhrId) ? 1 : 0);
-        return new PurgePlan(objects, removed, trimmed, tagTargets, receipts, [.. sources], templateReferences, counts);
+        return new PurgePlan(objects, removed, trimmed, tagTargets, receipts, [.. sources], provenance, templateReferences, counts);
     }
 
     // The source resources the purge erases, whose digests its tombstone keeps: those whose associations it removes, those
-    // whose committed receipts it removes, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a
-    // surviving owner (an association or a committed receipt the purge does not remove, or, for a Patient, a subject link
+    // whose committed receipts it removes, those a removed or trimmed contribution recorded as ingested without a version
+    // id, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a surviving owner (an association, a
+    // committed receipt or a versionless provenance record the purge does not remove, or, for a Patient, a subject link
     // that survives the purge) is not erased: its digest would make ingestion refuse the source for the data that survives.
     // The candidates come first, and ownership is tracked for them alone. With no candidate, nothing is looked up and no
-    // receipt is visited. Otherwise each candidate's association and subject link are looked up directly, and when some
+    // receipt is visited. Otherwise each candidate's association, provenance and subject link are looked up directly, and when some
     // candidate is still unowned the tenant's receipts are scanned (the in-memory store keeps no index of receipts by
     // source resource) until every candidate is found owned. So the scan visits every receipt of the tenant, under the
     // lock, whenever at least one candidate stays unowned, that is whenever the purge writes a resource digest; it stops
@@ -840,6 +851,7 @@ internal sealed class TenantState
         [
             .. plan.Associations,
             .. plan.Receipts.Where(key => _receipts[key].State == ReceiptState.Committed).Select(key => key.Resource),
+            .. plan.Provenance.Select(record => record.Source),
             .. PatientSources(target, objects),
         ];
         if (candidates.Count == 0)
@@ -848,9 +860,12 @@ internal sealed class TenantState
         }
 
         HashSet<SourceResourceKey> removedAssociations = [.. plan.Associations];
+        HashSet<Guid> removedProvenance = [.. plan.Provenance.Select(record => record.Contribution)];
         HashSet<SourceResourceKey> owned =
         [
-            .. candidates.Where(key => (_associations.ContainsKey(key) && !removedAssociations.Contains(key)) || HasSurvivingSubjectLink(key, target)),
+            .. candidates.Where(key => (_associations.ContainsKey(key) && !removedAssociations.Contains(key))
+                || HasSurvivingProvenance(key, removedProvenance)
+                || HasSurvivingSubjectLink(key, target)),
         ];
 
         // Receipts have no index by source resource, so the scan matches each against the candidates; it stops once
@@ -875,6 +890,10 @@ internal sealed class TenantState
         _lastOwnerTrackingSize = owned.Count;
         return [.. candidates.Where(key => !owned.Contains(key))];
     }
+
+    // Whether a contribution the purge neither removes nor trims recorded the source as ingested without a version id.
+    private bool HasSurvivingProvenance(SourceResourceKey key, HashSet<Guid> removedProvenance) =>
+        _provenance.TryGetValue(key, out HashSet<Guid>? contributions) && contributions.Any(uid => !removedProvenance.Contains(uid));
 
     // Whether a Patient source, however the purge came to it (an association, a receipt or a subject link), is the subject
     // of an EHR's link that survives the purge: any EHR's for a composition purge, another EHR's for an EHR purge (whose
@@ -941,6 +960,16 @@ internal sealed class TenantState
         foreach (SourceResourceKey association in plan.Associations)
         {
             _associations.Remove(association);
+        }
+
+        foreach ((Guid contribution, SourceResourceKey source) in plan.Provenance)
+        {
+            HashSet<Guid> contributions = _provenance[source];
+            contributions.Remove(contribution);
+            if (contributions.Count == 0)
+            {
+                _provenance.Remove(source);
+            }
         }
 
         foreach (SourceKeyDigest digest in tombstone.SourceKeys.Concat(tombstone.SourceVersionKeys))
@@ -1332,6 +1361,16 @@ internal sealed class TenantState
         }
 
         _contributions[stored.Uid] = stored;
+        if (stored.IngestedSource is { } ingested)
+        {
+            if (!_provenance.TryGetValue(ingested, out HashSet<Guid>? contributions))
+            {
+                contributions = [];
+                _provenance.Add(ingested, contributions);
+            }
+
+            contributions.Add(stored.Uid);
+        }
         if (ingestion is not null)
         {
             ApplyIngestion(ingestion, contribution.Uid);
