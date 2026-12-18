@@ -73,6 +73,29 @@ public class SdtContextEntryTests
             .ShouldBe(Issue("unresolved-term", "Term cannot be resolved.", ordinal: 4));
 
     [Fact]
+    public void GivenAnUnresolvableCurrentStateShadowedByAnExplicitState_WhenResolved_ThenItIsStillValidatedAndRefused() =>
+        Resolve(ContextTemplates.Action, $$"""{ {{Base}}, "ctx/action_ism_transition_current_state": "aborted", "minimal_action.en.v1/minimal:0/ism_transition/current_state|code": "532" }""").Refused()
+            .ShouldBe(Issue("unresolved-term", "Term cannot be resolved.", ordinal: 4));
+
+    [Fact]
+    public void GivenAResolvableCurrentStateShadowedByAnExplicitState_WhenResolved_ThenOnlyOverridden() =>
+        Resolve(ContextTemplates.Action, $$"""{ {{Base}}, "ctx/action_ism_transition_current_state": "completed", "minimal_action.en.v1/minimal:0/ism_transition/current_state|code": "532" }""")
+            .Warnings.ShouldBe(["context-overridden /content[0]/ism_transition/current_state 4"]);
+
+    [Fact]
+    public void GivenAnUnresolvableCurrentStateWithoutAnyAction_WhenResolved_ThenItIsStillValidatedAndRefused() =>
+        Resolve(ContextTemplates.Events(), """{ "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/action_ism_transition_current_state": "aborted", "sdt_inline.v1/obs/first:0/value": "v" }""")
+            .Refused().ShouldBe(Issue("unresolved-term", "Term cannot be resolved.", ordinal: 3));
+
+    [Fact]
+    public void GivenACurrentStateOnlyTheCallersRowsResolveWithoutAnyAction_WhenResolved_ThenItIsOnlyUnused() =>
+        Resolve(
+            ContextTemplates.Events(),
+            """{ "ctx/language": "en", "ctx/territory": "US", "ctx/composer_name": "A", "ctx/action_ism_transition_current_state": "aborted", "sdt_inline.v1/obs/first:0/value": "v" }""",
+            new SdtFormatOptions { TerminologyRows = [new("instruction states", "en", "531", "aborted")] })
+            .Warnings.ShouldContain("context-unused / 3");
+
+    [Fact]
     public void GivenActionWithoutCurrentStateAndNoUniqueTemplateState_WhenResolved_ThenMissingRequiredNotCompleted() =>
         Resolve(ContextTemplates.Action, $$"""{ {{Base}}, {{ActionValue}} }""").Refused()
             .ShouldBe(Issue("missing-required", "Required field missing.", "/content[0]/ism_transition/current_state"));

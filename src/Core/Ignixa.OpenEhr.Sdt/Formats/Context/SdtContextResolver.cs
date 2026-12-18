@@ -79,6 +79,7 @@ internal sealed class SdtContextResolver
 
     private SdtContextPlan Run()
     {
+        ValidateCurrentState();
         Visit(_document.Root, SdtIssueCodes.RootPath);
         foreach ((string _, int ordinal) in _fields.Unused())
         {
@@ -265,6 +266,46 @@ internal sealed class SdtContextResolver
     private DvCodedText? FixedState(WebTemplateNode? node, string transitionPath) =>
         SdtContextTerms.Fixed(node, SdtContextTerms.StateGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved)
         ?? (unresolved ? throw Unresolved(Join(transitionPath, [CurrentState])) : null);
+
+    /// <summary>
+    /// Validates <c>ctx/action_ism_transition_current_state</c> before anything is applied, whether an action later takes
+    /// it, shadows it or none exists: it must resolve against the state list of some action the template defines (each
+    /// falling back to the caller's rows), or against the rows alone when the template defines no action; otherwise
+    /// <c>unresolved-term</c> at the field. Each action still resolves it against its own list where it applies.
+    /// </summary>
+    private void ValidateCurrentState()
+    {
+        if (_values.CurrentState is not { } text)
+        {
+            return;
+        }
+
+        List<WebTemplateNode?> states = [];
+        var pending = new Stack<WebTemplateNode>([_document.Template.Tree]);
+        while (pending.TryPop(out WebTemplateNode? node))
+        {
+            _ledger.ChargeWork(1 + node.Children.Count);
+            if (RmTypeRegistry.TryGet(node.RmType, out RmTypeInfo? info) && info.Conforms("ACTION"))
+            {
+                states.Add(Node(Node(node, IsmTransition), CurrentState));
+            }
+
+            foreach (WebTemplateNode child in node.Children)
+            {
+                pending.Push(child);
+            }
+        }
+
+        if (states.Count == 0)
+        {
+            states.Add(null);
+        }
+
+        if (!states.Any(node => SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage) is not null))
+        {
+            throw SdtContextValues.Unresolved(_fields.Ordinal("action_ism_transition_current_state"));
+        }
+    }
 
     /// <summary>The activity's timing from context and its action archetype id: the template's only value, else <c>/.*/</c> (Simplified Formats 5.12).</summary>
     private void Activity(SdtStagedObject activity, string path, List<SdtContextDefault> defaults)
