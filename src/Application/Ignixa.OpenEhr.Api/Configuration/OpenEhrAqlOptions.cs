@@ -33,7 +33,8 @@ public sealed class OpenEhrAqlOptions
     public const int MaxQueryParameterValueLengthLimit = 1024 * 1024;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the <c>/query/aql</c> endpoints are mapped and listed by <c>OPTIONS /</c>.
+    /// Gets or sets a value indicating whether the <c>/query</c> execution endpoints are mapped and listed by
+    /// <c>OPTIONS /</c>. Stored query definitions remain available when execution is disabled.
     /// False by default: one query can be expensive, and the SQL Server store shares one database across tenants, so
     /// running client queries is a deployment decision, not a default.
     /// </summary>
