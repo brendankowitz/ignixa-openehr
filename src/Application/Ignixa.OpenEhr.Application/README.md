@@ -147,7 +147,8 @@ The texts are fixed and never quote a submitted value. Handlers find the port by
 `ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
 implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
 `StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
-implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
+and the SQL Server store implement it; the SQL Server store needs the `DomainPorts` migration, final number `0006`,
+deployed first: see the SQL Server README's "Schema-first upgrade and rollback"). Stored queries are tenant-scoped: a query stored in one tenant is not
 found in another. The port has no delete; removing a stored query is a later capability.
 
 <a id="item-tags"></a>
