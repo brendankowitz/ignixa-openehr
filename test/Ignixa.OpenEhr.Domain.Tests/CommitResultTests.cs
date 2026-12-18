@@ -21,7 +21,7 @@ public sealed class CommitResultTests
 
         kinds.Select(type => type.Name).OrderBy(name => name, StringComparer.Ordinal).ShouldBe(
         [
-            "AlreadyDeleted", "AssociationConflict", "Committed", "ContributionAlreadyExists", "EhrAlreadyExists", "EhrNotFound",
+            "AlreadyDeleted", "AssociationConflict", "Committed", "ContributionAlreadyExists", "DirectoryAlreadyExists", "EhrAlreadyExists", "EhrNotFound",
             "EhrNotModifiable", "KindMismatch", "NotLatest", "ReceiptAlreadyCommitted", "SubjectAlreadyLinked", "SubjectLinkMismatch",
             "TemplateChanged", "VersionConflict", "VersionedObjectAlreadyExists", "VersionedObjectNotFound",
         ]);

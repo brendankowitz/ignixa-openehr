@@ -28,6 +28,7 @@ public sealed class InMemoryOpenEhrStore :
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,
+    IFolderStore,
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
@@ -107,6 +108,10 @@ public sealed class InMemoryOpenEhrStore :
     public Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(
         TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
         ReadList(tenantId, state => state.GetVersions(ehrId, uid), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Guid?> GetDirectoryUidAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken) =>
+        Read(tenantId, state => state.GetDirectoryUid(ehrId), cancellationToken);
 
     /// <inheritdoc />
     public Task<ContributionRecord?> GetAsync(

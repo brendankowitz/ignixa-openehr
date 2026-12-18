@@ -238,6 +238,173 @@ and writes are Api work over these requests; they are not implemented here. Tag 
 non-ASCII characters), which the header encoding must escape, and a header value is not subject to the body's bounds
 until the Api has built the `SetItemTagsCommand` from it.
 
+<a id="ehr-directory"></a>
+
+## EHR directory
+
+ITS-REST 1.1.0 EHR API DIRECTORY: the EHR's directory, one versioned FOLDER per EHR (`EHR.directory`), versioned like a
+composition (each write is a contribution of one version whose audit is the version's own; the version uid is
+`uuid::system_id::N` and the server stamps it into the FOLDER's `uid`, whatever uid the body carried; the caller's object
+is not changed). Four requests, in `Ignixa.OpenEhr.Application.EhrDirectory` (not `.Directory`, which would hide
+`System.IO.Directory` in every `Ignixa.OpenEhr.Application.*` namespace):
+
+| Route | Request | Result |
+| --- | --- | --- |
+| `POST /ehr/{ehr_id}/directory` | `CreateDirectoryCommand(TenantId, EhrId, Folder, AuditInput)` | `VersionView` (version 1) |
+| `PUT /ehr/{ehr_id}/directory` (`If-Match`) | `UpdateDirectoryCommand(TenantId, EhrId, IfMatchVersionUid, Folder, AuditInput)` | `VersionView` |
+| `DELETE /ehr/{ehr_id}/directory` (`If-Match`) | `DeleteDirectoryCommand(TenantId, EhrId, IfMatchVersionUid, AuditInput)` | `VersionView` (the deletion, no `Data`) |
+| `GET /ehr/{ehr_id}/directory[?version_at_time=...&path=...]`, `GET /ehr/{ehr_id}/directory/{version_uid}[?path=...]` | `GetDirectoryQuery(TenantId, EhrId, VersionUid, VersionAtTime, Path)` | `DirectoryView` |
+
+The Api parses the body into an RM `Folder` and the audit headers into an `AuditInput` exactly as for the composition
+routes, and passes `If-Match` and `version_uid` as text (quotes stripped): the handlers parse them. `DirectoryView` holds
+the selected directory `Version` (its uid, contribution, audit and root FOLDER as `Data`, which name the `ETag` and
+`Location`) and the `Folder` the path selects within it (the root for no path; part of the same copy); `IsDeleted` is
+the version's. The write results are `VersionView`s as the composition writes return them: `ETag` the version uid, and the
+`Prefer` rendering (`return=representation` the committed FOLDER, `return=identifier` the uid, minimal no body) is the
+Api's.
+
+**One directory per EHR.** The storage keeps the EHR's directory link, set by the commit that creates the FOLDER and never
+removed by a logical delete: a second `POST` is `AlreadyExists` (409, the CNF "create the same DIRECTORY again" case; the
+ITS-REST POST response set lists no 409), also after the directory was deleted. A `PUT` whose `If-Match` is the deletion
+restores the same versioned object as its next version, with content. ITS-REST 1.1.0 says nothing about writing a
+deleted directory; restoring it is a deliberate choice, the same the composition route makes (updating a deleted
+composition restores it) and the precedent the design cites from EHRbase (not verified against EHRbase's source here).
+A physical delete (not implemented) is the only way to remove the link: of the directory (with its versions and
+contributions) or of the EHR, which must remove that EHR's link in the same lock or transaction, else an EHR created
+again with the same id inherits a dangling link.
+
+**If-Match.** Update and delete name the version the client says is the latest. A stale one, or a version of another
+object, is `VersionConflict` with the latest version uid: 412 with that `ETag`, for `DELETE` too (ITS-REST answers this
+route 412, never the composition delete's 409 `NotLatest`, which the handler converts). So the Api answers both `PUT` and
+`DELETE /ehr/{ehr_id}/directory` with its `IfMatchUpdate` problem context (412 and the `ETag` for a stale `If-Match`), and
+`POST` and `PUT` with `UnprocessableAsBadRequest` too, since their content errors must be 400 (`PUT` takes both contexts,
+as `PUT /ehr/{ehr_id}/ehr_status` does). An `If-Match` that is not an
+OBJECT_VERSION_ID is `Invalid`. A delete of a directory whose latest version is already a deletion is `Invalid`
+(`The directory is already deleted.`, 400), as a composition's is.
+
+**Path.** `path` names a sub-folder by the values of the FOLDER names from the root down, separated by `/`: one leading
+and one trailing `/` are ignored, null, `""` and `/` are the root, and each segment matches a child's `name/value`
+ordinally (case, spaces and an empty segment are significant; `a//b` names nothing). No match, or more than one, is
+`NotFound` (`The directory has no folder at this path.`); the directory rules make more than one impossible for a FOLDER
+written through these requests. The version metadata stays the directory version's whatever the path selects. The path
+applies to a version that is not a deletion: a latest or at-time deletion is answered as deleted whatever the path.
+
+**Content.** The FOLDER is validated in this order, each step a content error (`Unprocessable`) and nothing committed:
+the bounds, on the caller's object before it is copied or serialised (an iterative walk that visits at most the folder
+bound, so a FOLDER that contains itself is refused too); then the RM validator on the server's copy (`name/value` not
+blank, OBJECT_REF `namespace` and `type` not blank and a well-formed `id`, every other RM rule); then the directory rules on
+that copy: no folder name contains `/`, and the sub-folders of one folder have ordinally distinct names. A missing (null)
+`folders` or `items` entry has no canonical JSON form and is refused by the copy (`/folders[1]: the content cannot be
+represented in canonical JSON.`). Items are not resolved (an OBJECT_REF may name anything, a deleted composition included). The
+errors are listed at index paths (`/folders[1]/items[0]/type: ...`) and never quote a name, id or value; at most 100 are
+listed for one FOLDER, then `/: Further errors are not listed.`. A FOLDER has no template, and its archetype is not
+checked. The bounds are `DirectoryGuardrailOptions` (registered by the module unless the host registered its own; not
+bound from configuration yet, the Web owner binds it later; each a positive integer, validated when set, read per
+request):
+
+| Option | Default | Refusal (`Unprocessable`, 422) |
+| --- | --- | --- |
+| `MaxDepth` (the root is depth 1) | 32 | `/: The directory is nested deeper than 32 folders.` |
+| `MaxItemsPerFolder` | 1000 | `/: A folder holds more than 1000 items.` |
+| `MaxFolders` (the root counts) | 1000 | `/: The directory holds more than 1000 folders.` |
+
+ITS-REST lists no 422 for the DIRECTORY routes, so the Api answers `Unprocessable` 400 on them (its
+`UnprocessableAsBadRequest` context, as on `PUT /ehr/{ehr_id}/ehr_status`), with the same message and errors.
+
+**Writes (`CreateDirectoryCommand`, `UpdateDirectoryCommand`, `DeleteDirectoryCommand`).** The refusals are applied in this
+order, the first that applies being the answer: the capability; then the plan (the `If-Match`, the audit, the content uid
+on update, the content); then the EHR and its directory (update and delete); then the commit's checks (modifiability, the
+preceding version, the store's atomic repeat and its one-directory check). A directory write requires a modifiable EHR
+(`is_modifiable`), as a composition write does.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Created | (none) | 201 | |
+| Updated | (none) | 200 (204 with `Prefer: return=minimal`, as ITS-REST lists) | |
+| Deleted | (none) | 204 | |
+| The storage has no directory capability (checked first, nothing read) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.` |
+| `If-Match` is not an OBJECT_VERSION_ID (update, delete) | `Invalid` | 400 | `preceding_version_uid is not a valid OBJECT_VERSION_ID.` |
+| Invalid audit input | `Invalid` | 400 | (the composition routes' texts) |
+| The FOLDER's `uid` names another object (update) | `Invalid` | 400 | `FOLDER.uid does not name the versioned object being updated.` |
+| The FOLDER breaks a bound, an RM rule or a directory rule | `Unprocessable` | 400 on these routes | see **Content** |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no directory (update, delete) | `NotFound` | 404 | `The EHR has no directory.` |
+| The EHR is not modifiable | `NotModifiable` | 409 | (the Api's; its fixed text, `The EHR is not modifiable, so its compositions cannot be changed.`, names compositions, so these routes need a directory-appropriate wording) |
+| `If-Match` is stale or names another object (update, delete) | `VersionConflict` | 412, `ETag` = latest version uid | `The preceding version is not the latest version of the versioned object.` |
+| The latest version is already a deletion (delete) | `Invalid` | 400 | `The directory is already deleted.` |
+| `If-Match` is the latest and numbered `int.MaxValue` | `Invalid` | 400 | `The preceding version is the last version a versioned object can have; no version can follow it.` |
+| The EHR already has a directory (create) | `AlreadyExists` | 409 | `The EHR already has a directory.` |
+
+**Read (`GetDirectoryQuery`).** The answers come in this order: the capability, the selector, the EHR, the directory, the
+version, the path.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Found | (none) | 200, the FOLDER at the path | |
+| The latest version, or the one current at `version_at_time`, is a deletion (any path) | (none, `IsDeleted`) | 204, no body | |
+| The storage has no directory capability (checked first, nothing read) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.` |
+| `version_uid` is not an OBJECT_VERSION_ID | `Invalid` | 400 | `version_uid is not a valid OBJECT_VERSION_ID.` |
+| Both `version_uid` and `version_at_time` | `Invalid` | 400 | `Give either a version uid or a time, not both.` (not reachable through the two ITS-REST routes) |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no directory | `NotFound` | 404 | `The EHR has no directory.` |
+| `version_uid` names no version of the directory (another object's included) | `NotFound` | 404 | `The directory has no version with this uid.` |
+| `version_uid` names a deletion | `NotFound` | 404 | `The directory version with this uid is a deletion.` |
+| No version at `version_at_time` (before the directory existed) | `NotFound` | 404 | `The directory has no version at the given time.` |
+| The path names no folder (or more than one) | `NotFound` | 404 | `The directory has no folder at this path.` |
+
+**Capability.** The handlers find it by type checks on the injected instances: a read needs the `IVersionedObjectStore` to
+be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
+keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
+`DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
+FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the handlers having
+answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
+`GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
+through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
+throws); AQL does not reach FOLDERs.
+
+**Contributions (known gap).** A contribution (`POST /ehr/{ehr_id}/contribution`, CNF NE-023) carrying a VERSION<FOLDER> is
+refused as before, whatever its change type (a delete carrying a FOLDER too, rather than its content being ignored),
+`Invalid` (400) `versions[i]: data must be a COMPOSITION or an EHR_STATUS.`, and a delete or
+COMPOSITION version whose `preceding_version_uid` names the directory is `Invalid` (400) `The version's content and its
+preceding version are of different kinds (composition, directory).`; nothing is committed either way. Directory writes
+happen only through the requests above. The contribution path for VERSION<FOLDER> ships later, together with the Api's
+contribution rendering of FOLDER: today the Api types a contribution's versions COMPOSITION or EHR_STATUS only
+(`Endpoints/OpenEhrRmResources.cs`, the `version.Kind` switch, which throws for any other kind), so before the directory
+routes ship, `GET /ehr/{ehr_id}/contribution/{uid}` of a directory write's contribution needs a `FOLDER` case there.
+
+**CNF fixture defect.** `vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json`
+(the NE-023 modification) has `versions[0].commit_audit.change_type.defining_code.code_string` = `"249"` (creation, line 32)
+under the value `"modification"`, although the fixture is a modification (expected `"251"`). It is a named fixture
+exception, not worked around (the contribution path refuses VERSION<FOLDER> today in any case).
+
+**For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
+Server store may implement the capability:
+
+- the read switch, `SqlServerOpenEhrStore.VersionedObjects.cs:162-168` (`ReadData`, `kind switch`, which throws for an
+  unknown kind), needs a `Folder` case deserialising `OpenEhrJson.Deserialize<Folder>`;
+- the commit captures each version's snapshot through the same switch, `SqlServerOpenEhrStore.Commit.cs:703`
+  (`ReadData(write.Kind, dataJson)`), so a FOLDER write throws there until the switch has the case; FOLDERs get no node
+  rows (`SqlServerOpenEhrStore.Commit.cs:542` indexes COMPOSITIONs only), and `RequiresModifiableEhr`
+  (`SqlServerOpenEhrStore.Commit.cs:318`) already covers FOLDER versions;
+- the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
+  `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
+- the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
+  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
+  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
+  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
+  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
+  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
+  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
+  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
+  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
+  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
+  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
+  logical delete leaves it; a physical delete must remove it with the directory's versions and contributions in one
+  transaction, and a physical delete of the EHR must remove the EHR's row in the same transaction (else an EHR created
+  again with the same id inherits a dangling link);
+- subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
+
 <a id="template-lifecycle"></a>
 
 ## Template lifecycle
