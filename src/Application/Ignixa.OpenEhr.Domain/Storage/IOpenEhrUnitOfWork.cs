@@ -25,7 +25,10 @@ public interface IOpenEhrUnitOfWork
     /// and a stated <see cref="ContributionWrite.ExpectedSubjectLink"/> is its whole link (a store that declares
     /// <see cref="IEnforcesSubjectLinkIdentity"/>);
     /// each expected preceding version is the latest (and a delete's latest version is not already a deletion,
-    /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); and the subject links stay unique. An
+    /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); the subject links stay unique; and, last
+    /// of all, after the ingestion's receipt and association checks, a stated <see cref="ContributionWrite.ExpectedTemplates"/>
+    /// still names each template's stored revision (a store that declares <see cref="IEnforcesTemplateRevisions"/>;
+    /// otherwise <see cref="CommitResult.TemplateChanged"/>), so a commit that fails any other precondition answers that one. An
     /// EHR_STATUS version links its EHR to the subject the stored status names (<see cref="SubjectKey.TryFromEhrStatus"/>),
     /// derived from the store's own snapshot of <see cref="VersionWrite.Data"/> (the same snapshot it stores), never by
     /// reading the caller's data again, so a caller changing its objects during the commit cannot make the uniqueness
@@ -61,7 +64,10 @@ public interface IOpenEhrUnitOfWork
     /// association is for another EHR than the contribution's, or targets a versioned object that is neither in the
     /// contribution nor already in that EHR; or the contribution states a <see cref="ContributionWrite.ExpectedSubjectLink"/>
     /// without an <see cref="ContributionWrite.ExpectedSubject"/> equal to its key (checked by a store that declares
-    /// <see cref="IEnforcesSubjectLinkIdentity"/>). (A contribution uid already used in the tenant is the typed
+    /// <see cref="IEnforcesSubjectLinkIdentity"/>); or the contribution states <see cref="ContributionWrite.ExpectedTemplates"/>
+    /// and one of its COMPOSITION versions, as the store captured it, names a template id that is not a key of that map
+    /// (checked by a store that declares <see cref="IEnforcesTemplateRevisions"/>, before any precondition). (A contribution
+    /// uid already used in the tenant is the typed
     /// <see cref="CommitResult.ContributionAlreadyExists"/>, since a client may supply it.)
     /// </exception>
     Task<CommitResult> CommitAsync(

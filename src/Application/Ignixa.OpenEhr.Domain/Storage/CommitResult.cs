@@ -81,9 +81,10 @@ public abstract record CommitResult
     /// <summary>
     /// The ingestion write states an <see cref="IngestionWrite.ExpectedAssociation"/>, and the stored association of its
     /// receipt's resource is not the expected one: another write created or replaced it after the writer read it.
-    /// <paramref name="CurrentAssociation"/> is the stored association, or null when none exists. Checked last, after
+    /// <paramref name="CurrentAssociation"/> is the stored association, or null when none exists. Checked after
     /// <see cref="ReceiptAlreadyCommitted"/>, so a replay of a committed receipt is <see cref="ReceiptAlreadyCommitted"/>
-    /// whatever its precondition, and a write that fails another precondition reports that one.
+    /// whatever its precondition, and a write that fails another precondition reports that one; only
+    /// <see cref="TemplateChanged"/> is checked after it.
     /// </summary>
     public sealed record AssociationConflict(SourceAssociation? CurrentAssociation) : CommitResult;
 
@@ -99,4 +100,13 @@ public abstract record CommitResult
     /// (for a new EHR, the EHR_STATUS it is created with) has <c>is_modifiable</c> false.
     /// </summary>
     public sealed record EhrNotModifiable(Guid EhrId) : CommitResult;
+
+    /// <summary>
+    /// The contribution states <see cref="ContributionWrite.ExpectedTemplates"/>, and the template
+    /// <paramref name="TemplateId"/> of that map no longer has the stated revision: another request replaced or deleted it
+    /// after the writer validated the contribution's COMPOSITIONs against it. Checked last, after every other precondition
+    /// (<see cref="AssociationConflict"/> included), so a commit that also fails another precondition reports that one. The
+    /// writer refreshes the template and validates again.
+    /// </summary>
+    public sealed record TemplateChanged(string TemplateId) : CommitResult;
 }

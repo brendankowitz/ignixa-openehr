@@ -68,7 +68,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <para>
 /// Concurrency: a commit a concurrent writer invalidated after this one read the store (the subject got an EHR, the
 /// subject's EHR was relinked to another subject, the association changed, the associated composition got a new
-/// version) is planned again from the receipt read, at most <see cref="MaxAttempts"/> attempts in all; then the answer
+/// version, or the template the COMPOSITION was validated against was replaced or deleted,
+/// <see cref="CommitResult.TemplateChanged"/>: the catalog's entry for it is evicted, so the replan validates against the
+/// template as stored then, and answers its findings, <see cref="OpenEhrProblem.Unprocessable"/>, when the COMPOSITION no
+/// longer conforms) is planned again from the receipt read, at most <see cref="MaxAttempts"/> attempts in all; then the answer
 /// is <see cref="OpenEhrProblem.AlreadyExists"/> (409) with a fixed message. A receipt committed concurrently is answered
 /// as a replay. Every commit states the whole FHIR Patient link it found the EHR by
 /// (<see cref="ContributionWrite.ExpectedSubject"/>, its key, and <see cref="ContributionWrite.ExpectedSubjectLink"/>, the
@@ -171,6 +174,7 @@ internal sealed class FhirSourceCommitter(
     private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
     private readonly VersionedObjectReader _reader = new(ehrs, versionedObjects);
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
+    private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
 
     /// <summary>
@@ -554,10 +558,10 @@ internal sealed class FhirSourceCommitter(
         }
 
         VersionPlan plan = planned.Value;
-        if (await _templateGate.CheckAsync(source.TenantId, source.SystemId, [plan], label: null, cancellationToken).ConfigureAwait(false)
-            is { Count: > 0 } findings)
+        TemplateCheck check = await _templateGate.CheckAsync(source.TenantId, source.SystemId, [plan], label: null, cancellationToken).ConfigureAwait(false);
+        if (check.Findings.Count > 0)
         {
-            return (true, new OpenEhrProblem.Unprocessable(findings));
+            return (true, new OpenEhrProblem.Unprocessable(check.Findings));
         }
 
         Guid ehrId = linkedEhr ?? Guid.NewGuid();
@@ -576,6 +580,7 @@ internal sealed class FhirSourceCommitter(
                 linkedEhr is null ? NewEhrStatus(source.Subject) : null,
                 plan,
                 write,
+                check.Revisions,
                 cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
@@ -604,6 +609,11 @@ internal sealed class FhirSourceCommitter(
                 return (true, await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
                     ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt."));
             case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.SubjectLinkMismatch or CommitResult.VersionConflict:
+                return (false, null);
+            case CommitResult.TemplateChanged changed:
+                // The template was replaced or deleted after this attempt's check: the replan reads it from the store and
+                // validates against it again.
+                _templates.Evict(source.TenantId, changed.TemplateId);
                 return (false, null);
             case var other:
                 return (true, ContributionCommitter.Map(other).Problem);
@@ -756,7 +766,7 @@ internal sealed class FhirSourceCommitter(
         var write = new IngestionWrite(receipt, association, checkpoint: null) { ExpectedAssociation = new AssociationPrecondition(association) };
         OpenEhrResult<ContributionAttempt> attempted = await _committer
             .CommitIngestionAsync(
-                tenantId, systemId, association.EhrId, FhirSubjectReference.PatientLink(subject), newEhrStatus: null, plan, write, cancellationToken)
+                tenantId, systemId, association.EhrId, FhirSubjectReference.PatientLink(subject), newEhrStatus: null, plan, write, expectedTemplates: null, cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
         {

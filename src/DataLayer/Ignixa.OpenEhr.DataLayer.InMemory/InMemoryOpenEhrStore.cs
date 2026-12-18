@@ -6,9 +6,12 @@
 using System.Collections.Concurrent;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
+using ItemTag = Ignixa.OpenEhr.Domain.Tags.ItemTag;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
@@ -21,12 +24,16 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory;
 /// </summary>
 public sealed class InMemoryOpenEhrStore :
     IEnforcesSubjectLinkIdentity,
+    IEnforcesTemplateRevisions,
     IEhrStore,
     ISubjectLinkStore,
     IVersionedObjectStore,
     IContributionStore,
     ITemplateStore,
     ITemplateSummaryStore,
+    ITemplateLifecycle,
+    IStoredQueryStore,
+    IItemTagStore,
     IIngestionStore,
     IIngestionCheckpointStore,
     IIngestionReceiptQuery
@@ -141,6 +148,157 @@ public sealed class InMemoryOpenEhrStore :
         ReadList(tenantId, state => state.ListTemplateSummaries(), cancellationToken);
 
     /// <inheritdoc />
+    public Task<TemplateChangeResult> ReplaceAsync(TenantId tenantId, TemplateRecord replacement, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(replacement);
+                return state.ReplaceTemplate(replacement);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<TemplateChangeResult> DeleteAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(templateId);
+                return state.DeleteTemplate(templateId);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<TemplateProtectionResult> ProtectAsync(
+        TenantId tenantId, string owner, IReadOnlyDictionary<string, TemplateRevision> templates, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentException.ThrowIfNullOrEmpty(owner);
+                ArgumentNullException.ThrowIfNull(templates);
+
+                // The caller's map is read once, into an ordinal copy checked here, so the state never holds what it can change.
+                Dictionary<string, TemplateRevision> copy = new(templates, StringComparer.Ordinal);
+                if (copy.Values.Any(revision => revision is null))
+                {
+                    throw new ArgumentNullException(nameof(templates), "A template revision to protect must not be null.");
+                }
+
+                return state.ProtectTemplates(owner, copy);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<TemplateProvisionResult> ProvisionAsync(
+        TenantId tenantId, string owner, IReadOnlyList<TemplateRecord> templates, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentException.ThrowIfNullOrEmpty(owner);
+                ArgumentNullException.ThrowIfNull(templates);
+
+                // The caller's list is read once, into a copy checked here; the revisions are taken before the tenant lock.
+                TemplateRecord[] copy = [.. templates];
+                if (copy.Any(template => template is null))
+                {
+                    throw new ArgumentNullException(nameof(templates), "A template to provision must not be null.");
+                }
+
+                if (copy.DistinctBy(template => template.TemplateId, StringComparer.Ordinal).Count() != copy.Length)
+                {
+                    throw new ArgumentException("A template id must not be provisioned twice in one call.", nameof(templates));
+                }
+
+                return state.ProvisionTemplates(owner, [.. copy.Select(StoredTemplate.Of)]);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<bool> AddAsync(TenantId tenantId, StoredQueryRecord query, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(query);
+                return state.AddStoredQuery(query);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<StoredQueryRecord?> GetAsync(
+        TenantId tenantId, QualifiedQueryName name, QueryVersionPattern version, CancellationToken cancellationToken) =>
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(name);
+                return state.GetStoredQuery(name, version);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<StoredQueryRecord>> ListAsync(
+        TenantId tenantId, string? namePattern, CancellationToken cancellationToken) =>
+        ReadList(tenantId, state => state.ListStoredQueries(namePattern), cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> ReplaceAsync(
+        TenantId tenantId,
+        Guid ehrId,
+        ItemTagTarget target,
+        IReadOnlyList<ItemTag> tags,
+        CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                ArgumentNullException.ThrowIfNull(tags);
+                return state.ReplaceItemTags(ehrId, target, tags);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> ListAsync(
+        TenantId tenantId, Guid ehrId, ItemTagTarget target, CancellationToken cancellationToken) =>
+        ReadAlways(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                return state.ListItemTags(ehrId, target);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> DeleteAsync(
+        TenantId tenantId, Guid ehrId, ItemTagTarget target, string key, CancellationToken cancellationToken) =>
+        Write(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(target);
+                ArgumentNullException.ThrowIfNull(key);
+                return state.DeleteItemTag(ehrId, target, key);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ItemTagResult> ListByEhrAsync(
+        TenantId tenantId, Guid ehrId, ItemTagFilter filter, CancellationToken cancellationToken) =>
+        ReadAlways(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(filter);
+                return state.ListEhrItemTags(ehrId, filter);
+            },
+            cancellationToken);
+
+    /// <inheritdoc />
     public Task<SourceReceipt?> GetReceiptAsync(
         TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken) =>
         Read(
@@ -228,9 +386,29 @@ public sealed class InMemoryOpenEhrStore :
             },
             cancellationToken);
 
+    /// <summary>
+    /// Returns the owners (ordinal order) that protect any of <paramref name="tenantId"/>'s templates. For tests: no port
+    /// lists owners, and a released owner must leave no entry behind.
+    /// </summary>
+    internal IReadOnlyList<string> ProtectionOwners(TenantId tenantId)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        return (_tenants.GetValueOrDefault(tenantId) ?? NoData).ProtectionOwners();
+    }
+
     // A read never creates a tenant: an unknown tenant is read as an empty one, so it answers "not found" (and still
     // validates its arguments).
     private Task<T?> Read<T>(TenantId tenantId, Func<TenantState, T?> read, CancellationToken cancellationToken) =>
+        InMemoryTask.Run(
+            () =>
+            {
+                TenantId.ThrowIfDefault(tenantId);
+                return read(_tenants.GetValueOrDefault(tenantId) ?? NoData);
+            },
+            cancellationToken);
+
+    private Task<T> ReadAlways<T>(TenantId tenantId, Func<TenantState, T> read, CancellationToken cancellationToken)
+        where T : class =>
         InMemoryTask.Run(
             () =>
             {

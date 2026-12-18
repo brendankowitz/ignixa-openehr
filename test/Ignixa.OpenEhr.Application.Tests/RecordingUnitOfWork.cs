@@ -10,10 +10,10 @@ namespace Ignixa.OpenEhr.Application.Tests;
 
 /// <summary>
 /// Delegates to another unit of work and records every contribution a handler asks it to commit, so a test can see
-/// what reached the store boundary (or that nothing did). It declares <see cref="IEnforcesSubjectLinkIdentity"/>, so it
-/// must wrap a unit of work that does (the in-memory store).
+/// what reached the store boundary (or that nothing did). It declares <see cref="IEnforcesSubjectLinkIdentity"/> and
+/// <see cref="IEnforcesTemplateRevisions"/>, so it must wrap a unit of work that declares both (the in-memory store).
 /// </summary>
-public sealed class RecordingUnitOfWork(IOpenEhrUnitOfWork inner) : IEnforcesSubjectLinkIdentity
+public sealed class RecordingUnitOfWork(IOpenEhrUnitOfWork inner) : IEnforcesSubjectLinkIdentity, IEnforcesTemplateRevisions
 {
     private readonly List<ContributionWrite> _commits = [];
 

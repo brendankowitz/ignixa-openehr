@@ -5,9 +5,12 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Tags;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
+using ItemTag = Ignixa.OpenEhr.Domain.Tags.ItemTag;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory;
 
@@ -31,7 +34,23 @@ internal sealed class TenantState
     // Versioned object uids are unique within a tenant (a primary key), whichever EHR owns the object.
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
-    private readonly Dictionary<string, TemplateRecord> _templates = new(StringComparer.Ordinal);
+    // Each template with the revision of its text, taken when it was stored (StoredTemplate), so commits never hash text.
+    private readonly Dictionary<string, StoredTemplate> _templates = new(StringComparer.Ordinal);
+
+    // The number of stored COMPOSITION versions naming each template id (ordinal), from their stored snapshots: a template
+    // with a count is referenced (ITemplateLifecycle). Versions are never removed, so a count only grows.
+    private readonly Dictionary<string, int> _templateReferences = new(StringComparer.Ordinal);
+
+    // Each owner's protected template ids (ITemplateLifecycle.ProtectAsync), never empty: a released owner is removed. Kept
+    // apart from the reference counts, so releasing a protection never frees a referenced template.
+    private readonly Dictionary<string, IReadOnlySet<string>> _protections = new(StringComparer.Ordinal);
+
+    // Keyed by the qualified name's text (string tuple members compare ordinally) and the numeric version.
+    private readonly Dictionary<(string Name, QueryVersion Version), StoredQueryRecord> _storedQueries = [];
+
+    // The ITEM_TAGs of each target (a versioned object or one of its versions), replaced as a whole list: never empty, and
+    // never two tags with one key and target path.
+    private readonly Dictionary<ItemTagTarget, ItemTag[]> _itemTags = [];
     private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
     private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
     private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
@@ -53,6 +72,7 @@ internal sealed class TenantState
             List<StoredVersion> versions =
                 [.. contribution.Versions.Select(write => StoredVersion.From(contribution.Uid, contribution.EhrId, write))];
             StoredContribution stored = StoredContribution.From(contribution, versions);
+            ValidateExpectedTemplates(contribution, versions);
             // The SQL Server store's order. A commit that states a subject (ContributionWrite.ExpectedSubject, F165): the
             // EHR's existence, then the subject link, then the contribution uid. One that states none keeps the duplicate
             // contribution uid first, then the EHR's existence. Every other precondition follows.
@@ -80,7 +100,10 @@ internal sealed class TenantState
                 }
             }
 
-            failure = CheckSubjects(contribution.EhrId, versions) ?? CheckReceipt(ingestion) ?? CheckAssociation(ingestion);
+            failure = CheckSubjects(contribution.EhrId, versions)
+                ?? CheckReceipt(ingestion)
+                ?? CheckAssociation(ingestion)
+                ?? CheckTemplates(contribution);
             if (failure is not null)
             {
                 return failure;
@@ -185,9 +208,10 @@ internal sealed class TenantState
 
     public bool AddTemplate(TemplateRecord template)
     {
+        StoredTemplate stored = StoredTemplate.Of(template);
         lock (_gate)
         {
-            return _templates.TryAdd(template.TemplateId, template);
+            return _templates.TryAdd(template.TemplateId, stored);
         }
     }
 
@@ -195,7 +219,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.GetValueOrDefault(templateId);
+            return _templates.GetValueOrDefault(templateId)?.Record;
         }
     }
 
@@ -203,7 +227,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
+            return _templates.Values.Select(t => t.Record).OrderBy(t => t.TemplateId, StringComparer.Ordinal).ToArray();
         }
     }
 
@@ -212,7 +236,261 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            return _templates.Values.OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
+            return _templates.Values.Select(t => t.Record).OrderBy(t => t.TemplateId, StringComparer.Ordinal).Select(TemplateSummary.From).ToArray();
+        }
+    }
+
+    // The template, then its text (the same text is no change, referenced or not), then its references and protections,
+    // under the lock that commits serialise on, so no commit naming the template can apply between the check and the change.
+    public TemplateChangeResult ReplaceTemplate(TemplateRecord replacement)
+    {
+        StoredTemplate stored = StoredTemplate.Of(replacement);
+        lock (_gate)
+        {
+            if (!_templates.TryGetValue(replacement.TemplateId, out StoredTemplate? current))
+            {
+                return new TemplateChangeResult.NotFound();
+            }
+
+            if (string.Equals(current.Record.OptXml, replacement.OptXml, StringComparison.Ordinal))
+            {
+                return new TemplateChangeResult.Unchanged(current.Record);
+            }
+
+            if (IsReferencedOrProtected(replacement.TemplateId))
+            {
+                return new TemplateChangeResult.Referenced();
+            }
+
+            _templates[replacement.TemplateId] = stored;
+            return new TemplateChangeResult.Replaced(current.Record);
+        }
+    }
+
+    public TemplateChangeResult DeleteTemplate(string templateId)
+    {
+        lock (_gate)
+        {
+            if (CheckTemplateChange(templateId) is { } refused)
+            {
+                return refused;
+            }
+
+            _templates.Remove(templateId, out StoredTemplate? previous);
+            return new TemplateChangeResult.Deleted(previous!.Record);
+        }
+    }
+
+    // Every stated template is checked against the stored revision before the owner's set changes, so a mismatch changes
+    // nothing. The map is the caller's copy, taken before the lock.
+    public TemplateProtectionResult ProtectTemplates(string owner, IReadOnlyDictionary<string, TemplateRevision> templates)
+    {
+        lock (_gate)
+        {
+            string[] mismatched =
+            [
+                .. templates
+                    .Where(entry => !_templates.TryGetValue(entry.Key, out StoredTemplate? stored) || stored.Revision != entry.Value)
+                    .Select(entry => entry.Key),
+            ];
+            if (mismatched.Length > 0)
+            {
+                return new TemplateProtectionResult(mismatched);
+            }
+
+            if (templates.Count == 0)
+            {
+                _protections.Remove(owner);
+            }
+            else
+            {
+                _protections[owner] = templates.Keys.ToHashSet(StringComparer.Ordinal);
+            }
+
+            return TemplateProtectionResult.Protected;
+        }
+    }
+
+    // The owners with a protected set; a released owner has none, so it is not listed.
+    public IReadOnlyList<string> ProtectionOwners()
+    {
+        lock (_gate)
+        {
+            return [.. _protections.Keys.Order(StringComparer.Ordinal)];
+        }
+    }
+
+    // Every record is decided against the state before any is applied, then all are applied, so the call is one atomic step.
+    // The records' revisions were taken before the lock (StoredTemplate); a record without one (unpaired surrogate) matches
+    // nothing stored.
+    public TemplateProvisionResult ProvisionTemplates(string owner, IReadOnlyList<StoredTemplate> templates)
+    {
+        lock (_gate)
+        {
+            TemplateProvisionOutcome[] outcomes = [.. templates.Select(ProvisionOutcome)];
+            HashSet<string> reserved = _protections.TryGetValue(owner, out IReadOnlySet<string>? current)
+                ? new(current, StringComparer.Ordinal)
+                : new(StringComparer.Ordinal);
+            for (int i = 0; i < templates.Count; i++)
+            {
+                string templateId = templates[i].Record.TemplateId;
+                if (outcomes[i] == TemplateProvisionOutcome.Added)
+                {
+                    _templates.Add(templateId, templates[i]);
+                }
+
+                if (outcomes[i] != TemplateProvisionOutcome.Differs)
+                {
+                    reserved.Add(templateId);
+                }
+            }
+
+            if (reserved.Count > 0)
+            {
+                _protections[owner] = reserved;
+            }
+
+            return new TemplateProvisionResult(outcomes);
+        }
+    }
+
+    public bool AddStoredQuery(StoredQueryRecord query)
+    {
+        lock (_gate)
+        {
+            return _storedQueries.TryAdd((query.Name.Value, query.Version), query);
+        }
+    }
+
+    public StoredQueryRecord? GetStoredQuery(QualifiedQueryName name, QueryVersionPattern version)
+    {
+        lock (_gate)
+        {
+            StoredQueryRecord? latest = null;
+            foreach (StoredQueryRecord query in _storedQueries.Values)
+            {
+                if (query.Name.Equals(name)
+                    && version.Matches(query.Version)
+                    && (latest is null || query.Version > latest.Version))
+                {
+                    latest = query;
+                }
+            }
+
+            return latest;
+        }
+    }
+
+    // A pattern with "::" names one query; any other pattern is a prefix of the qualified text. Both compare ordinally.
+    public IReadOnlyList<StoredQueryRecord> ListStoredQueries(string? namePattern)
+    {
+        lock (_gate)
+        {
+            return _storedQueries.Values
+                .Where(query => MatchesNamePattern(query.Name, namePattern))
+                .OrderBy(query => query.Name.Value, StringComparer.Ordinal)
+                .ThenBy(query => query.Version)
+                .ToArray();
+        }
+    }
+
+    private static bool MatchesNamePattern(QualifiedQueryName name, string? namePattern)
+    {
+        if (string.IsNullOrEmpty(namePattern))
+        {
+            return true;
+        }
+
+        return namePattern.Contains("::", StringComparison.Ordinal)
+            ? string.Equals(name.Value, namePattern, StringComparison.Ordinal)
+            : name.Value.StartsWith(namePattern, StringComparison.Ordinal);
+    }
+
+    // Replace, list and delete check the EHR and the target under the same lock as their read or write, so a tag is never
+    // stored for a target that is not there. The lists are validated before the lock is taken: a duplicate or an
+    // over-long list is a programmer error, found before anything is looked at.
+    public ItemTagResult ReplaceItemTags(Guid ehrId, ItemTagTarget target, IReadOnlyList<ItemTag> tags)
+    {
+        ItemTag[] replacement = [.. tags];
+        ThrowIfNotStorable(replacement);
+        lock (_gate)
+        {
+            if (CheckItemTagTarget(ehrId, target) is { } missing)
+            {
+                return missing;
+            }
+
+            if (replacement.Length == 0)
+            {
+                _itemTags.Remove(target);
+            }
+            else
+            {
+                _itemTags[target] = replacement;
+            }
+
+            return new ItemTagResult.TagList(ItemTagRecordsOf(ehrId, target));
+        }
+    }
+
+    public ItemTagResult ListItemTags(Guid ehrId, ItemTagTarget target)
+    {
+        lock (_gate)
+        {
+            return CheckItemTagTarget(ehrId, target) ?? new ItemTagResult.TagList(ItemTagRecordsOf(ehrId, target));
+        }
+    }
+
+    public ItemTagResult DeleteItemTag(Guid ehrId, ItemTagTarget target, string key)
+    {
+        lock (_gate)
+        {
+            if (CheckItemTagTarget(ehrId, target) is { } missing)
+            {
+                return missing;
+            }
+
+            ItemTag[] current = _itemTags.GetValueOrDefault(target) ?? [];
+            ItemTag[] kept = [.. current.Where(tag => !string.Equals(tag.Key, key, StringComparison.Ordinal))];
+            if (kept.Length == current.Length)
+            {
+                return new ItemTagResult.KeyNotFound();
+            }
+
+            ItemTagRecord[] removed = SortedItemTags(
+                ehrId, target, current.Where(tag => string.Equals(tag.Key, key, StringComparison.Ordinal)));
+            if (kept.Length == 0)
+            {
+                _itemTags.Remove(target);
+            }
+            else
+            {
+                _itemTags[target] = kept;
+            }
+
+            return new ItemTagResult.TagList(removed);
+        }
+    }
+
+    // A scan of every tagged target of the tenant: the in-memory store is for development and tests, so no index is kept.
+    public ItemTagResult ListEhrItemTags(Guid ehrId, ItemTagFilter filter)
+    {
+        lock (_gate)
+        {
+            if (!_ehrs.ContainsKey(ehrId))
+            {
+                return new ItemTagResult.EhrNotFound();
+            }
+
+            ItemTagRecord[] matches =
+            [
+                .. _itemTags
+                    .Where(entry => FindObject(ehrId, entry.Key.VersionedObjectUid)?.Kind == entry.Key.Kind)
+                    .SelectMany(entry => entry.Value.Select(tag => new ItemTagRecord(ehrId, entry.Key, tag)))
+                    .Where(record => Matches(record.Tag, filter))
+                    .Order(ItemTagRecord.CanonicalOrder),
+            ];
+            return new ItemTagResult.TagList(matches);
         }
     }
 
@@ -299,6 +577,69 @@ internal sealed class TenantState
 
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
+
+    private TemplateChangeResult? CheckTemplateChange(string templateId)
+    {
+        if (!_templates.ContainsKey(templateId))
+        {
+            return new TemplateChangeResult.NotFound();
+        }
+
+        return IsReferencedOrProtected(templateId) ? new TemplateChangeResult.Referenced() : null;
+    }
+
+    // Referenced by a stored COMPOSITION version, or in some owner's protected set; either refuses a change alike.
+    private bool IsReferencedOrProtected(string templateId) =>
+        _templateReferences.ContainsKey(templateId) || _protections.Values.Any(protectedIds => protectedIds.Contains(templateId));
+
+    private TemplateProvisionOutcome ProvisionOutcome(StoredTemplate template) =>
+        !_templates.TryGetValue(template.Record.TemplateId, out StoredTemplate? stored) ? TemplateProvisionOutcome.Added
+        : stored.Revision is { } revision && revision == template.Revision ? TemplateProvisionOutcome.Existing
+        : TemplateProvisionOutcome.Differs;
+
+    // The EHR first, then the target: a versioned object of the target's kind in the EHR and, for a version target, that version.
+    private ItemTagResult? CheckItemTagTarget(Guid ehrId, ItemTagTarget target)
+    {
+        if (!_ehrs.ContainsKey(ehrId))
+        {
+            return new ItemTagResult.EhrNotFound();
+        }
+
+        bool exists = FindObject(ehrId, target.VersionedObjectUid) is { } stored
+            && stored.Kind == target.Kind
+            && (target.VersionUid is null
+                || stored.Versions.Any(version => string.Equals(version.Uid, target.VersionUid, StringComparison.Ordinal)));
+        return exists ? null : new ItemTagResult.TargetNotFound();
+    }
+
+    private ItemTagRecord[] ItemTagRecordsOf(Guid ehrId, ItemTagTarget target) =>
+        SortedItemTags(ehrId, target, _itemTags.GetValueOrDefault(target) ?? []);
+
+    private static ItemTagRecord[] SortedItemTags(Guid ehrId, ItemTagTarget target, IEnumerable<ItemTag> tags) =>
+        [.. tags.Select(tag => new ItemTagRecord(ehrId, target, tag)).Order(ItemTagRecord.CanonicalOrder)];
+
+    private static bool Matches(ItemTag tag, ItemTagFilter filter) =>
+        (filter.Key is null || string.Equals(tag.Key, filter.Key, StringComparison.Ordinal))
+        && (filter.Value is null || string.Equals(tag.Value, filter.Value, StringComparison.Ordinal))
+        && (filter.TargetPath is null || string.Equals(tag.TargetPath, filter.TargetPath, StringComparison.Ordinal));
+
+    private static void ThrowIfNotStorable(ItemTag[] tags)
+    {
+        if (tags.Length > IItemTagStore.MaxTagsPerTarget)
+        {
+            throw new ArgumentException($"A target holds at most {IItemTagStore.MaxTagsPerTarget} tags.", nameof(tags));
+        }
+
+        HashSet<(string Key, string? TargetPath)> seen = [];
+        foreach (ItemTag tag in tags)
+        {
+            ArgumentNullException.ThrowIfNull(tag, nameof(tags));
+            if (!seen.Add((tag.Key, tag.TargetPath)))
+            {
+                throw new ArgumentException("Two tags have the same key and target path.", nameof(tags));
+            }
+        }
+    }
 
     // IIngestionReceiptQuery's order: endpoint, resource type, logical id, version id, each ordinal.
     private static int CompareKeys(SourceVersionKey x, SourceVersionKey y)
@@ -509,6 +850,43 @@ internal sealed class TenantState
         return current == precondition.Expected ? null : new CommitResult.AssociationConflict(current);
     }
 
+    // A programmer error, checked on the captures before any precondition: when a map is stated, every COMPOSITION the
+    // store would keep names a template the writer validated it against (the template id is read from the snapshot stored).
+    private static void ValidateExpectedTemplates(ContributionWrite contribution, List<StoredVersion> versions)
+    {
+        if (contribution.ExpectedTemplates is not { } expected)
+        {
+            return;
+        }
+
+        if (versions.Any(version => version.TemplateId is { } templateId && !expected.ContainsKey(templateId)))
+        {
+            throw new ArgumentException(
+                "A composition of the contribution names a template that is not among its expected templates.", nameof(contribution));
+        }
+    }
+
+    // Last of the preconditions, under the lock that the template lifecycle takes too, so no replacement or deletion can
+    // apply between this check and the write. Entries are checked in ordinal order of template id, so the one reported is
+    // the same whichever order the map enumerates in.
+    private CommitResult? CheckTemplates(ContributionWrite contribution)
+    {
+        if (contribution.ExpectedTemplates is not { } expected)
+        {
+            return null;
+        }
+
+        foreach ((string templateId, TemplateRevision revision) in expected.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            if (!_templates.TryGetValue(templateId, out StoredTemplate? template) || template.Revision != revision)
+            {
+                return new CommitResult.TemplateChanged(templateId);
+            }
+        }
+
+        return null;
+    }
+
     // Nothing below can fail: every check, every serialisation and the result were produced before the first mutation.
     private void Apply(
         ContributionWrite contribution, IngestionWrite? ingestion, List<StoredVersion> versions, StoredContribution stored)
@@ -548,6 +926,11 @@ internal sealed class TenantState
         if (write.Kind == VersionedObjectKind.EhrStatus)
         {
             SetSubject(version.EhrId, version.Subject);
+        }
+
+        if (version.TemplateId is { } templateId)
+        {
+            _templateReferences[templateId] = _templateReferences.GetValueOrDefault(templateId) + 1;
         }
     }
 

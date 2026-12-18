@@ -2245,7 +2245,7 @@ public sealed class RunFhirSyncHandlerTests : IAsyncLifetime, IDisposable
             if (patientReads++ == 0)
             {
                 FhirConnectEngineRegistry registry = _harness.Integration.Registry;
-                registry.TryInstall(Tenant, registry.NextTicket(), engine: null).ShouldBeTrue();
+                registry.TryInstall(Tenant, registry.NextTicket(), engine: null, new Dictionary<string, Domain.Templates.TemplateRevision>()).ShouldBeTrue();
             }
 
             return new FhirSourceRead.Succeeded(FhirIntegration.FhirIntegrationHarness.Utf8(Patient("p1", family: null)));
