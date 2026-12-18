@@ -42,11 +42,12 @@ public class PublishedFhirPathTokenizationTests
         var thrown = Should.Throw<UnreachableException>(() => Parse(Text, _ =>
         {
             calls++;
-            return Result.Empty<TokenList<FhirPathTokenKind>>(TextSpan.None);
+            return Result.Empty<TokenList<FhirPathTokenKind>>(TextSpan.None, "upstream diagnostic: " + Text);
         }));
 
         calls.ShouldBe(1);
         thrown.Message.ShouldBe("The published tokenizer refused the text without an offset inside it.");
+        thrown.InnerException.ShouldBeNull();
     }
 
     [Fact]

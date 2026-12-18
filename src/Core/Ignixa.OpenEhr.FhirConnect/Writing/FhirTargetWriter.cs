@@ -117,6 +117,11 @@ public sealed class FhirTargetWriter
     /// a trailing <c>where()</c> still selects a matching occurrence before creating one.
     /// </param>
     /// <param name="origin">The mapping asking; it positions issues of this resolve and of writes through the handle.</param>
+    /// <exception cref="System.Diagnostics.UnreachableException">
+    /// The published tokenizer or parser disagreed with the write-path adapter's invariants. This indicates an
+    /// internal failure, not an ordinary path refusal. The resolve is rolled back and the exception propagates with
+    /// a fixed diagnostic that may include a numeric position but not the path text or the upstream diagnostic.
+    /// </exception>
     public FhirWriteTarget? Resolve(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
     {
         var target = ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
