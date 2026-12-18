@@ -4,35 +4,67 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.FhirPath.Parser;
+using Superpower;
 using Superpower.Model;
+using Superpower.Parsers;
 
 namespace Ignixa.OpenEhr.FhirConnect.Writing;
 
 /// <summary>
-/// Classifies a refused target that has no writer element prefix. Only the first potential resource member matters:
-/// names inside calls, indexers, comments and literals do not navigate from the resource root.
+/// Classifies a refused target from the same significant tokens used to read its writer steps. Only the first
+/// potential resource member matters: names inside calls, indexers, comments and literals do not navigate from the root.
 /// </summary>
 internal static class RefusedResourceNavigation
 {
+    private static readonly TextParser<TextSpan> LeadingComment = Comment.CStyle.Or(Comment.CPlusPlusStyle);
+
     [ThreadStatic]
     private static Func<string, Result<TokenList<FhirPathTokenKind>>>? _tokenize;
 
-    public static bool MayNameMeta(string text, bool atResourceRoot)
+    public static TokenList<FhirPathTokenKind> Tokenize(string text, out char marker, out int groups)
     {
         // The non-trivia tokenizer ignores comments even where adjacent comment tokens need delimiters.
         var tokenize = _tokenize ??= FhirPathTokenizer.Create().TryTokenize;
-        var tokens = PublishedFhirPathParser.TokenizePrefix(text, tokenize, out var refusedAt);
-        var marker = '\0';
-        var groups = 0;
-        if (refusedAt is { } offset && text[offset] is '$' or '#' && tokens.All(token => token.Kind == FhirPathTokenKind.LeftParen))
+        marker = '\0';
+        groups = 0;
+        var lead = new TextSpan(text);
+        while (!lead.IsAtEnd)
         {
-            // These markers are not published tokens. Recover one suffix for a mapping anchor or the pinned
-            // opaque #name prefix, never by searching arbitrary text after a bad token or inside a comment.
-            marker = text[offset];
-            groups = tokens.Count();
-            tokens = PublishedFhirPathParser.TokenizePrefix(text[(offset + 1)..], tokenize, out _);
+            var ch = lead[0];
+            if (ch == '(' || char.IsWhiteSpace(ch))
+            {
+                groups += ch == '(' ? 1 : 0;
+                lead = lead.ConsumeChar().Remainder;
+                continue;
+            }
+
+            if (ch == '/' && LeadingComment(lead) is { HasValue: true } comment)
+            {
+                lead = comment.Remainder;
+                continue;
+            }
+
+            // These writer-only markers are illegal in a standalone route. Skip just the marker before spending
+            // the tokenizer budget on its significant suffix. A published axis such as $this stays in the stream.
+            if (ch == '#' || (ch == '$' && IsMappingAnchor(text.AsSpan(lead.Position.Absolute))))
+            {
+                marker = ch;
+                return PublishedFhirPathParser.TokenizePrefix(text[(lead.Position.Absolute + 1)..], tokenize);
+            }
+
+            break;
         }
 
+        groups = 0;
+        return PublishedFhirPathParser.TokenizePrefix(text, tokenize);
+
+        static bool IsMappingAnchor(ReadOnlySpan<char> text) =>
+            text.StartsWith("$resource", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("$fhirRoot", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool MayNameMeta(TokenList<FhirPathTokenKind> tokens, char marker, int groups, bool atResourceRoot)
+    {
         var needsDot = false;
         while (!tokens.IsAtEnd)
         {

@@ -159,6 +159,7 @@ public class SecurityLabelWriteTests
     [InlineData("// mention .meta\ncode.unknown", false, 0)]
     [InlineData("/* before */code.meta.unknown", false, 0)]
     [InlineData("where(code.meta='x')", false, 0)]
+    [InlineData("meta /* gap */ (code.meta = 'x').code", false, 4)]
     [InlineData("where(code.where(text='x').meta='y')", false, 16)]
     [InlineData("where(code.meta='x').meta.tag", true, 0)]
     [InlineData("where(code.meta='x'", false, 19)]

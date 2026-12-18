@@ -72,10 +72,10 @@ internal sealed class PublishedFhirPathParser
     private readonly List<Lexeme> _lexemes;
     private int _index;
 
-    private PublishedFhirPathParser(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
+    private PublishedFhirPathParser(string text, List<Lexeme> lexemes)
     {
         _text = text;
-        _lexemes = Lex(text, start, tokenize);
+        _lexemes = lexemes;
     }
 
     private Lexeme Current => _lexemes[_index];
@@ -120,6 +120,24 @@ internal sealed class PublishedFhirPathParser
         return steps;
     }
 
+    // On a syntax refusal the significant tokens, not the partial writer AST, decide whether Meta was addressed.
+    // In particular, trivia can separate a function's name from '(' without making that name a resource member.
+    public static (IReadOnlyList<PathStep> Steps, string? Error, bool RefusedMeta) ParseForResolve(string text, bool atResourceRoot) =>
+        CultureNeutral.Run(() =>
+        {
+            if (text.Length == 0)
+            {
+                return ([], null, false);
+            }
+
+            var tokens = RefusedResourceNavigation.Tokenize(text, out var marker, out var groups);
+            List<PathStep> steps = [];
+            var error = marker == '\0'
+                ? new PublishedFhirPathParser(text, Lex(text, 0, tokens, restoreSpaces: true)).ParseSteps(steps, chunks: null)
+                : "unsupported construct at position 0";
+            return (steps, error, error is not null && RefusedResourceNavigation.MayNameMeta(tokens, marker, groups, atResourceRoot));
+        });
+
     // Include trivia so spaces are tokens the dialect can position.
     private static Func<string, Result<TokenList<FhirPathTokenKind>>> PublishedTokenizer() =>
         _publishedTokenizer ??= FhirPathTokenizer.CreateWithTrivia().TryTokenize;
@@ -132,15 +150,14 @@ internal sealed class PublishedFhirPathParser
         CultureNeutral.Run(() =>
         {
             List<PathStep> steps = [];
-            var error = text.Length == 0 ? null : new PublishedFhirPathParser(text, start, tokenize).ParseSteps(steps, chunks);
+            var error = text.Length == 0 ? null
+                : new PublishedFhirPathParser(text, Lex(text, start, TokenizePrefix(text[start..], tokenize))).ParseSteps(steps, chunks);
             return (steps, error);
         });
 
     // At most one recovery pass, up to the offset that the published tokenizer first refused.
-    internal static TokenList<FhirPathTokenKind> TokenizePrefix(string source,
-        Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize, out int? refusedAt)
+    internal static TokenList<FhirPathTokenKind> TokenizePrefix(string source, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
     {
-        refusedAt = null;
         var result = tokenize(source);
         if (!result.HasValue)
         {
@@ -150,7 +167,6 @@ internal sealed class PublishedFhirPathParser
                 throw new UnreachableException("The published tokenizer refused the text without an offset inside it.");
             }
 
-            refusedAt = offset;
             result = tokenize(source[..offset]);
             if (!result.HasValue)
             {
@@ -163,15 +179,19 @@ internal sealed class PublishedFhirPathParser
 
     // The dialect's lexemes over the published tokens: contiguous from the start, then at most one lexeme without a
     // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text.
-    private static List<Lexeme> Lex(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
+    private static List<Lexeme> Lex(string text, int start, TokenList<FhirPathTokenKind> tokens, bool restoreSpaces = false)
     {
-        var tokens = TokenizePrefix(text[start..], tokenize, out _);
         List<Lexeme> lexemes = [];
         var position = start;
         foreach (var token in tokens)
         {
             var tokenStart = start + token.Span.Position.Absolute;
             var tokenEnd = tokenStart + token.Span.Length;
+            if (restoreSpaces)
+            {
+                AddSpaces(tokenStart);
+            }
+
             if (tokenStart != position)
             {
                 break;
@@ -189,6 +209,11 @@ internal sealed class PublishedFhirPathParser
             }
         }
 
+        if (restoreSpaces)
+        {
+            AddSpaces(text.Length);
+        }
+
         if (position < text.Length)
         {
             lexemes.Add(new(null, position, text.Length));
@@ -196,6 +221,22 @@ internal sealed class PublishedFhirPathParser
 
         lexemes.Add(new(null, text.Length, text.Length));
         return lexemes;
+
+        // The significant tokenizer hides trivia. Only ASCII spaces within those gaps belong to the writer;
+        // comments and other whitespace still mark the exact point where the dialect refuses.
+        void AddSpaces(int end)
+        {
+            var first = position;
+            while (position < end && text[position] == ' ')
+            {
+                position++;
+            }
+
+            if (position != first)
+            {
+                lexemes.Add(new(FhirPathTokenKind.Whitespace, first, position));
+            }
+        }
     }
 
     // Where the dialect's spelling of a token of this kind ends: at most at the token's end.

@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using System.Reflection;
 using Ignixa.FhirPath.Parser;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using Superpower.Model;
@@ -17,6 +18,53 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class PublishedFhirPathTokenizationTests
 {
     private const string Text = "meta.security.code";
+
+    [Theory]
+    [InlineData("$", "resource./* gap */\"meta\".tag")]
+    [InlineData(" /* lead */ $", "resource./* gap */\"meta\".tag")]
+    [InlineData("", " /* gap */ meta.tag")]
+    public void GivenARefusedTargetWithABadTail_WhenResolving_ThenTheWriterSharesOneTokenizationAndOneRecovery(string lead, string prefix)
+    {
+        var suffix = prefix + "#bad";
+        var path = lead + suffix;
+        var session = new WriterSession();
+        var writer = session.Create("Observation");
+        session.Write(writer, writer.Root, "status", "final");
+        List<string> inputs = [];
+
+        // Wrap the actual per-thread published tokenizer caches, without exposing a writer configuration hook.
+        var dialect = typeof(PublishedFhirPathParser).GetField("_publishedTokenizer", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var navigation = typeof(RefusedResourceNavigation).GetField("_tokenize", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousDialect = dialect.GetValue(null);
+        var previousNavigation = navigation.GetValue(null);
+        try
+        {
+            dialect.SetValue(null, Count(FhirPathTokenizer.CreateWithTrivia().TryTokenize));
+            navigation.SetValue(null, Count(FhirPathTokenizer.Create().TryTokenize));
+
+            writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
+        }
+        finally
+        {
+            dialect.SetValue(null, previousDialect);
+            navigation.SetValue(null, previousNavigation);
+        }
+
+        session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirPath, "Observation." + path),
+            (FhirConnectIssueCodes.ResourceWithheld, "Observation." + path),
+        ]);
+        session.Issues[0].Message.ShouldBe("mapping 'test': unsupported construct at position 0");
+        writer.Build().ShouldBeNull();
+        inputs.ShouldBe([suffix, prefix]);
+
+        Func<string, Result<TokenList<FhirPathTokenKind>>> Count(Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) => source =>
+        {
+            inputs.Add(source);
+            return tokenize(source);
+        };
+    }
 
     [Fact]
     public void GivenTokenizerThatRefusesEveryText_WhenParsing_ThenItStopsAfterOneRecoveryWithAFixedFailure()

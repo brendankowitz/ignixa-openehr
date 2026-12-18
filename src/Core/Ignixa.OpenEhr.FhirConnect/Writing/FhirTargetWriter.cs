@@ -225,14 +225,15 @@ public sealed class FhirTargetWriter
         var path = fhirPath.Length == 0 ? parent.Path : parent.Path + "." + fhirPath;
         if (RefusedAsDiscarded(parent, origin, path))
         {
-            CheckRefusedPath(parent, fhirPath, origin, path, [], speculative: false);
+            CheckRefusedPath(parent, origin, path, addressesMeta: false);
             return null;
         }
 
-        var steps = PublishedFhirPathParser.ParsedPrefix(fhirPath, out var error);
+        var atResourceRoot = parent.Node.Parent is null;
+        var (steps, error, refusedMeta) = PublishedFhirPathParser.ParseForResolve(fhirPath, atResourceRoot);
         if (error is not null)
         {
-            return Refused(WriteFailure.Path(error), speculative: true);
+            return Refused(WriteFailure.Path(error), refusedMeta);
         }
 
         if (steps.Count == 0 && createNewOccurrence)
@@ -242,7 +243,8 @@ public sealed class FhirTargetWriter
 
         if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
-            return Refused(failure);
+            // This path parsed completely, so its writer element names are authoritative here.
+            return Refused(failure, atResourceRoot && steps.FirstOrDefault(step => step.Kind == PathStepKind.Element)?.Name == "meta");
         }
 
         // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
@@ -255,15 +257,15 @@ public sealed class FhirTargetWriter
         }
 
         var selectsSecurity = parent.SelectsSecurity
-            || (parent.Node.Parent is null && firstElement >= 0 && steps[firstElement].Name == "meta"
+            || (atResourceRoot && firstElement >= 0 && steps[firstElement].Name == "meta"
                 && steps.Skip(firstElement + 1).TakeWhile(step => step.Kind != PathStepKind.Element)
                     .Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security"));
         return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
 
-        FhirWriteTarget? Refused(WriteFailure reason, bool speculative = false)
+        FhirWriteTarget? Refused(WriteFailure reason, bool addressesMeta = false)
         {
             Report(reason, origin, path);
-            CheckRefusedPath(parent, fhirPath, origin, path, steps, speculative);
+            CheckRefusedPath(parent, origin, path, addressesMeta);
             return null;
         }
     }
@@ -1536,16 +1538,15 @@ public sealed class FhirTargetWriter
         return false;
     }
 
-    private void CheckRefusedPath(FhirWriteTarget parent, string text, FhirWriteOrigin origin, string path,
-        IReadOnlyList<PathStep> prefix, bool speculative)
+    private void CheckRefusedPath(FhirWriteTarget parent, FhirWriteOrigin origin, string path, bool addressesMeta)
     {
-        if (parent.SelectsSecurity || MayAddressResourceMeta(parent.Node, text, prefix, speculative))
+        if (parent.SelectsSecurity || addressesMeta || IsInResourceMeta(parent.Node))
         {
             WithholdOwner(origin, path);
         }
     }
 
-    private static bool MayAddressResourceMeta(WriteNode start, string text, IReadOnlyList<PathStep> prefix, bool speculative)
+    private static bool IsInResourceMeta(WriteNode start)
     {
         for (var node = start; node is not null; node = node.Parent)
         {
@@ -1555,15 +1556,7 @@ public sealed class FhirTargetWriter
             }
         }
 
-        foreach (var step in prefix)
-        {
-            if (step.Kind == PathStepKind.Element)
-            {
-                return start.Parent is null && step.Name == "meta";
-            }
-        }
-
-        return speculative && RefusedResourceNavigation.MayNameMeta(text, atResourceRoot: start.Parent is null);
+        return false;
     }
 
     internal void WithholdOwner(FhirWriteOrigin origin, string path)
