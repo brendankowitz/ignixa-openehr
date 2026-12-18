@@ -86,6 +86,39 @@ public sealed class JsonBodyLimitTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
     }
+    // The 413 replaces a response the negotiation filter had already marked: every route here produces JSON or XML by
+    // Accept, so the error, like its other answers, varies by Accept. Only Vary survives the reset, not the headers the
+    // handler may have set for the response it never wrote.
+    [Theory]
+    [MemberData(nameof(JsonEndpoints))]
+    public async Task GivenANegotiatedRoute_WhenAJsonBodyOverTheLimitIsSent_Then413StillVariesByAccept(string method, string uri, string? ifMatch)
+    {
+        await using OpenEhrFactory factory = Factory(new()).WithServerBodyLimit(RaisedServerLimit);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await SendAsync(client, method, uri, Padded(JsonLimit + 1), ifMatch);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        response.Headers.Vary.ShouldBe(["Accept"]);
+        response.Headers.Contains("ETag").ShouldBeFalse();
+        response.Headers.Contains("Location").ShouldBeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(XmlEndpoints))]
+    public async Task GivenANegotiatedRoute_WhenAnXmlBodyOverTheLimitIsSent_Then413StillVariesByAccept(string method, string uri, string? ifMatch)
+    {
+        await using OpenEhrFactory factory = Factory(new()).WithServerBodyLimit(RaisedServerLimit);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await SendXmlAsync(client, method, uri, PaddedXml(JsonLimit + 1), ifMatch);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        response.Headers.Vary.ShouldBe(["Accept"]);
+        response.Headers.Contains("ETag").ShouldBeFalse();
+        response.Headers.Contains("Location").ShouldBeFalse();
+    }
+
     // Without a declared Content-Length the body is read up to the limit plus one byte, and refused there.
     [Fact]
     public async Task GivenAServerLimitRaisedAboveTheJsonLimit_WhenAnUndeclaredLengthBodyOverTheJsonLimitIsSent_Then413AndNothingIsSent()

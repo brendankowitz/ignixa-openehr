@@ -461,7 +461,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   says: `application/xml` (any case, parameters ignored) as canonical XML in either namespace (`v1` or `v2`),
   anything the route also consumes (`application/json`) as canonical JSON; any other content type is 415. The
   request and the answer are negotiated independently: an XML body may ask for a JSON answer and the reverse. An XML
-  body is read within `Api:MaxJsonBodyBytes` (413 over it) and then parsed by `OpenEhrXml` with that body's length as
+  body is read within `Api:MaxJsonBodyBytes` (413 over it, which keeps the `Vary: Accept` of the negotiated route and no
+  other header the handler had set) and then parsed by `OpenEhrXml` with that body's length as
   its document budget (DTDs refused, nothing resolved, the element, attribute and text budgets of
   `OpenEhrXmlReaderOptions`). Before that, the root element must be the RM type's canonical one (`ehr_status` or
   `composition`) in one of the two openEHR namespaces; the rest of the document is not read for it. A body that is not
