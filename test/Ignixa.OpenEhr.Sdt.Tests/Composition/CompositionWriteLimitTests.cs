@@ -134,11 +134,12 @@ public partial class CompositionWriteLimitTests
         (DvText)((Element)((ItemTree)((Observation)composition.Content![0]).Data!.Events![0].Data!).Items![0]).Value!;
 
     /// <summary>
-    /// Measures a written document as the reader meets it: property visits outside fragments, each primitive's and each
-    /// fragment's encoded bytes, each leaf's full key (STRUCTURED: the equivalent FLAT key) with its segments and
-    /// indices, and the depth and array lengths of every container, fragments included (the document object is 1).
+    /// Measures a written document as the reader meets it: property visits outside fragments, leaf fields (primitives and
+    /// whole fragments), each primitive's and each fragment's encoded bytes, each leaf's full key (STRUCTURED: the
+    /// equivalent FLAT key) with its segments, suffixes and indices, and the depth and array lengths of every container,
+    /// fragments included (the document object is 1). Also the independent measure of the read limit tests (Limits/).
     /// </summary>
-    private static Measures Measure(string json, bool structured)
+    internal static Measures Measure(string json, bool structured)
     {
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 512 });
         var measures = new Measures();
@@ -155,6 +156,7 @@ public partial class CompositionWriteLimitTests
                 bool fragment = !inFragment && key is not null && key.EndsWith("|raw", StringComparison.Ordinal);
                 if (fragment)
                 {
+                    measures.Leaves++;
                     Leaf(element, key!, measures);
                 }
 
@@ -182,6 +184,7 @@ public partial class CompositionWriteLimitTests
             default:
                 if (!inFragment)
                 {
+                    measures.Leaves++;
                     Leaf(element, key!, measures);
                 }
 
@@ -194,6 +197,7 @@ public partial class CompositionWriteLimitTests
         measures.MaxValueBytes = Math.Max(measures.MaxValueBytes, Encoding.UTF8.GetByteCount(value.GetRawText()));
         measures.MaxKeyLength = Math.Max(measures.MaxKeyLength, key.Length);
         measures.MaxSegments = Math.Max(measures.MaxSegments, key.Split('|')[0].Count(character => character == '/') + 1);
+        measures.MaxSuffixes = Math.Max(measures.MaxSuffixes, key.Count(character => character == '|'));
         foreach (Match index in Index().Matches(key))
         {
             measures.MaxIndex = Math.Max(measures.MaxIndex, int.Parse(index.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
@@ -203,15 +207,19 @@ public partial class CompositionWriteLimitTests
     [GeneratedRegex(":([0-9]+)")]
     private static partial Regex Index();
 
-    private sealed class Measures
+    internal sealed class Measures
     {
         public int Properties { get; set; }
+
+        public int Leaves { get; set; }
 
         public int MaxValueBytes { get; set; }
 
         public int MaxKeyLength { get; set; }
 
         public int MaxSegments { get; set; }
+
+        public int MaxSuffixes { get; set; }
 
         public int MaxIndex { get; set; }
 

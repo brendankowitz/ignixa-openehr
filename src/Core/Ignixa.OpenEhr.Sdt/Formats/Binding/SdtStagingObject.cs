@@ -133,6 +133,7 @@ internal sealed class SdtStagingObject
         SdtFieldAddress address = bound.Address;
         SdtField field = bound.Field;
         driver.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(address.Key.Length), field.Ordinal);
+        driver.CheckDepth(Depth + Levels(address));
         if (_fields.ContainsKey(address.Key))
         {
             throw SdtRefusals.Refuse(SdtIssueCodes.DuplicateField, SdtIssueCodes.DuplicateFieldMessage, field.Ordinal, Path());
@@ -199,6 +200,25 @@ internal sealed class SdtStagingObject
     }
 
     private static int Log2(int count) => count < 2 ? 1 : 32 - int.LeadingZeroCount(count - 1);
+
+    /// <summary>
+    /// The RM objects a field reaches below this object, which count against <see cref="SdtFormatOptions.MaxDepth"/> like
+    /// staged levels do: its attribute's object, one per sub-path step (a thumbnail, a range, a bound, a mapping), and the
+    /// interval a reference range's bound sits in.
+    /// </summary>
+    private static int Levels(SdtFieldAddress address)
+    {
+        int levels = address.Attribute is null ? 0 : 1;
+        ImmutableArray<SdtFieldStep> tail = address.Tail;
+        for (int step = 0; step < tail.Length; step++)
+        {
+            bool boundInRange = tail[step] is { IsRmAttribute: true, Name: "other_reference_ranges" }
+                && step + 1 < tail.Length && tail[step + 1] is { IsRmAttribute: false, Name: "lower" or "upper" };
+            levels += boundInRange ? 2 : 1;
+        }
+
+        return levels;
+    }
 
     private SdtStagingObject Intern(ChildKey key, WebTemplateRouteStep step, SdtStagedObjectRole role, WebTemplateNode? node, int? index, int orderKey, SdtStagingDriver driver)
     {
