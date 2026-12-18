@@ -112,4 +112,46 @@ public class SdtContextBudgetTests
         Run(flat, new SdtFormatOptions { MaxWorkUnits = (int)work[2] }).Issue.ShouldBeNull();
         Run(flat, new SdtFormatOptions { MaxWorkUnits = (int)work[2] - 1 }).Issue.ShouldNotBeNull().Code.ShouldBe("work-limit");
     }
+
+    [Fact]
+    public void GivenContextLinksFannedOutToManyActions_WhenEveryDefaultIsCreated_ThenEachCopyIsChargedItsNodesAndText()
+    {
+        string target = Short + new string('x', 500);
+        long Text(int actions, string linkTarget) => Run(Document(actions, 1, explicitLinks: false, linkTarget)).Ledger!.Text;
+
+        long longer = (Text(20, target) - Text(20, Short)) - (Text(10, target) - Text(10, Short));
+
+        longer.ShouldBe(10L * (target.Length - Short.Length));
+    }
+
+    [Fact]
+    public void GivenContextLinksFannedOutToManyActions_WhenMaterializedAtTheMeasuredNodesAndTextAndOneLess_ThenOnlyTheSmallerIsRefused()
+    {
+        string flat = Document(20, 2, explicitLinks: false);
+        SdtLedger ledger = Run(flat).Ledger!;
+
+        Run(flat, new SdtFormatOptions { MaxNodes = ledger.Nodes }).Issue.ShouldBeNull();
+        Run(flat, new SdtFormatOptions { MaxNodes = ledger.Nodes - 1 }).Issue.ShouldNotBeNull().Code.ShouldBe("node-limit");
+        Run(flat, new SdtFormatOptions { MaxTextCharacters = ledger.Text }).Issue.ShouldBeNull();
+        Run(flat, new SdtFormatOptions { MaxTextCharacters = ledger.Text - 1 }).Issue.ShouldNotBeNull().Code.ShouldBe("text-limit");
+    }
+
+    [Fact]
+    public void GivenALargeContextLinkFannedOutToManyActions_WhenMaterializedUnderASmallTextLimit_ThenTextLimitWithoutCopyingTheText()
+    {
+        string target = Short + new string('x', 64 * 1024);
+        string flat = Document(100, 1, explicitLinks: false, target);
+        var options = new SdtFormatOptions { MaxTextCharacters = 1024 * 1024, Clock = new CountingClock(ContextHarness.Now) };
+        using JsonDocument document = JsonDocument.Parse(flat);
+        SdtStagingResult staged = SdtStaging.Flat(document.RootElement, ContextTemplates.Action, options);
+        SdtContextPlan plan = SdtContextResolver.Resolve(staged.Document!, staged.Ledger);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        SdtIssue refusal = Should.Throw<SdtRefusalException>(() => Materialize(plan, staged.Ledger)).Issue;
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        refusal.Code.ShouldBe("text-limit");
+        staged.Ledger.Text.ShouldBeLessThanOrEqualTo(options.MaxTextCharacters);
+        allocated.ShouldBeLessThan(target.Length * sizeof(char));
+    }
 }

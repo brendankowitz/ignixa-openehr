@@ -12,8 +12,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Context;
 /// <summary>
 /// Deep copies of the small RM values context resolution builds (parties, participations, links, codes), through the
 /// registry's generated accessors only: every registered object and list is new, strings and boxed scalars are shared
-/// as they are immutable, octets are copied. Each copied object is charged as a node (<c>node-limit</c>), so a default
-/// fanned out to many targets is paid for every copy.
+/// as they are immutable, octets are copied. Each copied object is charged as a node (<c>node-limit</c>) and each
+/// string as its text (<c>text-limit</c>) before it is taken, so a default fanned out to many targets is paid for
+/// every copy: the output carries every copy even where memory shares one.
 /// </summary>
 internal static class SdtRmCopy
 {
@@ -23,8 +24,9 @@ internal static class SdtRmCopy
         ArgumentNullException.ThrowIfNull(ledger);
         switch (value)
         {
-            case string:
-                return value;
+            case string text:
+                ledger.ChargeText(text.Length);
+                return text;
             case byte[] octets:
                 ledger.ChargeWork(1 + SdtLedger.ScanUnits(octets.Length));
                 return octets.Clone();
