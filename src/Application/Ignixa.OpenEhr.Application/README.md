@@ -822,7 +822,9 @@ the formats follow in a later slice, with their full request and outcome tables.
 `SdtOptions` is a mutable bag for binding; `SdtSettings` validates it (`SdtOptionsValidator`) and snapshots it as an
 immutable `ImmutableArray<SdtTerminologyRow>` when the container is built, so malformed configuration fails startup with
 the failures listed, each naming the row index, the field and the rule and never a configured value. Changes take effect
-on restart. The Web host binds the section; the module only validates what it is given. Default: no rows.
+on restart. The Web host does not bind this section yet (it currently rejects `Sdt` as an unknown Application section), so
+the configuration is not yet reachable from `appsettings`; that binding is pending a follow-up in the Api and Web layers.
+The module only validates what it is given. Default: no rows.
 
 | `TerminologyRows[i]` field | Rule |
 | --- | --- |
@@ -838,7 +840,8 @@ lookup); one code and language in one group with two displays (a conflicting rub
 than one group, whatever the language. A list over 4,096 rows is refused as such, without checking its rows.
 
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
-reads and writes alike use: a clock fixed at the attempt's captured UTC instant and the settings' rows, with the Sdt
+reads and writes alike are to use once the composition handlers that use the formats exist (a later change; no handler
+calls the factory yet): a clock fixed at the attempt's captured UTC instant and the settings' rows, with the Sdt
 default limits. For `N` payloads of one attempt (a contribution's compositions, processed one after another) each gets the
 lesser of the default and its share of 8,000,000 work units, 400,000 nodes and 64 Mi UTF-16 code units of text, divided by
 `N` and rounded down; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web template) is
