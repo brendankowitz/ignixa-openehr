@@ -35,11 +35,19 @@ internal static class ValueHarness
         string element, string fields, SdtFormatOptions? options = null, string? language = null, WebTemplate? template = null, string root = ValueBox.Root, SdtValueSlot? slot = null) =>
         ReadFlat(element, Prefixed(root + element, fields), options, language, template ?? ValueBox.Template, slot);
 
+    /// <summary>Reads the value of <paramref name="element"/> from a whole STRUCTURED document.</summary>
+    public static ValueRead ReadStructured(string element, string structured, SdtFormatOptions? options = null, WebTemplate? template = null) =>
+        ReadDocument(element, structured, options, null, template ?? ValueBox.Template, null, SdtStaging.Structured);
+
     /// <summary>Reads the value of <paramref name="element"/> from a whole FLAT document.</summary>
-    public static ValueRead ReadFlat(string element, string flat, SdtFormatOptions? options, string? language, WebTemplate template, SdtValueSlot? slot = null)
+    public static ValueRead ReadFlat(string element, string flat, SdtFormatOptions? options, string? language, WebTemplate template, SdtValueSlot? slot = null) =>
+        ReadDocument(element, flat, options, language, template, slot, SdtStaging.Flat);
+
+    private static ValueRead ReadDocument(
+        string element, string json, SdtFormatOptions? options, string? language, WebTemplate template, SdtValueSlot? slot, Func<JsonElement, WebTemplate, SdtFormatOptions?, SdtStagingResult> stage)
     {
-        using JsonDocument document = JsonDocument.Parse(flat, new JsonDocumentOptions { MaxDepth = 1024 });
-        SdtStagingResult staged = SdtStaging.Flat(document.RootElement, template, options);
+        using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 1024 });
+        SdtStagingResult staged = stage(document.RootElement, template, options);
         if (!staged.IsSuccess)
         {
             return new ValueRead(null, staged.Issue, [], staged.Ledger);
