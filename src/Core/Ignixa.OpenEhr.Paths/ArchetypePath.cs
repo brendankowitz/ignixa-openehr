@@ -58,7 +58,7 @@ public sealed class ArchetypePath
     public static ArchetypePathParseResult Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return ArchetypePathParser.Parse(text);
+        return ArchetypePathGrammar.Parse(text);
     }
 
     /// <summary>Parses <paramref name="text"/>, returning <see langword="false"/> instead of issues.</summary>

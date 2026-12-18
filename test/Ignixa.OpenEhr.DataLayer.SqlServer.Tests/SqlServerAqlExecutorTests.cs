@@ -90,6 +90,8 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
         AqlExecutionResult result = await ExecuteAsync(database, "SELECT " + Systolic + FromBp + " ORDER BY " + Systolic);
 
         Values(result).ShouldBe([[110m], [300m]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 1 BACKWARD " + Systolic + FromBp + " ORDER BY " + Systolic)).ShouldBe([[300m]]);
+        Values(await ExecuteAsync(database, "SELECT 'k'" + FromBp)).ShouldBe([["k"], ["k"]]);
     }
 
     [SqlServerFact]
@@ -429,6 +431,169 @@ public sealed class SqlServerAqlExecutorTests(SqlServerTestDatabases databases) 
         Values(await ExecuteAsync(database, Aql + " LIMIT 3 OFFSET 1", fetch: 1, offset: 1)).ShouldBe([["c4"]]);
         Values(await ExecuteAsync(database, Aql, fetch: 2, offset: 4)).ShouldBe([["c2"], ["c1"]]);
         Values(await ExecuteAsync(database, Aql, offset: 6)).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenTopWithAndWithoutDirection_WhenQuerying_ThenForwardTakesTheFirstRowsAndBackwardTheLastInOrder()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(1, 6).Select(i => Composition("c" + i))]);
+        const string From = " c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value";
+
+        Values(await ExecuteAsync(database, "SELECT TOP 3" + From)).ShouldBe([["c1"], ["c2"], ["c3"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 FORWARD" + From)).ShouldBe([["c1"], ["c2"], ["c3"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From)).ShouldBe([["c4"], ["c5"], ["c6"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From + " DESC")).ShouldBe([["c3"], ["c2"], ["c1"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 10 BACKWARD" + From)).ShouldBe([["c1"], ["c2"], ["c3"], ["c4"], ["c5"], ["c6"]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenTopAndRestPaging_WhenQuerying_ThenRestSlicesTheTopWindow()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(1, 6).Select(i => Composition("c" + i))]);
+        const string From = " c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value";
+
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From, fetch: 1, offset: 1)).ShouldBe([["c5"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From, fetch: 5, offset: 2)).ShouldBe([["c6"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From, offset: 3)).ShouldBeEmpty();
+        Values(await ExecuteAsync(database, "SELECT TOP 3" + From, fetch: 1, offset: 2)).ShouldBe([["c3"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3 FORWARD" + From, offset: 1)).ShouldBe([["c2"], ["c3"]]);
+    }
+
+    /// <summary>
+    /// The last N rows are those of the complete stable order, so ties on the ORDER BY value split exactly where the
+    /// unwindowed query would put them, and every REST page of the window agrees with that order.
+    /// </summary>
+    [SqlServerFact]
+    public async Task GivenTiedOrderValuesAcrossEhrs_WhenTakingTopBackward_ThenTheWindowIsTheTailOfTheStableOrder()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("a"), Composition("b"), Composition("b"));
+        await NewEhrWithAsync(store, Tenant, Composition("b"), Composition("c"));
+        await NewEhrWithAsync(store, Tenant, Composition("b"), Composition("a"));
+        const string Columns = " c/name/value, c/uid/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value";
+        IReadOnlyList<IReadOnlyList<object?>> all = Values(await ExecuteAsync(database, "SELECT" + Columns));
+        all.Count.ShouldBe(7);
+
+        for (int count = 1; count <= 7; count++)
+        {
+            string top = "SELECT TOP " + count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Values(await ExecuteAsync(database, top + " BACKWARD" + Columns)).ShouldBe(all.TakeLast(count), "TOP " + count + " BACKWARD");
+            Values(await ExecuteAsync(database, top + Columns)).ShouldBe(all.Take(count), "TOP " + count);
+            Values(await ExecuteAsync(database, top + " BACKWARD" + Columns, fetch: 2, offset: 1))
+                .ShouldBe(all.TakeLast(count).Skip(1).Take(2), "TOP " + count + " BACKWARD, page 2 at 1");
+        }
+    }
+
+    [SqlServerFact]
+    public async Task GivenDistinctTopBackward_WhenQuerying_ThenTheLastDistinctValuesAreReturnedInOrder()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("a"), Composition("b"), Composition("b"), Composition("c"), Composition("d"));
+        await NewEhrWithAsync(store, Tenant, Composition("d"), Composition("c"));
+        const string From = " c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value";
+
+        Values(await ExecuteAsync(database, "SELECT DISTINCT TOP 3 BACKWARD" + From)).ShouldBe([["b"], ["c"], ["d"]]);
+        Values(await ExecuteAsync(database, "SELECT DISTINCT TOP 3 BACKWARD 'k'," + From + " DESC", fetch: 1, offset: 1)).ShouldBe([["k", "b"]]);
+        Values(await ExecuteAsync(database, "SELECT DISTINCT TOP 2" + From)).ShouldBe([["a"], ["b"]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenTopAboveTheRowCap_WhenQuerying_ThenNotSupportedAndAtTheCapTheWindowIsReturned()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, [.. Enumerable.Range(1, 4).Select(i => Composition("c" + i))]);
+        const string From = " c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value";
+        var cap = new SqlServerAqlOptions { MaxRows = 3 };
+
+        Values(await ExecuteAsync(database, "SELECT TOP 3 BACKWARD" + From, options: cap)).ShouldBe([["c2"], ["c3"], ["c4"]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 3" + From, options: cap)).ShouldBe([["c1"], ["c2"], ["c3"]]);
+        (await ExecuteAsync(database, "SELECT TOP 4" + From, options: cap)).ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("3");
+        (await ExecuteAsync(database, "SELECT TOP 4 BACKWARD" + From, options: cap)).ShouldBeOfType<AqlExecutionResult.NotSupported>();
+    }
+
+    /// <summary>A CNF-style query: the most recent compositions by name, newest first, as a client renders a list.</summary>
+    [SqlServerFact]
+    public async Task GivenCnfStyleTopOverMultipleEhrs_WhenQuerying_ThenTheWindowIsTheFirstRowsOfTheDescendingOrder()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("2026-01-01 visit"), Composition("2026-03-01 visit"));
+        await NewEhrWithAsync(store, Tenant, Composition("2026-02-01 visit"));
+
+        AqlExecutionResult result = await ExecuteAsync(
+            database, "SELECT TOP 2 c/name/value AS name FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value DESC");
+
+        AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
+        rows.Columns.ShouldBe([new AqlResultColumn("name", "/name/value")]);
+        rows.Values.ShouldBe([["2026-03-01 visit"], ["2026-02-01 visit"]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenLiteralAndNullColumns_WhenQuerying_ThenEachRowCarriesTheTypedLiteralsBesideThePath()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("c1"), Composition("c2"));
+
+        AqlExecutionResult result = await ExecuteAsync(
+            database,
+            "SELECT 'x' AS s, 1 AS i, 2.50 AS r, true AS b, NULL AS n, '2026-01-01T10:00:00.5+01:00' AS dt, "
+            + "'2026-01-01' AS d, '10:00:00' AS tm, c/name/value FROM EHR e CONTAINS COMPOSITION c ORDER BY c/name/value");
+
+        AqlExecutionResult.Rows rows = result.ShouldBeOfType<AqlExecutionResult.Rows>();
+        rows.Columns.ShouldBe([
+            new AqlResultColumn("s", null), new AqlResultColumn("i", null), new AqlResultColumn("r", null), new AqlResultColumn("b", null),
+            new AqlResultColumn("n", null), new AqlResultColumn("dt", null), new AqlResultColumn("d", null), new AqlResultColumn("tm", null),
+            new AqlResultColumn("#8", "/name/value")]);
+        object?[] Row(string name) => ["x", 1L, 2.5m, true, null, "2026-01-01T10:00:00.5+01:00", "2026-01-01", "10:00:00", name];
+        rows.Values.ShouldBe([Row("c1"), Row("c2")]);
+        rows.Values[0][1].ShouldBeOfType<long>();
+        rows.Values[0][2].ShouldBeOfType<decimal>();
+        rows.Values[0][3].ShouldBeOfType<bool>();
+    }
+
+    [SqlServerFact]
+    public async Task GivenOnlyLiteralColumns_WhenQuerying_ThenThereIsOneRowPerMatchAndDistinctCollapsesThemToOne()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("a"), Composition("a"));
+        await NewEhrWithAsync(store, Tenant, Composition("b"));
+        const string From = " FROM EHR e CONTAINS COMPOSITION c";
+
+        Values(await ExecuteAsync(database, "SELECT 'k', NULL" + From)).ShouldBe([["k", null], ["k", null], ["k", null]]);
+        Values(await ExecuteAsync(database, "SELECT DISTINCT 'k', NULL" + From)).ShouldBe([["k", null]]);
+        Values(await ExecuteAsync(database, "SELECT DISTINCT 'k'" + From + " WHERE c/name/value = 'none'")).ShouldBeEmpty();
+        Values(await ExecuteAsync(database, "SELECT DISTINCT 'k'" + From, offset: 1)).ShouldBeEmpty();
+        Values(await ExecuteAsync(database, "SELECT 1" + From + " WHERE c/name/value = 'b'")).ShouldBe([[1L]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenLiteralBesidePathsWithDistinctPagingAndAggregates_WhenQuerying_ThenTheLiteralNeverSplitsOrOrdersRows()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("a"), Composition("b"), Composition("a"));
+        const string From = " FROM EHR e CONTAINS COMPOSITION c";
+
+        Values(await ExecuteAsync(database, "SELECT DISTINCT 'k', c/name/value, NULL" + From + " ORDER BY c/name/value"))
+            .ShouldBe([["k", "a", null], ["k", "b", null]]);
+        Values(await ExecuteAsync(database, "SELECT 'k', c/name/value" + From + " ORDER BY c/name/value DESC", fetch: 2, offset: 1))
+            .ShouldBe([["k", "a"], ["k", "a"]]);
+        Values(await ExecuteAsync(database, "SELECT 'k', c/name/value" + From + " ORDER BY c/name/value LIMIT 1 OFFSET 2")).ShouldBe([["k", "b"]]);
+        Values(await ExecuteAsync(database, "SELECT COUNT(*), 'k', NULL, COUNT(DISTINCT c/name/value)" + From)).ShouldBe([[3L, "k", null, 2L]]);
+        Values(await ExecuteAsync(database, "SELECT TOP 1 BACKWARD 7, c/name/value" + From + " ORDER BY c/name/value")).ShouldBe([[7L, "b"]]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenLiteralsAgainstTheByteCap_WhenQuerying_ThenTheyAreChargedAtTheirReturnedSize()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync(databases);
+        await NewEhrWithAsync(store, Tenant, Composition("c1"));
+
+        // Four chars (8 bytes) plus a bigint (8 bytes) is 16 bytes.
+        const string Aql = "SELECT 'abcd', 1 FROM EHR e CONTAINS COMPOSITION c";
+        Values(await ExecuteAsync(database, Aql, options: new SqlServerAqlOptions { MaxResultBytes = 16 })).ShouldBe([["abcd", 1L]]);
+        (await ExecuteAsync(database, Aql, options: new SqlServerAqlOptions { MaxResultBytes = 15 }))
+            .ShouldBeOfType<AqlExecutionResult.NotSupported>().Reason.ShouldContain("15");
     }
 
     [SqlServerFact]

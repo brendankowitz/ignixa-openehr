@@ -416,8 +416,9 @@ public sealed class TemplateProvisioningTests
     }
 
     [Fact]
-    public async Task GivenUploadedTemplate_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
+    public async Task GivenUploadedTemplateAndTheRejectPolicy_WhenUploadingTheSameTemplateIdAgain_ThenAlreadyExistsAndTheFirstIsKept()
     {
+        _app.UploadOptions.Reupload = TemplateReuploadPolicy.Reject;
         string first = CnfFixtures.TemplateXml(MinimalEvaluation);
         string second = first.Replace("<concept>Minimal evaluation</concept>", "<concept>Second</concept>", StringComparison.Ordinal);
         await UploadAsync(TenantA, first);
@@ -469,7 +470,7 @@ public sealed class TemplateProvisioningTests
             + "<children xsi:type=\"ARCHETYPE_INTERNAL_REF\"><rm_type_name>EVENT_CONTEXT</rm_type_name>"
             + $"<occurrences>{OptText.Interval(0, 1)}</occurrences><node_id/><target_path>context</target_path></children></attributes>");
         var store = new CountingTemplateStore(_app.Store);
-        var upload = new UploadTemplateHandler(store, _app.Time, new TemplateCatalog(store, _app.Options), _app.Options);
+        var upload = new UploadTemplateHandler(store, _app.Store, _app.Time, new TemplateCatalog(store, _app.Options), _app.Options, _app.UploadOptions);
         using var cancellation = new CancellationTokenSource();
         int uploadThread = Environment.CurrentManagedThreadId;
         bool canceledDuringParse = false;
@@ -669,7 +670,7 @@ public sealed class TemplateProvisioningTests
     {
         var options = new OpenEhrApplicationOptions { TemplateIdMaxUtf8Bytes = bytes };
         var catalog = new TemplateCatalog(_app.Store, options);
-        return (new UploadTemplateHandler(_app.Store, _app.Time, catalog, options), catalog);
+        return (new UploadTemplateHandler(_app.Store, _app.Store, _app.Time, catalog, options, _app.UploadOptions), catalog);
     }
 
     private Task<OpenEhrResult<TemplateView>> UploadAsync(TenantId tenantId, string optXml) =>

@@ -15,6 +15,7 @@ using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
@@ -40,7 +41,13 @@ internal sealed class FhirSyncRunHarness : IDisposable
     /// </summary>
     public static readonly DateTimeOffset Updated = new(2026, 12, 15, 4, 2, 0, TimeSpan.Zero);
 
-    public FhirIntegrationHarness Integration { get; } = new();
+    /// <param name="purgeKeys">The purge keys of the store (<see cref="FhirIntegrationHarness"/>); null for none.</param>
+    public FhirSyncRunHarness(IPurgeKeyProvider? purgeKeys = null)
+    {
+        Integration = new FhirIntegrationHarness(purgeKeys: purgeKeys);
+    }
+
+    public FhirIntegrationHarness Integration { get; }
 
     public FakeFhirSourceClient Source { get; } = new();
 

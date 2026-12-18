@@ -72,6 +72,7 @@ public sealed class OpenEhrProblemResultsTests
             new OpenEhrProblem.Unprocessable(["m"]),
             new OpenEhrProblem.NotSupported("m"),
             new OpenEhrProblem.ServiceUnavailable("m"),
+            new OpenEhrProblem.AqlUnsupported(Feature: null),
         ];
 
         samples.Select(sample => sample.GetType()).ShouldBe(kinds, ignoreOrder: true);

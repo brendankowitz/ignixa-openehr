@@ -9,6 +9,28 @@ namespace Ignixa.OpenEhr.Aql.Tests;
 
 public class ClauseTests
 {
+    // AQL 1.1 §3.13.6.1: row_count and offset are integers with minima of 1 and 0, respectively.
+    [Theory]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 0", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1.0", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 2147483648", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1e0 +", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT .1e1", "LIMIT", 35)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1 OFFSET -1", "OFFSET", 44)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1 OFFSET 0.0", "OFFSET", 44)]
+    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1 OFFSET -0e0 ~", "OFFSET", 44)]
+    [InlineData("SELECT TOP 1.0 c FROM COMPOSITION c", "TOP", 12)]
+    [InlineData("SELECT TOP 1E0 c FROM COMPOSITION c", "TOP", 12)]
+    public void GivenInvalidWindowCount_WhenParsed_ThenSyntaxIssueNamesTheClauseAndStartsAtTheCount(string text, string clause, int column)
+    {
+        AqlIssue issue = Aql.SingleIssue(text);
+
+        issue.Kind.ShouldBe(AqlIssueKind.Syntax);
+        issue.Message.ShouldStartWith($"{clause} takes an integer");
+        issue.Position.ShouldBe(new AqlPosition(1, column));
+    }
+
     [Fact]
     public void GivenOrderByWithEveryDirectionSpelling_WhenParsed_ThenDirectionsAreNormalised()
     {

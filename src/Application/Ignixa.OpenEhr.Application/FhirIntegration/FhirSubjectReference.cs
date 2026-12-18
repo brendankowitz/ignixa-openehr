@@ -17,10 +17,10 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 public static class FhirSubjectReference
 {
     /// <summary>The <c>GENERIC_ID</c> scheme of a FHIR logical id.</summary>
-    public const string Scheme = "fhir";
+    public const string Scheme = SubjectLinkIdentity.FhirPatientScheme;
 
     /// <summary>The <c>PARTY_REF.type</c> of a Patient.</summary>
-    public const string PartyType = "PERSON";
+    public const string PartyType = SubjectLinkIdentity.FhirPatientPartyType;
 
     /// <summary>Creates the <c>PARTY_SELF</c> of the Patient <paramref name="logicalId"/> of the source at <paramref name="sourceBaseUrl"/>.</summary>
     public static PartySelf ForPatient(string sourceBaseUrl, string logicalId)

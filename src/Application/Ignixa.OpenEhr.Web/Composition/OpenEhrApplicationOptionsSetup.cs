@@ -51,7 +51,10 @@ internal sealed class OpenEhrApplicationOptionsSetup(IConfiguration configuratio
 
         foreach (IConfigurationSection setting in section.GetChildren())
         {
-            Apply(options, setting, failures);
+            if (!ApplicationFeatureOptionsSetup.OwnsSection(setting.Key))
+            {
+                Apply(options, setting, failures);
+            }
         }
 
         if (failures.Count > 0)

@@ -11,18 +11,24 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Templates;
-using CatalogEntry = System.Threading.Tasks.Task<Ignixa.OpenEhr.Templates.OperationalTemplate?>;
+using CatalogEntry = System.Threading.Tasks.Task<Ignixa.OpenEhr.Application.Templates.CatalogTemplate?>;
 using CatalogKey = (Ignixa.OpenEhr.Domain.TenantId TenantId, string TemplateId);
 
 namespace Ignixa.OpenEhr.Application.Templates;
 
 /// <summary>
 /// The provisioned operational templates of every tenant, parsed: each is read from the <see cref="ITemplateStore"/> on its
-/// first use (or handed over, parsed, by <see cref="UploadTemplateHandler"/> when it stores the template, see
-/// <see cref="Warm"/>) and cached by
-/// tenant and template id (ordinal), so tenants never see each other's templates. A provisioned
-/// template never changes and is never removed, so a cached entry never goes stale; an unknown template is not cached, so
-/// one provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
+/// first use (or handed over, parsed, by the upload or replacement that stores the template, see <see cref="Warm"/>) and
+/// cached by
+/// tenant and template id (ordinal), so tenants never see each other's templates. Each entry holds the parse together
+/// with the <see cref="TemplateRevision"/> of the very text it was parsed from (<see cref="GetWithRevisionAsync"/>), so a
+/// writer states to the store the revision it validated against (<see cref="ContributionWrite.ExpectedTemplates"/>). A
+/// template can be replaced or deleted (<see cref="ITemplateLifecycle"/>): the handlers that do so replace its entry
+/// (<see cref="Warm"/>) or evict it (<see cref="Evict"/>) once the store has changed, in a way that respects the order the
+/// store applied the changes in, and a writer whose commit finds the template changed since it read
+/// the entry (<see cref="CommitResult.TemplateChanged"/>) evicts it and validates again, so a stale entry costs a retry,
+/// never a composition stored against text it was not validated with. An unknown template is not cached, so one
+/// provisioned later is found. Thread-safe. Concurrent lookups of one tenant's template that is not yet cached share
 /// one load (one store read, one parse). A load that finds no template, or fails, is evicted as it completes, so the
 /// next lookup reads the store again; the lookups already waiting on it get its result. It must share the template
 /// store's lifetime and state (the module registers it as a single instance, like the store), since a cached entry is
@@ -41,11 +47,11 @@ namespace Ignixa.OpenEhr.Application.Templates;
 /// constructed). An entry is held from the moment it has its template: its load has read the store and parsed, and holds
 /// the entry and gives its waiters the template in one step, under the lock (the waiters resume after, on the thread
 /// pool, never under the lock, and find it held; a lookup's wait never resumes on, or posts to, its caller's
-/// synchronization context), or upload has warmed it. So every held entry has completed with its
+/// synchronization context), or a change has published it (<see cref="Warm"/>). So every held entry has completed with its
 /// template, and a load still reading or parsing is not held: it does not count toward the bound and is never evicted,
 /// so lookups of it keep sharing it. Holding one template more evicts the
 /// least recently used one, an entry being used when a lookup finds it, when its load gets its template, and when it is
-/// warmed (kept or installed); the lookups already waiting on an evicted entry still get its template, and a later lookup
+/// published; the lookups already waiting on an evicted entry still get its template, and a later lookup
 /// reads the store and parses again. The bookkeeping of use is guarded by a lock held only to update it, never across a
 /// store read, a parse or a wait; lookups read the entries without it.
 /// </para>
@@ -70,6 +76,10 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     private readonly LinkedList<KeyValuePair<CatalogKey, CatalogEntry>> _recency = new();
     private readonly Dictionary<CatalogKey, LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>> _recencyNodes = new();
 
+    // How many evictions (Evict, and the one each Warm makes) the catalog has made, of any key: a change begun before the
+    // latest one may be older than the change that evicted, so Warm does not publish it. Guarded by _recencyLock.
+    private long _evictions;
+
     /// <summary>Gets the tenant's template with <paramref name="templateId"/>, or null when the tenant has none.</summary>
     /// <exception cref="OperationCanceledException">
     /// <paramref name="cancellationToken"/> was canceled before the template was available.
@@ -79,7 +89,18 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     /// unpaired surrogate). Upload rejects such text, so this is a server fault. The failed load is not cached: the next
     /// lookup reads the store and parses again.
     /// </exception>
-    public async Task<OperationalTemplate?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
+    public async Task<OperationalTemplate?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken) =>
+        (await GetWithRevisionAsync(tenantId, templateId, cancellationToken).ConfigureAwait(false))?.Template;
+
+    /// <summary>
+    /// Gets the tenant's template with <paramref name="templateId"/> together with the revision of the stored text it was
+    /// parsed from, or null when the tenant has none; otherwise as <see cref="GetAsync"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled before the template was available.
+    /// </exception>
+    /// <exception cref="StoredTemplateUnparseableException">The stored text does not parse (see <see cref="GetAsync"/>).</exception>
+    internal async Task<CatalogTemplate?> GetWithRevisionAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(templateId);
         cancellationToken.ThrowIfCancellationRequested();
@@ -90,7 +111,7 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
             // The load runs on the thread pool: run inline, a store read that completes synchronously (or a slow parse)
             // would hold this caller before it reached WaitAsync, where its token can end its wait. Its continuations
             // run asynchronously since the load completes the entry under _recencyLock (see LoadAsync).
-            var load = new TaskCompletionSource<OperationalTemplate?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var load = new TaskCompletionSource<CatalogTemplate?>(TaskCreationOptions.RunContinuationsAsynchronously);
             entry = _parsed.GetOrAdd(key, load.Task);
             if (ReferenceEquals(entry, load.Task))
             {
@@ -109,24 +130,62 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     }
 
     /// <summary>
-    /// Caches <paramref name="template"/>, which upload has just parsed from the text it stored, for the tenant, so that
-    /// a lookup made after the upload returned finds it without reading the store and parsing again, unless the bound has
-    /// evicted it meanwhile (other templates loaded or warmed concurrently), in which case that lookup reads the store and
-    /// parses the stored text again; it never answers that the template is unknown. An entry the key
-    /// already has is kept only when it has completed with a template: an upload of a taken id is refused, so that
-    /// template was parsed from this same stored text. Any other entry is replaced: one still loading (its store read
-    /// may have run before the upload stored the text, and would answer that the template is unknown), or one that
-    /// completed without a template or failed. The lookups already waiting on a replaced entry
-    /// still get its result, and its load's eviction removes only that entry, never this one. The entry kept or installed
-    /// becomes the most recently used, which may evict the least recently used one (see the remarks).
+    /// Publishes <paramref name="template"/>, the parse (with its revision) of the text an upload or a replacement has just
+    /// stored in the change <paramref name="change"/>, for the tenant: the key's entry, held or still loading (whose store
+    /// read may have run before the change, and would answer the earlier text or none), is evicted, and the template is
+    /// installed in its place so that a lookup made after the change returned finds it without reading the store and
+    /// parsing again, unless the bound has evicted it meanwhile, in which case that lookup reads the store; it never
+    /// answers that the template is unknown or the earlier text. It is installed only when no eviction, of any key, came
+    /// after the change began: handlers can return in another order than the store applied their changes, and a newer
+    /// change (a deletion, or another replacement) of the key evicts after it applied, so an eviction since the change
+    /// began may be a newer change's, whose text this one must not cover. Then only the eviction is made, and the next
+    /// lookup reads the store. Conversely, a newer change that evicts after this publication removes this entry. Either
+    /// way no entry outlives a newer change, so the catalog never keeps an older text than the store's once the changes'
+    /// handlers have returned. The lookups already waiting on a load evicted here still get its result, and that load
+    /// holds nothing. The entry installed becomes the most recently used, which may evict the least recently used one (see
+    /// the remarks).
     /// </summary>
-    internal void Warm(TenantId tenantId, OperationalTemplate template)
+    internal void Warm(TenantId tenantId, CatalogTemplate template, TemplateCatalogChange change)
     {
-        CatalogKey key = (tenantId, template.TemplateId);
-        CatalogEntry warmed = Task.FromResult<OperationalTemplate?>(template);
+        ArgumentNullException.ThrowIfNull(template);
+        CatalogKey key = (tenantId, template.Template.TemplateId);
         lock (_recencyLock)
         {
-            Hold(key, _parsed.AddOrUpdate(key, warmed, (_, existing) => HoldsTemplate(existing) ? existing : warmed));
+            bool newest = _evictions == change.Evictions;
+            Remove(key);
+            if (newest)
+            {
+                CatalogEntry warmed = Task.FromResult<CatalogTemplate?>(template);
+                _parsed[key] = warmed;
+                Hold(key, warmed);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Begins a change of the template store whose parse will be published by <see cref="Warm"/>: called before the store
+    /// is changed (added to or replaced), so that any eviction after it, a newer change's, is known to <see cref="Warm"/>.
+    /// </summary>
+    internal TemplateCatalogChange BeginChange()
+    {
+        lock (_recencyLock)
+        {
+            return new(_evictions);
+        }
+    }
+
+    /// <summary>
+    /// Forgets the tenant's template <paramref name="templateId"/>, held or still loading, so the next lookup reads the
+    /// store and parses again: called once the store has deleted it, and by a writer whose commit found it changed. The
+    /// lookups already waiting on a load still get its result, and that load holds nothing when it completes. It counts as
+    /// an eviction for every change begun before it (see <see cref="Warm"/>).
+    /// </summary>
+    internal void Evict(TenantId tenantId, string templateId)
+    {
+        ArgumentNullException.ThrowIfNull(templateId);
+        lock (_recencyLock)
+        {
+            Remove((tenantId, templateId));
         }
     }
 
@@ -239,22 +298,21 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex EncodingName();
 
-    // Whether the entry has completed with a template.
-    private static bool HoldsTemplate(CatalogEntry entry) => entry.IsCompletedSuccessfully && entry.Result is not null;
 
     // The one load of a key: the store read (without any caller's token, see the remarks) and the parse, whose result it
     // gives the lookups waiting on its entry, load.Task. With a template, under _recencyLock, it holds the entry as the
-    // most recently used, unless upload warmed the key while it was loading (the warmed entry replaced it, and is held
-    // instead), then gives its waiters the template; so no other holder of the lock sees its entry held and still
+    // most recently used, unless the key was evicted or published while it was loading (its entry is then no longer the
+    // key's, so a read made before a change of the store is never held after it), then gives its waiters the template;
+    // so no other holder of the lock sees its entry held and still
     // loading (none can evict it before its waiters have their template), and a waiter, resuming as soon as it is given
     // the template, finds it held. Without one, it first removes its own entry, by value so that a newer entry for the
     // key is never removed, then gives its waiters its result (null, or the failure), and the next lookup loads anew. It
     // never fails: a failure of the read or the parse is its waiters' result.
-    private async Task LoadAsync(CatalogKey key, TaskCompletionSource<OperationalTemplate?> load)
+    private async Task LoadAsync(CatalogKey key, TaskCompletionSource<CatalogTemplate?> load)
     {
-        Task<OperationalTemplate?> loaded = ReadAndParseAsync(key);
+        Task<CatalogTemplate?> loaded = ReadAndParseAsync(key);
         await ((Task)loaded).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        OperationalTemplate? template = loaded.IsCompletedSuccessfully ? await loaded : null;
+        CatalogTemplate? template = loaded.IsCompletedSuccessfully ? await loaded : null;
         if (template is not null)
         {
             lock (_recencyLock)
@@ -274,10 +332,24 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
         }
     }
 
-    private async Task<OperationalTemplate?> ReadAndParseAsync(CatalogKey key)
+    // The parse and the revision are both taken from the one text this read returned (CatalogTemplate.Parse).
+    private async Task<CatalogTemplate?> ReadAndParseAsync(CatalogKey key)
     {
         TemplateRecord? record = await _templates.GetAsync(key.TenantId, key.TemplateId, CancellationToken.None);
         return record is null ? null : ParseStored(record.OptXml);
+    }
+
+    // Under _recencyLock: the key's entry, held or still loading, is no longer in the catalog, and one more eviction has
+    // been made. A load whose entry is removed holds nothing when it completes (LoadAsync checks its entry is current).
+    private void Remove(CatalogKey key)
+    {
+        if (_recencyNodes.Remove(key, out LinkedListNode<KeyValuePair<CatalogKey, CatalogEntry>>? node))
+        {
+            _recency.Remove(node);
+        }
+
+        _parsed.TryRemove(key, out _);
+        _evictions++;
     }
 
     // A lookup found the entry: if it is held (not a load still running), it becomes the most recently used. The key's
@@ -325,11 +397,11 @@ public sealed partial class TemplateCatalog(ITemplateStore templates, OpenEhrApp
 
     // A stored text's parse. A failure is reported by its position alone: the reader's and parser's reasons, and so the
     // exceptions carrying them, quote the OPT (see StoredTemplateUnparseableException).
-    private static OperationalTemplate ParseStored(string optXml)
+    private static CatalogTemplate ParseStored(string optXml)
     {
         try
         {
-            return Parse(optXml);
+            return CatalogTemplate.Parse(optXml);
         }
         catch (OperationalTemplateParseException ex)
         {

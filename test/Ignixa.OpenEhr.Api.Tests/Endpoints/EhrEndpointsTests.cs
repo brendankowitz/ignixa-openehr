@@ -385,15 +385,15 @@ public sealed class EhrEndpointsTests
     }
 
     [Fact]
-    public async Task GivenAnAcceptWithoutJson_WhenAnEhrIsRead_Then406()
+    public async Task GivenAnAcceptWithNeitherJsonNorXml_WhenAnEhrIsRead_Then406()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await client.CreateEhrAsync();
 
-        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{ehrId}", null, Header("Accept", "application/xml"));
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/ehr/{ehrId}", null, Header("Accept", "text/plain"));
 
-        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json.");
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json, application/xml.");
     }
 
     // The spec's EHR schema: system_id, ehr_id, ehr_status (an OBJECT_REF to the latest EHR_STATUS version),

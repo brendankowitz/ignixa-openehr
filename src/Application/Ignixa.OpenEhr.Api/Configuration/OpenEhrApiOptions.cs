@@ -78,10 +78,10 @@ public sealed class OpenEhrApiOptions
     public int MaxContributionVersions { get; set; } = DefaultMaxContributionVersions;
 
     /// <summary>
-    /// Gets or sets the most bytes a canonical JSON request body (an EHR_STATUS, a COMPOSITION or a contribution) may have.
-    /// The effective limit is the lower of this and the server's request body limit when the server reports one; a body
-    /// over it is answered 413 before it is buffered (a declared <c>Content-Length</c> over it is refused unread, and at
-    /// most the limit plus one byte is read otherwise). Template uploads are bounded by
+    /// Gets or sets the most bytes an RM request body (an EHR_STATUS or a COMPOSITION in canonical JSON or canonical XML, or
+    /// a contribution) may have. The effective limit is the lower of this and the server's request body limit when the
+    /// server reports one; a body over it is answered 413 before it is buffered (a declared <c>Content-Length</c> over it
+    /// is refused unread, and at most the limit plus one byte is read otherwise). Template uploads are bounded by
     /// <see cref="MaxTemplateUploadBytes"/> instead.
     /// </summary>
     public long MaxJsonBodyBytes { get; set; } = DefaultMaxJsonBodyBytes;

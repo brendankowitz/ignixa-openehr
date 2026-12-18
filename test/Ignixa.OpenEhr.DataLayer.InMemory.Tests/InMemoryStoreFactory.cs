@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 
 namespace Ignixa.OpenEhr.DataLayer.InMemory.Tests;
 
@@ -14,9 +15,12 @@ namespace Ignixa.OpenEhr.DataLayer.InMemory.Tests;
 /// </summary>
 internal static class InMemoryStoreFactory
 {
-    public static OpenEhrStoreSet Create()
-    {
-        var store = new InMemoryOpenEhrStore();
-        return new OpenEhrStoreSet(store, store, store, store, store, store, store, new TenantId(1), new TenantId(2));
-    }
+    public static OpenEhrStoreSet Create() => Create(new InMemoryOpenEhrStore());
+
+    /// <summary>Creates the store with an <see cref="HmacSourceKeyDigester"/> over <paramref name="purgeKeys"/> and the system clock.</summary>
+    public static OpenEhrStoreSet Create(IPurgeKeyProvider purgeKeys) =>
+        Create(new InMemoryOpenEhrStore(new HmacSourceKeyDigester(purgeKeys), TimeProvider.System));
+
+    private static OpenEhrStoreSet Create(InMemoryOpenEhrStore store) =>
+        new(store, store, store, store, store, store, store, new TenantId(1), new TenantId(2));
 }

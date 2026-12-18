@@ -197,22 +197,71 @@ public class FhirPrimitiveLexicalTests
         _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
     }
 
+    /// <summary>
+    /// <c>div</c> is the FHIRPath integer-division keyword, so the write-path dialect refuses it as a name (the approved
+    /// reserved-name refusal) before the schema sees it; a Narrative written whole is refused because narrative is not
+    /// supported. Either way nothing is written. The retired parser accepted these shapes (fixture rows <c>a.div</c> and
+    /// <c>a.where(div='x')</c>, pinned in <see cref="PublishedFhirPathRouteTests"/>); the schema checks they reached are
+    /// pinned below.
+    /// </summary>
     [Fact]
-    public void GivenNarrativeDiv_WhenWrittenInAnyWay_ThenRefusedBecauseNarrativeIsNotSupported()
+    public void GivenNarrativeDiv_WhenWrittenInAnyWay_ThenRefused()
     {
         var writer = _session.Create("Observation");
-        var div = _session.Resolve(writer, writer.Root, "text.div");
 
-        writer.SetPrimitive(div, "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>").ShouldBeFalse();
-        writer.SetPrimitive(div, string.Empty).ShouldBeFalse();
-        writer.SetValue(div, "xhtml", JsonValue.Create("<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"), null).ShouldBeFalse();
+        writer.Resolve(writer.Root, "text.div", false, WriterSession.Origin).ShouldBeNull();
         writer.SetValue(_session.Resolve(writer, writer.Root, "text"), "Narrative", JsonNode.Parse("""{"status":"generated","div":"<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"}""")!, null).ShouldBeFalse();
-
         writer.Resolve(writer.Root, "text.where(div='x').status", false, WriterSession.Origin).ShouldBeNull();
 
-        _session.Issues.Count.ShouldBe(5);
-        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.Message.Contains("narrative", StringComparison.Ordinal));
+        _session.Issues.Select(issue => (issue.Code, issue.Message)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 5 is a reserved FHIRPath keyword"),
+            (FhirConnectIssueCodes.FhirSchema, "mapping 'test': the Narrative value does not fit the schema: narrative (xhtml) is not supported in v0.1, so it is not written"),
+            (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 11 is a reserved FHIRPath keyword"),
+        ]);
         writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    // The parser refusal above shadows the writer's own xhtml refusals. They stay as defence in depth (the writer does
+    // not rely on the path dialect to keep narrative out), so these tests hand the writer the steps the parser refuses.
+    [Fact]
+    public void GivenWhereStepComparingNarrativeDiv_WhenResolvedPastTheParser_ThenNarrativeRefused()
+    {
+        var writer = _session.Create("Observation");
+
+        PathResolver.Resolve(writer.Root.Node, [PathStep.Element("text"), PathStep.Where(["div"], "x"), PathStep.Element("status")], createNew: false, out var failure)
+            .ShouldBeNull();
+
+        failure.ShouldBe(WriteFailure.Schema(WriteFailure.NarrativeUnsupportedMessage));
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    [Theory]
+    [InlineData("constant")]
+    [InlineData("value")]
+    public void GivenNarrativeDivHandle_WhenWrittenPastTheParser_ThenNarrativeRefused(string route)
+    {
+        var writer = _session.Create("Observation");
+        var div = NarrativeDiv(writer);
+
+        var accepted = route == "constant"
+            ? writer.SetPrimitive(div, "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>")
+            : writer.SetValue(div, "xhtml", JsonValue.Create("<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"), null);
+
+        accepted.ShouldBeFalse();
+        _session.SingleIssue().ShouldSatisfyAllConditions(
+            issue => issue.Code.ShouldBe(FhirConnectIssueCodes.FhirSchema),
+            issue => issue.Message.ShouldBe("mapping 'test': narrative (xhtml) is not supported in v0.1, so it is not written"),
+            issue => issue.FhirPath.ShouldBe(div.Path));
+        writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
+    }
+
+    /// <summary>The handle <c>Resolve(root, "text.div")</c> would return if the parser admitted <c>div</c>: its steps resolved and committed as one resolve.</summary>
+    private static FhirWriteTarget NarrativeDiv(FhirTargetWriter writer)
+    {
+        var node = PathResolver.Resolve(writer.Root.Node, [PathStep.Element("text"), PathStep.Element("div")], createNew: false, out _).ShouldNotBeNull();
+        writer.Journal.Commit();
+        return new FhirWriteTarget(writer, node, writer.Root.Path + ".text.div", WriterSession.Origin);
     }
 
     [Theory]

@@ -22,6 +22,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\vendor\ehrbase-oracle\captures\aql\**\*.json"
+          LinkBase="oracle\ehrbase-oracle\captures\aql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\vendor\openehr-cnf-compositions\query\data_load\**\*.json"
+          LinkBase="oracle\openehr-cnf-compositions\query\data_load" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\vendor\openehr-cnf-compositions\compositions\valid\minimal_evaluation_1.composition.json"
+          LinkBase="oracle\openehr-cnf-compositions\compositions\valid" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
     <Using Include="Shouldly" />
   </ItemGroup>

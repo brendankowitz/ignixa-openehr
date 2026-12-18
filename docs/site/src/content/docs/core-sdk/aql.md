@@ -83,8 +83,10 @@ AqlQuery scoped = query.From.RmType == "EHR"
 
 Rejected as `Unsupported`, naming the construct: `TOP`, functions other than `COUNT`/`MIN`/`MAX` (including
 `TERMINOLOGY()`), non-path columns, `VERSION` containment, `NOT CONTAINS`, multiple FROM roots, `OR` in predicates, the
-`NULL` literal, URIs in `MATCHES`, exponent notation and real literals a `decimal` cannot hold exactly. The
-[reference page](/ignixa-openehr/reference/aql/) has the complete list and the precedence rules.
+`NULL` literal, URIs in `MATCHES`, and real literals a `decimal` cannot hold exactly. Scientific literals such as
+`1e3` and `.5e-2` parse as reals only when exactly representable. `LIMIT` and `OFFSET` require integer syntax,
+with minima of 1 and 0 respectively ([AQL 1.1 §3.13.6.1](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit_syntax)).
+The [reference page](/ignixa-openehr/reference/aql/) has the complete list and the precedence rules.
 
 ## Limits
 

@@ -45,8 +45,7 @@ internal static class DefinitionEndpoints
         group.MapGet($"{TemplatesRoute}/{{{TemplateIdRouteKey}}}", GetTemplateAsync).WithOpenEhrMediaTypes([], [Xml]);
     }
 
-    // POST: 201 with a Location; the body follows Prefer (none, the template id as JSON, or the OPT as XML). The upload is
-    // bounded before any text exists (F50): at most MaxTemplateUploadBytes + 1 bytes are read, then decoded strictly.
+    // POST: 201 with a Location; the body follows Prefer (none, the template id as JSON, or the OPT as XML).
     private static async Task<IResult> UploadTemplateAsync(
         HttpContext context,
         TenantContext tenant,
@@ -70,21 +69,14 @@ internal static class DefinitionEndpoints
                 $"The requested media type is not supported; with this Prefer, this resource produces {bodyMediaType}.");
         }
 
-        long limit = options.Value.MaxTemplateUploadBytes;
-        byte[]? body = await OpenEhrRequestBody.ReadAsync(context.Request, limit, cancellationToken);
-        if (body is null)
+        (string? optXml, OpenEhrErrorResult? error) = await TemplateUploadContent.ReadAsync(
+            context.Request, options.Value.MaxTemplateUploadBytes, cancellationToken);
+        if (error is not null)
         {
-            return OpenEhrErrorResult.Of(
-                StatusCodes.Status413PayloadTooLarge,
-                string.Create(CultureInfo.InvariantCulture, $"The template is larger than the {limit} bytes this server accepts."));
+            return error;
         }
 
-        if (!TemplateXmlEncoding.TryDecode(body, context.Request.ContentType, out string? optXml, out string? decodeError))
-        {
-            return OpenEhrProblemResults.ToResult(new OpenEhrProblem.Invalid([decodeError]), OpenEhrProblemContext.None);
-        }
-
-        OpenEhrResult<TemplateView> result = await mediator.SendAsync(new UploadTemplateCommand(tenant.TenantId, optXml), cancellationToken);
+        OpenEhrResult<TemplateView> result = await mediator.SendAsync(new UploadTemplateCommand(tenant.TenantId, optXml!), cancellationToken);
         if (!result.IsSuccess)
         {
             return OpenEhrProblemResults.ToResult(result.Problem, OpenEhrProblemContext.None);
@@ -97,7 +89,7 @@ internal static class DefinitionEndpoints
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new TemplateIdentifier(templateId), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => Xml201(TemplateXmlEncoding.Encode(optXml)),
+            OpenEhrReturnPreference.Representation => Xml201(TemplateXmlEncoding.Encode(optXml!)),
             _ => TypedResults.StatusCode(StatusCodes.Status201Created),
         };
     }
@@ -122,12 +114,9 @@ internal static class DefinitionEndpoints
         [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
-        int maxUtf8Bytes = applicationOptions.TemplateIdMaxUtf8Bytes;
-        if (Encoding.UTF8.GetByteCount(templateId) > maxUtf8Bytes)
+        if (ValidateTemplateIdLength(templateId, applicationOptions) is { } error)
         {
-            OpenEhrProblem.Invalid tooLong = new([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {maxUtf8Bytes} UTF-8 bytes.")]);
-
-            return OpenEhrProblemResults.ToResult(tooLong, OpenEhrProblemContext.None);
+            return error;
         }
 
         OpenEhrResult<TemplateDocument> result = await mediator.SendAsync(new GetTemplateQuery(tenant.TenantId, templateId), cancellationToken);
@@ -139,6 +128,16 @@ internal static class DefinitionEndpoints
         EncodedTemplate encoded = TemplateXmlEncoding.Encode(result.Value.OptXml);
 
         return new OpenEhrBytesResult(encoded.Bytes, encoded.ContentType, StatusCodes.Status200OK);
+    }
+
+    internal static IResult? ValidateTemplateIdLength(string templateId, OpenEhrApplicationOptions options)
+    {
+        int maxUtf8Bytes = options.TemplateIdMaxUtf8Bytes;
+        return Encoding.UTF8.GetByteCount(templateId) > maxUtf8Bytes
+            ? OpenEhrProblemResults.ToResult(
+                new OpenEhrProblem.Invalid([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {maxUtf8Bytes} UTF-8 bytes.")]),
+                OpenEhrProblemContext.None)
+            : null;
     }
 
     private static OpenEhrBytesResult Xml201(EncodedTemplate encoded) =>

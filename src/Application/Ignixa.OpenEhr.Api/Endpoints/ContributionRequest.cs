@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// A <c>POST /ehr/{ehr_id}/contribution</c> body read into what <see cref="CommitContributionCommand"/> takes (ITS-REST
 /// 1.1.0, specifications-ITS-REST commit <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>,
-/// schema <c>NewContribution</c>). Only <see cref="Parse"/> creates one.
+/// schema <c>NewContribution</c>). Only <see cref="Parse"/> and <see cref="ParseXml"/> create one.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -51,8 +51,11 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// lone surrogate is not canonical JSON. Whether the versions and audits make a valid commit (change types, lifecycle
 /// states, content) is the Application's to judge.
 /// </para>
+/// <para>
+/// The same envelope in canonical XML is read by <see cref="ParseXml"/>, with the same attributes, checks and messages.
+/// </para>
 /// </remarks>
-internal sealed class ContributionRequest
+internal sealed partial class ContributionRequest
 {
     private const string RmTypeName = "CONTRIBUTION";
 
@@ -97,7 +100,7 @@ internal sealed class ContributionRequest
     {
         if (HasMoreVersionsThan(body.Span, maxVersions))
         {
-            return Invalid(string.Create(CultureInfo.InvariantCulture, $"versions has more than {maxVersions} items."));
+            return TooManyVersions(maxVersions);
         }
 
         JsonDocument document;
@@ -122,6 +125,33 @@ internal sealed class ContributionRequest
     private static OpenEhrProblem.Invalid NotCanonical(string jsonPath) => OpenEhrJsonContent.NotCanonical(RmTypeName, jsonPath);
 
     private static OpenEhrProblem.Invalid Invalid(string error) => new([error]);
+
+    // The envelope's own failures, one message each whichever representation the body is in. field is the attribute's
+    // name in the envelope (versions[0], versions[0].commit_audit, audit); a value is never quoted.
+    private static OpenEhrProblem.Invalid TooManyVersions(int maxVersions) =>
+        Invalid(string.Create(CultureInfo.InvariantCulture, $"versions has more than {maxVersions} items."));
+
+    private static OpenEhrProblem.Invalid NotAContributionUid() =>
+        Invalid("uid is not a contribution uid (a HIER_OBJECT_ID whose value is a UUID).");
+
+    private static OpenEhrProblem.Invalid AuditRequired() => Invalid("audit is required.");
+
+    private static OpenEhrProblem.Invalid NotSupported(string field, string name) => Invalid($"{field}.{name} is not supported.");
+
+    private static OpenEhrProblem.Invalid NotASystemId(string field) =>
+        Invalid($"{field}.system_id is not a system id (a UID with no '::' extension).");
+
+    private static OpenEhrProblem.Invalid NotADateTime(string field) => Invalid($"{field}.time_committed is not an ISO 8601 date-time.");
+
+    private static OpenEhrProblem.Invalid NotWellFormed(string field, string name, string rmType) =>
+        Invalid($"{field}.{name} is not a well-formed {rmType}.");
+
+    // The rule ConfiguredSystemIdProvider applies to configured system ids, from the same public Rm check.
+    private static bool IsSystemId(string text) => HierObjectId.TryParse(text, out HierObjectId? id) && id.Extension is null;
+
+    // A server-assigned value the client may send is read for its form only: RmValidator must find it valid (mandatory
+    // attributes, BASE lexical forms of its ids).
+    private static bool IsWellFormed(object value) => RmValidator.Validate(value).Count == 0;
 
     // One pass of the reader over the root object's attributes, with the envelope's MaxDepth so that it reads as far as
     // the parse would. JSON the parse refuses ends the count (the parse then answers); a name that does not decode is not
@@ -238,7 +268,7 @@ internal sealed class ContributionRequest
 
                 if (!EhrRouteParameters.TryParseUuid(hierObjectId.Value, out Guid parsed))
                 {
-                    Fail(Invalid("uid is not a contribution uid (a HIER_OBJECT_ID whose value is a UUID)."));
+                    Fail(NotAContributionUid());
                     return null;
                 }
 
@@ -258,7 +288,7 @@ internal sealed class ContributionRequest
 
             if (!attributes.TryGetValue("audit", out JsonElement auditElement))
             {
-                Fail(Invalid("audit is required."));
+                Fail(AuditRequired());
                 return null;
             }
 
@@ -299,7 +329,7 @@ internal sealed class ContributionRequest
 
             if (attributes.ContainsKey("signature"))
             {
-                Fail(Invalid($"{field}.signature is not supported."));
+                Fail(NotSupported(field, "signature"));
                 return null;
             }
 
@@ -313,7 +343,7 @@ internal sealed class ContributionRequest
 
                 if (attestations.GetArrayLength() > 0)
                 {
-                    Fail(Invalid($"{field}.attestations is not supported."));
+                    Fail(NotSupported(field, "attestations"));
                     return null;
                 }
             }
@@ -373,7 +403,7 @@ internal sealed class ContributionRequest
 
             if (timeCommitted is not null && !timeCommitted.TryParseValue(out _))
             {
-                Fail(Invalid($"{field}.time_committed is not an ISO 8601 date-time."));
+                Fail(NotADateTime(field));
                 return null;
             }
 
@@ -384,8 +414,7 @@ internal sealed class ContributionRequest
             return read ? new AuditInput(committer, description, changeType) : null;
         }
 
-        // Whether a client system id follows the rule ConfiguredSystemIdProvider applies to configured system ids, from the
-        // same public Rm check; false (with the problem) when it does not or does not decode.
+        // Whether a client system id is well-formed (IsSystemId); false (with the problem) when it is not or does not decode.
         private bool SystemId(JsonElement element, string path, string field)
         {
             if (element.ValueKind == JsonValueKind.String)
@@ -395,13 +424,13 @@ internal sealed class ContributionRequest
                     return false;
                 }
 
-                if (HierObjectId.TryParse(text, out HierObjectId? id) && id.Extension is null)
+                if (IsSystemId(text))
                 {
                     return true;
                 }
             }
 
-            Fail(Invalid($"{field}.system_id is not a system id (a UID with no '::' extension)."));
+            Fail(NotASystemId(field));
             return false;
         }
 
@@ -507,8 +536,7 @@ internal sealed class ContributionRequest
         }
 
         // Reads a value the server assigns itself for its form only, then drops it: when present it must be canonical JSON
-        // for a T that RmValidator finds valid (mandatory attributes, BASE lexical forms of its ids); false (with the
-        // problem) otherwise.
+        // for a T that is well-formed (IsWellFormed); false (with the problem) otherwise.
         private bool ServerAssigned<T>(Dictionary<string, JsonElement> attributes, string name, string path, string field, string rmType)
             where T : class
         {
@@ -518,9 +546,9 @@ internal sealed class ContributionRequest
                 return false;
             }
 
-            if (value is not null && RmValidator.Validate(value).Count > 0)
+            if (value is not null && !IsWellFormed(value))
             {
-                Fail(Invalid($"{field}.{name} is not a well-formed {rmType}."));
+                Fail(NotWellFormed(field, name, rmType));
                 return false;
             }
 

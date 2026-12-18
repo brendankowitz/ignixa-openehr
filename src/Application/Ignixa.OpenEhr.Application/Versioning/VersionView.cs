@@ -9,7 +9,7 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Application.Versioning;
 
 /// <summary>
-/// One ORIGINAL_VERSION of a composition or EHR_STATUS. A deleted version (<see cref="IsDeleted"/>) has no
+/// One ORIGINAL_VERSION of a composition, EHR_STATUS or directory FOLDER. A deleted version (<see cref="IsDeleted"/>) has no
 /// <see cref="Data"/>; reading it is a success, not a problem, and how the Api answers it depends on the endpoint (see
 /// <see cref="IsDeleted"/>).
 /// </summary>

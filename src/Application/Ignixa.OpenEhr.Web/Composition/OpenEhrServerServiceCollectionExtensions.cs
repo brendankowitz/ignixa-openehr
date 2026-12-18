@@ -4,8 +4,11 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -16,7 +19,7 @@ internal static class OpenEhrServerServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="OpenEhrStorageOptions"/> (<c>OpenEhr:Storage</c>), <see cref="OpenEhrApplicationOptions"/>
-    /// (<c>OpenEhr:Application</c>), <see cref="FhirIntegrationOptions"/> (<c>OpenEhr:FhirIntegration</c>) and
+    /// and its feature options (<c>OpenEhr:Application</c>), <see cref="FhirIntegrationOptions"/> (<c>OpenEhr:FhirIntegration</c>) and
     /// <see cref="FhirSyncOptions"/> (<c>OpenEhr:FhirSync</c>), each bound
     /// setting by setting and validated when the host starts, and makes the host start its services one after another
     /// (<see cref="HostOptions.ServicesStartConcurrently"/> false, whatever the configuration says), which the order of
@@ -30,6 +33,14 @@ internal static class OpenEhrServerServiceCollectionExtensions
         services.AddOptions<OpenEhrApplicationOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<OpenEhrApplicationOptions>>(new OpenEhrApplicationOptionsSetup(configuration));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrApplicationOptions>, OpenEhrApplicationOptionsValidator>());
+
+        var featureOptionsSetup = new ApplicationFeatureOptionsSetup(configuration);
+        services.AddOptions<AqlGuardrailOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<AqlGuardrailOptions>>(featureOptionsSetup);
+        services.AddOptions<DirectoryGuardrailOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<DirectoryGuardrailOptions>>(featureOptionsSetup);
+        services.AddOptions<TemplateUploadOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<TemplateUploadOptions>>(featureOptionsSetup);
 
         services.AddOptions<FhirIntegrationOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<FhirIntegrationOptions>>(new FhirIntegrationOptionsSetup(configuration));

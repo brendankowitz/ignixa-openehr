@@ -17,7 +17,8 @@ using Microsoft.Extensions.Primitives;
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
-/// An ad-hoc AQL request read into what <see cref="ExecuteAqlQuery"/> takes (ITS-REST 1.1.0, specifications-ITS-REST
+/// An AQL execution request read into what <see cref="ExecuteAqlQuery"/> or <see cref="ExecuteStoredQuery"/> takes
+/// (ITS-REST 1.1.0, specifications-ITS-REST
 /// commit <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>query-validation.openapi.yaml</c>, operations
 /// <c>query_execute_adhoc_query</c> and <c>query_execute_adhoc_query_body</c>), within the bounds of
 /// <see cref="OpenEhrAqlOptions"/>. Only <see cref="FromQueryString"/> and <see cref="FromBody"/> create one. Every
@@ -36,6 +37,7 @@ internal sealed class AqlQueryRequest
     private const string QueryParametersName = "query_parameters";
     private const string NotJsonObject = "The request body is not a JSON object.";
     private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
+    private const string UnknownStoredAttribute = "The request body has an attribute other than offset, fetch and query_parameters.";
     private const string NoParameterName = "A query parameter has no name.";
     private const int MaxPagingDigits = 10;
 
@@ -46,7 +48,7 @@ internal sealed class AqlQueryRequest
     // gives it to every query request as a query parameter or a header (see ReadEhrId).
     private static readonly string[] BodyAttributes = [QName, OffsetName, FetchName, QueryParametersName];
 
-    private AqlQueryRequest(string q, IReadOnlyDictionary<string, object?> parameters, int? offset, int? fetch)
+    private AqlQueryRequest(string? q, IReadOnlyDictionary<string, object?> parameters, int? offset, int? fetch)
     {
         Q = q;
         Parameters = parameters;
@@ -54,8 +56,8 @@ internal sealed class AqlQueryRequest
         Fetch = fetch;
     }
 
-    /// <summary>Gets the query text.</summary>
-    public string Q { get; }
+    /// <summary>Gets the query text, absent for stored execution.</summary>
+    public string? Q { get; }
 
     /// <summary>Gets the values bound to the query's parameters, by name (ordinal).</summary>
     public IReadOnlyDictionary<string, object?> Parameters { get; }
@@ -72,9 +74,9 @@ internal sealed class AqlQueryRequest
     /// parameter whose value is the string given (the spec's <c>query_parameters</c>, <c>style: form</c>,
     /// <c>explode: true</c>). Each key at most once. The number of query-parameter keys is checked before any key is
     /// interpreted; the collection itself is parsed by the transport first, so a <c>GET</c> is bounded before then only
-    /// by the server's request-line limit.
+    /// by the server's request-line limit. A stored request follows the same rules but refuses <c>q</c>.
     /// </summary>
-    public static OpenEhrResult<AqlQueryRequest> FromQueryString(IQueryCollection query, OpenEhrAqlOptions options)
+    public static OpenEhrResult<AqlQueryRequest> FromQueryString(IQueryCollection query, OpenEhrAqlOptions options, bool stored = false)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(options);
@@ -84,14 +86,13 @@ internal sealed class AqlQueryRequest
             return TooManyParameters(options);
         }
 
-        if (Single(query, QName, out string? q) is { } qProblem)
+        string? q = null;
+        OpenEhrProblem.Invalid? queryProblem = stored
+            ? CheckStoredQueryString(query)
+            : Single(query, QName, out q) ?? QueryText(q, options);
+        if (queryProblem is not null)
         {
-            return qProblem;
-        }
-
-        if (QueryText(q, options) is { } textProblem)
-        {
-            return textProblem;
+            return queryProblem;
         }
 
         if (ReadPaging(query, OffsetName, out int? offset) is { } offsetProblem)
@@ -132,7 +133,7 @@ internal sealed class AqlQueryRequest
             parameters.Add(name, value);
         }
 
-        return new AqlQueryRequest(q!, parameters, offset, fetch);
+        return new AqlQueryRequest(q, parameters, offset, fetch);
     }
 
     /// <summary>
@@ -144,16 +145,17 @@ internal sealed class AqlQueryRequest
     /// and refused over its bound without being built; <c>query_parameters</c> is counted before each parameter is
     /// decoded. The body is read with one forward pass of <see cref="Utf8JsonReader"/>,
     /// which stops at the first problem: malformed JSON, another root kind, trailing content, or a name or string that
-    /// is not valid UTF-8 or escapes a lone surrogate is <c>The request body is not a JSON object.</c>
+    /// is not valid UTF-8 or escapes a lone surrogate is <c>The request body is not a JSON object.</c> A stored request
+    /// uses the spec's <c>Query</c> schema: it refuses <c>q</c> and requires the other three attributes, none null.
     /// </summary>
-    public static OpenEhrResult<AqlQueryRequest> FromBody(ReadOnlySpan<byte> body, OpenEhrAqlOptions options)
+    public static OpenEhrResult<AqlQueryRequest> FromBody(ReadOnlySpan<byte> body, OpenEhrAqlOptions options, bool stored = false)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         var reader = new Utf8JsonReader(body);
         try
         {
-            return ReadBody(ref reader, options);
+            return ReadBody(ref reader, options, stored);
         }
         catch (JsonException)
         {
@@ -194,7 +196,13 @@ internal sealed class AqlQueryRequest
         return null;
     }
 
-    private static OpenEhrResult<AqlQueryRequest> ReadBody(ref Utf8JsonReader reader, OpenEhrAqlOptions options)
+    internal static OpenEhrProblem.Invalid? CheckStoredQueryString(IQueryCollection query) =>
+        query.ContainsKey(QName) ? Invalid("q is not accepted for stored queries.") : null;
+
+    internal static OpenEhrProblem.Invalid QueryTooLong(OpenEhrAqlOptions options) =>
+        Invalid(string.Create(CultureInfo.InvariantCulture, $"q is longer than {options.MaxQueryLength} characters."));
+
+    private static OpenEhrResult<AqlQueryRequest> ReadBody(ref Utf8JsonReader reader, OpenEhrAqlOptions options, bool stored)
     {
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
         {
@@ -206,17 +214,18 @@ internal sealed class AqlQueryRequest
         int? fetch = null;
         Dictionary<string, object?> parameters = new(StringComparer.Ordinal);
         HashSet<string> seen = new(StringComparer.Ordinal);
+        string unknownAttribute = stored ? UnknownStoredAttribute : UnknownAttribute;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             // A name longer than every attribute's is none of them, so it is never decoded whole.
             if (!TryDecode(ref reader, QueryParametersName.Length, out string? name, out bool tooLong))
             {
-                return Invalid(tooLong ? UnknownAttribute : NotJsonObject);
+                return Invalid(tooLong ? unknownAttribute : NotJsonObject);
             }
 
-            if (!BodyAttributes.Contains(name, StringComparer.Ordinal))
+            if (!BodyAttributes.Contains(name, StringComparer.Ordinal) || (stored && name == QName))
             {
-                return Invalid(UnknownAttribute);
+                return Invalid(unknownAttribute);
             }
 
             if (!seen.Add(name))
@@ -227,6 +236,11 @@ internal sealed class AqlQueryRequest
             reader.Read();
             if (reader.TokenType == JsonTokenType.Null)
             {
+                if (stored)
+                {
+                    return Required(name);
+                }
+
                 continue;
             }
 
@@ -250,12 +264,29 @@ internal sealed class AqlQueryRequest
             return Invalid(NotJsonObject);
         }
 
-        if (QueryText(q, options) is { } textProblem)
+        if (stored)
+        {
+            if (offset is null)
+            {
+                return Required(OffsetName);
+            }
+
+            if (fetch is null)
+            {
+                return Required(FetchName);
+            }
+
+            if (!seen.Contains(QueryParametersName))
+            {
+                return Required(QueryParametersName);
+            }
+        }
+        else if (QueryText(q, options) is { } textProblem)
         {
             return textProblem;
         }
 
-        return new AqlQueryRequest(q!, parameters, offset, fetch);
+        return new AqlQueryRequest(q, parameters, offset, fetch);
     }
 
     private static OpenEhrProblem.Invalid? ReadQueryText(ref Utf8JsonReader reader, OpenEhrAqlOptions options, out string? q)
@@ -473,14 +504,13 @@ internal sealed class AqlQueryRequest
     {
         if (string.IsNullOrEmpty(q))
         {
-            return Invalid("q is required.");
+            return Required(QName);
         }
 
         return q.Length > options.MaxQueryLength ? QueryTooLong(options) : null;
     }
 
-    private static OpenEhrProblem.Invalid QueryTooLong(OpenEhrAqlOptions options) =>
-        Invalid(string.Create(CultureInfo.InvariantCulture, $"q is longer than {options.MaxQueryLength} characters."));
+    private static OpenEhrProblem.Invalid Required(string name) => Invalid($"{name} is required.");
 
     // One to ten ASCII digits (int.MaxValue has ten): no sign, whitespace, fraction or exponent. The layout is checked
     // first because int.TryParse, even with NumberStyles.None, ignores trailing NULs. A negative value is refused here,

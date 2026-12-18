@@ -11,8 +11,8 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// One version to commit. The shape is validated on construction: a create has no expected preceding version and
 /// is trunk version 1, an update or delete names the version it follows, only a delete has no data (and exactly the
-/// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), only a composition can be deleted
-/// (an EHR_STATUS lives as long as its EHR), the data matches the kind, and the version uid belongs to the versioned
+/// delete carries the <see cref="OpenEhrTerms.LifecycleDeleted"/> lifecycle state), only a composition or a FOLDER can be
+/// deleted (an EHR_STATUS lives as long as its EHR), the data matches the kind, and the version uid belongs to the versioned
 /// object: its object id is the versioned object's uid in the canonical lower-case <c>D</c> form, so every stored version
 /// uid is spelled canonically. Both uids are trunk versions and are copied on construction and on every read, so changing the caller's
 /// objects or the objects a reader gets does not affect the write. Whether the expected preceding version is still the
@@ -199,6 +199,7 @@ public sealed record VersionWrite
         {
             VersionedObjectKind.Composition => data is null or Composition,
             VersionedObjectKind.EhrStatus => data is null or EhrStatus,
+            VersionedObjectKind.Folder => data is null or Folder,
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown versioned object kind."),
         };
         if (!dataMatchesKind)

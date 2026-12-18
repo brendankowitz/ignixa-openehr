@@ -15,8 +15,11 @@ public static class AqlParser
     public const int MaxQueryLength = 65_536;
 
     /// <summary>
-    /// Deepest accepted nesting, applied separately to parentheses, NOT, and CONTAINS combined, and to predicates
-    /// nested in predicate paths. AND/OR chains and path, column, and list lengths are flat and not depth-limited.
+    /// Deepest accepted nesting. Each of these counters is separate, starts at zero and is capped at this value:
+    /// the FROM containment tree (parentheses and CONTAINS); a WHERE condition (parentheses, NOT and function calls,
+    /// including those in MATCHES); the function calls of one SELECT column; and predicates nested in predicate
+    /// paths, counted from each identified path (a FROM class predicate is its first level). Different counters do
+    /// not add up. AND/OR chains and path, column, and list lengths are flat and not depth-limited.
     /// </summary>
     public const int MaxNestingDepth = 32;
 

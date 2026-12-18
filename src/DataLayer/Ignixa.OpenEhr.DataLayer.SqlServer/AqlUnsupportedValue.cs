@@ -34,6 +34,18 @@ internal static class AqlUnsupportedValue
     /// <summary>A stored DV_DATE, DV_TIME or DV_DURATION.</summary>
     public const string Partial = "partial";
 
+    /// <summary>MOD by zero, which has no result.</summary>
+    public const string DivisionByZero = "division_by_zero";
+
+    /// <summary>A function result that leaves the exact domain below 1e20, such as CEIL of 99999999999999999999.5.</summary>
+    public const string NumberRange = "number_range";
+
+    /// <summary>A SUBSTRING position or length that is not an integer, or a negative length.</summary>
+    public const string SubstringArgument = "substring_argument";
+
+    /// <summary>A CONTAINS or POSITION search string longer than SQL Server can search for.</summary>
+    public const string SearchLength = "search_length";
+
     /// <summary>
     /// A SQL expression that raises the refusal for <paramref name="code"/>. <paramref name="valueSql"/> is
     /// referenced only so the optimizer cannot fold the expression away. Place it in a <c>CASE</c> branch that only
@@ -69,6 +81,10 @@ internal static class AqlUnsupportedValue
                 + "ORDER BY and MIN/MAX support at most seven fractional-second digits.",
             Partial => "ORDER BY and MIN/MAX over DV_DATE, DV_TIME and DV_DURATION values are not supported: "
                 + "a partial or relative value has no chronological order the executor can apply exactly.",
+            DivisionByZero => "MOD by zero has no result.",
+            NumberRange => "A function result is not below 1e20 in magnitude, so it cannot be returned exactly.",
+            SubstringArgument => "SUBSTRING takes an integer position and a non-negative integer length.",
+            SearchLength => "CONTAINS and POSITION search for at most 4000 UTF-16 code units; a longer search string is not supported.",
             _ => null,
         };
         return reason is not null;

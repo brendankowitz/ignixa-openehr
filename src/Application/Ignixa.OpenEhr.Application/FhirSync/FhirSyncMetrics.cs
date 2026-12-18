@@ -108,6 +108,7 @@ public sealed class FhirSyncMetrics : IDisposable
         FhirSyncItemOutcome.Failed => "failed",
         FhirSyncItemOutcome.Poison => "poison",
         FhirSyncItemOutcome.Deferred => "deferred",
+        FhirSyncItemOutcome.Purged => "purged",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "The outcome is not a FhirSyncItemOutcome."),
     };
 }

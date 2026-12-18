@@ -66,6 +66,26 @@ public sealed class EhrStatusEndpointsTests
         }
     }
 
+    // The pinned versioned_ehr_status_get, _revision_history, _version_get_at_time and _version_get_by_id responses define
+    // 404 for an EHR that does not exist (_version_get_at_time also 400, for its version_at_time), so an ehr_id that cannot
+    // name an EHR is an EHR that was not found.
+    [Theory]
+    [InlineData("versioned_ehr_status")]
+    [InlineData("versioned_ehr_status/revision_history")]
+    [InlineData("versioned_ehr_status/version")]
+    [InlineData("versioned_ehr_status/version/{0}")]
+    public async Task GivenAMalformedEhrId_WhenTheVersionedStatusIsRead_Then404(string path)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string versionUid = $"{Guid.NewGuid():D}::ignixa-openehr::1";
+
+        using HttpResponseMessage response = await client.SendJsonAsync(
+            HttpMethod.Get, $"{Base}/ehr/not-a-uuid/{string.Format(CultureInfo.InvariantCulture, path, versionUid)}");
+
+        (await response.ShouldBeOpenEhrErrorAsync(404)).ShouldBe(OpenEhrProblemResults.EhrNotFoundMessage);
+    }
+
     [Theory]
     [InlineData("", "return=minimal")]
     [InlineData("return=minimal", "return=minimal")]

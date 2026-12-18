@@ -3,9 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.Admin;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain.Purge;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application;
@@ -25,6 +29,10 @@ namespace Ignixa.OpenEhr.Application;
 /// The <see cref="ISystemIdProvider"/> the container selects, whichever it is, is resolved once when the container is
 /// built, so invalid system ids fail <c>Build()</c> (with the provider's <see cref="ArgumentException"/> inside
 /// Autofac's exception) rather than the first write, while a configured provider the host replaced is never built.
+/// The <see cref="AqlGuardrails"/> snapshot of the <see cref="AqlGuardrailOptions"/> (registered with defaults, all off,
+/// unless the host registered its own) is resolved when the container is built
+/// too, so a default <c>fetch</c> above the maximum fails <c>Build()</c> (with its <see cref="InvalidOperationException"/>).
+/// <see cref="TemplateUploadOptions"/> and <see cref="DirectoryGuardrailOptions"/> are registered with their defaults the same way.
 /// Likewise the selected <see cref="FhirIntegrationSettings"/> is resolved when the container is built, so malformed
 /// FHIR integration options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>, listing every
 /// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
@@ -41,6 +49,12 @@ namespace Ignixa.OpenEhr.Application;
 /// one for plaintext loopback requests, which never use a proxy) and is disposed with the container. One
 /// <see cref="FhirSyncMetrics"/> (the sync job's meter)
 /// is registered unless the host registered its own, and is disposed with the container.
+/// For the physical delete, it registers <see cref="PhysicalDeleteOptions"/> (defaults), <see cref="NoPurgeKeys"/> as the
+/// <see cref="IPurgeKeyProvider"/> (no tenant has a purge key, so every purge is 501 until the host registers its own
+/// provider, such as <see cref="EphemeralPurgeKeyProvider"/> for a development host) and one
+/// <see cref="HmacSourceKeyDigester"/> over the selected provider as the <see cref="ISourceKeyDigester"/>, each unless the
+/// host registered its own; the in-memory data layer builds its store with that digester, so the handlers and the store
+/// digest alike.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -58,6 +72,19 @@ public sealed class OpenEhrApplicationModule : Module
             .SingleInstance()
             .IfNotRegistered(typeof(ISystemIdProvider));
         builder.RegisterBuildCallback(scope => scope.Resolve<ISystemIdProvider>());
+        builder.RegisterType<AqlGuardrailOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(AqlGuardrailOptions));
+        builder.RegisterType<AqlGuardrails>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(AqlGuardrails));
+        builder.RegisterBuildCallback(scope => scope.Resolve<AqlGuardrails>());
+        builder.RegisterType<TemplateUploadOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(TemplateUploadOptions));
+        builder.RegisterType<DirectoryGuardrailOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(DirectoryGuardrailOptions));
         builder.RegisterInstance(TimeProvider.System)
             .As<TimeProvider>()
             .IfNotRegistered(typeof(TimeProvider));
@@ -98,5 +125,15 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<FhirSyncMetrics>()
             .SingleInstance()
             .IfNotRegistered(typeof(FhirSyncMetrics));
+        builder.RegisterType<PhysicalDeleteOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(PhysicalDeleteOptions));
+        builder.RegisterInstance(NoPurgeKeys.Instance)
+            .As<IPurgeKeyProvider>()
+            .IfNotRegistered(typeof(IPurgeKeyProvider));
+        builder.RegisterType<HmacSourceKeyDigester>()
+            .As<ISourceKeyDigester>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(ISourceKeyDigester));
     }
 }

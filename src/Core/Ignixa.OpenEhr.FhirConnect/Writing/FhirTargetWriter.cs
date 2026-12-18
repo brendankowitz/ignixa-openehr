@@ -117,16 +117,13 @@ public sealed class FhirTargetWriter
     /// a trailing <c>where()</c> still selects a matching occurrence before creating one.
     /// </param>
     /// <param name="origin">The mapping asking; it positions issues of this resolve and of writes through the handle.</param>
+    /// <exception cref="System.Diagnostics.UnreachableException">
+    /// The published tokenizer or parser disagreed with the write-path adapter's invariants. This indicates an
+    /// internal failure, not an ordinary path refusal. The resolve is rolled back and the exception propagates with
+    /// a fixed diagnostic that may include a numeric position but not the path text or the upstream diagnostic.
+    /// </exception>
     public FhirWriteTarget? Resolve(FhirWriteTarget parent, string fhirPath, bool createNewOccurrence, FhirWriteOrigin origin)
-    {
-        var target = ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
-        if (target is null)
-        {
-            CheckRefusedPath(parent, fhirPath, origin);
-        }
-
-        return target;
-    }
+        => ResolveAtomically(() => ResolveCore(parent, fhirPath, createNewOccurrence, origin));
 
     internal FhirWriteTarget? ResolveMappingTarget(FhirWriteTarget parent, IReadOnlyList<FhirPathChunk> chunks, FhirWriteOrigin origin,
         Dictionary<(WriteNode Parent, string Step), FhirWriteTarget>? cache, bool referenceLeaf)
@@ -228,25 +225,26 @@ public sealed class FhirTargetWriter
         var path = fhirPath.Length == 0 ? parent.Path : parent.Path + "." + fhirPath;
         if (RefusedAsDiscarded(parent, origin, path))
         {
+            CheckRefusedPath(parent, origin, path, addressesMeta: false);
             return null;
         }
 
-        if (!FhirPathParser.TryParse(fhirPath, out var steps, out var error))
+        var atResourceRoot = parent.Node.Parent is null;
+        var (steps, error, refusedMeta) = PublishedFhirPathParser.ParseForResolve(fhirPath, atResourceRoot);
+        if (error is not null)
         {
-            Report(WriteFailure.Path(error), origin, path);
-            return null;
+            return Refused(WriteFailure.Path(error), refusedMeta);
         }
 
         if (steps.Count == 0 && createNewOccurrence)
         {
-            Report(WriteFailure.Path("an empty path addresses the parent occurrence itself, so it cannot create a new one"), origin, path);
-            return null;
+            return Refused(WriteFailure.Path("an empty path addresses the parent occurrence itself, so it cannot create a new one"));
         }
 
         if (PathResolver.Resolve(parent.Node, steps, createNewOccurrence, out var failure) is not { } node)
         {
-            Report(failure, origin, path);
-            return null;
+            // This path parsed completely, so its writer element names are authoritative here.
+            return Refused(failure, atResourceRoot && steps.FirstOrDefault(step => step.Kind == PathStepKind.Element)?.Name == "meta");
         }
 
         // The handle intends the label when its path applied a where(security...) step to the resource's Meta, or when
@@ -259,10 +257,17 @@ public sealed class FhirTargetWriter
         }
 
         var selectsSecurity = parent.SelectsSecurity
-            || (parent.Node.Parent is null && firstElement >= 0 && steps[firstElement].Name == "meta"
+            || (atResourceRoot && firstElement >= 0 && steps[firstElement].Name == "meta"
                 && steps.Skip(firstElement + 1).TakeWhile(step => step.Kind != PathStepKind.Element)
                     .Any(step => step.Kind == PathStepKind.Where && step.WherePath[0] == "security"));
         return new FhirWriteTarget(this, node, path, origin, selectsSecurity);
+
+        FhirWriteTarget? Refused(WriteFailure reason, bool addressesMeta = false)
+        {
+            Report(reason, origin, path);
+            CheckRefusedPath(parent, origin, path, addressesMeta);
+            return null;
+        }
     }
 
     /// <summary>
@@ -473,7 +478,7 @@ public sealed class FhirTargetWriter
     {
         EnsureOwned(parent);
         ArgumentNullException.ThrowIfNull(fhirPath);
-        if (!FhirPathParser.TryParse(fhirPath, out var steps, out _))
+        if (!PublishedFhirPathParser.TryParse(fhirPath, out var steps, out _))
         {
             return null;
         }
@@ -1533,44 +1538,25 @@ public sealed class FhirTargetWriter
         return false;
     }
 
-    private void CheckRefusedPath(FhirWriteTarget parent, string path, FhirWriteOrigin origin)
+    private void CheckRefusedPath(FhirWriteTarget parent, FhirWriteOrigin origin, string path, bool addressesMeta)
     {
-        if (parent.SelectsSecurity || IsSecurityTarget(parent.Node) || EntersSecurity(parent.Node, path))
+        if (parent.SelectsSecurity || addressesMeta || IsInResourceMeta(parent.Node))
         {
-            WithholdOwner(origin, path.Length == 0 ? parent.Path : parent.Path + "." + path);
+            WithholdOwner(origin, path);
+        }
+    }
+
+    private static bool IsInResourceMeta(WriteNode start)
+    {
+        for (var node = start; node is not null; node = node.Parent)
+        {
+            if (IsResourceMeta(node))
+            {
+                return true;
+            }
         }
 
-        static bool EntersSecurity(WriteNode start, string path)
-        {
-            var atMeta = IsResourceMeta(start);
-            if (!atMeta && start.Parent is not null)
-            {
-                return false;
-            }
-
-            foreach (var step in FhirPathParser.ParsedPrefix(path))
-            {
-                if (atMeta && step.Kind == PathStepKind.Where && step.WherePath[0] == "security")
-                {
-                    return true;
-                }
-
-                if (step.Kind == PathStepKind.Element)
-                {
-                    if (atMeta || step.Name != "meta")
-                    {
-                        return atMeta && step.Name == "security";
-                    }
-
-                    atMeta = true;
-                }
-            }
-
-            // The parsed steps stop at the resource's own Meta (meta[0].security, meta.first().security): whether the
-            // unparsed rest named a label is unknown. A refused write target is a write failure, classified
-            // conservatively, even when the rest would have named other metadata (meta[0].tag).
-            return atMeta && !FhirPathParser.TryParse(path, out _, out _);
-        }
+        return false;
     }
 
     internal void WithholdOwner(FhirWriteOrigin origin, string path)

@@ -33,13 +33,19 @@ public sealed class TenantRouteGroupGuardTests
     }
 
     [Fact]
-    public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyDeleteCompositionOptsOutOfRepresentation()
+    public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyBodylessRoutesOptOutOfRepresentation()
     {
         await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
         string[] expected =
         [
             "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
             "DELETE /openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "DELETE /openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+            "DELETE /openehr/v1/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+            "PUT /tenant/{tenantId:openEhrTenantId}/openehr/v1/definition/query/{name}/{version?}",
+            "PUT /openehr/v1/definition/query/{name}/{version?}",
         ];
 
         string[] actual = factory.Services
@@ -95,6 +101,13 @@ public sealed class TenantRouteGroupGuardTests
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}",
             "POST /ehr/{ehr_id}/contribution",
             "GET /ehr/{ehr_id}/contribution/{contribution_uid}",
+            "GET /ehr/{ehr_id}/tags",
+            "GET /ehr/{ehr_id}/composition/{uid_based_id}/tags",
+            "PUT /ehr/{ehr_id}/composition/{uid_based_id}/tags",
+            "DELETE /ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "GET /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+            "PUT /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+            "DELETE /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
         ];
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
@@ -110,7 +123,13 @@ public sealed class TenantRouteGroupGuardTests
     public async Task GivenAqlEnabled_WhenTheWebHostMapsItsEndpoints_ThenTheQueryEndpointsAreMappedUnderBothBasesAndGuarded()
     {
         await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
-        string[] expected = ["GET /query/aql", "POST /query/aql"];
+        string[] expected =
+        [
+            "GET /query/aql",
+            "POST /query/aql",
+            "GET /query/{name}/{version?}",
+            "POST /query/{name}/{version?}",
+        ];
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);
 

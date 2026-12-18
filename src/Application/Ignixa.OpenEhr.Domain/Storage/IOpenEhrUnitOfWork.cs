@@ -10,6 +10,7 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// Applies a contribution atomically. Implementations are registered as singletons, shared with the other storage ports
 /// and called concurrently by the application's handlers: they must be thread-safe (see <see cref="ITemplateStore"/>).
+/// A unit of work that is not an <see cref="IFolderStore"/> is never given a FOLDER version.
 /// </summary>
 public interface IOpenEhrUnitOfWork
 {
@@ -19,13 +20,16 @@ public interface IOpenEhrUnitOfWork
     /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
     /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
     /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
-    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition), the EHR's
+    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition or a FOLDER), the EHR's
     /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable; a
     /// stated <see cref="ContributionWrite.ExpectedSubject"/> is the subject the EHR is linked to (judged the same way),
     /// and a stated <see cref="ContributionWrite.ExpectedSubjectLink"/> is its whole link (a store that declares
     /// <see cref="IEnforcesSubjectLinkIdentity"/>);
     /// each expected preceding version is the latest (and a delete's latest version is not already a deletion,
-    /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); and the subject links stay unique. An
+    /// <see cref="CommitResult.AlreadyDeleted"/>, checked after the stale check); the subject links stay unique; and, last
+    /// of all, after the ingestion's receipt and association checks, a stated <see cref="ContributionWrite.ExpectedTemplates"/>
+    /// still names each template's stored revision (a store that declares <see cref="IEnforcesTemplateRevisions"/>;
+    /// otherwise <see cref="CommitResult.TemplateChanged"/>), so a commit that fails any other precondition answers that one. An
     /// EHR_STATUS version links its EHR to the subject the stored status names (<see cref="SubjectKey.TryFromEhrStatus"/>),
     /// derived from the store's own snapshot of <see cref="VersionWrite.Data"/> (the same snapshot it stores), never by
     /// reading the caller's data again, so a caller changing its objects during the commit cannot make the uniqueness
@@ -47,7 +51,9 @@ public interface IOpenEhrUnitOfWork
     /// <see cref="AuditTimeCommitted.Matches"/> itself rather than restating the rule, so that every store agrees on which
     /// <c>time_committed</c> names which <c>TimeCommitted</c>; the shared unit-of-work contract tests pin it. A failed
     /// precondition is returned as a <see cref="CommitResult"/> and applies nothing; an exception (including one from
-    /// serialising the payloads) applies nothing either.
+    /// serialising the payloads) applies nothing either. A store that implements <see cref="IPhysicalDelete"/> refuses a
+    /// FHIR source a physical delete erased before every precondition (after the programmer-error checks made before them), as
+    /// <see cref="CommitResult.SourcePurged"/>; <see cref="IPhysicalDelete"/> defines which contributions it checks.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="tenantId"/> is the default value; a new version's trunk number is not the latest plus one (or one
@@ -61,8 +67,15 @@ public interface IOpenEhrUnitOfWork
     /// association is for another EHR than the contribution's, or targets a versioned object that is neither in the
     /// contribution nor already in that EHR; or the contribution states a <see cref="ContributionWrite.ExpectedSubjectLink"/>
     /// without an <see cref="ContributionWrite.ExpectedSubject"/> equal to its key (checked by a store that declares
-    /// <see cref="IEnforcesSubjectLinkIdentity"/>). (A contribution uid already used in the tenant is the typed
+    /// <see cref="IEnforcesSubjectLinkIdentity"/>); or the contribution states <see cref="ContributionWrite.ExpectedTemplates"/>
+    /// and one of its COMPOSITION versions, as the store captured it, names a template id that is not a key of that map
+    /// (checked by a store that declares <see cref="IEnforcesTemplateRevisions"/>, before any precondition). (A contribution
+    /// uid already used in the tenant is the typed
     /// <see cref="CommitResult.ContributionAlreadyExists"/>, since a client may supply it.)
+    /// </exception>
+    /// <exception cref="Purge.PurgeKeyUnavailableException">
+    /// A store that implements <see cref="IPhysicalDelete"/> had to check an ingested source against a tenant that keeps a
+    /// digest whose key id has no key (fail closed); nothing was applied.
     /// </exception>
     Task<CommitResult> CommitAsync(
         TenantId tenantId,

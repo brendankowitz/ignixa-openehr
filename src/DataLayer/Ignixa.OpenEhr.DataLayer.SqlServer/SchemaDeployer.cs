@@ -28,7 +28,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// Commands and the lock wait have no timeout, whatever the connection string sets, including the compatibility check
 /// and the session setup; the caller's cancellation token bounds the deployment. The deployer sets
 /// <c>XACT_ABORT ON</c> for its session. Before it starts the transaction it requires the database to be at
-/// compatibility level 130 or higher, which <c>OPENJSON</c> needs, and fails if that level cannot be determined.
+/// compatibility level 160 or higher (the SQL Server 2022 floor), and fails if that level cannot be determined.
 /// </para>
 /// </remarks>
 public static class SchemaDeployer
@@ -37,7 +37,7 @@ public static class SchemaDeployer
     private const string ResourceSuffix = ".sql";
     private const string LockResource = "Ignixa.OpenEhr.SchemaDeployment";
     private const int MaxNameLength = 128;
-    private const int MinimumCompatibilityLevel = 130;
+    private const int MinimumCompatibilityLevel = 160;
 
     // Every deployment command runs without a timeout, whatever the connection string sets; the caller's cancellation
     // token bounds the deployment.
@@ -49,13 +49,13 @@ public static class SchemaDeployer
     public static int LatestVersion => Migrations[^1].Version;
 
     /// <summary>Deploys every embedded migration the database does not have yet.</summary>
-    /// <exception cref="InvalidOperationException">The database is at a newer schema version than this code, or below compatibility level 130.</exception>
+    /// <exception cref="InvalidOperationException">The database is at a newer schema version than this code, or below compatibility level 160.</exception>
     public static Task DeployAsync(string connectionString, CancellationToken cancellationToken) =>
         DeployAsync(connectionString, LatestVersion, cancellationToken);
 
     /// <summary>Deploys the embedded migrations up to and including <paramref name="targetVersion"/>.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="targetVersion"/> is not an embedded version.</exception>
-    /// <exception cref="InvalidOperationException">The database is already past <paramref name="targetVersion"/>, which downgrades do not support, or it is below compatibility level 130.</exception>
+    /// <exception cref="InvalidOperationException">The database is already past <paramref name="targetVersion"/>, which downgrades do not support, or it is below compatibility level 160.</exception>
     public static async Task DeployAsync(string connectionString, int targetVersion, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -91,8 +91,9 @@ public static class SchemaDeployer
     }
 
     /// <summary>
-    /// The store reads composition nodes through <c>OPENJSON</c>, which SQL Server accepts only at database
-    /// compatibility level 130 or higher. A lower level would otherwise deploy cleanly and fail at the first commit.
+    /// The store reads composition nodes through <c>OPENJSON</c>, and the deployment targets the SQL Server 2022 feature
+    /// set, so it requires database compatibility level 160 or higher. A lower level would otherwise deploy cleanly and
+    /// fail later.
     /// </summary>
     /// <remarks>
     /// The current database is found by name: on Azure SQL Database, <c>DB_ID()</c> in a user database need not equal
@@ -110,14 +111,14 @@ public static class SchemaDeployer
         if (result is null or DBNull)
         {
             throw new InvalidOperationException(
-                $"Could not determine the compatibility level of database '{connection.Database}': it is not visible in sys.databases. Schema deployment requires compatibility level {MinimumCompatibilityLevel} or higher (OPENJSON). No schema was applied.");
+                $"Could not determine the compatibility level of database '{connection.Database}': it is not visible in sys.databases. Schema deployment requires compatibility level {MinimumCompatibilityLevel} or higher. No schema was applied.");
         }
 
         int level = Convert.ToInt32(result, CultureInfo.InvariantCulture);
         if (level < MinimumCompatibilityLevel)
         {
             throw new InvalidOperationException(
-                $"The database '{connection.Database}' is at compatibility level {level}; schema deployment requires compatibility level {MinimumCompatibilityLevel} or higher (OPENJSON). No schema was applied.");
+                $"The database is below the required compatibility level {MinimumCompatibilityLevel}; schema deployment requires compatibility level {MinimumCompatibilityLevel} or higher. No schema was applied.");
         }
     }
 

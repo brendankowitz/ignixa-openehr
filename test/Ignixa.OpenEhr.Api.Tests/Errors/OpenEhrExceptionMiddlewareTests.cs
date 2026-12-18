@@ -224,6 +224,50 @@ public sealed class OpenEhrExceptionMiddlewareTests
         context.Response.ContentType.ShouldBe("application/json; charset=utf-8");
     }
 
+    // A negotiated request's answer depends on Accept even when the handler fails (a body over the limit is a 413), so a
+    // cache must still key on it; nothing else the handler set for the response it never wrote survives the reset.
+    [Fact]
+    public async Task GivenANegotiatedRequestWhoseHandlerSetPartialHeaders_WhenItThrowsA413_ThenOnlyVarySurvivesTheReset()
+    {
+        DefaultHttpContext context = CreateContext();
+        var middleware = new OpenEhrExceptionMiddleware(
+            innerContext =>
+            {
+                innerContext.Response.Headers.Vary = "Accept";
+                innerContext.Response.Headers.ETag = "\"stale\"";
+                innerContext.Response.Headers.Location = "/stale";
+                throw new BadHttpRequestException("secret-detail", StatusCodes.Status413PayloadTooLarge);
+            },
+            NullLogger<OpenEhrExceptionMiddleware>.Instance);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(413);
+        context.Response.Headers.Vary.ToArray().ShouldBe(["Accept"]);
+        context.Response.Headers.ContainsKey("ETag").ShouldBeFalse();
+        context.Response.Headers.ContainsKey("Location").ShouldBeFalse();
+    }
+
+    // Vary is kept only where the failure is the client's malformed request, which the negotiation filter has already
+    // answered for; any other failure is a fresh 500 with no claim about the request's negotiation.
+    [Fact]
+    public async Task GivenANegotiatedRequestWhoseHandlerSetVary_WhenItThrowsAnUnexpectedException_ThenVaryDoesNotSurviveTheReset()
+    {
+        DefaultHttpContext context = CreateContext();
+        var middleware = new OpenEhrExceptionMiddleware(
+            innerContext =>
+            {
+                innerContext.Response.Headers.Vary = "Accept";
+                throw new InvalidOperationException("secret-detail");
+            },
+            NullLogger<OpenEhrExceptionMiddleware>.Instance);
+
+        await middleware.InvokeAsync(context);
+
+        context.Response.StatusCode.ShouldBe(500);
+        context.Response.Headers.ContainsKey("Vary").ShouldBeFalse();
+    }
+
     // A client that has gone away gets no body and no Error entry, whatever the failure, a cancellation included (its
     // message and inner exceptions can carry values as well as any other's). No exception leaves the middleware: the server
     // would log it, and hand it to its diagnostic listeners, with its messages or its stack. The request is aborted with

@@ -39,10 +39,48 @@ public sealed record OpenEhrStoreSet(
     public IIngestionCheckpointStore? Checkpoints => Ingestion as IIngestionCheckpointStore;
 
     /// <summary>
+    /// Gets <see cref="Templates"/> as an <see cref="IStoredQueryStore"/>, or null when the store does not implement that
+    /// optional port. Derived from <see cref="Templates"/>, as the application finds it, so it is always the same store.
+    /// </summary>
+    public IStoredQueryStore? StoredQueries => Templates as IStoredQueryStore;
+
+    /// <summary>
+    /// Gets <see cref="VersionedObjects"/> as an <see cref="IItemTagStore"/>, or null when the store does not implement
+    /// that optional port. Derived from <see cref="VersionedObjects"/>, as the application finds it, so it is always the
+    /// same store.
+    /// </summary>
+    public IItemTagStore? ItemTags => VersionedObjects as IItemTagStore;
+
+    /// <summary>
+    /// Gets <see cref="VersionedObjects"/> as an <see cref="IFolderStore"/>, or null when the store does not implement that
+    /// optional capability. Derived from <see cref="VersionedObjects"/>, as the application finds it for directory reads;
+    /// directory writes also need <see cref="UnitOfWork"/> to be one.
+    /// </summary>
+    public IFolderStore? Folders => VersionedObjects as IFolderStore;
+
+    /// <summary>
+    /// Gets <see cref="Templates"/> as an <see cref="ITemplateLifecycle"/>, or null when the store does not implement that
+    /// optional port. Derived from <see cref="Templates"/>, as the application finds it, so it is always the same store.
+    /// </summary>
+    public ITemplateLifecycle? TemplateLifecycle => Templates as ITemplateLifecycle;
+
+    /// <summary>
+    /// Gets <see cref="UnitOfWork"/> as an <see cref="IEnforcesTemplateRevisions"/>, or null when it does not declare that
+    /// capability. Derived from <see cref="UnitOfWork"/>, as the application finds it, so it is always the same unit of work.
+    /// </summary>
+    public IEnforcesTemplateRevisions? TemplateRevisions => UnitOfWork as IEnforcesTemplateRevisions;
+
+    /// <summary>
     /// Gets <see cref="Ingestion"/> as an <see cref="IIngestionReceiptQuery"/>, or null when the store does not implement
     /// that optional port. Derived from <see cref="Ingestion"/>, as the application finds it.
     /// </summary>
     public IIngestionReceiptQuery? ReceiptQuery => Ingestion as IIngestionReceiptQuery;
+
+    /// <summary>
+    /// Gets <see cref="UnitOfWork"/> as an <see cref="IPhysicalDelete"/>, or null when the store does not implement that
+    /// optional capability. Derived from <see cref="UnitOfWork"/>, as the application finds it.
+    /// </summary>
+    public IPhysicalDelete? PhysicalDelete => UnitOfWork as IPhysicalDelete;
 
     /// <summary>
     /// Gets the AQL executor over the same store, or null when the DataLayer does not supply one; only a DataLayer that

@@ -45,6 +45,13 @@ public static class CnfFixtures
     /// <summary>Returns a CNF canonical JSON composition (<c>compositions/CANONICAL_JSON/{name}.json</c>).</summary>
     public static Composition CanonicalComposition(string name) => Load(Path.Combine(Root, "compositions", name + ".json"));
 
+    /// <summary>
+    /// Returns a CNF DIRECTORY FOLDER (<c>robot/_resources/test_data_sets/directory/{name}.json</c>; <paramref name="name"/>
+    /// may name a file of a sub-folder, such as <c>update/1_create_empty_directory</c>).
+    /// </summary>
+    public static Folder DirectoryFolder(string name) =>
+        OpenEhrJson.Deserialize<Folder>(File.ReadAllBytes(Path.Combine([Root, "directory", .. (name + ".json").Split('/')])));
+
     private static Composition Load(string path) => OpenEhrJson.Deserialize<Composition>(File.ReadAllBytes(path));
 
     private static string[] Enumerate(string directory)

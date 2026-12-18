@@ -64,8 +64,8 @@ public static partial class OpenEhrJsonContent
     }
 
     /// <summary>
-    /// Reads the request body as bytes within the JSON body limit, for every canonical JSON body (an RM object or a
-    /// CONTRIBUTION envelope). The limit is <see cref="OpenEhrApiOptions.MaxJsonBodyBytes"/>, or the server's request body
+    /// Reads the request body as bytes within the JSON body limit, for every RM request body (an RM object in canonical
+    /// JSON or canonical XML, or a CONTRIBUTION envelope). The limit is <see cref="OpenEhrApiOptions.MaxJsonBodyBytes"/>, or the server's request body
     /// limit (<see cref="IHttpMaxRequestBodySizeFeature"/>) when the server reports a lower one; a missing feature or a
     /// limit that is off leaves the JSON limit, so it holds on every host and whatever the server allows template uploads.
     /// The limit is applied before anything is buffered (<see cref="OpenEhrRequestBody.ReadAsync"/>).
@@ -109,7 +109,7 @@ public static partial class OpenEhrJsonContent
         }
     }
 
-    private static string RmTypeName<T>() =>
+    internal static string RmTypeName<T>() =>
         RmTypeRegistry.TryGetByClrType(typeof(T), out RmTypeInfo? info) ? info.RmName : typeof(T).Name;
 
     // $.content[0].name becomes /content[0]/name and $ becomes /, like the Application's validation paths.

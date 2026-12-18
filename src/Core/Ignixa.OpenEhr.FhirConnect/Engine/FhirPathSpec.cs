@@ -49,7 +49,7 @@ internal sealed record FhirPathSpec(FhirAnchor Anchor, IReadOnlyList<PathStep> S
             return null;
         }
 
-        var chunks = FhirPathParser.ParseChunks(text, start, out var steps, out error);
+        var chunks = PublishedFhirPathParser.ParseChunks(text, start, out var steps, out error);
         return chunks is null ? null : new(anchor, steps, chunks);
     }
 }

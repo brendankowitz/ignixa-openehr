@@ -5,6 +5,8 @@
 
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 
@@ -15,6 +17,8 @@ namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 internal static class Contributions
 {
     public const string Committer = "Dr. Contributor";
+
+    private static readonly XNamespace Xsi = "http://www.w3.org/2001/XMLSchema-instance";
 
     public static string Body(JsonObject[] versions, JsonObject? audit = null, string? uid = null) =>
         BodyNode(versions, audit, uid).ToJsonString();
@@ -101,4 +105,64 @@ internal static class Contributions
     /// <summary>The text of the vendored CNF <c>contributions/valid/minimal/{name}.contribution.json</c>, as copied to the test output.</summary>
     public static string Cnf(string name) =>
         Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cnf", "contributions", name + ".contribution.json")));
+
+    /// <summary>
+    /// The canonical XML form of the NewContribution <paramref name="json"/>: a <c>contribution</c> root in the namespace of
+    /// <paramref name="ns"/>, one element per member (a <c>versions</c> element per version), <c>_type</c> as <c>xsi:type</c>,
+    /// <c>system_id</c> as text and every RM value as <see cref="OpenEhrXml"/> writes it, renamed to its member.
+    /// </summary>
+    public static string Xml(string json, OpenEhrXmlNamespace ns = OpenEhrXmlNamespace.V2) => XmlRoot(json, ns).ToString(SaveOptions.DisableFormatting);
+
+    /// <inheritdoc cref="Xml(string, OpenEhrXmlNamespace)"/>
+    public static XElement XmlRoot(string json, OpenEhrXmlNamespace ns = OpenEhrXmlNamespace.V2)
+    {
+        XNamespace rm = ns == OpenEhrXmlNamespace.V1 ? OpenEhrXml.V1NamespaceUri : OpenEhrXml.V2NamespaceUri;
+        XElement root = XmlEnvelope(rm, "contribution", JsonNode.Parse(json)!.AsObject(), ns);
+        root.Add(new XAttribute(XNamespace.Xmlns + "xsi", Xsi.NamespaceName));
+
+        return root;
+    }
+
+    private static XElement XmlEnvelope(XNamespace rm, string name, JsonObject node, OpenEhrXmlNamespace ns)
+    {
+        XElement element = new(rm + name);
+        foreach ((string key, JsonNode? value) in node)
+        {
+            switch (key)
+            {
+                case "_type":
+                    element.Add(new XAttribute(Xsi + "type", value!.GetValue<string>()));
+                    break;
+                case "versions":
+                    element.Add(value!.AsArray().Select(version => XmlEnvelope(rm, key, version!.AsObject(), ns)));
+                    break;
+                case "audit" or "commit_audit":
+                    element.Add(XmlEnvelope(rm, key, value!.AsObject(), ns));
+                    break;
+                case "system_id":
+                    element.Add(new XElement(rm + key, value!.GetValue<string>()));
+                    break;
+                default:
+                    XElement written = XDocument.Parse(OpenEhrXml.Serialize(OpenEhrJson.Deserialize(value!.ToJsonString(), StaticType(name, key)), ns)).Root!;
+                    written.Name = rm + key;
+                    element.Add(written);
+                    break;
+            }
+        }
+
+        return element;
+    }
+
+    private static string StaticType(string envelope, string member) => member switch
+    {
+        "uid" => envelope == "contribution" ? "HIER_OBJECT_ID" : "OBJECT_VERSION_ID",
+        "contribution" => "OBJECT_REF",
+        "preceding_version_uid" => "OBJECT_VERSION_ID",
+        "lifecycle_state" or "change_type" => "DV_CODED_TEXT",
+        "data" => "LOCATABLE",
+        "time_committed" => "DV_DATE_TIME",
+        "description" => "DV_TEXT",
+        "committer" => "PARTY_PROXY",
+        _ => throw new ArgumentOutOfRangeException(nameof(member), member, null),
+    };
 }

@@ -141,44 +141,10 @@ public class IssueTests
     }
 
     [Theory]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e5", 41, "1e5")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1E5", 41, "1E5")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e-5", 41, "1e-5")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1E+5", 41, "1E+5")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1.5e3", 41, "1.5e3")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -2.5E-3", 41, "-2.5E-3")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a != -1e5", 42, "-1e5")]
-    [InlineData("SELECT o/items[x/a=1e5] FROM OBSERVATION o", 20, "1e5")]
-    [InlineData("SELECT o/items[at0001 and x/a=-1e+5] FROM OBSERVATION o", 31, "-1e+5")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, 2e3}", 51, "2e3")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {'x', -1.5e-3}", 53, "-1.5e-3")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1e2", 35, "1e2")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET 1E1", 45, "1E1")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1e2", 35, "-1e2")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1e2", 45, "-1e2")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -2.5E+3", 45, "-2.5E+3")]
-    public void GivenExponentLiteral_WhenParsed_ThenUnsupportedIssueAtLiteralNamesExponentNotation(string text, int column, string literal)
-    {
-        AqlIssue issue = Aql.SingleIssue(text);
-
-        issue.Kind.ShouldBe(AqlIssueKind.Unsupported);
-        issue.Construct.ShouldBe("exponent notation");
-        issue.Position.ShouldBe(new AqlPosition(1, column));
-        issue.Message.ShouldContain(literal);
-    }
-
-    [Theory]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e5 +", 41, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 1e5+", 41, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -1e5 +", 41, "exponent notation")]
-    [InlineData("SELECT o/items[x/a=1e5 +] FROM OBSERVATION o", 20, "exponent notation")]
-    [InlineData("SELECT o/items[x/a=-1e5 +] FROM OBSERVATION o", 20, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, 2e3 +}", 51, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, -2e3 ~}", 51, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 1e2 +", 35, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT -1e2 +", 35, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET 1e1 +", 45, "exponent notation")]
-    [InlineData("SELECT c FROM COMPOSITION c LIMIT 10 OFFSET -1e1 ~", 45, "exponent notation")]
+    [InlineData("SELECT o/items[x/a=1e29 +] FROM OBSERVATION o", 20, "scientific literal beyond decimal range or precision")]
+    [InlineData("SELECT o/items[x/a=-1e29 +] FROM OBSERVATION o", 20, "scientific literal beyond decimal range or precision")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, 2e29 +}", 51, "scientific literal beyond decimal range or precision")]
+    [InlineData("SELECT c FROM COMPOSITION c WHERE c/a MATCHES {1, -2e29 ~}", 51, "scientific literal beyond decimal range or precision")]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = 0.12345678901234567890123456789 ~", 41, "real literal beyond decimal precision")]
     [InlineData("SELECT c FROM COMPOSITION c WHERE c/a = -0.12345678901234567890123456789 ~", 41, "real literal beyond decimal precision")]
     [InlineData("SELECT o/items[x/a=0.12345678901234567890123456789 ~] FROM OBSERVATION o", 20, "real literal beyond decimal precision")]
@@ -190,15 +156,6 @@ public class IssueTests
         issue.Kind.ShouldBe(AqlIssueKind.Unsupported);
         issue.Construct.ShouldBe(construct);
         issue.Position.ShouldBe(new AqlPosition(1, column));
-    }
-
-    [Fact]
-    public void GivenExponentLiteralOnLaterLine_WhenParsed_ThenIssueIsAtItsLiteral()
-    {
-        AqlIssue issue = Aql.SingleIssue("SELECT c FROM COMPOSITION c\r\nWHERE c/a =\r\n    -1e-5");
-
-        issue.Construct.ShouldBe("exponent notation");
-        issue.Position.ShouldBe(new AqlPosition(3, 5));
     }
 
     [Theory]

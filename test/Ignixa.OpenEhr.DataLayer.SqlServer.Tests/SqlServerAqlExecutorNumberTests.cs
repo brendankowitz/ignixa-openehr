@@ -41,6 +41,17 @@ public sealed class SqlServerAqlExecutorNumberTests(SqlServerTestDatabases datab
     }
 
     [SqlServerFact]
+    public async Task GivenALiteralWithMoreThanTenIntegerDigits_WhenComparingAndSelecting_ThenItIsBoundExactlyAtEighteenPlaces()
+    {
+        // 20 integer digits plus 18 places is beyond System.Decimal, so the bound value must not be rescaled as one.
+        string database = await SeedAsync(("small", 0.5));
+
+        RowsOf(await QueryAsync(database, Names("< 99999999999999999999.5"))).ShouldBe([["small"]]);
+        RowsOf(await QueryAsync(database, Names("> 12345678901"))).ShouldBeEmpty();
+        RowsOf(await QueryAsync(database, "SELECT 12345678901.5" + FromBp)).ShouldBe([[12345678901.5m]]);
+    }
+
+    [SqlServerFact]
     public async Task GivenDecimalsThatDifferInTheSixteenthDigit_WhenComparingOrderingAndTakingExtrema_ThenEachKeepsItsOwnValue()
     {
         string database = await SeedAsync(("low", 0.1234567890123456), ("high", 0.1234567890123457));

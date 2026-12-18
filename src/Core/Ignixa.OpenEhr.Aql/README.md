@@ -69,7 +69,7 @@ A consumer that must not mis-execute queries should check `Features` against a p
 
 Every concrete AST node implements `Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput>, TContext)`, which calls the node's own method (`VisitQuery`, `VisitComparison`, ...) and returns its result. Derive from `DefaultAqlExpressionVisitor<TContext, TOutput>` to walk the whole tree: each method visits the node's children in rendering order with the same context and returns `default`, so override only the nodes you need and call the base method to keep descending. `AqlQuery.Features` does not inherit this walk: its scanner implements `IAqlExpressionVisitor` directly with an explicit stack, so every node type must be classified there explicitly. Exception to ADR 2613 Amendment 1 rule (d): the scanner is a mutable visitor. It is private and single-use: `Scan` creates one instance per call and the instance is never shared, so concurrent scans of one tree are independent. Its mutable worklist keeps the walk stack-safe at any depth, and its visited set deduplicates shared subtrees.
 
-The default walk is recursive. It is safe on anything `AqlParser` accepts, because parsed nesting is bounded by `MaxNestingDepth` (see Limits), but an AST built in code can be arbitrarily deeper and is not guaranteed stack-safe: do not run the default walk on untrusted programmatic trees, and keep a visitor that must handle them iterative, as the feature scan is. A node shared under several parents is visited once per parent.
+The default walk is recursive. It is safe on anything `AqlParser` accepts, because the depth of a parsed AST is bounded by a constant: each nesting counter is capped at `MaxNestingDepth` and flat sequences are iterative (see Limits), but an AST built in code can be arbitrarily deeper and is not guaranteed stack-safe: do not run the default walk on untrusted programmatic trees, and keep a visitor that must handle them iterative, as the feature scan is. A node shared under several parents is visited once per parent.
 
 ### EHR id binding
 
@@ -99,14 +99,14 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - `[DISTINCT] [TOP n [FORWARD|BACKWARD]]`
   - Identified paths with optional `AS alias`
   - `COUNT(*)`, `COUNT([DISTINCT] path)`, `MIN(path)`, `MAX(path)`, `SUM(path)`, `AVG(path)`; `DISTINCT` inside an aggregate is accepted only in `COUNT`
-  - Built-in function calls, nested to any depth within the nesting limit
+  - Built-in function calls, nested up to `MaxNestingDepth` levels per column (see Limits)
   - Literals, `NULL` included
 - **Functions** (names are case-insensitive; the parser checks the name and arity)
   - String: `LENGTH(s)`, `CONTAINS(s, sub)`, `POSITION(sub, s)`, `SUBSTRING(s, start[, length])`, `CONCAT(s, ...)` (1 or more), `CONCAT_WS(sep, s, ...)` (2 or more)
   - Numeric: `ABS(x)`, `MOD(x, y)`, `CEIL(x)`, `FLOOR(x)`, `ROUND(x[, digits])`
   - Temporal, no arguments: `CURRENT_DATE()`, `CURRENT_TIME()`, `CURRENT_DATE_TIME()`, `NOW()`, `CURRENT_TIMEZONE()`
   - `TERMINOLOGY(operation, service_api, params)`: exactly three strings or parameters
-  - Arguments are literals, parameters, identified paths or nested calls. Each call counts one level towards `MaxNestingDepth`, shared with parentheses and `NOT`.
+  - Arguments are literals, parameters, identified paths or nested calls. Each call counts one level towards `MaxNestingDepth`. In WHERE that count is shared with parentheses and `NOT`; in SELECT it is the call chain of one column.
 - **FROM**
   - A single root class with an optional variable.
   - The root's predicate depends on its type:
@@ -132,10 +132,10 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
   - Or comparisons only: `[path op value (and path op value)*]`. Any segment of a comparison path, the first included, may carry its own predicate, e.g. `[items[at0042]/value = 1]`.
 - **Literals**
   - Strings in `'…'` or `"…"`, with `\'`, `\"` and `\\` escapes
-  - Integers (`long`), decimals (`decimal`, held exactly) and booleans
+  - Integers (`long`), reals (`decimal`, held exactly) and booleans. Scientific notation (`1e5`, `2.5E-3`, `-.5e+2`) always produces an `AqlRealLiteral`, even for integral values. A leading dot is accepted only with a complete exponent.
   - Dates and times are strings; `AqlStringLiteral.Temporal` classifies ISO 8601 date, time and date-time shapes without changing the literal text. Dates and date-time date parts must be valid Gregorian calendar dates. Time and date-time shapes allow leap-second `:60`, but not `:61` or `24:00:00`.
 - **ORDER BY** `path [ASC|ASCENDING|DESC|DESCENDING]`
-- **LIMIT** `n [OFFSET m]`. `TOP` and `LIMIT` cannot be combined; the query is rejected at `LIMIT`.
+- **LIMIT** `n [OFFSET m]`. Both counts require integer syntax: `n >= 1` and `m >= 0` ([AQL 1.1 §3.13.6.1](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit_syntax)). `TOP` also requires a positive integer count. `TOP` and `LIMIT` cannot be combined; the query is rejected at `LIMIT`.
 - **Other syntax**
   - Keywords and RM types are case-insensitive. RM types are normalised to upper case.
   - Variables keep their case and resolve case-insensitively.
@@ -177,11 +177,12 @@ Implicit predicates have `IsImplicit = true` and `Position = AqlPosition.None`.
 - Coded-term name predicates
 - Paths or unquoted values inside predicates
 - Real literals a `decimal` cannot hold without rounding: more than 28 significant fractional digits, or a significand of 2^96 or more. These are rejected rather than silently rounded; trailing fractional zeros do not count.
-- Exponent notation (`1e5`, `2.5E-3`, `-1e+5`) in any number, including `LIMIT` and `OFFSET`; the issue is positioned at the start of the literal, its minus sign included. An `e` with no digits after its optional sign is not an exponent and stays an ordinary syntax error. The literal is judged before the parser reads the token after it, so this issue (and the over-precise real literal issue) is reported even when an illegal token such as `+` or `~` follows.
+- Scientific literals outside the exact range or precision of `decimal` are rejected with a fixed issue at the start of the literal, including its minus sign. The literal is judged before the parser reads the following token, so this issue (like the over-precise plain real issue) takes precedence over a later illegal token. An `e` or `E` without digits after its optional sign does not form an exponent.
 
 ### Rejected as syntax errors
 
 - `TOP` combined with `LIMIT`
+- Non-integer `TOP`, `LIMIT` or `OFFSET` counts, including scientific notation even when its value is integral
 - A function used as a bare boolean condition (`WHERE TERMINOLOGY(...)`), which needs a comparison operator
 - `TERMINOLOGY` arguments that are not strings or parameters; a function with the wrong number of arguments
 - `NULL` as a `LIKE` pattern
@@ -203,29 +204,37 @@ The tokenizer, grammar and semantic checks are internal. The public surface is `
 | Limit | Value | Applies to |
 | --- | --- | --- |
 | `AqlParser.MaxQueryLength` | 65,536 UTF-16 code units | The whole query text |
-| `AqlParser.MaxNestingDepth` | 32 levels | Parentheses, `NOT`, `CONTAINS` and function calls combined |
-| `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths (counted separately) |
+| `AqlParser.MaxNestingDepth` | 32 levels | FROM: parentheses and `CONTAINS` combined (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | WHERE: parentheses, `NOT` and function calls combined, including those in `MATCHES` (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | SELECT: function calls nested in one column (its own counter) |
+| `AqlParser.MaxNestingDepth` | 32 levels | Predicates nested inside predicate paths, counted from each identified path and independent of the other three; a FROM class predicate is the first level |
 
+- The four nesting counters are independent: each starts at zero and none is added to another, so a query may reach the cap in each of them at once.
 - Exceeding any limit returns a `LimitExceeded` issue rather than overflowing the stack.
+- Separately from the depth counters, the parser checks the calling thread's remaining stack each time it enters a nesting level (`RuntimeHelpers.EnsureSufficientExecutionStack`). If too little remains, `Parse` returns one `LimitExceeded` issue with the fixed message `Nesting exceeds the available stack.`, positioned at the token that opened the level. The issue does not echo the query. The threshold belongs to the .NET runtime and is not configurable here, so a query within the depth limits can still be refused when it is parsed on an already deep stack.
 - The test suite guards allocation: parsing a flat list of about 32,700 items (just under the length limit) must stay under a fixed 32 MiB ceiling. That is a regression guard against per-item parser construction, not a performance claim.
-- `AND`/`OR` chains, paths, column lists and `MATCHES` lists are flat arrays, so no AST built by the parser is deeper than these limits. Downstream recursive visitors need no extra guard.
+- `AND`/`OR` chains, paths, column lists and `MATCHES` lists are parsed iteratively into flat arrays, so their length does not add to any depth counter. The counters are independent, so a query that combines constructs (for example parentheses in WHERE, nested functions in SELECT and nested predicates) can build an AST deeper than 32 levels. Its depth is still bounded by a constant, but not by `MaxNestingDepth` alone. Downstream recursive visitors need no extra guard for parsed queries.
 - `ToString()` normalises spacing (`c/a=1` renders as `c/a = 1`), so the rendering of a query at exactly `MaxQueryLength` can be longer than the limit. Parsing that rendering back returns `LimitExceeded`. A rendering is not guaranteed to reparse when it is near the limit.
 - A `MATCHES` URI must be absolute: a scheme, `:`, then at least one character that is not whitespace or `}`. Every `%` must start a two-digit hex escape (`%41`). A relative reference or a bad escape is not accepted: the parser reports one fixed syntax issue at the start of the URI and the `AqlMatchesUri` constructor throws a fixed `ArgumentException`. Neither message repeats the rejected text.
 - `VERSION v[archetype_node_id='…']` and `VERSION v[data/archetype_node_id='…']` stay `Unsupported` (`VERSION archetype predicate`). The grammar is not widened to accept them.
 
 ## Differences from the previous parser
 
-An earlier, independent hand-written parser was replaced by the Superpower grammar. Before it was retired, the two were compared on 103 differential tests, including 40,000 seeded inputs, comparing ASTs, values, positions, rendering, feature sets and ordered issues. The legacy parser is preserved at commit `ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2`. The retained `ParserVectorTests` and `CnfCorpusTests` pin rendered queries and diagnostic outcomes. Every input among them that parses is also compared with a canonical structural dump (`AqlStructure`): concrete node types, positions, scalar values, ordered children and sorted features. The inputs are the 17 successful vectors, 7 successful boundary inputs and 22 corpus queries. The expected dumps in `LegacyParserStructures` were generated by the legacy parser at that commit, never by the current one, and its header gives the regeneration procedure. The three dumps of more than 200 lines (the 10,000-item and 3,000-operand boundaries) are compared by SHA-256 digest and line count. The rows in the table below are the exceptions. The nine F18 list inputs (`TRUE`, `FALSE` or `NULL` followed by a URI-shaped comment, and five other values whose result is unchanged) are compared with the legacy parse of the same text with the comment removed. This gives an expectation even where the legacy parser read the text differently or refused it. The comment ends line 1, so every recorded position is unchanged. Rows that the current parser rejects keep their explicit diagnostic tests. The only observed differences are in how `--` comments interact with the first item of a `MATCHES` list. A `--` comment normally runs to the end of the line; the old parser sometimes read a whole run such as `TRUE--note:x}` as a URI instead. The rule now is that a complete literal before `--` is the item and the rest is a comment. The positions below follow the prefix `SELECT c FROM COMPOSITION c WHERE c/a MATCHES {`, so the first item is at 1:48.
+An earlier, independent hand-written parser was replaced by the Superpower grammar. Before it was retired, the two were compared on 103 differential tests, including 40,000 seeded inputs, comparing ASTs, values, positions, rendering, feature sets and ordered issues. The legacy parser is preserved at commit `ea00221b1ab23ae5c460bd03fecac03a7001f19e67dbd8a77b056628dd81fbb2`. The retained `ParserVectorTests` and `CnfCorpusTests` pin rendered queries and diagnostic outcomes. Every input among them that parses is also compared with a canonical structural dump (`AqlStructure`): concrete node types, positions, scalar values, ordered children and sorted features. The inputs are the 17 successful vectors, 7 successful boundary inputs and 22 corpus queries. The expected dumps in `LegacyParserStructures` were generated by the legacy parser at that commit, never by the current one, and its header gives the regeneration procedure. The three dumps of more than 200 lines (the 10,000-item and 3,000-operand boundaries) are compared by SHA-256 digest and line count. The nine F18 list inputs (`TRUE`, `FALSE` or `NULL` followed by a URI-shaped comment, and five other values whose result is unchanged) are compared with the legacy parse of the same text with the comment removed. The comment ends line 1, so every recorded position is unchanged.
 
-| Class | Input (after the prefix) | Old result | New result |
+The original differential run found differences at the first-item `MATCHES` comment boundary. The current parser also accepts exact scientific values where the legacy parser rejected exponents. A complete scientific token before `--` ends the first item lexically, even when the value itself is inexact and will be rejected. The positions below follow the prefix `SELECT c FROM COMPOSITION c WHERE c/a MATCHES {`, so the first item is at 1:48.
+
+| Class | Input (after the prefix) | Legacy result | Current result |
 | --- | --- | --- | --- |
 | `TRUE`, `FALSE` or `NULL`, then a URI-shaped comment, with `}` on the next line | `TRUE--note:x` newline `}` | `AqlMatchesUri` holding the whole run, because the run is a valid URI whose scheme is `TRUE` | `AqlMatches` holding the boolean or null |
 | The same, with a comma on the next line | `TRUE--note:x` newline `, $second}` | Syntax: `Expected '}', found ','.` | A two-item list; the second item is at 2:3 |
 | The comment swallows `}` on the same line | `TRUE--note:x}` | `AqlMatchesUri` | Syntax `Expected '}', found end of query.` at 1:61 (`FALSE`: 1:62; `NULL`: 1:61) |
 | No complete value before `--`, malformed URI-like run | `private--note/path`, `a--b:x%ZZ`, `$--note:x`, `1.--note:x`, `9223372036854775808--note/x` | Syntax that echoed an identifier, or named a missing parameter name, a stray dot or an out-of-range integer | One fixed Syntax at 1:48 with no construct: `A MATCHES URI is absolute: a scheme, ':', then text without whitespace or '}', with each '%' starting two hex digits.` |
-| The same, for an unsupported number | `1e3--note:x`, or a real with a nonzero 29th fractional digit before `--` | `Unsupported` (`exponent notation`, `real literal beyond decimal precision`) | The same fixed Syntax at 1:48 |
+| A plain real with a nonzero 29th fractional digit before `--` | `0.00000000000000000000000000001--note:x` newline `}` | `Unsupported` (`real literal beyond decimal precision`) | The same fixed URI Syntax at 1:48 |
+| A complete, exact scientific literal before `--` | `1e3--note:x` newline `}` | `Unsupported` (`exponent notation`) | `AqlMatches` holding an `AqlRealLiteral` equal to `1000.0` |
+| A complete, inexact scientific literal before `--` | `1e-29--note:x` newline `}` | `Unsupported` (`exponent notation`) | `Unsupported` with the fixed exactness diagnostic at 1:48, not a URI error |
 
-Unchanged: a complete legal number, parameter or quoted string before `--` (`1--note:/x`, `$p--note/x`) was never a URI, because a URI scheme starts with a letter, and still admits a comment; a valid URI with an internal `--` that does not follow a complete literal prefix (`a--b:x%20`, `http://a--b/c`, `trueX--y:z`) is still a URI; and a URI-shaped comment at the end of the query gets no special handling. No other difference was observed. A tokenizer or grammar change that alters one of these outcomes should update this table and `ParserVectorTests` together.
+Unchanged: a complete legal plain number, parameter or quoted string before `--` (`1--note:/x`, `$p--note/x`) was never a URI, because a URI scheme starts with a letter, and still admits a comment; a valid URI with an internal `--` that does not follow a complete literal prefix (`a--b:x%20`, `http://a--b/c`, `trueX--y:z`) is still a URI; and a URI-shaped comment at the end of the query gets no special handling.
 
 ## Provenance and licence
 

@@ -40,16 +40,20 @@ internal sealed class VersionedObjectReader
             : null;
     }
 
-    /// <summary>Rejects a versioned object reference that cannot name anything: a composition needs its uid.</summary>
+    /// <summary>
+    /// Rejects a versioned object reference that cannot name anything: every kind but the EHR_STATUS (the EHR's own when
+    /// no uid is given) needs its uid.
+    /// </summary>
     public static OpenEhrProblem? ValidateTarget(VersionedObjectKind kind, Guid? uid) =>
-        kind == VersionedObjectKind.Composition && uid is null
-            ? new OpenEhrProblem.Invalid(["A versioned composition is identified by its uid."])
+        kind != VersionedObjectKind.EhrStatus && uid is null
+            ? new OpenEhrProblem.Invalid([$"A versioned {Describe(kind)} is identified by its uid."])
             : null;
 
     public static string Describe(VersionedObjectKind kind) => kind switch
     {
         VersionedObjectKind.Composition => "composition",
         VersionedObjectKind.EhrStatus => "EHR_STATUS",
+        VersionedObjectKind.Folder => "directory",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown versioned object kind."),
     };
 
@@ -86,7 +90,7 @@ internal sealed class VersionedObjectReader
     {
         Guid target = uid ?? (kind == VersionedObjectKind.EhrStatus
             ? ehr.EhrStatusUid
-            : throw new ArgumentException("A composition target needs its uid.", nameof(uid)));
+            : throw new ArgumentException("Only an EHR_STATUS target can be named without its uid.", nameof(uid)));
         VersionedObjectRecord? record = await _versionedObjects
             .GetVersionedObjectAsync(tenantId, ehr.EhrId, target, cancellationToken);
         return record is not null && record.Kind == kind

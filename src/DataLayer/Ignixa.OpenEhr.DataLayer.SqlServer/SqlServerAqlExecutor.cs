@@ -21,12 +21,16 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// over-limit request never touches the database. The tenant is bound as a parameter on every table the statement
 /// reads, and the connection comes from the same resolver the store uses. SQL errors and cancellation propagate;
 /// only a query outside the supported subset, a stored value that cannot be compared, ordered or aggregated exactly
-/// (see <see cref="AqlUnsupportedValue"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
+/// (see <see cref="AqlUnsupportedValue"/>), a statement SQL Server reports as too complex to evaluate (error 8632, see
+/// <see cref="DescribeQueryLimit"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
 /// reported as <see cref="AqlExecutionResult.NotSupported"/>. An admission timeout is reported as
 /// <see cref="AqlExecutionResult.Busy"/>. Each thread-safe executor instance shares its admission limits across callers.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
 {
+    // SQL Server's "expression services limit has been reached": the optimizer expanded the statement past what it evaluates.
+    private const int ExpressionServicesLimit = 8632;
+
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly SqlServerAqlOptions _options;
     private readonly AqlAdmissionLimiter _admissionLimiter;
@@ -60,10 +64,13 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         ArgumentOutOfRangeException.ThrowIfNegative(offset.GetValueOrDefault());
         cancellationToken.ThrowIfCancellationRequested();
 
-        // REST paging slices the window the AQL LIMIT/OFFSET defines.
+        // REST paging slices the window the AQL defines: LIMIT/OFFSET, or TOP, whose count is a LIMIT whichever
+        // direction it takes (the compiler picks which rows a BACKWARD window holds). TOP and LIMIT never coexist.
+        // A default limit supplied by the Application layer would apply here, as the window when the query has none.
+        int? limit = query.Limit ?? query.Select.Top?.Count;
         long restOffset = offset.GetValueOrDefault();
         long skip = (long)(query.Offset ?? 0) + restOffset;
-        long? take = query.Limit is { } limit ? Math.Max(0, limit - restOffset) : null;
+        long? take = limit is { } window ? Math.Max(0, window - restOffset) : null;
         if (fetch is { } requested)
         {
             take = take is { } limited ? Math.Min(limited, requested) : requested;
@@ -134,5 +141,18 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         {
             return new AqlExecutionResult.NotSupported(reason);
         }
+        catch (SqlException ex) when (DescribeQueryLimit(ex.Number) is { } tooComplex)
+        {
+            return new AqlExecutionResult.NotSupported(tooComplex);
+        }
     }
+
+    /// <summary>
+    /// The fixed reason for a SQL error that means the statement is too complex to evaluate, or <see langword="null"/>.
+    /// Only error 8632 ("internal error: an expression services limit has been reached") qualifies; the server's text
+    /// is never passed on.
+    /// </summary>
+    internal static string? DescribeQueryLimit(int errorNumber) => errorNumber == ExpressionServicesLimit
+        ? "The query is too complex for the database to evaluate. Nest fewer function calls, or select their arguments and combine them in the client."
+        : null;
 }

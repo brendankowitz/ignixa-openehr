@@ -68,6 +68,36 @@ public sealed class AqlResultSetJsonTests
     }
 
     [Fact]
+    public void GivenAResultSetOfAStoredQuery_WhenWritten_ThenTheNameIsATopLevelPropertyBeforeQ()
+    {
+        var resultSet = new AqlResultSet(Query, [new AqlResultColumn("count", null)], [], Offset: null, Fetch: null, Created)
+        {
+            Name = "org.openehr::compositions",
+        };
+
+        string written = Write(resultSet);
+
+        written.ShouldBe(Json(
+            "{'meta':{'_type':'RESULT_SET','_created':'2026-12-11T01:02:03.004Z','_generator':'Ignixa openEHR',"
+            + "'resultsize':0},'name':'org.openehr::compositions',"
+            + $"'q':'{Query}',"
+            + "'columns':[{'name':'count'}],'rows':[]}"));
+        using JsonDocument document = JsonDocument.Parse(written);
+        document.RootElement.GetProperty("meta").TryGetProperty("name", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void GivenAnAdHocResultSet_WhenWritten_ThenThereIsNoName()
+    {
+        var resultSet = new AqlResultSet(Query, [new AqlResultColumn("count", null)], [], Offset: null, Fetch: null, Created);
+
+        using JsonDocument written = JsonDocument.Parse(Write(resultSet));
+
+        resultSet.Name.ShouldBeNull();
+        written.RootElement.TryGetProperty("name", out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public void GivenAResultSet_WhenWritten_ThenTheMetaHasNoExecutedAqlProperty()
     {
         var resultSet = new AqlResultSet(Query, [new AqlResultColumn("uid", "/c/uid/value")], [["x"]], Offset: null, Fetch: null, Created);

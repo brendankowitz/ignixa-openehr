@@ -12,7 +12,7 @@ internal sealed record FhirPathChunk(string? Element, string Text)
     // Use those parsed steps for equality, but always give the writer the original text for diagnostics.
     public string CacheKey(FhirElement? definition)
     {
-        if (Text == Element || !FhirPathParser.TryParse(Text, out var steps, out _))
+        if (Text == Element || !PublishedFhirPathParser.TryParse(Text, out var steps, out _))
         {
             return Text;
         }

@@ -25,11 +25,13 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
 /// The COMPOSITION and VERSIONED_COMPOSITION endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
-/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>). Canonical JSON only.
+/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>), in canonical JSON or canonical
+/// XML (<see cref="OpenEhrRmContent"/>).
 /// </summary>
 internal static class CompositionEndpoints
 {
-    private const string Json = "application/json";
+    private const string Json = OpenEhrMediaTypes.Json;
+    private const string Xml = OpenEhrMediaTypes.Xml;
     private const string CompositionSegment = "composition";
 
     /// <summary>
@@ -41,15 +43,15 @@ internal static class CompositionEndpoints
         string compositions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{CompositionSegment}";
         string composition = $"{compositions}/{{{EhrRouteParameters.UidBasedId}}}";
         string versioned = $"/ehr/{{{EhrRouteParameters.EhrId}}}/versioned_composition/{{{EhrRouteParameters.VersionedObjectUid}}}";
-        group.MapPost(compositions, CreateCompositionAsync).WithOpenEhrMediaTypes([Json], [Json]);
-        group.MapGet(composition, GetCompositionAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapPut(composition, UpdateCompositionAsync).WithOpenEhrMediaTypes([Json], [Json]);
+        group.MapPost(compositions, CreateCompositionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
+        group.MapGet(composition, GetCompositionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapPut(composition, UpdateCompositionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
         // A DELETE's 204 has no body and the spec gives it no Accept parameter: Accept is not checked there.
         group.MapDelete(composition, DeleteCompositionAsync).WithOpenEhrNoRepresentation([]);
-        group.MapGet(versioned, GetVersionedCompositionAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/version/{{{EhrRouteParameters.VersionUid}}}", GetVersionByIdAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet(versioned, GetVersionedCompositionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/version/{{{EhrRouteParameters.VersionUid}}}", GetVersionByIdAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
     }
 
     // POST: 201 with the new version's Location, ETag and Last-Modified; the body follows Prefer.
@@ -61,6 +63,11 @@ internal static class CompositionEndpoints
         IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
+        if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
+        {
+            return notAcceptable;
+        }
+
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
@@ -73,7 +80,7 @@ internal static class CompositionEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
+        OpenEhrResult<Composition> content = await OpenEhrRmContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
         if (!content.IsSuccess)
         {
             return Problem(content.Problem);
@@ -134,6 +141,11 @@ internal static class CompositionEndpoints
         IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
+        if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
+        {
+            return notAcceptable;
+        }
+
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
@@ -158,7 +170,7 @@ internal static class CompositionEndpoints
             return Problem(audit.Problem);
         }
 
-        OpenEhrResult<Composition> content = await OpenEhrJsonContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
+        OpenEhrResult<Composition> content = await OpenEhrRmContent.ReadAsync<Composition>(context.Request, options.Value, cancellationToken);
         if (!content.IsSuccess)
         {
             return Problem(content.Problem);
@@ -216,6 +228,7 @@ internal static class CompositionEndpoints
     private static async Task<IResult> GetVersionedCompositionAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
         [FromRoute(Name = EhrRouteParameters.VersionedObjectUid)] string versionedObjectUidText,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -230,13 +243,14 @@ internal static class CompositionEndpoints
             new GetVersionedObjectQuery(tenant.TenantId, target.Value.EhrId, VersionedObjectKind.Composition, target.Value.ObjectUid), cancellationToken);
 
         return result.IsSuccess
-            ? OpenEhrJsonContent.Result(OpenEhrRmResources.VersionedComposition(result.Value))
+            ? OpenEhrRmContent.Result(context, OpenEhrRmResources.VersionedComposition(result.Value))
             : Problem(result.Problem);
     }
 
     private static async Task<IResult> GetRevisionHistoryAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
         [FromRoute(Name = EhrRouteParameters.VersionedObjectUid)] string versionedObjectUidText,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -250,7 +264,7 @@ internal static class CompositionEndpoints
         OpenEhrResult<RevisionHistory> result = await mediator.SendAsync(
             new GetRevisionHistoryQuery(tenant.TenantId, target.Value.EhrId, VersionedObjectKind.Composition, target.Value.ObjectUid), cancellationToken);
 
-        return result.IsSuccess ? OpenEhrJsonContent.Result(result.Value) : Problem(result.Problem);
+        return result.IsSuccess ? OpenEhrRmContent.Result(context, result.Value) : Problem(result.Problem);
     }
 
     private static Task<IResult> GetVersionAsync(

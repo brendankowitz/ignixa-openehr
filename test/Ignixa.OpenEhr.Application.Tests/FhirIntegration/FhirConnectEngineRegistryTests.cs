@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.FhirConnect;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirIntegration;
@@ -13,6 +14,7 @@ public sealed class FhirConnectEngineRegistryTests
 {
     private static readonly TenantId TenantA = new(1);
     private static readonly TenantId TenantB = new(2);
+    private static readonly Dictionary<string, TemplateRevision> NoTemplates = [];
 
     [Fact]
     public void GivenAnInstalledEngine_WhenALaterBootstrapInstalls_ThenItReplacesItForThatTenantOnly()
@@ -21,10 +23,10 @@ public sealed class FhirConnectEngineRegistryTests
         FhirConnectTenantEngine first = Engine();
         FhirConnectTenantEngine second = Engine();
         FhirConnectTenantEngine other = Engine();
-        registry.TryInstall(TenantA, registry.NextTicket(), first).ShouldBeTrue();
-        registry.TryInstall(TenantB, registry.NextTicket(), other).ShouldBeTrue();
+        registry.TryInstall(TenantA, registry.NextTicket(), first, NoTemplates).ShouldBeTrue();
+        registry.TryInstall(TenantB, registry.NextTicket(), other, NoTemplates).ShouldBeTrue();
 
-        registry.TryInstall(TenantA, registry.NextTicket(), second).ShouldBeTrue();
+        registry.TryInstall(TenantA, registry.NextTicket(), second, NoTemplates).ShouldBeTrue();
 
         registry.TryGet(TenantA, out FhirConnectTenantEngine? a).ShouldBeTrue();
         a.ShouldBeSameAs(second);
@@ -39,10 +41,10 @@ public sealed class FhirConnectEngineRegistryTests
         long earlier = registry.NextTicket();
         long later = registry.NextTicket();
         FhirConnectTenantEngine fresh = Engine();
-        registry.TryInstall(TenantA, later, fresh).ShouldBeTrue();
+        registry.TryInstall(TenantA, later, fresh, NoTemplates).ShouldBeTrue();
 
-        registry.TryInstall(TenantA, earlier, Engine()).ShouldBeFalse();
-        registry.TryInstall(TenantA, earlier, engine: null).ShouldBeFalse();
+        registry.TryInstall(TenantA, earlier, Engine(), NoTemplates).ShouldBeFalse();
+        registry.TryInstall(TenantA, earlier, engine: null, NoTemplates).ShouldBeFalse();
 
         registry.TryGet(TenantA, out FhirConnectTenantEngine? installed).ShouldBeTrue();
         installed.ShouldBeSameAs(fresh);
@@ -53,10 +55,10 @@ public sealed class FhirConnectEngineRegistryTests
     {
         var registry = new FhirConnectEngineRegistry();
         long earlier = registry.NextTicket();
-        registry.TryInstall(TenantA, registry.NextTicket(), Engine()).ShouldBeTrue();
+        registry.TryInstall(TenantA, registry.NextTicket(), Engine(), NoTemplates).ShouldBeTrue();
 
-        registry.TryInstall(TenantA, registry.NextTicket(), engine: null).ShouldBeTrue();
-        registry.TryInstall(TenantA, earlier, Engine()).ShouldBeFalse();
+        registry.TryInstall(TenantA, registry.NextTicket(), engine: null, NoTemplates).ShouldBeTrue();
+        registry.TryInstall(TenantA, earlier, Engine(), NoTemplates).ShouldBeFalse();
 
         registry.TryGet(TenantA, out _).ShouldBeFalse();
     }
