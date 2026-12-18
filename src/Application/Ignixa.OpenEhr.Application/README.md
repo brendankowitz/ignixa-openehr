@@ -517,10 +517,37 @@ refuses that version only, never a surviving earlier version (its receipt still 
 written when there is no qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (data
 written through the openEHR API under a subject that is not a FHIR Patient link leaves none; an EHR purge still digests the
 FHIR Patient its EHR_STATUS history names, even with no receipt or association). `IPhysicalDelete.IsSourceVersionTombstonedAsync`
-matches either kind for a source version and is the check FHIR ingestion makes (`IsSourceTombstonedAsync` matches the
-resource digest alone). That check in the ingestion paths is a separate change; until it lands, nothing refuses a
-re-ingest, and a re-ingest of an erased source that creates new objects (new uids) is not prevented (the reserved ids
-stop only the purged EHR id and object uids from being created again).
+matches either kind for a source version (`IsSourceTombstonedAsync` matches the resource digest alone); the store makes
+the same checks itself when it ingests (below).
+
+**Ingestion of an erased source.** The store refuses it, in the same lock or transaction as the write, so a purge and an
+ingestion of the same source serialise: either the ingestion committed first and the purge removed it, or it is refused.
+Nothing in the application checks the digests beforehand; the store's answer is the only gate.
+
+| Write | Refused when | Store answer | `$commit` | FHIR sync job |
+|---|---|---|---|---|
+| Commit with an ingestion write (receipt) | the receipt's version digest or its source's resource digest is kept | `CommitResult.SourcePurged`, nothing applied (no version, contribution, receipt, association or checkpoint) | 409, `The FHIR source was physically deleted from this server and is not ingested again.` | `Purged` |
+| Commit of a source without a version id (no receipt; `ContributionWrite.IngestedSource`) | its resource digest is kept | `SourcePurged` | 409, same text | (the job always has a version id) |
+| Commit creating a new EHR for a FHIR writer (an ingestion write, an `IngestedSource` or a stated `ExpectedSubjectLink`) | the FHIR Patient its EHR_STATUS links has a kept resource digest | `SourcePurged` | 409, same text | `Purged` |
+| `IIngestionStore.RecordFailureAsync` | the version's version digest or its source's resource digest is kept | throws `SourcePurgedException`, nothing recorded | (not called) | `Purged` |
+
+- **Precedence.** The check runs after the commit's programmer-error checks (which throw) and before every precondition,
+  receipt first, then the ingested source, then the Patient: an erased source answers `SourcePurged` whatever else (its
+  purged EHR or composition, a receipt already committed, an association conflict) the commit would have met, so the
+  refusal is terminal. The text never names the source.
+- **What is not checked.** A contribution with none of the markers above (every openEHR REST write, including `POST
+  /ehr` for the erased Patient's subject) is not checked and needs no key. A version digest refuses that version only: a
+  surviving version still replays, and a new version of a source that still has an owner is new data. An ingestion that
+  creates new objects in a surviving EHR is governed by these digest checks, not by the reserved ids (which stop only
+  the purged EHR id and object uids from being created again).
+- **Keys.** With no tombstone digest in the tenant no key is needed, so a tenant that never purged ingests exactly as
+  before, keys configured or not. With digests kept, each check makes one HMAC per digest kind per kept key id (index
+  lookups, never a scan); a kept key id the provider no longer has throws `PurgeKeyUnavailableException` for every checked
+  write of the tenant (fail closed: the store cannot tell an erased source apart without it), nothing applied: `$commit`
+  answers 500 and the sync run ends with the exception at that entry, its checkpoint unchanged.
+- **Purges under a running ingestion.** The FHIR committer plans again (within its attempts) when a purge removed an EHR,
+  composition, association or receipt it read, so the replan meets the store's answer rather than an exception; see
+  `$commit` below.
 
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
@@ -531,8 +558,8 @@ each unless the host registered its own; the in-memory data layer builds its sto
 - **Production** registers a provider backed by its secret store (a key vault reached with a managed identity), with a
   current key per tenant and every earlier key retained for as long as any tombstone names it. Rotation makes a new key
   current and keeps the old one: kept digests still match under their own key id. A retained key withdrawn while digests
-  name it makes `IsSourceTombstonedAsync` throw (`PurgeKeyUnavailableException`): ingestion then fails closed rather than
-  letting a purged source back in. With no tombstone digest in the tenant it answers false without needing a key.
+  name it makes `IsSourceTombstonedAsync` and every checked ingestion throw (`PurgeKeyUnavailableException`): ingestion
+  then fails closed rather than letting a purged source back in. With no tombstone digest in the tenant they need no key.
 - **Development** (the LocalDemo host over the in-memory store) opts into `EphemeralPurgeKeyProvider`: one random key per
   process, matching the store's lifetime. The Web owner wires it in `OpenEhrServerModule`'s in-memory branch with
   `builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance();` (before or after the
@@ -562,8 +589,14 @@ answers 501 for it. Before it may:
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
   SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
   and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
+- enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
+  tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
+  and kept key id), at the same point of the commit order (after the programmer-error checks, before every
+  precondition), applying nothing on a refusal;
 - subscribe to `PhysicalDeleteContractTests` (and the port guard), whose races (a stale update, a second purge, a
-  re-create of the EHR id, a tag write, a directory write) pin that the tenant lock serialises them.
+  re-create of the EHR id, a tag write, a directory write, an ingestion, a failure record and a replay of the same source)
+  pin that the tenant lock serialises them; its ingestion part (`PhysicalDeleteIngestionContractTests.cs`) pins the
+  refusals, their precedence and the key rules.
 <a id="template-lifecycle"></a>
 
 ## Template lifecycle
@@ -1029,6 +1062,14 @@ In order:
    `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
+7. Physical delete (**Admin: physical delete**, *Ingestion of an erased source*): a store that keeps tombstones refuses
+   a source a purge erased, by its version or resource digest, and a new EHR for an erased Patient; the answer is 409
+   with a fixed text that names no source, nothing written, never planned again. A root with a logical id but no version
+   id states its resource key (`ContributionWrite.IngestedSource`), so the store checks it too. A purge between an
+   attempt's reads and its commit (an EHR, composition, association or receipt gone) never throws: the attempt is
+   planned again (within the 3 attempts, then the 409 for contention), a replay whose receipt went with the purge goes on
+   as for no receipt, and a composition purged right after its commit is answered by the replan when the commit recorded
+   a receipt and with a fixed 404 when it did not (committing it again would re-create the erased data).
 
 An admitted conversion that maps nothing (a composition without content) is not refused: when the normal commit checks
 pass, `$commit` persists it as an empty composition (201 when it creates the composition, 200 when it updates or
@@ -1055,6 +1096,9 @@ commits one (**Entries**). Recorded as F218.
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
 | Source version already committed and its receipt's contribution found in the requesting Patient's EHR, but it does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one). The order is fixed: the receipt's contribution is looked up in the requesting Patient's EHR first, and one not found there is the 422 above, so this 409 only ever concerns a contribution in that Patient's own EHR (a replayable one whose composition names another Patient in its FEEDER_AUDIT is again the 422) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
+| The source version, the source, or (for a new EHR) its Patient was erased by a physical delete (`CommitResult.SourcePurged`, step 7) | `AlreadyExists` | 409 | `The FHIR source was physically deleted from this server and is not ingested again.` |
+| A source without a version id whose new composition was physically deleted right after the commit, before it was read back (step 7) | `NotFound` | 404 | `The committed composition was physically deleted before it could be read back.` |
+| The tenant keeps tombstone digests under a key id the purge key provider no longer has (`PurgeKeyUnavailableException`, nothing written) | (exception) | 500 | (the Api's) |
 
 An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
 extension) and its engine code when that code is one of `FhirConnectIssueCodes` (the allowlist the Parameters writer
@@ -1313,8 +1357,8 @@ A refused run records no metrics. The Web host logs the message at Warning and t
 reload may fix the last two). A disabled tenant is never sent, so the second refusal comes only from a caller other than the host's loop.
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
-`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
-`Lossy`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`,
+`Lossy` and `Purged`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
 or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
 foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
 the checkpoint advanced, and in a `Failed` run whose walk completed).
@@ -1413,6 +1457,14 @@ Entries are handled oldest first.
 - A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
+- An entry whose source version, resource or Patient a physical delete erased (**Admin: physical delete**, *Ingestion
+  of an erased source*) is **purged**: the store refuses it at its commit (`CommitResult.SourcePurged`) or, when the
+  entry fails before any commit (a Patient the source does not have, say), at its failure record
+  (`SourcePurgedException`). Nothing is written or recorded (no receipt names the erased source), and it is terminal:
+  never retried, it holds no checkpoint (the window advances past it as for any other terminal outcome) and defers no
+  newer version of the resource, each of which meets the store's check in its turn. The job does not look the digests
+  up itself: an erased entry is converted (and its Patient read) as any other before the store refuses it. A deletion
+  of an erased resource finds no association and is **skipped**, as for any resource without one.
 - An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
   resource, or another resource or version of this source) **fails** before anything else is decided for it and before
   anything is converted, read or written, and **touches no receipt**: its key names a version of this source it may not
@@ -1662,7 +1714,7 @@ README, [Metrics](../Ignixa.OpenEhr.Api/README.md#metrics)). A run the host skip
 
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
-| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`) |
+| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`, `purged`) |
 | `fhir_sync.fidelity` | counter (`long`) | `{entry}` | `tenant`, `fidelity` (`lossless`, or `lossy` for a conversion that reported an issue, `Counts.Lossy`) |
 | `fhir_sync.issues` | counter (`long`) | `{issue}` | `tenant`, `category` (`configuration`, `source-data`, `limit`, `unclassified`) |
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
@@ -1673,6 +1725,9 @@ reads it); `poison` counts the attempt that makes a receipt `Failed`, once per s
 alerts once per version that failed for good (a version read again after that is `skipped`). Failed attempts recorded
 on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
 counts versions left for a later run behind an older version of the same resource that is still to be retried.
+`purged` counts entries the store refused because a physical delete erased their source or Patient (nothing recorded;
+it is not a failure). The Web host's run log line lists the counts field by field and does not include `Purged` yet: the
+metric and the run view carry it.
 
 `fhir_sync.fidelity` counts each `committed` and `updated` entry once more, by the fidelity of the conversion it was
 committed from (so its sum equals those two outcomes of `fhir_sync.items`, and `lossy` is the run view's

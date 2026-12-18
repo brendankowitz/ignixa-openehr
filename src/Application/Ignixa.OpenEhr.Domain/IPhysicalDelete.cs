@@ -160,8 +160,9 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// <summary>
     /// Gets a value indicating whether a tombstone of the tenant holds the version digest of <paramref name="key"/> (that
     /// version was erased) or the resource digest of its source resource (the whole source was erased), each matched under
-    /// the key id of every digest the tenant keeps. The check FHIR ingestion makes before committing a source version: it
-    /// refuses when either matches. With no tombstone digest in the tenant it answers false without needing a key.
+    /// the key id of every digest the tenant keeps: the check the store itself makes, under its write lock, when it commits
+    /// or records a failure of a source version (see "Ingestion enforcement" in the remarks), offered as a read too. With
+    /// no tombstone digest in the tenant it answers false without needing a key.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
