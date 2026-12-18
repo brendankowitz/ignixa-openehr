@@ -380,6 +380,7 @@ These are Ignixa extensions, not openEHR ITS-REST template lifecycle routes. [AD
 limits replacement and deletion to unreferenced templates; [EHRbase Admin REST](https://docs.ehrbase.org/docs/EHRbase/Explore/Admin-REST)
 is precedent for exposing template management as an admin operation, not a compatibility guarantee.
 Both methods require tenant access and the `OpenEhrAdmin` policy.
+Under `ReplaceUnreferenced`, ordinary POST re-upload is intentionally not admin-gated, as described in ADR 2613.
 
 | Endpoint | Answer |
 | --- | --- |
@@ -491,7 +492,7 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 - **Answers.** Every RM answer above: the EHR (by id, by subject, and a create's `return=representation`), the
   EHR_STATUS (latest, at a time, by version, and an update's representation), the COMPOSITION (read, and a create's or
   update's representation), VERSIONED_EHR_STATUS, VERSIONED_COMPOSITION, REVISION_HISTORY, the ORIGINAL_VERSIONs, and the
-  CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: without one, JSON;
+  CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: when absent or empty, JSON;
   otherwise the media type with the highest `q`, then the one a more specific range matched (so `application/xml, */*`
   is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. A malformed comma-separated member is ignored whole;
   other members still apply. A weight uses `q=` with no spaces or tabs around `=`, followed by an unquoted RFC 9110
