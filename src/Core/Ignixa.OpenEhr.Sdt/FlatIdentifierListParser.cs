@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using Ignixa.OpenEhr.Sdt.Parsing;
 
 namespace Ignixa.OpenEhr.Sdt;
@@ -13,8 +14,8 @@ namespace Ignixa.OpenEhr.Sdt;
 /// is absent. There is no escaping: a component cannot hold <c>:</c> or <c>;</c>. Read only; writers emit the suffix form.
 /// </summary>
 /// <remarks>
-/// The text is bounded before tokenizing: its UTF-16 length by <see cref="SdtFormatOptions.MaxValueBytes"/> (a lower
-/// bound of its encoded size; <c>value-limit</c>) and its rows by <see cref="SdtFormatOptions.MaxArrayLength"/>
+/// The text is bounded before tokenizing: its UTF-8 encoding by <see cref="SdtFormatOptions.MaxValueBytes"/>
+/// (<c>value-limit</c>, reported at the first scalar past the limit) and its rows by <see cref="SdtFormatOptions.MaxArrayLength"/>
 /// (<c>array-limit</c>, checked while tokenizing). Linear, no backtracking; a refusal is one positioned
 /// <see cref="SdtIssue"/> with a fixed message that repeats nothing from the text. Thread-safe.
 /// </remarks>
@@ -33,10 +34,10 @@ public static class FlatIdentifierListParser
         ArgumentNullException.ThrowIfNull(text);
         options ??= SdtFormatOptions.Default;
         workUnits = 0;
-        if (text.Length > options.MaxValueBytes)
+        int overflow = ValueLimitOffset(text, options.MaxValueBytes);
+        if (overflow >= 0)
         {
-            var excess = new SdtSpan(options.MaxValueBytes, text.Length - options.MaxValueBytes);
-            return new FlatIdentifierListParseResult(SdtIssueCodes.LimitExceeded(SdtIssueCodes.ValueLimit, excess));
+            return new FlatIdentifierListParseResult(SdtIssueCodes.LimitExceeded(SdtIssueCodes.ValueLimit, new SdtSpan(overflow, text.Length - overflow)));
         }
 
         var tokenizer = new FlatIdentifierTokenizer(options.MaxArrayLength);
@@ -53,5 +54,35 @@ public static class FlatIdentifierListParser
         {
             workUnits = tokenizer.WorkUnits + grammar.WorkUnits;
         }
+    }
+
+    /// <summary>
+    /// The offset of the first scalar that takes the UTF-8 encoding of <paramref name="text"/> past
+    /// <paramref name="limit"/> bytes, or -1 when it fits. A text of at most a third of the limit in UTF-16 units fits
+    /// without a count (a unit encodes to at most three bytes) and a text that fits is confirmed by one vectorised count;
+    /// only an over-limit text is scanned, and the scan stops at the first excess scalar, so it reads at most
+    /// <paramref name="limit"/> + 1 units. Text that is not well-formed counts as U+FFFD, as encoders write it.
+    /// </summary>
+    private static int ValueLimitOffset(string text, int limit)
+    {
+        if (text.Length <= limit / 3 || (text.Length <= limit && Encoding.UTF8.GetByteCount(text) <= limit))
+        {
+            return -1;
+        }
+
+        long bytes = 0;
+        for (int offset = 0; offset < text.Length;)
+        {
+            _ = Rune.DecodeFromUtf16(text.AsSpan(offset), out Rune rune, out int consumed);
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > limit)
+            {
+                return offset;
+            }
+
+            offset += consumed;
+        }
+
+        return -1;
     }
 }

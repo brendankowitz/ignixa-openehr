@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text;
 using Ignixa.OpenEhr.Sdt.Ast;
 using static Ignixa.OpenEhr.Sdt.Tests.Parsing.FlatKeyParserLimitTests;
 using static Ignixa.OpenEhr.Sdt.Tests.Parsing.FlatKeyParserTests;
@@ -92,6 +93,20 @@ public class FlatIdentifierListParserTests
 
         Parsed(text, new SdtFormatOptions { MaxValueBytes = 11 }).Rows.Length.ShouldBe(1);
         Refused(text, new SdtFormatOptions { MaxValueBytes = 10 }).ShouldBe(Issue("value-limit", SdtIssueKind.Limit, 10, 1));
+    }
+
+    [Theory]
+    [InlineData("größe::::体温::", 19, 12)]
+    [InlineData("a::b::c::体", 12, 9)]
+    [InlineData("a::b::c::\U0001F600", 13, 9)]
+    public void GivenNonAsciiText_WhenParsedAtAndBelowItsUtf8Size_ThenOnlyTheSmallerLimitIsRefused(string text, int bytes, int overflow)
+    {
+        text.Length.ShouldBeLessThan(bytes);
+        Encoding.UTF8.GetByteCount(text).ShouldBe(bytes);
+
+        Parsed(text, new SdtFormatOptions { MaxValueBytes = bytes }).Rows.ShouldHaveSingleItem();
+        Refused(text, new SdtFormatOptions { MaxValueBytes = bytes - 1 })
+            .ShouldBe(Issue("value-limit", SdtIssueKind.Limit, overflow, text.Length - overflow));
     }
 
     [Fact]
