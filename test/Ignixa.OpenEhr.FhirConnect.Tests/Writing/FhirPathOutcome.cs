@@ -74,7 +74,7 @@ internal sealed record FhirPathOutcome(int? Start, string? Error, IReadOnlyList<
             return new(start, error, Describe(steps), null);
         }
 
-        spec.Anchor.ShouldBe(offset > 0 && text.StartsWith("$resource", StringComparison.OrdinalIgnoreCase) ? FhirAnchor.Resource : FhirAnchor.FhirRoot);
+        spec.Anchor.ShouldBe(offset > 0 && Ascii.EqualsIgnoreCase(text.AsSpan(0, offset - 1), "$resource") ? FhirAnchor.Resource : FhirAnchor.FhirRoot);
         return new(start, null, Describe(spec.Steps), Describe(spec.Chunks));
     }
 

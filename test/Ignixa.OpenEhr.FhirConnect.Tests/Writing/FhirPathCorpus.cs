@@ -69,7 +69,7 @@ internal static class FhirPathCorpus
         {
             var dot = text.IndexOf('.', StringComparison.Ordinal);
             var variable = text[..(dot < 0 ? text.Length : dot)];
-            if (dot < 0 || !(variable.Equals("$resource", StringComparison.OrdinalIgnoreCase) || variable.Equals("$fhirRoot", StringComparison.OrdinalIgnoreCase)))
+            if (dot < 0 || !(Ascii.EqualsIgnoreCase(variable, "$resource") || Ascii.EqualsIgnoreCase(variable, "$fhirRoot")))
             {
                 return null;
             }

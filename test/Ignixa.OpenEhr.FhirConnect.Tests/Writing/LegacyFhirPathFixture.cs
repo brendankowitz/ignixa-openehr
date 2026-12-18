@@ -19,8 +19,12 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 /// Frozen evidence: the parser that produced it is gone, so the file cannot be regenerated, and
 /// <c>PublishedFhirPathDifferentialTests</c> pins its content hash. It was recorded at the cutover commit named by
 /// <see cref="Source.GeneratedFromCommit"/>, where <see cref="LegacySourcePath"/> and the generator
-/// (<c>IGNIXA_REGENERATE_FHIRPATH_FIXTURE=1</c>) still exist; to record more inputs, check that commit out, add them
-/// there, regenerate, and carry the file forward with the new hash.
+/// (<c>IGNIXA_REGENERATE_FHIRPATH_FIXTURE=1</c>) still exist. There the generator reproduces the corpus and directed
+/// rows from its own inputs, but not the <see cref="TestOrigin"/> rows: their inputs were collected outside the
+/// repository and handed to the same generator, so the rows are the only record of that list. Each row replays from its
+/// own <see cref="Case.Input"/> and <see cref="Case.Start"/> through that commit's <c>FhirPathOutcome.Legacy</c>. To
+/// record more inputs, check that commit out, pass the generator its inputs plus every existing test row and the new
+/// ones, regenerate, and carry the file forward with the new hash.
 /// </remarks>
 internal sealed record LegacyFhirPathFixture(LegacyFhirPathFixture.Source Provenance, IReadOnlyList<LegacyFhirPathFixture.Case> Cases)
 {
@@ -33,7 +37,10 @@ internal sealed record LegacyFhirPathFixture(LegacyFhirPathFixture.Source Proven
 
     public const string DirectedOrigin = "directed";
 
-    /// <summary>Inputs a retained test compares against the legacy outcome, recorded so the test outlives the legacy parser.</summary>
+    /// <summary>
+    /// Inputs a retained test compares against the legacy outcome, recorded so the test outlives the legacy parser: the
+    /// inputs those tests looked up through the live legacy parser at <see cref="Source.GeneratedFromCommit"/>.
+    /// </summary>
     public const string TestOrigin = "test";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
