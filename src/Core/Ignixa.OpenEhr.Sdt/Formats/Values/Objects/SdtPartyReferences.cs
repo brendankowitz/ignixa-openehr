@@ -52,7 +52,22 @@ internal static class SdtPartyReferences
 
         string space = SdtScalars.String(input, Namespace, scope) ?? scope.References.Namespace ?? throw input.Missing();
         string? scheme = SdtScalars.String(input, Scheme, scope) ?? scope.References.Scheme;
-        scope.Warn(SdtIssueCodes.AssumedReference, SdtIssueCodes.AssumedReferenceMessage, path, input.Field(Id)!.Ordinal);
+        return Create(id, space, scheme, role, path, input.Field(Id)!.Ordinal, scope)!;
+    }
+
+    /// <summary>
+    /// Returns the reference of <paramref name="id"/> in <paramref name="space"/>, a generic id when a scheme is given and a
+    /// hierarchical one otherwise, its type implied by <paramref name="role"/> and reported at <paramref name="path"/>;
+    /// <see langword="null"/> without a namespace, which a reference requires.
+    /// </summary>
+    public static PartyRef? Create(string id, string? space, string? scheme, string? role, string path, int ordinal, SdtValueScope scope)
+    {
+        if (space is null)
+        {
+            return null;
+        }
+
+        scope.Warn(SdtIssueCodes.AssumedReference, SdtIssueCodes.AssumedReferenceMessage, path, ordinal);
         return new PartyRef
         {
             Namespace = space,
