@@ -3,11 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Data.SqlTypes;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Ignixa.OpenEhr.Aql;
 using Microsoft.Data.SqlClient;
 using static Ignixa.OpenEhr.DataLayer.SqlServer.Tests.AqlTestData;
 
@@ -69,8 +69,13 @@ public sealed partial class AqlSqlCompilerEhrStatusTests
         Should.Throw<AqlNotSupportedException>(() => Compile(Fill(Captures[id].Query))).Message.ShouldContain(fragment);
 
     [Fact]
-    public void GivenTheExponentCapture_WhenParsing_ThenTheParserStillRefusesIt() =>
-        AqlParser.Parse(Captures["select-negative-literals"].Query).Query.ShouldBeNull();
+    public void GivenTheExponentCapture_WhenCompiling_ThenItBindsTheExactRealValue()
+    {
+        CompiledAqlQuery compiled = Compile(Captures["select-negative-literals"].Query);
+
+        compiled.Parameters.Select(parameter => parameter.Value).OfType<SqlDecimal>()
+            .Select(exact => exact.Value).ShouldContain(150m);
+    }
 
     [Fact]
     public void GivenTheSameStatusScalarThroughEhrContainedAndRootVariables_WhenCompiling_ThenTheStatementsAreIdentical()

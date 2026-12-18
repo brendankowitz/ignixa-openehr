@@ -63,7 +63,13 @@ internal sealed record FhirPathOutcome(int? Start, string? Error, IReadOnlyList<
     /// </summary>
     public static FhirPathOutcome Production(string text, int? start = null)
     {
-        if (start is not { } offset || FhirPathCorpus.ChunkStart(text) != offset)
+        if (start is not { } offset)
+        {
+            var (steps, refusal, _) = PublishedFhirPathParser.ParseForResolve(text, atResourceRoot: true);
+            return new(null, refusal, Describe(steps), null);
+        }
+
+        if (FhirPathCorpus.ChunkStart(text) != offset)
         {
             return Candidate(text, start);
         }

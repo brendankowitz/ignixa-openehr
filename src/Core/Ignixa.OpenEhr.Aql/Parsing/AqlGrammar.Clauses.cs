@@ -156,6 +156,7 @@ internal sealed partial class AqlGrammar
             throw Syntax("TOP cannot be combined with LIMIT; use one or the other.", token);
         }
 
+        // AQL 1.1 §3.13.6.1 requires integer row counts >= 1 and integer offsets >= 0.
         return from limit in Word("LIMIT").IgnoreThen(Count("LIMIT", 1))
                from offset in Word("OFFSET").IgnoreThen(Count("OFFSET", 0)).Optional()
                select ((int?)limit, offset);
@@ -165,10 +166,9 @@ internal sealed partial class AqlGrammar
     {
         Lexeme token = Current(input);
         Lexeme digits = token.Kind == K.Minus ? Peek(input) : token;
-        if (digits.Kind == K.Number && AqlNumberLiteral.HasExponent(digits.ToStringValue()))
+        if (IsScientificNumber(digits))
         {
-            string number = (token.Kind == K.Minus ? "-" : string.Empty) + digits.ToStringValue();
-            throw new ParseAbortedException(AqlNumberLiteral.UnsupportedExponent(number, At(token)));
+            throw Syntax($"{clause} takes an integer of at least {minimum}; scientific notation is not allowed.", token);
         }
 
         return token.Kind == K.Number
