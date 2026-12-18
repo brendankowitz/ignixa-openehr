@@ -1011,11 +1011,10 @@ internal sealed class TenantState
             _associations.Remove(association);
         }
 
+        // Lookups only (TryGetValue), so this step cannot throw part-way through the mutations.
         foreach ((Guid contribution, SourceResourceKey source) in plan.Provenance)
         {
-            HashSet<Guid> contributions = _provenance[source];
-            contributions.Remove(contribution);
-            if (contributions.Count == 0)
+            if (_provenance.TryGetValue(source, out HashSet<Guid>? contributions) && contributions.Remove(contribution) && contributions.Count == 0)
             {
                 _provenance.Remove(source);
             }

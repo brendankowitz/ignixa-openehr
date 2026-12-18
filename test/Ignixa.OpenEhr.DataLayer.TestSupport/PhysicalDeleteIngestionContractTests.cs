@@ -230,6 +230,15 @@ public abstract partial class PhysicalDeleteContractTests
         purged.Tombstone.SourceKeys.Count.ShouldBe(1);
         (await Purge(stores).IsSourceTombstonedAsync(Tenant1, source, CancellationToken.None)).ShouldBeTrue();
         (await stores.Contributions.ExistsAsync(Tenant1, created.Uid, CancellationToken.None)).ShouldBeTrue();
+
+        // The trimmed contribution no longer records the source: purging the surviving EHR completes, removes the
+        // contribution, and finds no provenance to digest again (its subject is not a FHIR Patient link).
+        PurgeResult.Purged ehrPurged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        ehrPurged.Tombstone.SourceKeys.ShouldBeEmpty();
+        ehrPurged.Counts.ContributionsRemoved.ShouldBe(1);
+        (await stores.Ehrs.GetAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await stores.Contributions.ExistsAsync(Tenant1, created.Uid, CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]
