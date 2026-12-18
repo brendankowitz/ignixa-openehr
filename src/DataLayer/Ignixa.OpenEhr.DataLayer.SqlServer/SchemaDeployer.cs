@@ -26,8 +26,9 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// Migration 5 also backfills the node rows and numeric facts of every live composition version stored before it,
-/// before its ledger row; it requires every store writer to be stopped, and refuses (rolling back the whole
-/// deployment) when a version's data or node tree is invalid. See 'Upgrading to schema version 5' in the README.
+/// before its ledger row; it requires the service to be stopped (its locks block readers as well as writers for the
+/// whole deployment), and refuses (rolling back the whole deployment) when a version's data or node tree is invalid.
+/// See 'Upgrading to schema version 5' in the README.
 /// </para>
 /// <para>
 /// Commands and the lock wait have no timeout, whatever the connection string sets, including the compatibility check

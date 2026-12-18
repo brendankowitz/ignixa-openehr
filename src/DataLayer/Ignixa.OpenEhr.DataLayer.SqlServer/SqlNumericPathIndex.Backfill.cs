@@ -35,18 +35,22 @@ internal static partial class SqlNumericPathIndex
         "SELECT TOP (1) TenantId FROM dbo.ObjectVersion WHERE TenantId > @lastTenantId ORDER BY TenantId;";
 
     // The next page after the keyset (@ehrId, @objectUid, @trunkVersion) of the tenant's live composition versions
-    // without facts: at most @pageRows versions, and only those whose stored data starts within @pageBytes of the
-    // page's start, so the first version is always read. The inner query reads no data, only its length.
+    // without facts: at most @pageRows versions, whose stored data totals at most @pageBytes, except that the first
+    // version is always read. Data longer than @maxDataChars characters can never be indexed, so it is not read
+    // (NULL) and adds nothing to the page's bytes. The inner query reads no data, only its length.
     private const string PageSql =
         """
-        SELECT p.EhrId, p.ObjectUid, p.TrunkVersion, o.DataJson
+        SELECT p.EhrId, p.ObjectUid, p.TrunkVersion, CASE WHEN p.Readable = 1 THEN o.DataJson END AS DataJson
         FROM (
-            SELECT TOP (@pageRows) v.EhrId, v.ObjectUid, v.TrunkVersion,
-                SUM(CONVERT(bigint, DATALENGTH(v.DataJson)))
-                    OVER (ORDER BY v.EhrId, v.ObjectUid, v.TrunkVersion ROWS UNBOUNDED PRECEDING)
-                    - DATALENGTH(v.DataJson) AS BytesBefore
+            SELECT TOP (@pageRows) v.EhrId, v.ObjectUid, v.TrunkVersion, s.Readable,
+                ROW_NUMBER() OVER (ORDER BY v.EhrId, v.ObjectUid, v.TrunkVersion) AS RowNumber,
+                SUM(CASE WHEN s.Readable = 1 THEN s.Bytes ELSE 0 END)
+                    OVER (ORDER BY v.EhrId, v.ObjectUid, v.TrunkVersion ROWS UNBOUNDED PRECEDING) AS BytesThrough
             FROM dbo.ObjectVersion AS v
             JOIN dbo.VersionedObject AS vo ON vo.TenantId = v.TenantId AND vo.EhrId = v.EhrId AND vo.ObjectUid = v.ObjectUid
+            CROSS APPLY (
+                SELECT CONVERT(bigint, DATALENGTH(v.DataJson)) AS Bytes,
+                    CASE WHEN DATALENGTH(v.DataJson) / 2 <= @maxDataChars THEN 1 ELSE 0 END AS Readable) AS s
             WHERE v.TenantId = @tenantId AND vo.Kind = @compositionKind AND v.DataJson IS NOT NULL AND v.NumericFactsComplete = 0
                 AND v.EhrId >= @ehrId
                 AND (v.EhrId > @ehrId
@@ -54,7 +58,7 @@ internal static partial class SqlNumericPathIndex
             ORDER BY v.EhrId, v.ObjectUid, v.TrunkVersion) AS p
         JOIN dbo.ObjectVersion AS o
             ON o.TenantId = @tenantId AND o.EhrId = p.EhrId AND o.ObjectUid = p.ObjectUid AND o.TrunkVersion = p.TrunkVersion
-        WHERE p.BytesBefore < @pageBytes
+        WHERE p.RowNumber = 1 OR p.BytesThrough <= @pageBytes
         ORDER BY p.EhrId, p.ObjectUid, p.TrunkVersion;
         """;
 
@@ -274,13 +278,16 @@ internal static partial class SqlNumericPathIndex
     /// <see cref="SqlTenantWriteLock"/> it visits until the transaction ends.
     /// </summary>
     /// <remarks>
-    /// Tenants are visited in order, and each tenant's versions in key order, in pages bounded by
-    /// <see cref="BackfillPageRows"/> and <see cref="BackfillPageBytes"/>; each page is read whole before it is
-    /// written. A version's rows come from <see cref="SqlCompositionNodeIndex.DeriveRows"/>, the contribution writer's
-    /// own traversal. A version is marked complete only when its persisted node tree is exactly the derived one and its
-    /// persisted facts exactly the derived facts. A version whose data is not canonical COMPOSITION JSON, or whose
-    /// node tree is partial or differs, is refused and left as it was. The run continues so the diagnostic counts
-    /// every version, then fails when any version was refused or any live composition version is still incomplete.
+    /// Tenants are visited in order, and each tenant's versions in key order, in pages of at most
+    /// <see cref="BackfillPageRows"/> versions whose stored data totals at most <see cref="BackfillPageBytes"/>, unless
+    /// the first version alone is larger; each page is read whole before it is written. Data longer than
+    /// <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/> characters, which the node index never accepts, is not
+    /// read at all. A version's rows come from <see cref="SqlCompositionNodeIndex.DeriveRows"/>, the contribution
+    /// writer's own traversal. A version is marked complete only when its persisted node tree is exactly the derived
+    /// one and its persisted facts exactly the derived facts. A version whose data is too long, not well-formed UTF-16
+    /// or not canonical COMPOSITION JSON, or whose node tree is partial or differs, is refused and left as it was. The
+    /// run continues so the diagnostic counts every version, then fails when any version was refused or any live
+    /// composition version is still incomplete.
     /// </remarks>
     /// <exception cref="InvalidOperationException">A version was refused or left incomplete. The message holds counts and at most <c>10</c> object UIDs, never stored data; the caller must roll back.</exception>
     /// <exception cref="SqlException">A batch broke its payload contract (<see cref="PayloadContractError"/>), or SQL Server refused a statement; the caller must roll back.</exception>
@@ -293,6 +300,14 @@ internal static partial class SqlNumericPathIndex
     /// <summary>The rows of <paramref name="dataJson"/>, or null when it is not canonical COMPOSITION JSON.</summary>
     private static SqlCompositionNodeIndex.NodeIndexRows? DeriveComposition(string dataJson, CancellationToken cancellationToken)
     {
+        // SQL Server stores any UTF-16 code units and SqlClient returns them unchanged, so legacy data can hold a lone
+        // surrogate, which the JSON parser rejects with ArgumentException. Checked here so that no catch is broader
+        // than the traversal's documented failures.
+        if (!IsWellFormedUtf16(dataJson))
+        {
+            return null;
+        }
+
         try
         {
             SqlCompositionNodeIndex.NodeIndexRows rows = SqlCompositionNodeIndex.DeriveRows(dataJson, cancellationToken);
@@ -303,6 +318,23 @@ internal static partial class SqlNumericPathIndex
             // Deliberately not reported: the message can quote stored clinical data. The object UID identifies it.
             return null;
         }
+    }
+
+    /// <summary>Whether every surrogate in <paramref name="text"/> is half of a high-then-low pair.</summary>
+    private static bool IsWellFormedUtf16(ReadOnlySpan<char> text)
+    {
+        int surrogate;
+        while ((surrogate = text.IndexOfAnyInRange('\uD800', '\uDFFF')) >= 0)
+        {
+            if (!char.IsHighSurrogate(text[surrogate]) || surrogate + 1 == text.Length || !char.IsLowSurrogate(text[surrogate + 1]))
+            {
+                return false;
+            }
+
+            text = text[(surrogate + 2)..];
+        }
+
+        return true;
     }
 
     /// <summary>One backfill run's commands and counts.</summary>
@@ -355,7 +387,9 @@ internal static partial class SqlNumericPathIndex
                 foreach (StoredVersion version in page)
                 {
                     _read++;
-                    SqlCompositionNodeIndex.NodeIndexRows? rows = DeriveComposition(version.DataJson, cancellationToken);
+                    SqlCompositionNodeIndex.NodeIndexRows? rows = version.DataJson is null
+                        ? null
+                        : DeriveComposition(version.DataJson, cancellationToken);
                     if (rows is null)
                     {
                         _invalid++;
@@ -402,13 +436,15 @@ internal static partial class SqlNumericPathIndex
             command.Parameters.Add(SqlParameters.Int("@trunkVersion", after.TrunkVersion));
             command.Parameters.Add(SqlParameters.Int("@pageRows", BackfillPageRows));
             command.Parameters.Add(SqlParameters.BigInt("@pageBytes", BackfillPageBytes));
+            command.Parameters.Add(SqlParameters.BigInt("@maxDataChars", SqlCompositionNodeIndex.MaxPayloadBytes));
 
             // Read whole and closed before the page is written: the connection runs one command at a time.
             List<StoredVersion> page = [];
             await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                page.Add(new StoredVersion(reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.GetString(3)));
+                page.Add(new StoredVersion(
+                    reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), reader.GetNullableString(3)));
             }
 
             return page;
@@ -475,6 +511,10 @@ internal static partial class SqlNumericPathIndex
         private SqlCommand Command(string sql) => new(sql, connection, transaction) { CommandTimeout = NoTimeout };
     }
 
-    /// <summary>A stored version's key and data, as one backfill page read it.</summary>
-    private sealed record StoredVersion(Guid EhrId, Guid ObjectUid, int TrunkVersion, string DataJson);
+    /// <summary>
+    /// A stored version's key and data, as one backfill page read it. <see cref="DataJson"/> is null when the data is
+    /// longer than <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/> characters, which the node index never
+    /// accepts, so it was not read.
+    /// </summary>
+    private sealed record StoredVersion(Guid EhrId, Guid ObjectUid, int TrunkVersion, string? DataJson);
 }

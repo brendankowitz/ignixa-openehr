@@ -67,6 +67,11 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
     private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts"];
 
+    // EHR ids in SQL Server's uniqueidentifier order, which compares the last group first.
+    private static readonly Guid FirstEhr = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid SecondEhr = new("00000000-0000-0000-0000-000000000002");
+    private static readonly Guid ThirdEhr = new("00000000-0000-0000-0000-000000000003");
+
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
     {
@@ -315,7 +320,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
     }
 
     // Tenant 3 holds two full pages and one more version; tenant 7 two versions each past the byte bound, then a small
-    // one, so each large version is a page of its own. Every page ends with an empty read: 4 + 4 page reads.
+    // one, so each large version is a page of its own. Every tenant ends with an empty read.
     [SqlServerFact]
     public async Task GivenVersionFourDatabaseWithManyAndLargeVersions_WhenDeployingLatest_ThenPagesAreBoundedByRowsAndBytesAndRunWithoutATimeout()
     {
@@ -331,13 +336,19 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await InsertLegacyObjectAsync(database, 7, largeEhr, Guid.NewGuid(), [VitalsJson(1, largeName), VitalsJson(2, largeName), VitalsJson(3)]);
         string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
         IReadOnlyList<(string Text, int Timeout)> commands;
+        int readsAfterMany;
+        int readsAfterLarge;
         using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
         {
             await SchemaDeployer.DeployAsync(withTimeout, CancellationToken.None);
             commands = recorder.Commands;
+            readsAfterMany = recorder.CommandsBinding(manyEhr);
+            readsAfterLarge = recorder.CommandsBinding(largeEhr);
         }
 
-        commands.Count(c => c.Text.Contains("@pageRows", StringComparison.Ordinal)).ShouldBe(8);
+        // Each page read after a tenant's first resumes after the previous page's last key, binding its EHR.
+        readsAfterMany.ShouldBe(3);
+        readsAfterLarge.ShouldBe(3);
         commands.Where(c => c.Timeout != 0).Select(c => c.Text).ShouldBeEmpty();
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 0;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(many + 3);
@@ -350,6 +361,109 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
                 WHERE f.TenantId = v.TenantId AND f.EhrId = v.EhrId AND f.ObjectUid = v.ObjectUid
                     AND f.TrunkVersion = v.TrunkVersion AND f.ExactValue = v.TrunkVersion);
             """)).ShouldBe(many + 3);
+    }
+
+    // A page holds versions while their stored data totals at most the byte bound (only a first version may exceed
+    // it), so a version that fits alone but not after a small one starts the next page: that read resumes after the
+    // small version, binding its EHR.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithASmallVersionThenOneThatOnlyFitsAPageAlone_WhenDeployingLatest_ThenTheyAreReadInSeparatePages()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        string small = VitalsJson(1);
+        string large = VitalsJson(2, new string('x', (SqlNumericPathIndex.BackfillPageBytes / sizeof(char)) - VitalsJson(2, "x").Length));
+        (large.Length * sizeof(char)).ShouldBeLessThanOrEqualTo(SqlNumericPathIndex.BackfillPageBytes);
+        ((small.Length + large.Length) * sizeof(char)).ShouldBeGreaterThan(SqlNumericPathIndex.BackfillPageBytes);
+        await StorageRows.InsertEhrAsync(database, 7, FirstEhr);
+        await StorageRows.InsertEhrAsync(database, 7, SecondEhr);
+        await InsertLegacyObjectAsync(database, 7, FirstEhr, Guid.NewGuid(), [small]);
+        await InsertLegacyObjectAsync(database, 7, SecondEhr, Guid.NewGuid(), [large]);
+        int readsAfterSmall;
+        int readsAfterLarge;
+        using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
+        {
+            await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+            readsAfterSmall = recorder.CommandsBinding(FirstEhr);
+            readsAfterLarge = recorder.CommandsBinding(SecondEhr);
+        }
+
+        readsAfterSmall.ShouldBe(1);
+        readsAfterLarge.ShouldBe(1);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 0;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(2);
+    }
+
+    // Data longer than the node index accepts can never be indexed, so it is refused as invalid by its length alone:
+    // it is not read, and adds nothing to its page's bytes, so the versions around it share one page and the only
+    // read that resumes is the one after the last.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithAVersionLongerThanTheNodeIndexAccepts_WhenDeployingLatest_ThenItIsRefusedAsInvalidWithoutFillingThePage()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var oversized = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, FirstEhr);
+        await StorageRows.InsertEhrAsync(database, 7, SecondEhr);
+        await StorageRows.InsertEhrAsync(database, 7, ThirdEhr);
+        await InsertLegacyObjectAsync(database, 7, FirstEhr, Guid.NewGuid(), [VitalsJson(1)]);
+        await InsertLegacyObjectAsync(database, 7, SecondEhr, oversized, [VitalsJson(2)]);
+        await InsertLegacyObjectAsync(database, 7, ThirdEhr, Guid.NewGuid(), [VitalsJson(3)]);
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = REPLICATE(CONVERT(nvarchar(max), N'x'), @chars) WHERE ObjectUid = @objectUid;",
+            ("@chars", SqlCompositionNodeIndex.MaxPayloadBytes + 1),
+            ("@objectUid", oversized));
+        InvalidOperationException ex;
+        int readsAfterFirst;
+        int readsAfterOversized;
+        int readsAfterThird;
+        using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
+        {
+            ex = await Should.ThrowAsync<InvalidOperationException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+            readsAfterFirst = recorder.CommandsBinding(FirstEhr);
+            readsAfterOversized = recorder.CommandsBinding(SecondEhr);
+            readsAfterThird = recorder.CommandsBinding(ThirdEhr);
+        }
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 3, rebuilt: 2, invalid: 1, inconsistent: 0, incomplete: 1, oversized));
+        readsAfterFirst.ShouldBe(0);
+        readsAfterOversized.ShouldBe(0);
+        readsAfterThird.ShouldBe(1);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+    }
+
+    // SQL Server stores any UTF-16 code units, so legacy data can hold a lone surrogate, which is not text JSON can
+    // parse. The test first pins that SqlClient returns the code unit as stored, rather than replacing it.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithALoneSurrogateInStoredData_WhenDeployingLatest_ThenItIsRefusedAsInvalid()
+    {
+        const string Marker = "LONE-SURROGATE";
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        var invalid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, ehrId);
+        await InsertLegacyObjectAsync(database, 7, ehrId, invalid, [VitalsJson(4, Marker)]);
+        await InsertLegacyObjectAsync(database, 7, ehrId, Guid.NewGuid(), [VitalsJson(5)]);
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = REPLACE(DataJson, @marker, CONVERT(nvarchar(1), 0x3DD8)) WHERE ObjectUid = @objectUid;",
+            ("@marker", Marker),
+            ("@objectUid", invalid));
+        string stored = (await TestSql.StringsAsync(database, "SELECT DataJson FROM dbo.ObjectVersion WHERE ObjectUid = @objectUid;", ("@objectUid", invalid))).Single();
+        int surrogate = stored.IndexOf('\uD83D', StringComparison.Ordinal);
+        surrogate.ShouldBeGreaterThan(0);
+        char.IsLowSurrogate(stored[surrogate + 1]).ShouldBeFalse();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 2, rebuilt: 1, invalid: 1, inconsistent: 0, incomplete: 1, invalid));
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(0);
     }
 
     [SqlServerFact]
