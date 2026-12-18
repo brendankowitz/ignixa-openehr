@@ -59,7 +59,7 @@ Everything is bound from the `OpenEhr` section and validated at host start; an i
 | `FhirSync:*` | `FhirSyncOptions`, the FHIR sync job (see [FHIR sync job](#fhir-sync-job)): `Tenants:{i}` with `TenantId`, `Enabled`, `Interval`, `Overlap`, `Skew`, `InitialStart`, `PageSize`, `MaxPagesPerRun`, `MaxResponseBytes`, `MaxWindowBytes`, `RequestTimeout`, `RunTimeout`, `MaxAttempts`, `DeleteMode`, `TemplateId` and `Auth` (`Mode`, `BearerToken`, `TokenEndpoint`, `ClientId`, `ClientSecret`, `Scope`). The defaults, rules and the meaning of each field are the Application's ([Configuration](../Ignixa.OpenEhr.Application/README.md#configuration-openehrfhirsync)); without the section no tenant is synced and the host starts. Bound setting by setting like `FhirIntegration:*` (unknown keys, values on the section, a list, a tenant entry or `Auth`, child keys under a single value, list keys other than 0 to n-1 fail startup naming the key), and each value is read strictly: integers as an optional sign and ASCII digits (`MaxWindowBytes` within 64 bits, the others within 32); `Enabled` exactly `true` or `false` in any case; the time spans as `[d.]hh:mm:ss[.fffffff]` (`00:01:00`, `1.00:00:00`; not `60`, `0:05` or `PT30S`, and never negative); `InitialStart` as `yyyy-MM-ddTHH:mm:ss[.fffffff]` with a required offset, `Z` or `+hh:mm`/`-hh:mm` (`2026-12-01T00:00:00Z`; a value without an offset, a date alone or `+0000` is refused, so the instant never depends on the host's time zone); `DeleteMode` (`Ignore`, `Delete`) and `Auth:Mode` (`None`, `Bearer`, `ClientCredentials`) as a name in any case, never a number. A value that breaks an Application rule fails as `OpenEhr:FhirSync:Tenants[i].Field: <rule>` (or `Tenants[i].Auth.Field`). A `TenantId` this host does not serve fails with `OpenEhr:FhirSync:Tenants[i].TenantId: the tenant is not served by this host.` alone (it is never a FHIR integration tenant either, whose rule is then not repeated); one the host serves but the FHIR integration does not fails with the Application's rule. The host also requires `Interval` to be at least one second (`OpenEhr:FhirSync:Tenants[i].Interval: the interval must be at least 00:00:01.`; an interval that is not positive gets the Application's rule instead): a shorter delay can complete at once, and a run skipped at once (the EventSource guard) would spin the tenant's loop. No failure quotes a value: the bearer token and the client secret are credentials, and are named by key only even when malformed. |
 | `Api:MaxTemplateUploadBytes` | Largest template upload, 1 to 209,715,200 bytes (the template parser's 50 Mi characters at four bytes each). Default 16 MiB: real OPTs are far smaller, an upload is held several times over while it is decoded and parsed, and it stays below the 30,000,000-byte Kestrel body limit so oversized templates get the template-specific 413. Raise `Kestrel:Limits:MaxRequestBodySize` too when raising it above that; doing so does not raise `Api:MaxJsonBodyBytes`. |
 | `Api:MaxContributionVersions` | Most versions in one contribution, 1 to 10,000. Default 500: a contribution groups the versions of one clinical event or migration step, and each version is read, validated and committed in one transaction. The body is first buffered within `Api:MaxJsonBodyBytes`, then the `versions` array is counted over the buffered body before the envelope is parsed; a longer one is 400 `versions has more than N items.` (N this setting) and nothing reaches the Application. |
-| `Api:MaxJsonBodyBytes` | Largest RM request body, canonical JSON or canonical XML (EHR_STATUS, COMPOSITION, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a body is buffered whole and then held as an RM object graph several times its size (an XML body is also bounded by its own length as the document budget of `OpenEhrXml`). The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
+| `Api:MaxJsonBodyBytes` | Largest RM request body, canonical JSON or canonical XML (EHR_STATUS, COMPOSITION, FOLDER, contribution), 1 to 104,857,600 bytes (100 MiB). Default 10 MiB: a COMPOSITION is typically tens of KB, so a contribution of hundreds still fits, while a body is buffered whole and then held as an RM object graph several times its size (an XML body is also bounded by its own length as the document budget of `OpenEhrXml`). The effective limit is the lower of this and the server's request body limit when the server reports one (none, or a limit that is off, leaves this one), so raising the Kestrel limit for template uploads does not raise it. It is applied before anything is buffered: a declared `Content-Length` over it is refused unread, otherwise at most the limit plus one byte is read. Over it: 413 `Payload Too Large` (the server's own fixed answer), before the contribution versions count and before anything reaches the Application. Independent of `Api:MaxTemplateUploadBytes`. |
 | `Api:MaxFhirConnectBodyBytes` | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`; see [FHIR Connect](#fhir-connect)), 1 to 104,857,600 bytes (100 MiB). Default 8 MiB (8,388,608), the FHIR Connect engine's own raw bound on a source (8 MiB including formatting, 4 MiB written compactly), so a body the engine could read is never refused by the transport. Enforced at the transport, before anything is buffered: when the server lets it be changed, the server's request body limit for the request is lowered to it (Kestrel then stops a longer chunked body itself), a declared `Content-Length` over it is refused unread, and at most the limit plus one byte is read otherwise. The effective limit is the lower of this and the server's own; `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`, since its `Parameters` body is JSON the Api parses. Over it: 413 `Payload Too Large`, before anything reaches the Application. Raising it above 8 MiB does not let the engine read more: `$toopenehr` then answers 200 with a `limit` issue in its `outcome`, and `$commit` answers 422 (`The FHIR source was not admitted.`). |
 | `Api:Aql:*` | The AQL endpoints: `Enabled` (default `false`) and their request bounds; see [AQL](#aql). |
 | `Api:Compatibility:EmbedEhrStatusInEhr` | Default `false`; **interoperability testing only, not for production**. When `true`, every EHR resource answer (`POST /ehr` and `PUT /ehr/{ehr_id}` with `return=representation`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=`) has the current EHR_STATUS itself as `ehr_status` (`_type` `EHR_STATUS`, `uid` its latest version uid, written exactly as `GET .../ehr_status` writes it) instead of the spec's OBJECT_REF; every other property keeps its value and place. This departs from ITS-REST 1.1 (see [Deviations](#deviations-from-the-specification)). `false` leaves the answer byte for byte as without the setting. `OpenEhr:Api:Compatibility` is read setting by setting like `Api:Aql`: the value must be exactly `true` or `false` (any case; no surrounding whitespace or NULs), and a bad value, an unknown key under `Compatibility`, child keys under the setting or a non-empty value on `Compatibility` itself fails startup naming the key, never the value. With canonical XML the embedded status is the `ehr_status` element with `xsi:type="EHR_STATUS"`, the same XML attributes and children as the root of `GET .../ehr_status` in XML, in the reference's place. |
@@ -430,8 +430,8 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Resources.** Answers are generated RM objects written by `OpenEhrJson` (`OpenEhrRmResources`): `EHR`,
   `ORIGINAL_VERSION` (its `contribution` an OBJECT_REF to the CONTRIBUTION, `lifecycle_state` coded in the openEHR
   terminology), `VERSIONED_COMPOSITION`, `VERSIONED_EHR_STATUS`, `REVISION_HISTORY` and `CONTRIBUTION` (`uid`,
-  `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION` or
-  `EHR_STATUS`, and the committed `audit`). Every OBJECT_REF is in the
+  `versions` as OBJECT_REFs whose `id` is the version's OBJECT_VERSION_ID and whose `type` is `COMPOSITION`,
+  `EHR_STATUS` or `FOLDER`, and the committed `audit`). Every OBJECT_REF is in the
   `local` namespace. The EHR resource has `system_id`, `ehr_id`, `ehr_status` (an OBJECT_REF whose id is the latest
   EHR_STATUS version uid, as the spec's 1.1 schema has it) and `time_created`; `Api:Compatibility:EmbedEhrStatusInEhr`
   embeds the current EHR_STATUS there instead (see [Configuration](#configuration)). Only the `return=identifier` body
@@ -459,6 +459,39 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
   `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
   after its EHR's creation, so the two never share an instant.
+
+### EHR directory
+
+These routes are available under the same authenticated tenant bases as the other EHR routes. Each EHR can have only
+one versioned directory. The request and response representation is canonical FOLDER, JSON or XML (`folder` in either
+openEHR namespace on input, and `Api:CanonicalXmlNamespace` on output). Negotiation uses `Vary: Accept`; unsupported
+media returns 406 (`Accept`) or 415 (`Content-Type`). Write representations are negotiated before committing. `DELETE`
+accepts no body and does not check `Accept`.
+
+| Route | Success |
+| --- | --- |
+| `POST /ehr/{ehr_id}/directory` | 201. Default or `return=minimal`: no body. `return=representation`: committed FOLDER. `return=identifier`: JSON `{"uid":"…"}`. |
+| `PUT /ehr/{ehr_id}/directory` | 204 for default or `return=minimal`; 200 for `return=representation` or `return=identifier` with the same body rules as POST. |
+| `DELETE /ehr/{ehr_id}/directory` | 204 with the deletion version's weak `ETag` and no `Location`. |
+| `GET /ehr/{ehr_id}/directory[?version_at_time=…&path=…]` | 200 for the latest version or the one at the given time. If that version is a deletion, 204 even when `path` is supplied. |
+| `GET /ehr/{ehr_id}/directory/{version_uid}[?path=…]` | 200 for the exact version. A deletion or a version outside this EHR's directory is 404. |
+
+POST and PUT return the committed version's weak `ETag`, `Last-Modified`, and a `Location` under the requested base
+pointing to the exact version. A 200 GET uses the selected directory version's `ETag` and `Last-Modified`, even for a
+subfolder, and has no `Location`. An absent, empty or `/` path selects the root; otherwise use slash-separated folder
+names matched case-sensitively. A repeated `path` is 400; a missing EHR, directory, version or path is 404.
+
+PUT and DELETE require a single version UID in `If-Match` (400 if missing or malformed). A stale or wrong-object value
+returns 412 with the latest weak `ETag` and no `Location`. DELETE of an already deleted directory is 400; PUT with the
+deletion version's `ETag` restores the same directory. POST returns 409 `The EHR already has a directory.` even after
+deletion. A non-modifiable EHR returns 409 `The EHR is not modifiable, so its directory cannot be changed.`
+
+The transport byte limit (`Api:MaxJsonBodyBytes` or the server's lower limit) applies before parsing JSON or XML, including
+streamed bodies (413). Separately, Application enforces `OpenEhr:Application:DirectoryGuardrails` (default `MaxDepth=32`,
+`MaxItemsPerFolder=1000`, `MaxFolders=1000`) and the FOLDER rules (400). A storage provider without the required
+directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory provider
+supports DIRECTORY; SQL Server needs the atomic directory-link storage support before it can serve these routes.
+CONTRIBUTION reads can reference FOLDER versions, including deletions, but only the directory routes can write them.
 
 ### Item tags
 
@@ -491,7 +524,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
 
 - **Answers.** Every RM answer above: the EHR (by id, by subject, and a create's `return=representation`), the
   EHR_STATUS (latest, at a time, by version, and an update's representation), the COMPOSITION (read, and a create's or
-  update's representation), VERSIONED_EHR_STATUS, VERSIONED_COMPOSITION, REVISION_HISTORY, the ORIGINAL_VERSIONs, and the
+  update's representation), FOLDER (directory reads and write representations), VERSIONED_EHR_STATUS,
+  VERSIONED_COMPOSITION, REVISION_HISTORY, the ORIGINAL_VERSIONs, and the
   CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: when absent or empty, JSON;
   otherwise the media type with the highest `q`, then the one a more specific range matched (so `application/xml, */*`
   is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. A malformed comma-separated member is ignored whole;
@@ -505,7 +539,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   `Api:CanonicalXmlNamespace` names; `V2` by default). `ETag`, `Last-Modified`, `Location` and `Preference-Applied` are
   the same in either representation.
 - **Request bodies.** The optional EHR_STATUS of `POST /ehr` and `PUT /ehr/{ehr_id}`, the EHR_STATUS of
-  `PUT .../ehr_status`, the COMPOSITION of a composition create or update, and the `NewContribution` of
+  `PUT .../ehr_status`, the COMPOSITION of a composition create or update, the FOLDER of a directory create or update,
+  and the `NewContribution` of
   `POST /ehr/{ehr_id}/contribution` (see [Contributions](#contributions)) are read as their `Content-Type`
   says: `application/xml` (any case, parameters ignored) as canonical XML in either namespace (`v1` or `v2`),
   anything the route also consumes (`application/json`) as canonical JSON; any other content type is 415. The
@@ -513,8 +548,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   body is read within `Api:MaxJsonBodyBytes` (413 over it, which keeps the `Vary: Accept` of the negotiated route and no
   other header the handler had set) and then parsed by `OpenEhrXml` with that body's length as
   its document budget (DTDs refused, nothing resolved, the element, attribute and text budgets of
-  `OpenEhrXmlReaderOptions`). Before that, the root element must be the RM type's canonical one (`ehr_status` or
-  `composition`) in one of the two openEHR namespaces; the rest of the document is not read for it. A body that is not
+  `OpenEhrXmlReaderOptions`). Before that, the root element must be the RM type's canonical one (`ehr_status`,
+  `composition` or `folder`) in one of the two openEHR namespaces; the rest of the document is not read for it. A body that is not
   canonical XML for the RM type (malformed, a DTD, another root, a foreign namespace, no namespace, blank) is 400 with
   the fixed item `The request body is not canonical XML for a <RM type>.`; it
   neither quotes nor locates the input. An empty body on an EHR create is no body, in XML too.
@@ -1131,16 +1166,16 @@ Shared helpers (namespace `Ignixa.OpenEhr.Api.Headers`) used by every endpoint t
 `OpenEhrProblemResults.ToResult(problem, context)` is the one mapping from an Application `OpenEhrProblem` to the answer
 (the full per-endpoint table is on `OpenEhrProblem`; the Api departs from it only for `Unprocessable` on the endpoints
 below). The context (`OpenEhrProblemContext`, flags an endpoint combines) states what the endpoint asked of the store
-and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `UnprocessableAsBadRequest`.
+and what its response set allows: `IfMatchUpdate`, `DirectDelete`, `UnprocessableAsBadRequest`, `DirectoryChange`.
 
 | Problem | Answer |
 | --- | --- |
 | `EhrNotFound`, `NotFound` | 404 |
-| `AlreadyExists`, `NotModifiable` | 409 |
-| `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update; 409 otherwise (a contribution) |
+| `AlreadyExists`, `NotModifiable` | 409; `DirectoryChange` uses directory-specific `NotModifiable` wording |
+| `VersionConflict` | 412 with `ETag` (latest version) on a direct `If-Match` update or a directory DELETE; 409 otherwise (a contribution) |
 | `NotLatest` | 409; with `ETag` (latest version) on a direct `DELETE` |
 | `Invalid` | 400, `errors[]` from the problem (bounded, below) |
-| `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status` and `POST /ehr/{ehr_id}/contribution`, whose response sets in `ehr-validation.openapi.yaml` (specifications-ITS-REST `9d25ea78`) list 400 but no 422 |
+| `Unprocessable` | 422, `errors[]` from the problem (bounded, below); 400 with the same message and `errors[]` (`UnprocessableAsBadRequest`) on `POST /ehr`, `PUT /ehr/{ehr_id}`, `PUT /ehr/{ehr_id}/ehr_status`, `POST /ehr/{ehr_id}/contribution`, and directory POST/PUT |
 | `NotSupported` | 501 |
 | `ServiceUnavailable` | 503 with `Retry-After: 1` (a short fixed back-off: the store refuses only after a brief admission wait) |
 | `AqlUnsupported` | 400, fixed `errors[]` item; `unsupportedFeature` only for a defined feature supplied by the executor |
@@ -1245,7 +1280,7 @@ parses client XML answers the client's errors itself (template upload: the Appli
   Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
   among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
 - Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
-  `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored. `/directory` is not mapped.
+  `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
   `_type: ORIGINAL_VERSION`, where (and only where) the ORIGINAL_VERSION `uid` and `contribution` are also accepted;
