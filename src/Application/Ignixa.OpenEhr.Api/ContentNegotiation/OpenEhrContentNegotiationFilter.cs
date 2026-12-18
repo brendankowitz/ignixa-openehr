@@ -6,6 +6,7 @@
 using Ignixa.OpenEhr.Api.Errors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
 namespace Ignixa.OpenEhr.Api.ContentNegotiation;
@@ -14,7 +15,8 @@ namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 /// Enforces the endpoint's media types: 406 when no <c>Accept</c> range (with q &gt; 0) matches a produced type (not
 /// checked for an endpoint without representation), and 415 when a request body has a content type the endpoint does not
 /// consume, or, for an endpoint that consumes nothing, any request body (<see cref="NoBodyAccepted"/>). Media type
-/// parameters are ignored.
+/// parameters are ignored. An endpoint that produces more than one media type answers with <c>Vary: Accept</c>, its
+/// negotiation errors included.
 /// </summary>
 public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
 {
@@ -30,6 +32,12 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
         HttpContext http = context.HttpContext;
         OpenEhrMediaTypesMetadata mediaTypes = http.GetEndpoint()?.Metadata.GetMetadata<OpenEhrMediaTypesMetadata>()
             ?? OpenEhrMediaTypesMetadata.Default;
+
+        // With more than one representation the answer, errors included, depends on Accept, so a cache must key on it.
+        if (mediaTypes.Produces.Count > 1)
+        {
+            VaryByAccept(http.Response);
+        }
 
         // An endpoint without representation produces nothing to negotiate, so any Accept is fine.
         if (mediaTypes.Produces.Count > 0 && !IsAcceptable(http.Request, mediaTypes.Produces))
@@ -59,6 +67,22 @@ public sealed class OpenEhrContentNegotiationFilter : IEndpointFilter
 
     private static bool IsAcceptable(HttpRequest request, IReadOnlyList<string> produces) =>
         produces.Any(produced => OpenEhrAccept.Allows(request, produced));
+
+    // Keeps any Vary an earlier component set and names Accept once at most: not when Accept (any case) or "*" is already
+    // named.
+    private static void VaryByAccept(HttpResponse response)
+    {
+        StringValues vary = response.Headers.Vary;
+        bool named = vary
+            .SelectMany(value => (value ?? string.Empty).Split(','))
+            .Select(token => token.Trim())
+            .Any(token => token == "*" || token.Equals(HeaderNames.Accept, StringComparison.OrdinalIgnoreCase));
+
+        if (!named)
+        {
+            response.Headers.Vary = StringValues.Concat(vary, HeaderNames.Accept);
+        }
+    }
 
     // The server tells us whether the request can carry a body (Content-Length > 0 or chunked, per protocol version).
     // Hosts without the feature fall back to a declared content length.

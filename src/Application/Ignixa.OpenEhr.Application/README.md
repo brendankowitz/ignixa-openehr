@@ -37,7 +37,7 @@ implementation.
 | `fetch` or `LIMIT` above a configured maximum | `Invalid` | 400 | see "AQL guardrails" |
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
-| Executor `NotSupported`, scope `Query` | `Invalid` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Query` | `AqlUnsupported` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
 
@@ -46,8 +46,9 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 
 **Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
-quote identifiers, literals and parameter values from the query. Naming the construct safely needs typed reason codes
-from the parser and the executor; F97 adds them, and the sentence can then name the construct from the code.
+quote identifiers, literals and parameter values from the query. `AqlUnsupported` can carry a typed `AqlFeature`;
+the API emits `unsupportedFeature` only for a defined feature. The current executor contract cannot supply one,
+so existing refusals omit the field.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
@@ -87,20 +88,20 @@ the parse and before the `ehr_id` scoping and the executor, so stored queries (w
 option is a positive integer or null (set to zero or a negative number it throws `ArgumentOutOfRangeException`). A
 default above the maximum `fetch` is a configuration error: the module resolves `AqlGuardrails` (a snapshot of the three
 options) when the container is built, so `Build()` fails with an `InvalidOperationException` naming both options rather
-than the first query. The module registers one `AqlGuardrailOptions` (single instance) unless the host registered its own.
-The host does not bind it from configuration yet (the Web owner binds it later), so until then every guardrail keeps
-its default, off.
+than the first query. The Web host binds the options at startup from `OpenEhr:Application:AqlGuardrails`; omitted
+settings remain off.
 
 <a id="stored-queries"></a>
 
 ## Stored queries
 
-ITS-REST 1.1.0 Definition and Query APIs: a stored query is one version of one named AQL query. Four requests serve it;
-the Api owner's later task maps the ITS-REST routes to them: `PUT /definition/query/{name}[/{version}]` (`query_type`
-default `AQL`) to `StoreQueryCommand`, `GET /definition/query/{name pattern}` to `ListStoredQueriesQuery`,
+ITS-REST 1.1.0 Definition and Query APIs: a stored query is one version of one named AQL query. The Api maps
+`PUT /definition/query/{name}[/{version}]` (`query_type` defaults to `AQL`) to `StoreQueryCommand`,
+`GET /definition/query[/{name pattern}]` to `ListStoredQueriesQuery`,
 `GET /definition/query/{name}/{version}` to `GetStoredQueryQuery`, and `GET` and `POST /query/{name}[/{version}]`
-(`query_parameters`, `offset`, `fetch`, `ehr_id`) to `ExecuteStoredQuery`. A `StoredQueryView` is the resource: `name`
-(the qualified name), `type` (`AQL`), `version`, `saved` (a whole millisecond) and `q`.
+(`query_parameters`, `offset`, `fetch`, `ehr_id`) to `ExecuteStoredQuery` when AQL execution is enabled.
+A `StoredQueryView` is the resource: `name` (the qualified name), `type` (`AQL`), `version`, `saved` (a whole millisecond)
+and `q`.
 
 **Names.** `[{namespace}::]{query-name}`; the namespace (a reverse domain name such as `org.openehr`) and the
 `query-name` each match `[a-zA-Z0-9_.-]+`; at most one `::`; at most 255 characters
@@ -298,9 +299,8 @@ that copy: no folder name contains `/`, and the sub-folders of one folder have o
 represented in canonical JSON.`). Items are not resolved (an OBJECT_REF may name anything, a deleted composition included). The
 errors are listed at index paths (`/folders[1]/items[0]/type: ...`) and never quote a name, id or value; at most 100 are
 listed for one FOLDER, then `/: Further errors are not listed.`. A FOLDER has no template, and its archetype is not
-checked. The bounds are `DirectoryGuardrailOptions` (registered by the module unless the host registered its own; not
-bound from configuration yet, the Web owner binds it later; each a positive integer, validated when set, read per
-request):
+checked. The bounds are `DirectoryGuardrailOptions` (each a positive integer, validated when set, read per request).
+The Web host binds them at startup from `OpenEhr:Application:DirectoryGuardrails`:
 
 | Option | Default | Refusal (`Unprocessable`, 422) |
 | --- | --- | --- |
@@ -670,8 +670,8 @@ bootstrap files and reloads (which releases it), replaces it, then restores the 
 template a stored composition uses stays refused whatever the bootstrap does; use a new template id for a changed one.
 
 **Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
-(`TemplateReuploadPolicy`; the module registers one `TemplateUploadOptions` unless the host registered its own, and the
-host does not bind it from configuration yet, the Web owner binding it later, so until then it keeps its default). The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+(`TemplateReuploadPolicy`), bound at Web startup from `OpenEhr:Application:TemplateUpload:Reupload`.
+The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
 and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
 the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below), no stored composition uses it and
 the FHIR Connect bootstrap does not depend on it, answering the new metadata; a template deleted between the add and the replacement is added again, once. When the

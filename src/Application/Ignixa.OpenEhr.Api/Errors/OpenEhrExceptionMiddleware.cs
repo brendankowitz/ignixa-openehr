@@ -10,6 +10,7 @@ using Ignixa.OpenEhr.Application.Templates;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 namespace Ignixa.OpenEhr.Api.Errors;
 
@@ -29,7 +30,9 @@ namespace Ignixa.OpenEhr.Api.Errors;
 /// and frames), unless the client aborted during the write, which is handled as any client abort. Only the write itself
 /// is guarded; a failure of the logging or header handling around it is not caught. The failure that ends a request in a
 /// 500 or an abort (not a malformed request answered with its 4xx) is named by its type, never its message, as the
-/// request's <c>error.type</c> on hosting's request metrics and on the current activity, whose status becomes Error.
+/// request's <c>error.type</c> on hosting's request metrics and on the current activity, whose status becomes Error. A
+/// malformed request the server or an endpoint rejects (<see cref="BadHttpRequestException"/>, such as a body over the
+/// limit) keeps the <c>Vary</c> the negotiation filter set, and no other header of the response it replaces.
 /// </summary>
 /// <param name="next">The rest of the pipeline.</param>
 /// <param name="logger">The log.</param>
@@ -153,10 +156,14 @@ public sealed class OpenEhrExceptionMiddleware(
     private Task WriteErrorAsync(HttpContext context, Exception exception)
     {
         // The pipeline may have set partial headers (Allow, ETag, Location, content type) for a response it never wrote.
+        // Vary is not one of them: the negotiation filter names Accept before the handler runs, and the 413 for a body
+        // over the limit is the handler's, so the error still depends on Accept and a cache must keep keying on it.
+        StringValues vary = exception is BadHttpRequestException ? context.Response.Headers.Vary : default;
         context.Response.Clear();
 
         if (exception is BadHttpRequestException badRequest)
         {
+            context.Response.Headers.Vary = vary;
             logger.LogDebug("Rejected a malformed request with status {StatusCode}; trace id {TraceId}.", badRequest.StatusCode, context.TraceIdentifier);
 
             return WriteBodyAsync(context, badRequest.StatusCode, OpenEhrErrors.GenericMessage(badRequest.StatusCode));

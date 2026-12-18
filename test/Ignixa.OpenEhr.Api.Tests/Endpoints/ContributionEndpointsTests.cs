@@ -637,17 +637,17 @@ public sealed class ContributionEndpointsTests
     }
 
     [Fact]
-    public async Task GivenAnAcceptWithoutJson_WhenPosted_Then406AndNothingIsCommitted()
+    public async Task GivenAnAcceptWithNeitherJsonNorXml_WhenPosted_Then406AndNothingIsCommitted()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await ArrangeEhrAsync(client);
 
         using HttpResponseMessage response = await PostAsync(
-            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid), Header("Accept", "application/xml"));
+            client, ehrId, Contributions.Body([Contributions.Create(Compositions.Evaluation)], uid: ContributionUid), Header("Accept", "text/plain"));
         using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
 
-        await response.ShouldBeOpenEhrErrorAsync(406);
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json, application/xml.");
         read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
@@ -1236,15 +1236,15 @@ public sealed class ContributionEndpointsTests
     }
 
     [Fact]
-    public async Task GivenAnAcceptWithoutJson_WhenAContributionIsRead_Then406()
+    public async Task GivenAnAcceptWithNeitherJsonNorXml_WhenAContributionIsRead_Then406()
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response = await client.SendJsonAsync(
-            HttpMethod.Get, $"{Base}/ehr/{Guid.NewGuid():D}/contribution/{ContributionUid}", null, Header("Accept", "application/xml"));
+            HttpMethod.Get, $"{Base}/ehr/{Guid.NewGuid():D}/contribution/{ContributionUid}", null, Header("Accept", "text/plain"));
 
-        await response.ShouldBeOpenEhrErrorAsync(406);
+        (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe("The requested media type is not supported; this resource produces application/json, application/xml.");
     }
 
     private static DateTimeOffset At(string time) => DateTimeOffset.Parse(time, CultureInfo.InvariantCulture);

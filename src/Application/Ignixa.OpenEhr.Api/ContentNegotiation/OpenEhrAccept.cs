@@ -9,7 +9,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace Ignixa.OpenEhr.Api.ContentNegotiation;
 
-/// <summary>Evaluates a request's <c>Accept</c> header against one concrete media type (RFC 9110 section 12.5.1).</summary>
+/// <summary>Evaluates a request's <c>Accept</c> header against concrete media types (RFC 9110 section 12.5.1).</summary>
 public static class OpenEhrAccept
 {
     /// <summary>
@@ -22,10 +22,46 @@ public static class OpenEhrAccept
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrEmpty(mediaType);
 
-        return StringValues.IsNullOrEmpty(request.Headers.Accept) || IsAccepted(request.GetTypedHeaders().Accept, mediaType);
+        return StringValues.IsNullOrEmpty(request.Headers.Accept) || Preference(request.GetTypedHeaders().Accept, mediaType).Quality > 0;
     }
 
-    private static bool IsAccepted(IList<MediaTypeHeaderValue> ranges, string produced)
+    /// <summary>
+    /// Selects the representation of <paramref name="produced"/> that <paramref name="request"/> prefers, or null when it
+    /// accepts none. Without an <c>Accept</c> header the first is selected. Otherwise each media type is weighted as
+    /// <see cref="Allows"/> does (the most specific matching range gives its quality), and the highest quality wins, then
+    /// the more specific range that gave it (so <c>application/xml, */*</c> selects XML over JSON), then the order of
+    /// <paramref name="produced"/>, which is the server's preference.
+    /// </summary>
+    public static string? Select(HttpRequest request, IReadOnlyList<string> produced)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(produced);
+
+        if (StringValues.IsNullOrEmpty(request.Headers.Accept))
+        {
+            return produced.Count == 0 ? null : produced[0];
+        }
+
+        IList<MediaTypeHeaderValue> ranges = request.GetTypedHeaders().Accept;
+        string? selected = null;
+        (double Quality, int Specificity) best = (0, 0);
+        foreach (string mediaType in produced)
+        {
+            (double Quality, int Specificity) preference = Preference(ranges, mediaType);
+            if (preference.Quality > 0
+                && (preference.Quality > best.Quality || (preference.Quality == best.Quality && preference.Specificity > best.Specificity)))
+            {
+                selected = mediaType;
+                best = preference;
+            }
+        }
+
+        return selected;
+    }
+
+    // The quality the most specific matching ranges give produced (the highest among equally specific ones), and that
+    // specificity; (0, 0) when no range matches.
+    private static (double Quality, int Specificity) Preference(IList<MediaTypeHeaderValue> ranges, string produced)
     {
         int bestSpecificity = 0;
         double quality = 0;
@@ -43,7 +79,7 @@ public static class OpenEhrAccept
             bestSpecificity = specificity;
         }
 
-        return quality > 0;
+        return (quality, bestSpecificity);
     }
 
     // 0 = no match, 1 = */*, 2 = type/*, 3 = type/subtype.

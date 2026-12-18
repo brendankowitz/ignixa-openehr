@@ -231,7 +231,7 @@ public sealed class FhirTargetWriter
             return null;
         }
 
-        if (!FhirPathParser.TryParse(fhirPath, out var steps, out var error))
+        if (!PublishedFhirPathParser.TryParse(fhirPath, out var steps, out var error))
         {
             Report(WriteFailure.Path(error), origin, path);
             return null;
@@ -473,7 +473,7 @@ public sealed class FhirTargetWriter
     {
         EnsureOwned(parent);
         ArgumentNullException.ThrowIfNull(fhirPath);
-        if (!FhirPathParser.TryParse(fhirPath, out var steps, out _))
+        if (!PublishedFhirPathParser.TryParse(fhirPath, out var steps, out _))
         {
             return null;
         }
@@ -1548,7 +1548,7 @@ public sealed class FhirTargetWriter
                 return false;
             }
 
-            foreach (var step in FhirPathParser.ParsedPrefix(path))
+            foreach (var step in PublishedFhirPathParser.ParsedPrefix(path))
             {
                 if (atMeta && step.Kind == PathStepKind.Where && step.WherePath[0] == "security")
                 {
@@ -1569,7 +1569,7 @@ public sealed class FhirTargetWriter
             // The parsed steps stop at the resource's own Meta (meta[0].security, meta.first().security): whether the
             // unparsed rest named a label is unknown. A refused write target is a write failure, classified
             // conservatively, even when the rest would have named other metadata (meta[0].tag).
-            return atMeta && !FhirPathParser.TryParse(path, out _, out _);
+            return atMeta && !PublishedFhirPathParser.TryParse(path, out _, out _);
         }
     }
 

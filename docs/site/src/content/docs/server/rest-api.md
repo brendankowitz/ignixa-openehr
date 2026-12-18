@@ -46,8 +46,8 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
-Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
-REST admin endpoints and the demographic API.
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, openEHR REST admin endpoints and the
+demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
@@ -104,8 +104,10 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 
 ## EHR API
 
-The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical JSON only: an `Accept` without JSON is
-406 and another request content type is 415. `DELETE` does not check `Accept`, because its 204 has no body.
+Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonical JSON or canonical XML. `Content-Type`
+selects the format of a request body; `Accept` selects the response representation where both formats are available,
+with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
+`DELETE` does not check `Accept`, because its 204 has no body.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
@@ -262,7 +264,8 @@ A `200` is `application/json; charset=utf-8`:
  "q":"SELECT e/ehr_id/value AS id FROM EHR e","columns":[{"name":"id","path":"/ehr_id/value"}],"rows":[["a"],["b"]]}
 ```
 
-- `fetch` and `offset` appear only when the request gave them; `resultsize` is the number of rows returned.
+- `fetch` appears when the request supplied it or the server applied `DefaultFetch`. `offset` appears only when the
+  request supplied it. `resultsize` is the number of rows returned.
 - `_href` is written for `GET` only: the request's path and query string under the base route it used. Like `q`, it
   echoes the request to the caller who sent it.
 - `_schema_version` is `1.1.0`. `_executed_aql` and `name` are not written.
@@ -325,7 +328,8 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   the response. The admission limits cover running the query only, so many slow readers can each hold a multiple of
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
-- Stored queries are not supported; only ad-hoc queries run.
+- Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
+  when AQL is enabled, but no shipped storage provider supports both stored definitions and AQL execution.
 
 ## Content negotiation
 
@@ -353,7 +357,7 @@ gives the reasons.
 
 | Area | Deviation |
 | --- | --- |
-| Representations | Only canonical JSON on the EHR API. Canonical XML, `application/openehr.wt.flat+json` and `application/openehr.wt.structured+json` are 406 for `Accept` and 415 for a request body. |
+| Representations | Supported RM routes negotiate canonical JSON or XML. The simplified FLAT and STRUCTURED media types are not supported: 406 if `Accept` has no supported alternative, and 415 for an unsupported request body media type. |
 | Template list | The optional `template_id`, `concept`, `version`, `offset` and `fetch` parameters are ignored, and every stored template is returned, not only the latest version of each. |
 | EHR resource | `ehr_access` is omitted: the server has no EHR_ACCESS. |
 | EHR resource `ehr_status` | Opt-in `Api:Compatibility:EmbedEhrStatusInEhr`: off by default; it embeds the current EHR_STATUS where the spec has an OBJECT_REF, for the openEHR CNF conformance (Robot) suite. Spec clients leave it off. |

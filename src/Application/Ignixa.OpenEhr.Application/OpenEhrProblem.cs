@@ -3,13 +3,15 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application;
 
 /// <summary>
 /// Why a request failed (C-API@1). The Api maps each case to an HTTP status, plus headers and the
-/// <c>{message, code, errors[]}</c> body. The hierarchy is closed: only the nested records derive from it. Messages name
+/// <c>{message, code, errors[]}</c> body (with an optional feature name for <see cref="AqlUnsupported"/>). The hierarchy
+/// is closed: only the nested records derive from it. Messages name
 /// the field and the rule that failed, never a value the client submitted.
 /// </summary>
 /// <remarks>
@@ -440,7 +442,8 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the RESULT_SET (<c>AqlResultSet</c>). <see cref="Invalid"/>: 400, with one fixed sentence that never quotes
 /// the query, its parameters or the store's reason, for a negative <c>offset</c> or <c>fetch</c>; a query that is not
 /// valid AQL (named by the line and column of its first issue alone); an <c>ehr_id</c> given for a query whose FROM does
-/// not start with an EHR, or names an EHR id of its own; or a construct, value or result size the store cannot execute.
+/// not start with an EHR, or names an EHR id of its own. <see cref="AqlUnsupported"/>: 400 for a construct, value or
+/// result size the store cannot execute.
 /// <see cref="EhrNotFound"/> (an <c>ehr_id</c> given that is not an EHR of the tenant): 404. <see cref="NotSupported"/>
 /// (the store does not execute AQL at all, as the in-memory store): 501. <see cref="ServiceUnavailable"/> (the store
 /// refused to admit the query now; retry later): 503. The AQL guardrails
@@ -483,8 +486,8 @@ namespace Ignixa.OpenEhr.Application;
 /// port: 501, before the input is read; or, as for the ad-hoc query, it does not execute AQL at all: 501).
 /// <see cref="Invalid"/> (a name or a version that is not valid: 400; then every <see cref="Invalid"/> of the ad-hoc query
 /// above, since the stored text is run by the ad-hoc handler). <see cref="NotFound"/> (the tenant has no stored query with
-/// the name and a matching version): 404. <see cref="EhrNotFound"/> and <see cref="ServiceUnavailable"/> as for the
-/// ad-hoc query.
+/// the name and a matching version): 404. <see cref="EhrNotFound"/>, <see cref="ServiceUnavailable"/> and
+/// <see cref="AqlUnsupported"/> as for the ad-hoc query.
 /// </description>
 /// </item>
 /// <item>
@@ -681,4 +684,14 @@ public abstract record OpenEhrProblem
     /// to admit another query; the same request may succeed later. HTTP 503 on every endpoint.
     /// </summary>
     public sealed record ServiceUnavailable(string Message) : OpenEhrProblem;
+
+    /// <summary>
+    /// The executor refused this query, not AQL execution as a whole. HTTP 400 with a fixed error and, when reported
+    /// by the executor, the unsupported <paramref name="Feature"/>. Never carries the executor's free-text reason.
+    /// </summary>
+    public sealed record AqlUnsupported(AqlFeature? Feature) : OpenEhrProblem
+    {
+        /// <summary>The caller-safe error detail, with or without a reported feature.</summary>
+        public const string Error = "The AQL query uses a construct, value or result size this server cannot execute.";
+    }
 }
