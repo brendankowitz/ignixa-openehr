@@ -837,7 +837,8 @@ The module only validates what it is given. Default: no rows.
 
 Refused: an exact duplicate row; two codes with one display in the same group and language (an ambiguous display
 lookup); one code and language in one group with two displays (a conflicting rubric); and a code that appears in more
-than one group, whatever the language. A list over 4,096 rows is refused as such, without checking its rows.
+than one group, whatever the language. A list over 4,096 rows or over 1 MiB of UTF-8 is refused on that rule alone, without
+checking its rows.
 
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
 reads and writes alike are to use once the composition handlers that use the formats exist (a later change; no handler
