@@ -26,6 +26,14 @@ internal static class SdtRefusals
     /// <summary>The <see cref="OpenEhrProblem.NotAcceptable"/> message of a composition the requested format cannot carry.</summary>
     public const string NotRenderable = "The composition cannot be represented in the requested format; nothing was committed.";
 
+    /// <summary>
+    /// The <see cref="OpenEhrProblem.AlreadyExists"/> (409) message of a body that, decoded again after its template changed
+    /// during the commit, decodes to another composition under the new template: it is not committed with a meaning the
+    /// client did not send. It names neither the template nor anything of the body.
+    /// </summary>
+    public const string ChangedMeaning =
+        "The composition's template changed while it was being committed, and the body now decodes to a different composition; review the body and retry the request.";
+
     private const string Generic = "The body cannot be read against the template.";
 
     private const string Limit = "The body exceeds a limit of the simplified format.";

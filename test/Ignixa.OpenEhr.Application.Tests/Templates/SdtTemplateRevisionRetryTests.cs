@@ -1,0 +1,251 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Text.Json;
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Sdt;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Tests.Compositions;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt;
+using static Ignixa.OpenEhr.Application.Tests.Compositions.FormattedCompositionFixture;
+
+namespace Ignixa.OpenEhr.Application.Tests.Templates;
+
+/// <summary>
+/// The template revision precondition on the simplified-format composition writes: every attempt decodes the body with
+/// the template it pinned, so a template replaced or deleted between the decode and the check, or between the check and
+/// the commit, never lets one revision validate a graph decoded with another. A retry decodes the original body again;
+/// one that now decodes to another composition is refused rather than committed with a meaning the client did not send.
+/// </summary>
+public sealed class SdtTemplateRevisionRetryTests
+{
+    private const string TemplateChanged = "The composition's template changed while it was being committed; retry the request.";
+
+    // The same template as other text: a new revision under which the test bodies decode to the same composition.
+    private static readonly string Conforming = OptXml + "\n<!-- revised -->";
+
+    // The template with the other composition category: a body that leaves the category to the template decodes to a
+    // persistent composition (431) under it, where it decoded to an event (433) under the original.
+    private static readonly string Persistent = OptText.ReplaceFirst(OptXml, "<code_list>433</code_list>", "<code_list>431</code_list>");
+
+    private readonly FormattedCompositionFixture _fixture = new();
+
+    private ApplicationHarness App => _fixture.App;
+
+    [Fact]
+    public async Task GivenATemplatePublishedBetweenTheDecodeAndTheCheck_WhenCreating_ThenTheCheckStatesTheDecodedRevisionAndTheRetryCommitsAgainstTheNewOne()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        var publishing = new AfterFirstReadFlatFormat(() => PublishReplacement(Conforming));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(recorded, publishing).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        FormattedCompositionView view = result.Value;
+        publishing.Reads.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull().ShouldHaveSingleItem())
+            .ShouldBe([Expected(OptXml), Expected(Conforming)]);
+        UidOf(view.Document.ShouldNotBeNull()).ShouldBe(view.Version.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenATemplateReplacedByConformingTextBetweenTheCheckAndTheCommit_WhenCreating_ThenTheBodyIsDecodedAgainAndCommittedAgainstTheNewRevision()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        var reading = new AfterFirstReadFlatFormat(() => { });
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(ReplacingOnce(recorded, Conforming), reading).HandleAsync(
+            Command(ehr, FlatBody(MinimalFlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        FormattedCompositionView view = result.Value;
+        reading.Reads.ShouldBe(TemplateCheckedCommit.MaxAttempts);
+        recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull().ShouldHaveSingleItem())
+            .ShouldBe([Expected(OptXml), Expected(Conforming)]);
+        UidOf(view.Document.ShouldNotBeNull()).ShouldBe(view.Version.Uid.Value);
+        view.Warnings.ShouldBe([new SdtWarningCount("defaulted-time", 1)]);
+        (await App.Templates.GetWithRevisionAsync(Tenant, SdtTemplateId, CancellationToken.None)).ShouldNotBeNull()
+            .Revision.ShouldBe(TemplateRevision.Of(Conforming));
+    }
+
+    [Fact]
+    public async Task GivenATemplateReplacedByOneUnderWhichTheBodyMeansSomethingElse_WhenCreating_ThenAConflictAndNothingIsStored()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(ReplacingOnce(recorded, Persistent)).HandleAsync(
+            Command(ehr, FlatBody(MinimalFlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning));
+        recorded.Commits.Count.ShouldBe(1);
+        await ShouldHaveStoredNothingAsync(recorded);
+    }
+
+    [Fact]
+    public async Task GivenATemplateReplacedByOneTheBodyNoLongerFits_WhenCreating_ThenTheOrdinaryContentRefusalAndNothingIsStored()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+
+        // The body states the event category, which the new revision does not permit.
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(ReplacingOnce(recorded, Persistent)).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem();
+        recorded.Commits.Count.ShouldBe(1);
+        await ShouldHaveStoredNothingAsync(recorded);
+    }
+
+    [Fact]
+    public async Task GivenATemplateDeletedBetweenTheCheckAndTheCommit_WhenCreating_ThenTheRetryFindsItUnknownAndNothingIsStored()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, Once(async () =>
+            (await App.Store.DeleteAsync(Tenant, SdtTemplateId, CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Deleted>()));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(racing).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe([SdtRefusals.UnknownTemplate]);
+        recorded.Commits.Count.ShouldBe(1);
+        await ShouldHaveStoredNothingAsync(recorded);
+    }
+
+    [Fact]
+    public async Task GivenATemplateReplacedBeforeEveryCommit_WhenCreating_ThenAfterOneRetryAConflictNothingIsStoredAndTheEntryIsEvicted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var recorded = new RecordingUnitOfWork(App.Store);
+        int revision = 0;
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, () => ReplaceInStoreAsync($"{OptXml}\n<!-- {++revision} -->"));
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(racing).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(TemplateChanged));
+        recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull().ShouldHaveSingleItem())
+            .ShouldBe([Expected(OptXml), Expected($"{OptXml}\n<!-- 1 -->")]);
+        await ShouldHaveStoredNothingAsync(recorded);
+        (await App.Templates.GetWithRevisionAsync(Tenant, SdtTemplateId, CancellationToken.None)).ShouldNotBeNull()
+            .Revision.ShouldBe(TemplateRevision.Of($"{OptXml}\n<!-- 2 -->"));
+    }
+
+    [Fact]
+    public async Task GivenATemplateReplacedByConformingTextBetweenTheCheckAndTheCommit_WhenUpdating_ThenTheRetryCommitsTheNextVersionAgainstTheNewRevision()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        // The template a stored composition uses cannot be replaced, so the update moves the composition to a second,
+        // unreferenced template whose replacement is raced.
+        const string Moved = "ignixa_sdt_moved.en.v1";
+        string moved = OptText.TestTemplate(Moved, string.Empty);
+        (await App.UploadTemplate.HandleAsync(new UploadTemplateCommand(Tenant, moved), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+        VersionView first = (await _fixture.CreateHandler().HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None)).Value.Version;
+        var recorded = new RecordingUnitOfWork(App.Store);
+        IOpenEhrUnitOfWork racing = new InterleavingUnitOfWork(recorded, Once(async () =>
+            (await App.Store.ReplaceAsync(Tenant, Record(Moved, moved + "\n<!-- revised -->"), CancellationToken.None))
+                .ShouldBeOfType<TemplateChangeResult.Replaced>()));
+        Dictionary<string, string> fields = FlatFields("Moved").ToDictionary(
+            field => field.Key.Replace(SdtTemplateId, Moved, StringComparison.Ordinal), field => field.Value, StringComparer.Ordinal);
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.UpdateHandler(racing).HandleAsync(
+            new UpdateFormattedCompositionCommand(
+                Tenant, ehr.EhrId, Guid.Parse(first.Uid.ObjectIdPart), first.Uid, FlatBody(fields, Moved), AuditInput.Empty, new CompositionOutput.Flat()),
+            CancellationToken.None);
+
+        result.Value.Version.Uid.TrunkVersion.ShouldBe(2);
+        recorded.Commits.Select(c => c.ExpectedTemplates.ShouldNotBeNull()[Moved])
+            .ShouldBe([TemplateRevision.Of(moved), TemplateRevision.Of(moved + "\n<!-- revised -->")]);
+    }
+
+    private static KeyValuePair<string, TemplateRevision> Expected(string optXml) => new(SdtTemplateId, TemplateRevision.Of(optXml));
+
+    private static string? UidOf(CompositionDocument flat)
+    {
+        using JsonDocument document = JsonDocument.Parse(flat.Content);
+        return document.RootElement.GetProperty($"{SdtTemplateId}/_uid").GetString();
+    }
+
+    private static CreateFormattedCompositionCommand Command(EhrView ehr, SdtBody body, CompositionOutput output) =>
+        new(Tenant, ehr.EhrId, body, AuditInput.Empty, output);
+
+    private static TemplateRecord Record(string templateId, string optXml) =>
+        new(templateId, optXml, "Test", OpenEhrTestRm.CompositionArchetypeId, new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero));
+
+    private static Func<Task> Once(Func<Task> action)
+    {
+        bool done = false;
+        return async () =>
+        {
+            if (!done)
+            {
+                done = true;
+                await action();
+            }
+        };
+    }
+
+    // Replaces the stored text without the catalog knowing, as a replacement on another host would.
+    private async Task ReplaceInStoreAsync(string optXml) =>
+        (await App.Store.ReplaceAsync(Tenant, Record(SdtTemplateId, optXml), CancellationToken.None)).ShouldBeOfType<TemplateChangeResult.Replaced>();
+
+    private InterleavingUnitOfWork ReplacingOnce(IOpenEhrUnitOfWork inner, string optXml) => new(inner, Once(() => ReplaceInStoreAsync(optXml)));
+
+    // Replaces the stored text and publishes its parse in the catalog, as the replacement handler does, synchronously: the
+    // in-memory store completes at once.
+    private void PublishReplacement(string optXml)
+    {
+        TemplateCatalogChange change = App.Templates.BeginChange();
+        App.Store.ReplaceAsync(Tenant, Record(SdtTemplateId, optXml), CancellationToken.None).GetAwaiter().GetResult()
+            .ShouldBeOfType<TemplateChangeResult.Replaced>();
+        App.Templates.Warm(Tenant, CatalogTemplate.Parse(optXml), change);
+    }
+
+    // Every contribution the handler submitted, and every versioned object it would have created, is absent.
+    private async Task ShouldHaveStoredNothingAsync(RecordingUnitOfWork attempts)
+    {
+        attempts.Commits.ShouldNotBeEmpty();
+        foreach (ContributionWrite attempted in attempts.Commits)
+        {
+            (await App.Store.ExistsAsync(Tenant, attempted.Uid, CancellationToken.None)).ShouldBeFalse();
+            foreach (VersionWrite version in attempted.Versions)
+            {
+                (await App.Store.GetVersionedObjectAsync(Tenant, attempted.EhrId, version.VersionedObjectUid, CancellationToken.None)).ShouldBeNull();
+            }
+        }
+    }
+
+    /// <summary>Reads FLAT, counting the reads, and runs an action once, right after the first read.</summary>
+    private sealed class AfterFirstReadFlatFormat(System.Action afterFirstRead) : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public int Reads { get; private set; }
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            if (++Reads == 1)
+            {
+                afterFirstRead();
+            }
+
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
+    }
+}

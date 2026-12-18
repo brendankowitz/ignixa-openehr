@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Security.Cryptography;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -9,6 +10,7 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Application.Compositions;
 
@@ -19,7 +21,11 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 /// against the same pinned template, renders the requested representation from the plan's copy with the uid the commit
 /// assigns, and only then commits. The tenant's system id and one instant of the clock, the codecs' clock for every
 /// attempt (not the commit's stamp), are read once for the command. A representation is answered only with a committed
-/// version, so a conversion failure is never reported after a commit. Holds no state beyond its dependencies.
+/// version, so a conversion failure is never reported after a commit. When the store finds the template changed, the
+/// retry decodes the original body again under the template as it is now: a body that now fails is refused as any body
+/// is, and one that decodes to another composition (a different digest of its canonical JSON, taken before the server's
+/// uid) is <see cref="OpenEhrProblem.AlreadyExists"/> with <see cref="SdtRefusals.ChangedMeaning"/>. Holds no state beyond
+/// its dependencies.
 /// </summary>
 internal sealed class FormattedCompositionCommit(
     IEhrStore ehrs,
@@ -76,6 +82,7 @@ internal sealed class FormattedCompositionCommit(
         SdtAttempt? attempt = null;
         WebTemplate? webTemplate = null;
         CompositionDocument? document = null;
+        byte[]? firstMeaning = null;
         OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
             tenantId,
             systemId,
@@ -93,6 +100,19 @@ internal sealed class FormattedCompositionCommit(
                 if (!planned.IsSuccess)
                 {
                     return planned.Problem;
+                }
+
+                // A retry decodes the same body with the template as it is now; a body that now decodes to another
+                // composition is refused rather than committed with a meaning its client did not send.
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] meaning = MeaningOf(planned.Value);
+                if (firstMeaning is null)
+                {
+                    firstMeaning = meaning;
+                }
+                else if (!meaning.AsSpan().SequenceEqual(firstMeaning))
+                {
+                    return new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning);
                 }
 
                 (attempt, webTemplate) = (current, decoded.Value.WebTemplate);
@@ -122,4 +142,9 @@ internal sealed class FormattedCompositionCommit(
             cancellationToken);
         return committed.Map(c => new FormattedCompositionView(VersionView.From(c.Writes[0], c.Record.Uid), document, attempt!.Warnings));
     }
+
+    // The SHA-256 of the canonical JSON of the plan's copy of the decoded composition, taken before the template check
+    // gives it the uid the commit assigns: a fixed-size digest of the clinical graph the body decoded to. The copy has a
+    // canonical JSON form (planning made it through one) and is bounded by the read's node and text limits.
+    private static byte[] MeaningOf(VersionPlan plan) => SHA256.HashData(OpenEhrJson.SerializeToUtf8Bytes(plan.Data!));
 }
