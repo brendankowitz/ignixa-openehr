@@ -571,9 +571,14 @@ reader's limits.
 Work is charged before it is done: one unit per property, item, token, segment, suffix, template step, lookup,
 occurrence, attribute, default target, term row, issue and emitted field, plus one per KiB of every text or byte scan,
 hash, comparison or copy. Sizes are checked on borrowed spans before a key or value is decoded or copied; an index is
-checked before it is accumulated; output is bounded token by token. Bound the request body and JSON depth before
+checked before it is accumulated. The RM depth of a read counts every object a field reaches, its value sub-path
+included (each thumbnail, range, bound or mapping is one more level), as the writer's graph walk does. Output is
+bounded token by token: a string whose least encoded size (one byte per UTF-16 unit) does not fit the rest of the
+document is refused unwritten, and a long string is written in bounded segments, so a small `MaxOutputBytes` never
+lets the JSON writer reserve the worst-case escaped size of a huge token. Bound the request body and JSON depth before
 `JsonDocument.Parse`: the DOM is the caller's. `Limits/` in the test project pins every limit at its measured need and
-one below, and the allocation of hostile inputs.
+one below (index 0, a finite template maximum and the 256 ceiling included), the allocation of hostile inputs at size
+n and 2n, and the absence of input text from every error channel.
 
 ### Diagnostics
 

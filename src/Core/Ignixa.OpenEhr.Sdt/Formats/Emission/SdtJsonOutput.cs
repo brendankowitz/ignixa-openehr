@@ -26,8 +26,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 /// <see cref="SdtFormatOptions.MaxInputBytes"/>);
 /// property visits and leaves (<c>key-limit</c>, counted before anything is written); each key's equivalent full length
 /// (<c>key-length-limit</c>), segments (<c>segment-limit</c>) and indices (<c>index-limit</c>); each STRUCTURED container's
-/// depth (<c>depth-limit</c>); each value's encoded size, a string's lower bound before it is written and every value's
-/// exact size once it is (<c>value-limit</c>); and each fragment's nesting and array lengths, scanned from its written
+/// depth (<c>depth-limit</c>); each value's encoded size, a string's lower bound before it is written (against the value
+/// limit and against what the document may still hold) and every value's exact size once it is (<c>value-limit</c>);
+/// and each fragment's nesting and array lengths, scanned from its written
 /// bytes (<c>depth-limit</c>, <c>array-limit</c>). Nothing written is returned on a refusal.
 /// </remarks>
 internal static class SdtJsonOutput
@@ -41,12 +42,13 @@ internal static class SdtJsonOutput
         // Generous enough for a fragment the serializer itself bounds; the output's own depth is checked against MaxDepth.
         int depth = ledger.Options.MaxDepth * 2 + SdtFormatOptions.MaxNestingCeiling + 4;
         // The whole document is bounded by what the reader would accept as input as well as by the output limit.
-        var buffer = new BoundedBufferWriter(Math.Min(ledger.Options.MaxOutputBytes, ledger.Options.MaxInputBytes));
+        int outputLimit = Math.Min(ledger.Options.MaxOutputBytes, ledger.Options.MaxInputBytes);
+        var buffer = new BoundedBufferWriter(outputLimit);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = depth, SkipValidation = false }))
             {
-                var sink = new Sink(writer, buffer, ledger);
+                var sink = new Sink(writer, buffer, ledger, outputLimit);
                 if (shape == SdtShape.Flat)
                 {
                     Flat(sink, emission, root);
@@ -188,9 +190,12 @@ internal static class SdtJsonOutput
     }
 
     /// <summary>The writer, its buffer and the read-side limits every part is checked against before it is written.</summary>
-    private sealed class Sink(Utf8JsonWriter writer, BoundedBufferWriter buffer, SdtLedger ledger)
+    private sealed class Sink(Utf8JsonWriter writer, BoundedBufferWriter buffer, SdtLedger ledger, int outputLimit)
     {
         private const int Quotes = 2;
+
+        // UTF-16 units of one string segment: its escape scratch and buffer request stay a few tens of KiB.
+        private const int StringSegment = 4096;
 
         // An unindexed STRUCTURED segment's one item is read at array position 0, spelled ":0" in the equivalent key.
         private const int ImpliedIndexLength = 2;
@@ -275,9 +280,10 @@ internal static class SdtJsonOutput
         public void Value(SdtEmittedField field)
         {
             SdtValueToken value = field.Value;
-            if (value.Kind == SdtValueTokenKind.String && (long)value.Text!.Length + Quotes > Options.MaxValueBytes)
+            if (value.Kind == SdtValueTokenKind.String)
             {
-                throw SdtLedger.Exceeded(SdtIssueCodes.ValueLimit, ordinal: null);
+                String(value.Text!);
+                return;
             }
 
             if (value.Kind != SdtValueTokenKind.Fragment)
@@ -304,6 +310,49 @@ internal static class SdtJsonOutput
             {
                 throw SdtLedger.Exceeded(SdtIssueCodes.ValueLimit, ordinal: null);
             }
+        }
+
+        /// <summary>
+        /// Writes a string value. Its least encoded size (one byte per UTF-16 unit, and the quotes) must fit both the value
+        /// limit and what the document may still hold, or it is refused unwritten (<c>value-limit</c>, then
+        /// <c>output-limit</c>). A long string is written in bounded segments, never split inside a surrogate pair:
+        /// <see cref="Utf8JsonWriter"/> sizes its escape scratch and its buffer request for a whole token at the worst-case
+        /// expansion (about 18 bytes per unit), which would allocate far beyond a small output limit before the buffer
+        /// refuses the bytes.
+        /// </summary>
+        private void String(string text)
+        {
+            if ((long)text.Length + Quotes > Options.MaxValueBytes)
+            {
+                throw SdtLedger.Exceeded(SdtIssueCodes.ValueLimit, ordinal: null);
+            }
+
+            long start = Writer.BytesCommitted + Writer.BytesPending;
+            if (start + text.Length + Quotes > outputLimit)
+            {
+                throw SdtLedger.Exceeded(SdtIssueCodes.OutputLimit, ordinal: null);
+            }
+
+            if (text.Length <= StringSegment)
+            {
+                Writer.WriteStringValue(text);
+            }
+            else
+            {
+                for (int offset = 0; offset < text.Length;)
+                {
+                    int length = Math.Min(StringSegment, text.Length - offset);
+                    if (offset + length < text.Length && char.IsHighSurrogate(text[offset + length - 1]))
+                    {
+                        length--;
+                    }
+
+                    Writer.WriteStringValueSegment(text.AsSpan(offset, length), isFinalSegment: offset + length == text.Length);
+                    offset += length;
+                }
+            }
+
+            CheckValueBytes(Writer.BytesCommitted + Writer.BytesPending - start);
         }
 
         /// <summary>
