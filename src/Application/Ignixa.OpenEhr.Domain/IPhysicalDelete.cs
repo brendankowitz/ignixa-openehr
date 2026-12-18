@@ -57,11 +57,18 @@ namespace Ignixa.OpenEhr.Domain;
 /// remove (any EHR's for a composition purge, another EHR's for an EHR purge). Pending and Failed receipts are neither
 /// candidates nor owners and leave no version digest. A source ingested without a version id has no receipt (every
 /// receipt key names a version) and so no association: only the resource rule applies to it, as a Patient through a
-/// subject link. Exactly then: a resource digest is never written while its source keeps an owner at purge time (and is
-/// never removed), so it never refuses a source whose data survives; a version digest refuses that version only, never
-/// the source's surviving versions (their receipts still replay) nor a new version; data that has no receipt or
-/// association leaves no digest. <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
-/// <see cref="IsSourceTombstonedAsync"/> the resource digest only./// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
+/// subject link. The guarantee is exactly this: no resource digest is written while, at purge time, one of those owners
+/// survives (an association, a committed receipt or, for a Patient, a subject link the purge does not remove). Surviving
+/// data without such an owner does not hold its source back: when one contribution under one receipt created two
+/// compositions and one of them is purged, the receipt goes with the trimmed contribution, so the source is tombstoned
+/// although the other composition survives (its data stays; a re-ingest of the source is what is refused). An owner
+/// created after the purge does not lift a digest: digests are never removed. A version digest refuses that version
+/// only, never the source's surviving versions (their receipts still replay) nor a new version; data that has no receipt
+/// or association leaves no digest. <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
+/// <see cref="IsSourceTombstonedAsync"/> the resource digest only.
+/// </para>
+/// <para>
+/// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
 /// target is looked at, as the one key all the purge's digests are made with (<see cref="ISourceKeyDigester.CurrentKeyId"/>),
 /// and throws <see cref="PurgeKeyUnavailableException"/> without one, or when that key is withdrawn before the digests
 /// are made; nothing changes either way.

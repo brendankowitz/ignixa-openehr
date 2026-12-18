@@ -507,14 +507,19 @@ No clinical content, no raw source identifier.
 
 Pending and Failed receipts are neither candidates nor owners and leave no version digest; a source ingested without a
 version id has no receipt, so only the resource rule applies to it (as a Patient through a subject link). The guarantees,
-exactly: a resource digest is never written while its source keeps an owner at purge time, so it never refuses a source
-whose data survives (erasing one EHR never stops ingestion of a source another EHR still holds); a version digest
+exactly: no resource digest is written while, at purge time, an association, a committed receipt or (for a Patient) a
+subject link of the source survives the purge, so erasing one EHR never stops ingestion of a source another EHR still
+holds through one of them. Surviving data without such an owner does not hold its source back: when one contribution
+under one receipt created two compositions and one is purged, that receipt goes with the trimmed contribution, so the
+source is tombstoned although the other composition survives (its data stays; only a re-ingest of the source is
+refused). An owner created after the purge does not lift a digest (digests are never removed). A version digest
 refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; data written
 without a receipt or association (through the openEHR API) leaves no digest. `IPhysicalDelete.IsSourceVersionTombstonedAsync`
 matches either kind for a source version and is the check FHIR ingestion makes (`IsSourceTombstonedAsync` matches the
 resource digest alone). That check in the ingestion paths is a separate change; until it lands, nothing refuses a
 re-ingest, and a re-ingest of an erased source that creates new objects (new uids) is not prevented (the reserved ids
 stop only the purged EHR id and object uids from being created again).
+
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
 tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,

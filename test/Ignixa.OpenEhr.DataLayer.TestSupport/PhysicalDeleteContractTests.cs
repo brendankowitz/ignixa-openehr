@@ -159,7 +159,10 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         (await stores.Ingestion.GetReceiptAsync(Tenant1, shared, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldBe(kept);
 
-        // The erased sources are tombstoned although no association named them; the untouched one is not.
+        // The erased sources are tombstoned although no association named them; the untouched one is not. The shared
+        // source is tombstoned although the other composition its contribution created survives: its only receipt went
+        // with the trimmed contribution, so nothing owns it at purge time.
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, other, CancellationToken.None)).Count.ShouldBe(2);
         purged.Tombstone.SourceKeys.Count.ShouldBe(2);
         IPhysicalDelete purge = Purge(stores);
         (await purge.IsSourceTombstonedAsync(Tenant1, whole.Resource, CancellationToken.None)).ShouldBeTrue();

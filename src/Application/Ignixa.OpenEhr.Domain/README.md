@@ -110,8 +110,12 @@ every other EHR's data.
 
 Pending and Failed receipts are neither candidates nor owners, and leave no version digest. A source ingested without a
 version id has no receipt (every receipt key names a version) and so no association: no version digest arises from it,
-and only the resource rule applies, as a Patient through a subject link. So, exactly: a resource digest is never written
-while the source keeps an owner at purge time, and never removed; a version digest refuses only that version, never the
+and only the resource rule applies, as a Patient through a subject link. So, exactly: no resource digest is written while, at
+purge time, an association, a committed receipt or (for a Patient) a subject link of the source survives the purge; and
+none is ever removed, so an owner created later does not lift it. Surviving data without such an owner does not hold its
+source back: when one contribution under one receipt created two compositions and one is purged, the receipt goes with
+the trimmed contribution, so the source is tombstoned although the other composition survives (its data stays; only a
+re-ingest of the source is refused). A version digest refuses only that version, never the
 source's surviving versions (their receipts still replay) or a new version; data with no receipt or association
 (written through the openEHR API) leaves no digest at all.
 
