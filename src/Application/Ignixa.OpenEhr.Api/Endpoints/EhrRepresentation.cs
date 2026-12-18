@@ -4,8 +4,11 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Buffers;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Application.Ehrs;
@@ -16,10 +19,11 @@ using Microsoft.AspNetCore.Http;
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
-/// The EHR resource answer: the spec's resource (<see cref="OpenEhrRmResources.Ehr"/>) or, with
-/// <see cref="OpenEhrCompatibilityOptions.EmbedEhrStatusInEhr"/>, the same resource with the current EHR_STATUS in place of
-/// its <c>ehr_status</c> OBJECT_REF. The generated RM <see cref="Ehr"/> types <c>ehr_status</c> as an OBJECT_REF, so the
-/// embedded form is composed as JSON.
+/// The EHR resource answer, in the representation the request prefers (<see cref="OpenEhrRmContent"/>): the spec's resource
+/// (<see cref="OpenEhrRmResources.Ehr"/>) or, with <see cref="OpenEhrCompatibilityOptions.EmbedEhrStatusInEhr"/>, the same
+/// resource with the current EHR_STATUS in place of its <c>ehr_status</c> OBJECT_REF. The generated RM <see cref="Ehr"/> types
+/// <c>ehr_status</c> as an OBJECT_REF, so the embedded form is composed: as JSON, or as XML whose <c>ehr_status</c> element
+/// carries <c>xsi:type="EHR_STATUS"</c>, which the XSD's OBJECT_REF does not admit. Neither form has <c>ehr_access</c>.
 /// </summary>
 internal static class EhrRepresentation
 {
@@ -28,17 +32,63 @@ internal static class EhrRepresentation
     // OpenEhrJson's own escaping, so the composed body writes every string as the spec resource does.
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>A response with <paramref name="statusCode"/> whose body is the EHR resource of <paramref name="ehr"/>.</summary>
+    // OpenEhrXml's own output settings, so the composed document is written as the spec resource is.
+    private static readonly XmlWriterSettings XmlSettings = new()
+    {
+        Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        Indent = false,
+        NewLineHandling = NewLineHandling.Entitize,
+    };
+
+    /// <summary>
+    /// A response with <paramref name="statusCode"/> whose body is the EHR resource of <paramref name="ehr"/>; an embedded
+    /// status canonical XML cannot carry is answered as <see cref="OpenEhrRmContent"/> answers any such content, with
+    /// <paramref name="committed"/> the minimal answer of a committed write.
+    /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The status is to be embedded and the latest EHR_STATUS version holds no EHR_STATUS: the store is inconsistent.
     /// </exception>
-    public static IResult Result(EhrView ehr, OpenEhrCompatibilityOptions compatibility, int statusCode = StatusCodes.Status200OK)
+    public static IResult Result(
+        HttpContext context, EhrView ehr, OpenEhrCompatibilityOptions compatibility, int statusCode = StatusCodes.Status200OK, IResult? committed = null)
     {
         Ehr resource = OpenEhrRmResources.Ehr(ehr);
+        if (!compatibility.EmbedEhrStatusInEhr)
+        {
+            return OpenEhrRmContent.Result(context, resource, statusCode, committed);
+        }
 
-        return compatibility.EmbedEhrStatusInEhr
-            ? new OpenEhrBytesResult(WithEmbeddedStatus(resource, CurrentStatus(ehr)), OpenEhrJsonContent.ContentType, statusCode)
-            : OpenEhrJsonContent.Result(resource, statusCode);
+        EhrStatus status = CurrentStatus(ehr);
+
+        return OpenEhrRmContent.Result(
+            context, statusCode, () => WithEmbeddedStatus(resource, status), ns => WithEmbeddedStatus(resource, status, ns), committed);
+    }
+
+    // The spec document with the ehr_status element's content replaced by the status's root element: its XML attributes
+    // (xsi:type and archetype_node_id; the namespace declarations are the EHR root's too) and its children. Whitespace is
+    // preserved because RM strings are written as held.
+    private static byte[] WithEmbeddedStatus(Ehr resource, EhrStatus status, OpenEhrXmlNamespace ns)
+    {
+        XDocument spec = Load(OpenEhrXml.SerializeToUtf8Bytes(resource, ns));
+        XElement source = Load(OpenEhrXml.SerializeToUtf8Bytes(status, ns)).Root!;
+        XElement target = spec.Root!.Element(source.Name.Namespace + EhrStatusProperty)
+            ?? throw new InvalidOperationException("The EHR resource has no ehr_status element.");
+        target.ReplaceAll(source.Attributes().Where(attribute => !attribute.IsNamespaceDeclaration), source.Nodes());
+
+        using MemoryStream buffer = new();
+        using (XmlWriter writer = XmlWriter.Create(buffer, XmlSettings))
+        {
+            spec.Save(writer);
+        }
+
+        return buffer.ToArray();
+    }
+
+    // The document is this server's own serializer output, so it is trusted and has no DTD.
+    private static XDocument Load(byte[] xml)
+    {
+        using MemoryStream stream = new(xml, writable: false);
+
+        return XDocument.Load(stream, LoadOptions.PreserveWhitespace);
     }
 
     // The spec resource rewritten property by property, so every other property keeps its value and its place.

@@ -54,6 +54,8 @@ public static class OpenEhrApiServiceCollectionExtensions
         services.AddSingleton<IConfigureOptions<OpenEhrAqlOptions>>(new OpenEhrAqlOptionsSetup(configuration));
         services.AddOptions<OpenEhrCompatibilityOptions>().ValidateOnStart();
         services.AddSingleton<IConfigureOptions<OpenEhrCompatibilityOptions>>(new OpenEhrCompatibilityOptionsSetup(configuration));
+        services.AddOptions<OpenEhrCanonicalXmlOptions>().ValidateOnStart();
+        services.AddSingleton<IConfigureOptions<OpenEhrCanonicalXmlOptions>>(new OpenEhrCanonicalXmlOptionsSetup(configuration));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrTenancyOptions>, OpenEhrTenancyOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrAuthenticationOptions>, OpenEhrAuthenticationOptionsValidator>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<OpenEhrApiOptions>, OpenEhrApiOptionsValidator>());

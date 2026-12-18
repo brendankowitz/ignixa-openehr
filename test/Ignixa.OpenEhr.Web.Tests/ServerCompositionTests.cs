@@ -6,8 +6,10 @@
 using System.Globalization;
 using System.Net;
 using System.Reflection;
+using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -230,6 +232,52 @@ public sealed class ServerCompositionTests
         }
     }
 
+    // The canonical XML options are read setting by setting under OpenEhr:Api, so an option added to them without a
+    // setting there could not be configured at all. Every public settable property is configured here with a value other
+    // than its default and must reach the bound instance.
+    [Fact]
+    public async Task GivenEveryPublicSettableCanonicalXmlOption_WhenConfigured_ThenTheSetupBindsEachOne()
+    {
+        var defaults = new OpenEhrCanonicalXmlOptions();
+        await using WebFactory factory = new();
+        List<(PropertyInfo Property, Action<object?> Check)> checks = [];
+        foreach (PropertyInfo property in typeof(OpenEhrCanonicalXmlOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            string key = $"OpenEhr:Api:{property.Name}";
+            bool settable = property.SetMethod?.IsPublic == true;
+            if (settable && property.PropertyType == typeof(OpenEhrXmlNamespace))
+            {
+                OpenEhrXmlNamespace value = Enum.GetValues<OpenEhrXmlNamespace>().First(candidate => !candidate.Equals(property.GetValue(defaults)));
+                factory.WithSetting(key, value.ToString());
+                checks.Add((property, bound => bound.ShouldBe(value)));
+            }
+            else if (settable || IsCollection(property.PropertyType))
+            {
+                Assert.Fail($"{property.Name} ({property.PropertyType}) has no guard value: bind it in OpenEhrCanonicalXmlOptionsSetup and add its type here.");
+            }
+        }
+
+        using HttpClient client = factory.CreateClient();
+        OpenEhrCanonicalXmlOptions bound = factory.Services.GetRequiredService<IOptions<OpenEhrCanonicalXmlOptions>>().Value;
+
+        checks.Select(check => check.Property.Name).ShouldBe([nameof(OpenEhrCanonicalXmlOptions.CanonicalXmlNamespace)]);
+        foreach ((PropertyInfo property, Action<object?> check) in checks)
+        {
+            check(property.GetValue(bound));
+        }
+    }
+
+    [Fact]
+    public void GivenACanonicalXmlNamespaceThatIsNotV1OrV2_WhenHostStarts_ThenFailsNamingTheSettingButNotTheValue()
+    {
+        using WebFactory factory = new WebFactory().WithSetting("OpenEhr:Api:CanonicalXmlNamespace", "Zq7Secret");
+
+        string failure = factory.StartupFailure();
+
+        failure.ShouldContain("OptionsValidationException");
+        failure.ShouldContain("OpenEhr:Api:CanonicalXmlNamespace must be V1 or V2.");
+        failure.ShouldNotContain("Zq7Secret");
+    }
     // A system id is stamped into every version uid and audit the tenant writes, so it is bounded: 255 characters, more
     // than any DNS name (253) or practical OID. The failure names the key, never the value.
     [Theory]
