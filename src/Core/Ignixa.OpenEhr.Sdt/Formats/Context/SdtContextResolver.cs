@@ -87,7 +87,7 @@ internal sealed class SdtContextResolver
         foreach ((string _, int ordinal) in _fields.Unused())
         {
             _ledger.ChargeWork(1);
-            _warnings.Add(new SdtIssue(SdtIssueCodes.RootPath, SdtIssueCodes.ContextUnused, SdtIssueCodes.ContextUnusedMessage, SdtIssueSeverity.Warning, FieldOrdinal: ordinal));
+            Record(new SdtIssue(SdtIssueCodes.RootPath, SdtIssueCodes.ContextUnused, SdtIssueCodes.ContextUnusedMessage, SdtIssueSeverity.Warning, FieldOrdinal: ordinal));
         }
 
         ImmutableArray<SdtContextDefault> created = _values.Links is { } links
@@ -482,8 +482,23 @@ internal sealed class SdtContextResolver
         _ledger.ChargeWork(1);
         if (_warned.Add((code, targetClass)))
         {
-            _warnings.Add(new SdtIssue(path, code, message, SdtIssueSeverity.Warning, FieldOrdinal: ordinal));
+            Record(new SdtIssue(path, code, message, SdtIssueSeverity.Warning, FieldOrdinal: ordinal));
         }
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="warning"/> within the issue budget: <see cref="SdtFormatOptions.MaxIssues"/> counts the slot
+    /// reserved for the final <c>diagnostic-limit</c> refusal, so the plan holds at most one warning fewer and the next
+    /// one refuses the operation. Warnings the materializer appends later share the same budget.
+    /// </summary>
+    private void Record(SdtIssue warning)
+    {
+        if (_warnings.Count >= _ledger.Options.MaxIssues - 1)
+        {
+            throw SdtLedger.Exceeded(SdtIssueCodes.DiagnosticLimit, ordinal: null);
+        }
+
+        _warnings.Add(warning);
     }
 
     /// <summary>The operation's clock snapshot, read once on first need: UTC, invariant ISO 8601 with <c>Z</c>.</summary>

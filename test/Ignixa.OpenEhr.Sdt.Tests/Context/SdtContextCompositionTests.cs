@@ -384,6 +384,22 @@ public class SdtContextCompositionTests
         Render(plan.UnusedReferenceWarnings()).ShouldBe(["context-unused / 5"]);
     }
 
+    [Fact]
+    public void GivenThreeWarnings_WhenResolvedWithRoomForThemAndTheReservedSlotOrOneLess_ThenOnlyTheSmallerIsRefusedWithDiagnosticLimit()
+    {
+        string flat = $$"""{ {{Base}}, "ctx/history_origin": "2021-01-01T00:00:00Z", "ctx/instruction_narrative": "n", "ctx/activity_timing": "R4/2022-01-31T10:00:00+01:00/P3M", "ctx/time": "{{Time}}", {{ActionField}} }""";
+
+        Resolve(Action, flat, new SdtFormatOptions { MaxIssues = 4 }).Warnings.ShouldBe(["context-unused / 3", "context-unused / 4", "context-unused / 5"]);
+        Resolve(Action, flat, new SdtFormatOptions { MaxIssues = 3 }).Refused().ShouldBe(Issue("diagnostic-limit", "Format limit exceeded.", kind: SdtIssueKind.Limit));
+    }
+
+    [Fact]
+    public void GivenTheSmallestIssueBudget_WhenResolved_ThenAnyWarningIsRefusedAndNoneIsAccepted()
+    {
+        Resolve(Action, $$"""{ {{Base}}, "ctx/time": "{{Time}}", {{ActionField}} }""", new SdtFormatOptions { MaxIssues = 1 }).Warnings.ShouldBeEmpty();
+        Resolve(Action, $$"""{ {{Base}}, {{ActionField}} }""", new SdtFormatOptions { MaxIssues = 1 }).Refused()
+            .ShouldBe(Issue("diagnostic-limit", "Format limit exceeded.", kind: SdtIssueKind.Limit));
+    }
     private static string[] Render(IEnumerable<SdtIssue> warnings) =>
         [.. warnings.Select(warning => $"{warning.Code} {warning.Path} {warning.FieldOrdinal?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-"}")];
     private static string Local(string display, string code) =>

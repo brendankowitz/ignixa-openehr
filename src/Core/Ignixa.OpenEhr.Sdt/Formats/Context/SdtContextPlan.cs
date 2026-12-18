@@ -70,7 +70,10 @@ internal sealed class SdtContextPlan
     /// <summary>Gets the defaults of a locatable the materializer creates that no field stages (a required hidden level): the context links.</summary>
     public ImmutableArray<SdtContextDefault> CreatedLocatableDefaults { get; }
 
-    /// <summary>Gets the warnings, coalesced by code and target class, in document order.</summary>
+    /// <summary>
+    /// Gets the warnings, coalesced by code and target class, in document order: at most
+    /// <see cref="SdtFormatOptions.MaxIssues"/> − 1, as one more refuses the operation with <c>diagnostic-limit</c>.
+    /// </summary>
     public ImmutableArray<SdtIssue> Warnings { get; }
 
     /// <summary>Returns the defaults of <paramref name="target"/>; empty when it takes none.</summary>
