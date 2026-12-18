@@ -5,9 +5,12 @@
 
 using System.Text;
 using System.Xml.Linq;
+using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 using Microsoft.Data.SqlClient;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
@@ -23,7 +26,7 @@ public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases datab
     public async Task GivenLegacyHistoryWithoutATemplateRow_WhenMigrated_ThenTheLiteralIdStillBlocksRemoval()
     {
         string database = await CreateLegacyDatabaseAsync();
-        string id = new string('x', 4100) + "\U0001f600 ";
+        string id = new string('x', 4100) + "\"\\\t\U0001f600 ";
         await SeedHistoryAsync(database, id);
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
@@ -69,20 +72,27 @@ public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases datab
         }
     }
 
-    [SqlServerFact]
-    public async Task GivenInvalidStoredUtf16_WhenMigrated_ThenNoSchemaOrLedgerChangeCommits()
+    [SqlServerTheory]
+    [InlineData("FFFE0D000A0000D84100")] // Lone high surrogate before A.
+    [InlineData("FFFE0D000A00410000DC")] // Lone low surrogate after A.
+    public async Task GivenInvalidStoredUtf16_WhenMigrated_ThenNoSchemaOrLedgerChangeCommits(string invalidHex)
     {
         string database = await CreateLegacyDatabaseAsync();
+        const string ledgerSql =
+            "SELECT CONCAT(Version, N':', Name, N':', CONVERT(nvarchar(40), AppliedAtUtc, 126)) FROM dbo.SchemaVersion ORDER BY Version;";
+        IReadOnlyList<string> before = await TestSql.StringsAsync(database, ledgerSql);
         await SeedLegacyTemplateAsync(database, "bad", "valid before corruption");
-        await TestSql.ExecuteAsync(database, "UPDATE dbo.Template SET OptXml = CONVERT(nvarchar(max), 0xFFFE0D000A0000D8410000DC);");
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.Template SET OptXml = CONVERT(nvarchar(max), @invalidUtf16);",
+            ("@invalidUtf16", Convert.FromHexString(invalidHex)));
 
         SqlException error = await Should.ThrowAsync<SqlException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
 
         error.Number.ShouldBe(51005);
-        (await TestSql.ScalarAsync<int>(database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(PreviousVersion);
+        (await TestSql.StringsAsync(database, ledgerSql)).ShouldBe(before);
         (await TestSql.ScalarAsync<int>(database, "SELECT IIF(COL_LENGTH('dbo.Template', 'Revision') IS NULL, 0, 1);")).ShouldBe(0);
         (await TestSql.ScalarAsync<string>(database, "SELECT CONVERT(varchar(max), CONVERT(varbinary(max), OptXml), 2) FROM dbo.Template;"))
-            .ShouldBe("FFFE0D000A0000D8410000DC");
+            .ShouldBe(invalidHex);
     }
 
     [SqlServerFact]
@@ -150,28 +160,52 @@ public sealed class SqlServerTemplateMigrationTests(SqlServerTestDatabases datab
             ("@id", id),
             ("@text", text));
 
-    private static Task SeedHistoryAsync(string database, string id) =>
-        TestSql.ExecuteAsync(
+    private static Task SeedHistoryAsync(string database, string id)
+    {
+        var ehr = Guid.NewGuid();
+        var composition = Guid.NewGuid();
+        var status = Guid.NewGuid();
+        VersionWrite first = OpenEhrTestWrites.CreateCompositionVersion(composition, OpenEhrTestRm.At(1), templateId: id);
+        VersionWrite second = OpenEhrTestWrites.UpdateCompositionVersion(composition, 2, OpenEhrTestRm.At(2), templateId: "different");
+        EhrStatus statusData = OpenEhrTestRm.EhrStatus();
+        statusData.Uid = OpenEhrTestRm.VersionId(status, 1);
+        statusData.ArchetypeDetails = new Archetyped
+        {
+            ArchetypeId = new ArchetypeId { Value = statusData.ArchetypeNodeId },
+            TemplateId = new TemplateId { Value = "not-a-composition" },
+            RmVersion = "1.1.0",
+        };
+
+        // Use the writer's canonical serialization but seed the version-4 rows directly. Future writers will
+        // require DomainPorts at commit time, so this fixture must not call them against a pre-upgrade schema.
+        return TestSql.ExecuteAsync(
             database,
             """
-            DECLARE @ehr uniqueidentifier = NEWID(), @composition uniqueidentifier = NEWID(),
-                @status uniqueidentifier = NEWID(), @contribution uniqueidentifier = NEWID(),
-                @now datetime2 = SYSUTCDATETIME();
-            INSERT dbo.Ehr VALUES (1, @ehr, N'test.system', @now, @status);
+            DECLARE @contribution uniqueidentifier = NEWID(), @now datetime2 = SYSUTCDATETIME();
+            INSERT dbo.Ehr VALUES (1, @ehr, @systemId, @now, @status);
             INSERT dbo.VersionedObject VALUES (1, @ehr, @composition, 1, @now), (1, @ehr, @status, 2, @now);
             INSERT dbo.Contribution VALUES (1, @ehr, @contribution, N'{}', @now);
-            DECLARE @object nvarchar(max) = N'{"archetype_details":{"template_id":{"value":""}}}';
             INSERT dbo.ObjectVersion
-            SELECT 1, @ehr, v.ObjectUid, v.Trunk, CONCAT(v.ObjectUid, N'::test.system::', v.Trunk),
-                NULL, @contribution, v.Ordinal, N'{}', N'532', @now, v.Payload, v.IsLatest
+            SELECT 1, @ehr, v.ObjectUid, v.Trunk, CONCAT(v.ObjectUid, N'::', @systemId, N'::', v.Trunk),
+                CASE WHEN v.Trunk > 1 THEN CONCAT(v.ObjectUid, N'::', @systemId, N'::', v.Trunk - 1) END,
+                @contribution, v.Ordinal, N'{}', v.LifecycleState, @now, v.Payload, v.IsLatest
             FROM (VALUES
-                (@composition, 1, 0, JSON_MODIFY(@object, '$.archetype_details.template_id.value', @id), 0),
-                (@composition, 2, 1, JSON_MODIFY(@object, '$.archetype_details.template_id.value', N'different'), 0),
-                (@composition, 3, 2, NULL, 1),
-                (@status, 1, 3, JSON_MODIFY(@object, '$.archetype_details.template_id.value', N'not-a-composition'), 1)
-            ) v(ObjectUid, Trunk, Ordinal, Payload, IsLatest);
+                (@composition, 1, 0, @firstPayload, 0, @complete),
+                (@composition, 2, 1, @secondPayload, 0, @complete),
+                (@composition, 3, 2, NULL, 1, @deleted),
+                (@status, 1, 3, @statusPayload, 1, @complete)
+            ) v(ObjectUid, Trunk, Ordinal, Payload, IsLatest, LifecycleState);
             """,
-            ("@id", id));
+            ("@ehr", ehr),
+            ("@composition", composition),
+            ("@status", status),
+            ("@systemId", OpenEhrTestRm.SystemId),
+            ("@firstPayload", OpenEhrJson.Serialize(first.Data!)),
+            ("@secondPayload", OpenEhrJson.Serialize(second.Data!)),
+            ("@statusPayload", OpenEhrJson.Serialize(statusData)),
+            ("@complete", OpenEhrTerms.Complete),
+            ("@deleted", OpenEhrTerms.LifecycleDeleted));
+    }
 
     private static string AllUnicodeScalars()
     {

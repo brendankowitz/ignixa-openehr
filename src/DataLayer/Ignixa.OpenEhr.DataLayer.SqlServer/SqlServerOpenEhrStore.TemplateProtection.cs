@@ -5,6 +5,7 @@
 
 using System.Buffers.Binary;
 using System.Data;
+using System.Text;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
@@ -102,7 +103,6 @@ public sealed partial class SqlServerOpenEhrStore
             }
         }
 
-        byte[][] revisions = [.. records.Select(record => GetTemplateRevisionBytes(record.OptXml))];
         byte[] ownerId = EncodeProtectionOwner(owner);
         return await RunInTemplateProtectionTransactionAsync(
             tenantId,
@@ -116,11 +116,10 @@ public sealed partial class SqlServerOpenEhrStore
                     long key;
                     if (stored is not { } current)
                     {
-                        key = await InsertTemplateAsync(transaction, tenantId, records[i], revisions[i], ct)
-                            ?? throw new InvalidOperationException("The template appeared during provisioning.");
+                        key = await InsertTemplateAsync(transaction, tenantId, records[i], ct);
                         outcomes.Add(TemplateProvisionOutcome.Added);
                     }
-                    else if (current.Revision.AsSpan().SequenceEqual(revisions[i]))
+                    else if (MatchesProvisionRevision(records[i].OptXml, current.Revision))
                     {
                         key = current.Key;
                         outcomes.Add(TemplateProvisionOutcome.Existing);
@@ -140,6 +139,20 @@ public sealed partial class SqlServerOpenEhrStore
                 return new TemplateProvisionResult(outcomes);
             },
             cancellationToken);
+    }
+
+    private static bool MatchesProvisionRevision(string optXml, byte[] storedRevision)
+    {
+        try
+        {
+            return storedRevision.AsSpan().SequenceEqual(GetTemplateRevisionBytes(optXml));
+        }
+        catch (EncoderFallbackException)
+        {
+            // An unencodable candidate cannot match an existing revision. It is not being stored, so this
+            // outcome does not invalidate the other reservations. Insertion still requires strict encoding.
+            return false;
+        }
     }
 
     // Later authority binding belongs here, for both mutations. The work (including reservation reads) must still

@@ -20,17 +20,13 @@ public sealed partial class SqlServerOpenEhrStore
             AND TemplateId = @templateId AND DATALENGTH(TemplateId) = DATALENGTH(@templateId)
         """;
 
-    // Template ids carry no unique index (nvarchar(max) cannot be a key), so the check and the insert run under the
-    // tenant write lock taken by RunInWriteTransactionAsync.
-    private const string AddTemplateSql =
+    // Both callers check the full id under the tenant write lock before inserting. The unbounded id cannot be
+    // a unique index key, and a duplicate Add must return before looking at the discarded OPT.
+    private const string InsertTemplateSql =
         """
-        IF NOT EXISTS (SELECT 1 FROM dbo.Template WHERE TenantId = @tenantId AND
-        """ + " " + TemplateIdMatches +
-        """
-        )
-            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp, Revision)
-            OUTPUT inserted.TemplateKey
-            VALUES (@tenantId, @templateId, @optXml, @concept, @archetypeId, @createdTimestamp, @revision);
+        INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp, Revision)
+        OUTPUT inserted.TemplateKey
+        VALUES (@tenantId, @templateId, @optXml, @concept, @archetypeId, @createdTimestamp, @revision);
         """;
 
     private const string SelectTemplateColumns =
@@ -53,20 +49,29 @@ public sealed partial class SqlServerOpenEhrStore
     public async Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(templateRecord);
-        byte[] revision = GetTemplateRevisionBytes(templateRecord.OptXml);
         return await RunInWriteTransactionAsync(
             tenantId,
-            async (transaction, ct) => await InsertTemplateAsync(transaction, tenantId, templateRecord, revision, ct) is not null,
+            async (transaction, ct) =>
+            {
+                if (await ReadTemplateRevisionAsync(transaction, tenantId, templateRecord.TemplateId, ct) is not null)
+                {
+                    return false;
+                }
+
+                await InsertTemplateAsync(transaction, tenantId, templateRecord, ct);
+                return true;
+            },
             cancellationToken);
     }
 
-    private static async Task<long?> InsertTemplateAsync(
-        SqlTransaction transaction, TenantId tenantId, TemplateRecord template, byte[] revision, CancellationToken cancellationToken)
+    private static async Task<long> InsertTemplateAsync(
+        SqlTransaction transaction, TenantId tenantId, TemplateRecord template, CancellationToken cancellationToken)
     {
+        byte[] revision = GetTemplateRevisionBytes(template.OptXml);
         await using SqlCommand command = CreateCommand(
-            transaction, tenantId, AddTemplateSql,
+            transaction, tenantId, InsertTemplateSql,
             [SqlParameters.NVarCharMax("@templateId", template.TemplateId), .. TemplatePayloadParameters(template, revision)]);
-        return (long?)await command.ExecuteScalarAsync(cancellationToken);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     private static byte[] GetTemplateRevisionBytes(string optXml) => Convert.FromHexString(TemplateRevision.Of(optXml).Value);
