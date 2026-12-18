@@ -21,14 +21,16 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
     private const string CommandBeforeEvent = "Microsoft.Data.SqlClient.WriteCommandBefore";
 
     private readonly string _database;
+    private readonly bool _disableFactWrites;
     private readonly ConcurrentQueue<(string Text, int Timeout)> _commands = new();
     private readonly ConcurrentQueue<object?[]> _parameterValues = new();
     private readonly ConcurrentBag<IDisposable> _subscriptions = [];
     private readonly IDisposable _allListeners;
 
-    private SqlCommandRecorder(string database)
+    private SqlCommandRecorder(string database, bool disableFactWrites)
     {
         _database = database;
+        _disableFactWrites = disableFactWrites;
         _allListeners = DiagnosticListener.AllListeners.Subscribe(this);
     }
 
@@ -42,8 +44,8 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
     public int CommandsBinding(object value) => _parameterValues.Count(values => values.Contains(value));
 
     /// <summary>Starts recording the commands run against the database <paramref name="connectionString"/> names.</summary>
-    public static SqlCommandRecorder Start(string connectionString) =>
-        new(new SqlConnectionStringBuilder(connectionString).InitialCatalog);
+    public static SqlCommandRecorder Start(string connectionString, bool disableFactWrites = false) =>
+        new(new SqlConnectionStringBuilder(connectionString).InitialCatalog, disableFactWrites);
 
     public void Dispose()
     {
@@ -70,6 +72,12 @@ internal sealed class SqlCommandRecorder : IObserver<DiagnosticListener>, IObser
         {
             _commands.Enqueue((command.CommandText, command.CommandTimeout));
             _parameterValues.Enqueue([.. command.Parameters.Cast<SqlParameter>().Select(p => p.Value)]);
+            // Benchmark control only: keep the production extraction, payload, transaction and round trip.
+            // Match the entire statement in this disposable database; never mark an unwritten version complete.
+            if (_disableFactWrites && command.CommandText == SqlNumericPathIndex.InsertSql)
+            {
+                command.CommandText = "RETURN;";
+            }
         }
     }
 

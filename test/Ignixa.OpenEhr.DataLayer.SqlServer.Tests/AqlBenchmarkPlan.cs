@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Xml.Linq;
@@ -13,61 +12,91 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
 /// <summary>
 /// The compiled SQL of an AQL query and the plan SQL Server ran for it, taken outside every timing: which operators read
-/// the Node table, by which seek keys, and how many rows they actually read. Diagnostic only; it never decides a verdict.
+/// the Node table, by which seek keys, and how many rows they actually read.
 /// </summary>
 /// <remarks>
 /// The actual plan comes from one extra execution with <c>SET STATISTICS XML ON</c>, the same compiled SQL and freshly bound
 /// parameters, read through a reader exactly as the executor reads it. SHOWPLAN_XML is not used: the executor runs
-/// parameterised SQL through sp_executesql, and SHOWPLAN returns nothing for that call. When the actual execution times out
-/// or returns no plan, the plan cache's estimated plan stands in, and the report labels it as compile-time estimates that
-/// say nothing about runtime.
+/// parameterised SQL through sp_executesql. The additional execution is not proof of which branch a sample took:
+/// for that we also check the last actual counters immediately after each indexed call, before another can replace them.
 /// </remarks>
 internal static class AqlBenchmarkPlan
 {
-    private const int MaxOperators = 80;
-    private const int NeedleLength = 400;
     private const string ShowplanColumn = "Microsoft SQL Server 2005 XML Showplan";
     private const string NodeTable = "[Node]";
     private static readonly XNamespace Plan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
-    /// <summary>The compiled SQL, then its actual plan or, failing that, its estimated plan, as report lines.</summary>
-    public static async Task<IReadOnlyList<string>> DescribeAsync(
-        string database, Func<CompiledAqlQuery> compile, TimeSpan commandTimeout, CancellationToken cancellationToken)
+    public static async Task<string> VerifyIndexedAsync(string database, CompiledAqlQuery compiled, int execution)
     {
-        CompiledAqlQuery forText = compile();
-        List<string> lines = ["  compiled SQL:", .. forText.Sql.Split('\n').Select(line => "    " + line.TrimEnd('\r'))];
-        try
+        compiled.JsonControl.ShouldNotBeNull();
+        // A fresh database, one worker, one exact statement. Fail closed on eviction/recompile or stale evidence.
+        const string Sql = """
+            SELECT s.execution_count, s.last_logical_reads, s.last_spills, CONVERT(nvarchar(max), p.query_plan)
+            FROM sys.dm_exec_query_stats s
+            CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
+            CROSS APPLY sys.dm_exec_query_plan_stats(s.plan_handle) p
+            WHERE p.dbid = DB_ID() AND RIGHT(t.text, LEN(@sql)) = @sql;
+            """;
+        var last = (await TestSql.QueryAsync(database, Sql,
+            r => (Executions: r.GetInt64(0), Reads: r.GetInt64(1), Spills: r.GetInt64(2), Xml: r.GetString(3)),
+            ("@sql", compiled.Sql))).Single();
+        last.Executions.ShouldBe((long)execution);
+        string proof = IndexedProof(XDocument.Parse(last.Xml));
+        return FormattableString.Invariant($"  execution={execution} logical reads={last.Reads} spilled pages={last.Spills} {proof}");
+    }
+
+    private static string IndexedProof(XDocument document)
+    {
+        XElement[] objects = [.. document.Descendants(Plan + "Object")];
+        XElement[] Counters(Func<XElement, bool> matches)
         {
-            IReadOnlyList<string>? actual = await ActualPlanAsync(database, compile(), commandTimeout, cancellationToken);
-            if (actual is not null)
+            XElement[] operators = [.. objects.Where(matches).Select(o => o.Ancestors(Plan + "RelOp").First())];
+            operators.ShouldNotBeEmpty();
+            return [.. operators.SelectMany(op =>
             {
-                lines.AddRange(actual);
-                return lines;
+                XElement[] threads = [.. op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread")];
+                threads.ShouldNotBeEmpty();
+                return threads;
+            })];
+        }
+
+        static long Executions(XElement[] counters) => counters.Sum(t => (long)t.Attribute("ActualExecutions")!);
+        XElement[] json = Counters(o => (string?)o.Attribute("Table") == NodeTable && (string?)o.Attribute("Alias") != "[shape]");
+        XElement[] openJson = Counters(o => ((string?)o.Attribute("Table"))?.Contains("OPENJSON", StringComparison.OrdinalIgnoreCase) == true);
+        if (Executions(json) != 0 || Executions(openJson) != 0)
+        {
+            throw new InvalidOperationException("The indexed execution ran the JSON fallback.");
+        }
+
+        XElement[] shape = Counters(o => (string?)o.Attribute("Alias") == "[shape]");
+        XElement[] facts = Counters(o => (string?)o.Attribute("Alias") == "[f]" && (string?)o.Attribute("Table") == "[NumericFact]");
+        Executions(shape).ShouldBeGreaterThan(0);
+        Executions(facts).ShouldBeGreaterThan(0);
+        XElement[] active = [.. shape.Where(t => (long)t.Attribute("ActualExecutions")! > 0)];
+        string Cost(string key, bool maximum = false)
+        {
+            if (active.Any(t => t.Attribute(key) is null))
+            {
+                return "unavailable";
             }
 
-            lines.Add("  ACTUAL plan unavailable: the execution returned no showplan result");
-        }
-        catch (SqlException ex)
-        {
-            lines.Add(ex.Number == -2
-                ? FormattableString.Invariant($"  ACTUAL plan unavailable: the plan execution hit the {commandTimeout.TotalSeconds:F0} s command timeout")
-                : "  ACTUAL plan unavailable: " + ex.Message);
+            IEnumerable<long> values = active.Select(t => (long)t.Attribute(key)!);
+            return (maximum ? values.Max() : values.Sum()).ToString(CultureInfo.InvariantCulture);
         }
 
-        try
-        {
-            lines.AddRange(await CachedPlanAsync(database, forText.Sql[..Math.Min(NeedleLength, forText.Sql.Length)], cancellationToken));
-        }
-        catch (SqlException ex)
-        {
-            lines.Add("  estimated plan unavailable: " + ex.Message);
-        }
+        return FormattableString.Invariant($"JSON/OPENJSON executions=0; shape rows read={Cost("ActualRowsRead")} output={Cost("ActualRows")} logical reads={Cost("ActualLogicalReads")} CPU ms={Cost("ActualCPUms")} max thread elapsed ms={Cost("ActualElapsedms", maximum: true)}");
+    }
 
+    public static async Task<IReadOnlyList<string>> DescribeAsync(
+        string database, CompiledAqlQuery compiled, string name, TimeSpan commandTimeout, CancellationToken cancellationToken)
+    {
+        List<string> lines = ["  compiled SQL:", .. compiled.Sql.Split('\n').Select(line => "    " + line.TrimEnd('\r'))];
+        lines.AddRange(await ActualPlanAsync(database, compiled, name, commandTimeout, cancellationToken));
         return lines;
     }
 
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; the compiled SQL has every value bound as a parameter, exactly as the executor runs it.")]
-    private static async Task<IReadOnlyList<string>?> ActualPlanAsync(string database, CompiledAqlQuery compiled, TimeSpan commandTimeout, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<string>> ActualPlanAsync(string database, CompiledAqlQuery compiled, string name, TimeSpan commandTimeout, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync(cancellationToken);
@@ -103,7 +132,20 @@ internal static class AqlBenchmarkPlan
             while (await reader.NextResultAsync(cancellationToken));
         }
 
-        return planXml is null ? null : Summarize(XDocument.Parse(planXml), resultRows);
+        planXml.ShouldNotBeNull();
+        if (Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable) is { Length: > 0 } path)
+        {
+            await File.WriteAllTextAsync($"{path}.{name}.sqlplan", planXml, cancellationToken);
+        }
+
+        XDocument document = XDocument.Parse(planXml);
+        List<string> lines = Summarize(document, resultRows);
+        if (compiled.JsonControl is not null)
+        {
+            lines.Add("  " + IndexedProof(document));
+        }
+
+        return lines;
     }
 
     private static List<string> Summarize(XDocument document, long resultRows)
@@ -114,6 +156,9 @@ internal static class AqlBenchmarkPlan
             FormattableString.Invariant($"  ACTUAL plan (SET STATISTICS XML ON, one execution outside the timing; {resultRows} result rows; statement cost {statement?.Attribute("StatementSubTreeCost")?.Value ?? "?"}):"),
         };
 
+        long reads = document.Descendants(Plan + "RelOp").Sum(op => Counter(op, "ActualLogicalReads"));
+        int spills = document.Descendants(Plan + "SpillToTempDb").Count();
+        lines.Add(FormattableString.Invariant($"  logical reads={reads}; spill warnings={spills}"));
         var nodeOperators = new List<NodeOperator>();
         foreach (XElement op in document.Descendants(Plan + "RelOp"))
         {
@@ -121,7 +166,7 @@ internal static class AqlBenchmarkPlan
             string objects = string.Join(", ", OwnObjects(op).Select(o => $"{o.Attribute("Table")?.Value}.{o.Attribute("Index")?.Value}"));
             string[] seekColumns = [.. SeekColumns(op)];
             long actualRows = Counter(op, "ActualRows");
-            long rowsRead = op.Descendants(Plan + "RunTimeCountersPerThread").Any(t => t.Attribute("ActualRowsRead") is not null)
+            long rowsRead = op.Elements(Plan + "RunTimeInformation").Elements(Plan + "RunTimeCountersPerThread").Any(t => t.Attribute("ActualRowsRead") is not null)
                 ? Counter(op, "ActualRowsRead")
                 : actualRows;
             if (tables.Contains(NodeTable))
@@ -129,13 +174,10 @@ internal static class AqlBenchmarkPlan
                 nodeOperators.Add(new NodeOperator(op.Attribute("PhysicalOp")?.Value ?? "?", seekColumns, rowsRead));
             }
 
-            if (lines.Count <= MaxOperators)
-            {
-                int depth = op.Ancestors(Plan + "RelOp").Count();
-                string seek = seekColumns.Length > 0 ? " seekKeys=[" + string.Join(", ", seekColumns) + "]" : string.Empty;
-                lines.Add(FormattableString.Invariant(
-                    $"    {new string(' ', depth * 2)}{op.Attribute("PhysicalOp")?.Value} estRows={op.Attribute("EstimateRows")?.Value} actualRows={actualRows} actualRowsRead={rowsRead} executions={Counter(op, "ActualExecutions")} {objects}{seek}").TrimEnd());
-            }
+            int depth = op.Ancestors(Plan + "RelOp").Count();
+            string seek = seekColumns.Length > 0 ? " seekKeys=[" + string.Join(", ", seekColumns) + "]" : string.Empty;
+            lines.Add(FormattableString.Invariant(
+                $"    {new string(' ', depth * 2)}{op.Attribute("PhysicalOp")?.Value} estRows={op.Attribute("EstimateRows")?.Value} actualRows={actualRows} actualRowsRead={rowsRead} executions={Counter(op, "ActualExecutions")} {objects}{seek}").TrimEnd());
         }
 
         long nodeRowsRead = nodeOperators.Sum(n => n.RowsRead);
@@ -164,44 +206,6 @@ internal static class AqlBenchmarkPlan
     private static long Counter(XElement op, string attribute) =>
         op.Element(Plan + "RunTimeInformation")?.Elements(Plan + "RunTimeCountersPerThread")
             .Sum(t => long.TryParse(t.Attribute(attribute)?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) ? value : 0) ?? 0;
-
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Benchmark-only; constant SQL with the needle bound as a parameter.")]
-    private static async Task<IEnumerable<string>> CachedPlanAsync(string database, string needle, CancellationToken cancellationToken)
-    {
-        await using var connection = new SqlConnection(database);
-        await connection.OpenAsync(cancellationToken);
-        await using SqlCommand command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT TOP (1) CAST(qp.query_plan AS nvarchar(max))
-            FROM sys.dm_exec_cached_plans AS cp
-            CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st
-            CROSS APPLY sys.dm_exec_query_plan(cp.plan_handle) AS qp
-            WHERE CHARINDEX(@needle, st.text) > 0 AND st.text NOT LIKE N'%dm_exec_cached_plans%' AND qp.query_plan IS NOT NULL
-            ORDER BY cp.usecounts DESC;
-            """;
-        command.Parameters.Add(new SqlParameter("@needle", SqlDbType.NVarChar, -1) { Value = needle });
-        if (await command.ExecuteScalarAsync(cancellationToken) is not string xml)
-        {
-            return ["  estimated plan unavailable: no plan found in the plan cache"];
-        }
-
-        XDocument document = XDocument.Parse(xml);
-        var lines = new List<string>();
-        XElement? statement = document.Descendants(Plan + "StmtSimple").FirstOrDefault();
-        lines.Add("  ESTIMATED cached plan (compile-time estimates only, NOT runtime evidence; statement cost " + (statement?.Attribute("StatementSubTreeCost")?.Value ?? "?") + "):");
-        foreach (XElement op in document.Descendants(Plan + "RelOp").Take(MaxOperators))
-        {
-            int depth = op.Ancestors(Plan + "RelOp").Count();
-            string objects = string.Join(", ", OwnObjects(op).Select(o => $"{o.Attribute("Table")?.Value}.{o.Attribute("Index")?.Value}"));
-            string[] seekColumns = [.. SeekColumns(op)];
-            string seek = seekColumns.Length > 0 ? " seekKeys=[" + string.Join(", ", seekColumns) + "]" : string.Empty;
-            lines.Add(FormattableString.Invariant(
-                $"    {new string(' ', depth * 2)}{op.Attribute("PhysicalOp")?.Value} ({op.Attribute("LogicalOp")?.Value}) estRows={op.Attribute("EstimateRows")?.Value} {objects}{seek}").TrimEnd());
-        }
-
-        return lines;
-    }
 
     private sealed record NodeOperator(string PhysicalOp, string[] SeekColumns, long RowsRead)
     {
