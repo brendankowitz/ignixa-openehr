@@ -44,18 +44,79 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
 
     /// <summary>Creates the database, deploys the schema, and loads every composition.</summary>
     public static async Task<AqlBenchmarkDataset> CreateAsync(SqlServerTestDatabases databases, Action<string> log, CancellationToken cancellationToken,
-        int ehrs = AqlBenchmarkModel.Ehrs)
+        int ehrs = AqlBenchmarkModel.Ehrs, AqlBenchmarkSeed? seed = null)
     {
         (SqlParameter[] templateParameters, string templateFacts) = await ReadTemplateAsync(databases, cancellationToken);
         using JsonDocument template = JsonDocument.Parse((string)templateParameters.Single(p => p.ParameterName == "@nodes").Value);
         template.RootElement.GetArrayLength().ShouldBe(11);
 
-        string database = await databases.CreateEmptyDatabaseAsync(cancellationToken);
-        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON;");
+        log(FormattableString.Invariant($"seed schema=4 tenant={AqlBenchmarkModel.TenantId} EHRs={ehrs} compositions/EHR={AqlBenchmarkModel.CompositionsPerEhr} batch EHRs={BatchEhrs} epoch=2026-01-01T00:00:00Z systolic threshold={AqlBenchmarkModel.SystolicThreshold}"));
+        string database;
+        if (seed?.ExpectedHash is { } hash)
+        {
+            log($"checking and restoring pinned v4 SHA256={hash}");
+            database = await databases.RestoreSeedAsync(seed, cancellationToken);
+        }
+        else
+        {
+            seed?.RequireEmptyDirectory();
+            database = await databases.CreateEmptyDatabaseAsync(cancellationToken);
+            await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON;");
+            await SchemaDeployer.DeployAsync(database, 4, cancellationToken);
+        }
+
         bool snapshot = await TestSql.ScalarAsync<bool>(database, "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID();");
         log($"READ_COMMITTED_SNAPSHOT={(snapshot ? "ON" : "OFF")}");
         snapshot.ShouldBeTrue();
-        await SchemaDeployer.DeployAsync(database, 4, cancellationToken);
+        if (seed?.ExpectedHash is null)
+        {
+            await LoadAsync(database, templateParameters, ehrs, log, cancellationToken);
+        }
+
+        var dataset = new AqlBenchmarkDataset(database, templateFacts);
+        log("v4 server: " + await dataset.DescribeServerAsync(cancellationToken));
+        if (seed is not null)
+        {
+            await dataset.VerifySeedAsync(ehrs, log, cancellationToken);
+            if (seed.ExpectedHash is null)
+            {
+                await seed.SaveAsync(database, log, cancellationToken);
+            }
+        }
+
+        await UpgradeAsync(database, log, cancellationToken);
+        await using var connection = new SqlConnection(database);
+        await connection.OpenAsync(cancellationToken);
+        await ExecuteAsync(connection, """
+            UPDATE STATISTICS dbo.ObjectVersion;
+            UPDATE STATISTICS dbo.NumericPath;
+            UPDATE STATISTICS dbo.NumericFact;
+            CHECKPOINT;
+            ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;
+            """, [], cancellationToken);
+        return dataset;
+    }
+
+    private async Task VerifySeedAsync(int ehrs, Action<string> log, CancellationToken cancellationToken)
+    {
+        (await TestSql.ScalarAsync<int>(Database, "SELECT MAX(Version) FROM dbo.SchemaVersion;")).ShouldBe(4);
+        long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
+        Counts counts = await CountAsync(cancellationToken);
+        counts.ShouldBe(new Counts(ehrs, total, ehrs, 11 * total));
+        log($"v4 verified: {counts}");
+        string path = "/content[" + AqlTestData.BloodPressure + "]/" + AqlTestData.ItemPath("at0004");
+        (long events, long anchors) = await CountHypertensiveAsync(path, cancellationToken);
+        (events, anchors).ShouldBe(AqlBenchmarkModel.ExpectedHypertensive(total));
+        log(FormattableString.Invariant($"v4 Node reference verified: hits={events} anchors={anchors}"));
+        var executor = new SqlServerAqlExecutor(_ => Database, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromMinutes(5) });
+        var result = await executor.ExecuteAsync(new TenantId(AqlBenchmarkModel.TenantId),
+            AqlTestData.Parse("SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c"), new Dictionary<string, object?>(), null, null, cancellationToken);
+        AqlTestData.RowsOf(result).ShouldBe([[total]]);
+        log(FormattableString.Invariant($"v4 AQL visibility verified: {total}"));
+    }
+
+    private static async Task LoadAsync(string database, SqlParameter[] templateParameters, int ehrs, Action<string> log, CancellationToken cancellationToken)
+    {
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync(cancellationToken);
         await ExecuteAsync(connection, AqlBenchmarkSql.SetRecoverySimple, [], cancellationToken);
@@ -93,18 +154,6 @@ internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts
         await ExecuteAsync(connection, AqlBenchmarkSql.Finish, [], cancellationToken);
         timer.Stop();
         log(FormattableString.Invariant($"v4 bulk load and statistics: {total} compositions in {timer.Elapsed}"));
-        var dataset = new AqlBenchmarkDataset(database, templateFacts);
-        log("v4 server: " + await dataset.DescribeServerAsync(cancellationToken));
-        await UpgradeAsync(database, log, cancellationToken);
-
-        await ExecuteAsync(connection, """
-            UPDATE STATISTICS dbo.ObjectVersion;
-            UPDATE STATISTICS dbo.NumericPath;
-            UPDATE STATISTICS dbo.NumericFact;
-            CHECKPOINT;
-            ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;
-            """, [], cancellationToken);
-        return dataset;
     }
 
     private static async Task UpgradeAsync(string database, Action<string> log, CancellationToken cancellationToken)

@@ -71,7 +71,8 @@ public sealed class SqlServerAqlBenchmarkTests(SqlServerTestDatabases databases,
         var report = new AqlBenchmarkReport(Environment.GetEnvironmentVariable(AqlBenchmarkReport.OutputFileVariable));
         try
         {
-            AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, report.Note, cancellationToken);
+            AqlBenchmarkDataset dataset = await AqlBenchmarkDataset.CreateAsync(databases, report.Note, cancellationToken,
+                seed: AqlBenchmarkSeed.FromEnvironment());
             report.Note("server: " + await dataset.DescribeServerAsync(cancellationToken));
             await VerifyFixtureAsync(dataset, report, cancellationToken);
 

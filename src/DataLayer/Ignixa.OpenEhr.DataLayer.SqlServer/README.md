@@ -104,6 +104,10 @@ dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests --filter "Category=Ben
 
 Allow hours and sufficient space for data, the atomic migration log and tempdb. Use a fresh output path per run. The scratch login needs database creation, plan and server performance DMV permissions. `IGNIXA_OPENEHR_BENCHMARK_LABEL` labels the report. The output file records progress during the run; xUnit prints the report at the end.
 
+**Optional restart checkpoint (isolated SQL Server 2022 Linux container).** Use a dedicated empty host directory, not a database data directory. Set `IGNIXA_OPENEHR_BENCHMARK_SEED` to its absolute host path and bind-mount that directory at `/var/opt/ignixa-seed` when creating the container (`docker run --mount "type=bind,source=$env:IGNIXA_OPENEHR_BENCHMARK_SEED,target=/var/opt/ignixa-seed" ...`). The SQL service must be able to write to the mount. Leave `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` unset for the first run. Use the same benchmark command above.
+
+Before upgrading, the harness checks the v4 ledger, RCSI, fixture counts, independent Node reference and AQL visibility. It writes `v4.bak` with `COPY_ONLY`, compression and checksums, runs `RESTORE VERIFYONLY WITH CHECKSUM`, and records the host file's byte count and SHA-256 alongside the seed parameters in the report. Retain that report separately. For a retry, use a **new** output file, mount the same directory read-only, and set `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` to the **original verified digest**. Only use a trusted backup created by this harness. A mismatch fails before restore; no retry falls back to reseeding. Restore uses a fresh database name and new data/log paths, without `REPLACE`. The restored v4 fixture is checked again before the unchanged atomic deployment. The separately filtered `Category=BenchmarkSeed` smoke test exercises backup, wrong-hash rejection and restore with 30 compositions; give it its own empty mount, never the 1M seed directory.
+
 | Series, in order | Warm-ups | Samples | p95 gate |
 | --- | ---: | ---: | ---: |
 | EHR-scoped, distinct EHRs | 100 | 300 | < 200 ms |

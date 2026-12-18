@@ -46,6 +46,18 @@ public sealed class SqlServerTestDatabases : IAsyncLifetime
         return ForDatabase(serverConnection, name);
     }
 
+    internal async Task<string> RestoreSeedAsync(AqlBenchmarkSeed seed, CancellationToken cancellationToken)
+    {
+        string name = NamePrefix + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+        await seed.RestoreAsync(name, cancellationToken);
+        lock (_gate)
+        {
+            _created.Add(name);
+        }
+
+        return ForDatabase(SqlServerTestConnection.Required, name);
+    }
+
     public async Task DisposeAsync()
     {
         string[] created;
