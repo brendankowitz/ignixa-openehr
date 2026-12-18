@@ -112,12 +112,14 @@ internal static class ContributionEndpoints
         context.Response.Headers.ETag = OpenEhrETag.Weak(uid);
         context.Response.Headers.Location = OpenEhrLocation.For(context, "ehr", contribution.EhrId.ToString("D"), ContributionSegment, uid);
         prefer.SetPreferenceApplied(context.Response);
+        IResult minimal = TypedResults.StatusCode(StatusCodes.Status201Created);
 
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(uid), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => OpenEhrRmContent.Result(context, OpenEhrRmResources.Contribution(contribution), StatusCodes.Status201Created),
-            _ => TypedResults.StatusCode(StatusCodes.Status201Created),
+            OpenEhrReturnPreference.Representation => OpenEhrRmContent.Result(
+                context, OpenEhrRmResources.Contribution(contribution), StatusCodes.Status201Created, minimal),
+            _ => minimal,
         };
     }
 

@@ -65,15 +65,60 @@ internal static class OpenEhrRmContent
     /// <summary>
     /// A response with <paramref name="statusCode"/> whose body is <paramref name="rmObject"/> in the representation the
     /// request prefers: canonical JSON, or canonical XML in the configured namespace
-    /// (<see cref="OpenEhrCanonicalXmlOptions.CanonicalXmlNamespace"/>).
+    /// (<see cref="OpenEhrCanonicalXmlOptions.CanonicalXmlNamespace"/>). Content canonical XML cannot carry is answered as
+    /// <see cref="Result(HttpContext, int, Func{byte[]}, Func{OpenEhrXmlNamespace, byte[]}, IResult?)"/> describes.
     /// </summary>
-    public static IResult Result(HttpContext context, object rmObject, int statusCode = StatusCodes.Status200OK) =>
-        Representation(context.Request) switch
+    public static IResult Result(HttpContext context, object rmObject, int statusCode = StatusCodes.Status200OK, IResult? committed = null) =>
+        Result(
+            context,
+            statusCode,
+            () => OpenEhrJson.SerializeToUtf8Bytes(rmObject),
+            ns => OpenEhrXml.SerializeToUtf8Bytes(rmObject, ns),
+            committed);
+
+    /// <summary>
+    /// A response with <paramref name="statusCode"/> whose body is <paramref name="json"/> or <paramref name="xml"/> (written
+    /// in the configured namespace), as the request prefers. Either body is written in full before the response starts.
+    /// Content can have a canonical JSON form but no canonical XML one (text XML 1.0 has no characters for, such as U+0000;
+    /// an Integer64 a Real attribute cannot hold exactly), and the XML writer reports content it cannot write as
+    /// <see cref="OpenEhrXmlException"/>, the only exception handled here. Such content is then answered as canonical JSON
+    /// when the request also accepts it; otherwise a read (<paramref name="committed"/>
+    /// null) is a fixed 406, and a write that has already been committed is answered <paramref name="committed"/>, its
+    /// minimal answer, without the <c>Preference-Applied</c> it did not honour. Neither answer quotes the content.
+    /// </summary>
+    public static IResult Result(
+        HttpContext context, int statusCode, Func<byte[]> json, Func<OpenEhrXmlNamespace, byte[]> xml, IResult? committed = null)
+    {
+        switch (Representation(context.Request))
         {
-            OpenEhrMediaTypes.Json => OpenEhrJsonContent.Result(rmObject, statusCode),
-            OpenEhrMediaTypes.Xml => XmlResult(OpenEhrXml.SerializeToUtf8Bytes(rmObject, XmlNamespace(context)), statusCode),
-            _ => NotAcceptable(),
-        };
+            case OpenEhrMediaTypes.Json:
+                return new OpenEhrBytesResult(json(), OpenEhrJsonContent.ContentType, statusCode);
+            case OpenEhrMediaTypes.Xml:
+                try
+                {
+                    return XmlResult(xml(XmlNamespace(context)), statusCode);
+                }
+                catch (OpenEhrXmlException)
+                {
+                    if (OpenEhrAccept.Allows(context.Request, OpenEhrMediaTypes.Json))
+                    {
+                        return new OpenEhrBytesResult(json(), OpenEhrJsonContent.ContentType, statusCode);
+                    }
+
+                    if (committed is null)
+                    {
+                        return NotXmlExpressible();
+                    }
+
+                    context.Response.Headers.Remove(OpenEhrPrefer.AppliedHeaderName);
+
+                    return committed;
+                }
+
+            default:
+                return NotAcceptable();
+        }
+    }
 
     /// <summary>
     /// The representation of a response to <paramref name="request"/>: <see cref="OpenEhrMediaTypes.Json"/>,
@@ -92,6 +137,11 @@ internal static class OpenEhrRmContent
     public static OpenEhrErrorResult NotAcceptable() => OpenEhrErrorResult.Of(
         StatusCodes.Status406NotAcceptable,
         $"The requested media type is not supported; this resource produces {string.Join(", ", Representations)}.");
+
+    /// <summary>The 406 for a read that accepts only canonical XML of content canonical XML cannot carry.</summary>
+    private static OpenEhrErrorResult NotXmlExpressible() => OpenEhrErrorResult.Of(
+        StatusCodes.Status406NotAcceptable,
+        $"The requested media type is not supported; this resource has content canonical XML cannot carry, so it is produced as {OpenEhrMediaTypes.Json} only.");
 
     /// <summary>
     /// The 406 for a write that asks for <c>Prefer: return=identifier</c>, whose <c>{"uid": ...}</c> body has no canonical XML

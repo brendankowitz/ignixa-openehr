@@ -11,6 +11,8 @@ using System.Xml.Linq;
 using System.Xml.XPath;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -38,6 +40,11 @@ public sealed class CanonicalXmlRepresentationTests
     private const string VersionedObjectUid = "5b1e9a3d-2c4f-4e8a-9b7d-6f0c1e2d3a4b";
     private const string NotAcceptable = "The requested media type is not supported; this resource produces application/json, application/xml.";
     private const string IdentifierNotAcceptable = "The requested media type is not supported; with this Prefer, this resource produces application/json.";
+    private const string NotXmlExpressible = "The requested media type is not supported; this resource has content canonical XML cannot carry, so it is produced as application/json only.";
+
+    // U+0000 as canonical JSON writes it: JSON carries it, XML 1.0 has no character for it.
+    private const string NulSubjectJson = "xml\\u0000subject";
+    private const string NulNameJson = "C_\\u0000Minimal";
 
     private static readonly XNamespace V2 = OpenEhrXml.V2NamespaceUri;
     private static readonly XNamespace V1 = OpenEhrXml.V1NamespaceUri;
@@ -61,6 +68,34 @@ public sealed class CanonicalXmlRepresentationTests
         { "ehr/{ehr}/versioned_composition/{object}/version", "version", "ORIGINAL_VERSION<COMPOSITION>" },
         { "ehr/{ehr}/versioned_composition/{object}/version/{composition}", "version", "ORIGINAL_VERSION<COMPOSITION>" },
         { "ehr/{ehr}/contribution/{contribution}", "contribution", "CONTRIBUTION" },
+    };
+
+    // The reads whose body holds the EHR_STATUS of ArrangeInexpressibleAsync, and whether the EHR embeds it.
+    public static TheoryData<string, bool> InexpressibleReads => new()
+    {
+        { "ehr/{ehr}/ehr_status", false },
+        { "ehr/{ehr}/ehr_status/{status}", false },
+        { "ehr/{ehr}/versioned_ehr_status/version", false },
+        { "ehr/{ehr}/versioned_ehr_status/version/{status}", false },
+        { "ehr/{ehr}", true },
+    };
+
+    // Every kind of committed write whose representation holds text XML cannot carry: method, path, body (a key of
+    // InexpressibleBody), If-Match, the minimal status, whether the EHR embeds its status, the revision history of what
+    // was written ({written} is the written ETag uid, {written-object} its object id) and how many versions it has.
+    public static TheoryData<string, string, string, string?, HttpStatusCode, bool, string, int> InexpressibleWrites => new()
+    {
+        { "PUT", "ehr/{ehr}/ehr_status", "status", "{status}", HttpStatusCode.NoContent, false, "ehr/{ehr}/versioned_ehr_status/revision_history", 2 },
+        { "POST", "ehr", "status", null, HttpStatusCode.Created, true, "ehr/{written}/versioned_ehr_status/revision_history", 1 },
+        { "POST", "ehr/{ehr}/composition", "composition", null, HttpStatusCode.Created, false, "ehr/{ehr}/versioned_composition/{written-object}/revision_history", 1 },
+    };
+
+    // The same writes and the status that answers them with a representation.
+    public static TheoryData<string, string, string, string?, HttpStatusCode, bool> InexpressibleRepresentations => new()
+    {
+        { "PUT", "ehr/{ehr}/ehr_status", "status", "{status}", HttpStatusCode.OK, false },
+        { "POST", "ehr", "status", null, HttpStatusCode.Created, true },
+        { "POST", "ehr/{ehr}/composition", "composition", null, HttpStatusCode.Created, false },
     };
 
     // Every write that answers with a representation: method, path, body ("" for none, else a key of Body), If-Match, the
@@ -466,6 +501,127 @@ public sealed class CanonicalXmlRepresentationTests
         XDocument.Parse(await updated.Content.ReadAsStringAsync()).Root.ShouldNotBeNull().Name.ShouldBe(V1 + "ehr_status");
     }
 
+    [Theory]
+    [MemberData(nameof(InexpressibleReads))]
+    public async Task GivenTextXmlCannotCarry_WhenItIsReadAcceptingOnlyXml_ThenTheAnswerIsAFixed406WithoutVersionHeaders(string path, bool embed)
+    {
+        await using OpenEhrFactory factory = Inexpressible(embed);
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeInexpressibleAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri(path), null, Header("Accept", Xml));
+
+        string message = await response.ShouldBeOpenEhrErrorAsync(406);
+        message.ShouldBe(NotXmlExpressible);
+        response.Headers.ETag.ShouldBeNull();
+        response.Content.Headers.LastModified.ShouldBeNull();
+        response.Headers.Vary.ShouldBe(["Accept"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(InexpressibleReads))]
+    public async Task GivenTextXmlCannotCarry_WhenItIsReadPreferringXmlButAcceptingJson_ThenItIsAnsweredAsCanonicalJson(string path, bool embed)
+    {
+        await using OpenEhrFactory factory = Inexpressible(embed);
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeInexpressibleAsync(client);
+
+        foreach (string accept in new[] { "application/xml, application/json;q=0.5", "application/xml, */*" })
+        {
+            using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri(path), null, Header("Accept", accept));
+
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+            response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(Json);
+            body.ShouldContain(NulSubjectJson);
+            response.Headers.Vary.ShouldBe(["Accept"]);
+            if (path != "ehr/{ehr}")
+            {
+                response.ETagUid().ShouldBe(arranged.StatusUid);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(InexpressibleWrites))]
+    public async Task GivenTextXmlCannotCarry_WhenAWriteAcceptingOnlyXmlAsksForTheRepresentation_ThenTheCommittedWriteIsAnsweredMinimal(
+        string method, string path, string body, string? ifMatch, HttpStatusCode minimal, bool embed, string history, int versions)
+    {
+        await using OpenEhrFactory factory = Inexpressible(embed);
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage response = await SendAsync(
+            client, method, arranged.Uri(path), InexpressibleBody(body), Json,
+            arranged.Headers(ifMatch, ("Accept", Xml), ("Prefer", "return=representation")));
+
+        response.StatusCode.ShouldBe(minimal, await response.Content.ReadAsStringAsync());
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+        response.Headers.Contains("Preference-Applied").ShouldBeFalse();
+        response.Headers.Location.ShouldNotBeNull();
+        response.Content.Headers.LastModified.ShouldNotBeNull();
+        string written = response.ETagUid();
+        using HttpResponseMessage current = await client.SendJsonAsync(HttpMethod.Get, response.Headers.Location.ToString(), null, Header("Accept", Json));
+        string stored = await current.Content.ReadAsStringAsync();
+        current.StatusCode.ShouldBe(HttpStatusCode.OK, stored);
+        stored.ShouldContain(body == "status" ? NulSubjectJson : NulNameJson);
+        // The written version's uid, or the EHR's id: the EHR read has no ETag.
+        stored.ShouldContain($"\"{written}\"");
+        string historyPath = history.Contains("{written-object}", StringComparison.Ordinal)
+            ? history.Replace("{written-object}", ObjectIdOf(written), StringComparison.Ordinal)
+            : history.Replace("{written}", written, StringComparison.Ordinal);
+        using HttpResponseMessage revisions = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri(historyPath));
+        using JsonDocument revisionsJson = await revisions.ReadJsonAsync();
+        revisionsJson.RootElement.GetProperty("items").GetArrayLength().ShouldBe(versions);
+    }
+
+    [Theory]
+    [MemberData(nameof(InexpressibleRepresentations))]
+    public async Task GivenTextXmlCannotCarry_WhenAWritePreferringXmlButAcceptingJsonAsksForTheRepresentation_ThenItIsAnsweredAsCanonicalJson(
+        string method, string path, string body, string? ifMatch, HttpStatusCode representation, bool embed)
+    {
+        await using OpenEhrFactory factory = Inexpressible(embed);
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage response = await SendAsync(
+            client, method, arranged.Uri(path), InexpressibleBody(body), Json,
+            arranged.Headers(ifMatch, ("Accept", "application/xml, application/json;q=0.5"), ("Prefer", "return=representation")));
+
+        string text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(representation, text);
+        response.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe(Json);
+        text.ShouldContain(body == "status" ? NulSubjectJson : NulNameJson);
+        response.Headers.GetValues("Preference-Applied").ShouldBe(["return=representation"]);
+    }
+
+    // A lone surrogate cannot be admitted as canonical JSON, so a stored one is stood in for by the Application's answer. Canonical
+    // JSON cannot carry it either (OpenEhrJson refuses to write it), so these requests accept only XML.
+    [Fact]
+    public async Task GivenALoneSurrogateInStoredContent_WhenItIsReadOrWrittenAcceptingOnlyXml_ThenTheReadIs406AndTheWriteIsMinimal()
+    {
+        ConcurrentQueue<object> requests = new();
+        EhrStatus status = OpenEhrJson.Deserialize<EhrStatus>(EhrStatuses.Anonymous());
+        status.Name = new DvText { Value = "lone \uD800 surrogate" };
+        ObjectVersionId uid = ObjectVersionId.Parse($"{VersionedObjectUid}::{SystemId}::2");
+        OpenEhrResult<VersionView> answer = new VersionView(uid, null, Guid.NewGuid(), new AuditDetails(), "532", DateTimeOffset.UnixEpoch, status);
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(builder => CannedMediator.Register(builder, answer, requests));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{EhrId}/ehr_status", null, Header("Accept", Xml));
+        using HttpResponseMessage written = await SendAsync(
+            client, "PUT", $"{Base}/ehr/{EhrId}/ehr_status", EhrStatuses.Anonymous(), Json,
+            ("If-Match", $"\"{VersionedObjectUid}::{SystemId}::1\""), ("Accept", Xml), ("Prefer", "return=representation"));
+
+        (await read.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotXmlExpressible);
+        read.Headers.ETag.ShouldBeNull();
+        written.StatusCode.ShouldBe(HttpStatusCode.NoContent, await written.Content.ReadAsStringAsync());
+        written.Headers.Contains("Preference-Applied").ShouldBeFalse();
+        written.ETagUid().ShouldBe(uid.ToString());
+        written.Headers.Location.ShouldNotBeNull();
+        requests.Count.ShouldBe(2);
+    }
+
     // The openEHR CNF Robot keywords (vendor/openehr-cnf-robot, ehr_keywords.robot and composition_keywords.robot) read
     // canonical XML answers with unprefixed paths. Robot Framework's XML library (4.0.3, the suite's pin) strips namespaces
     // from element names when it parses ("Handling XML namespaces"), so those paths select the default-namespace output;
@@ -636,6 +792,29 @@ public sealed class CanonicalXmlRepresentationTests
             versionJson.RootElement.GetProperty("contribution").GetProperty("id").GetProperty("value").GetString()!);
     }
 
+    private static OpenEhrFactory Inexpressible(bool embed) =>
+        embed ? OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:Compatibility:EmbedEhrStatusInEhr", "true") : OpenEhrFactory.LocalDemo();
+
+    // An EHR whose EHR_STATUS subject has text XML cannot carry; it has no composition or contribution.
+    private static async Task<Arranged> ArrangeInexpressibleAsync(HttpClient client)
+    {
+        using HttpResponseMessage ehr = await client.SendJsonAsync(
+            HttpMethod.Post, $"{Base}/ehr", InexpressibleBody("status"), Header("Prefer", "return=identifier"));
+        ehr.StatusCode.ShouldBe(HttpStatusCode.Created, await ehr.Content.ReadAsStringAsync());
+        string ehrId = ehr.ETagUid();
+        using HttpResponseMessage status = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/ehr_status");
+
+        return new Arranged(ehrId, status.ETagUid(), string.Empty, string.Empty);
+    }
+
+    // Canonical JSON bodies with U+0000 in a string: the EHR_STATUS subject's id or the COMPOSITION's name.
+    private static string InexpressibleBody(string key) => key switch
+    {
+        "status" => EhrStatuses.WithSubject(NulSubjectJson),
+        "composition" => Compositions.Evaluation.Replace("\"C_Minimal\"", $"\"{NulNameJson}\"", StringComparison.Ordinal),
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
+    };
+
     private static string? Body(string key) => key switch
     {
         "" => null,
@@ -743,7 +922,7 @@ public sealed class CanonicalXmlRepresentationTests
             .Replace("{new}", newEhrId, StringComparison.Ordinal)
             .Replace("{status}", StatusUid, StringComparison.Ordinal)
             .Replace("{composition}", CompositionUid, StringComparison.Ordinal)
-            .Replace("{object}", ObjectIdOf(CompositionUid), StringComparison.Ordinal)
+            .Replace("{object}", CompositionUid.Length == 0 ? "{object}" : ObjectIdOf(CompositionUid), StringComparison.Ordinal)
             .Replace("{contribution}", ContributionUid, StringComparison.Ordinal);
 
         public (string Name, string Value)[] Headers(string? ifMatch, params (string Name, string Value)[] headers) =>

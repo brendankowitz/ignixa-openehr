@@ -467,6 +467,19 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   that preference whose `Accept` does not allow `application/json` is 406 `The requested media type is not supported;
   with this Prefer, this resource produces application/json.`, checked first, before any identifier, header or body is
   read and before anything is sent to the Application. `return=minimal` has no body and is unaffected.
+- **Content XML cannot carry.** Canonical JSON admits strings XML 1.0 has no characters for (U+0000 and the other C0
+  controls but tab, line feed and carriage return; U+FFFE and U+FFFF), so stored content can have a JSON form but no
+  XML one. Every answer, the embedded EHR_STATUS of `EmbedEhrStatusInEhr` included, is written in full before the
+  response starts, and `OpenEhrXml` reports content it cannot write as `OpenEhrXmlException`, the only exception this
+  handles. Then:
+  when the request also accepts `application/json` (`application/xml, application/json;q=0.5`, `application/xml, */*`),
+  the answer is JSON with the same status and headers; otherwise a read is 406 `The requested media type is not
+  supported; this resource has content canonical XML cannot carry, so it is produced as application/json only.`, without
+  `ETag` or `Last-Modified`, and a write's `return=representation`, already committed, is answered minimal (201 for a
+  create, 204 for an update) with its `ETag`, `Last-Modified` and `Location` but no `Preference-Applied`. Neither
+  quotes the content. A lone surrogate has no XML form either, but canonical JSON refuses it both as input and as
+  output, so it can reach an answer only from content stored some other way, and then only an XML-only `Accept` is
+  answered as above; with JSON acceptable the JSON writer's own failure is unchanged.
 - **Errors** are the JSON error body whatever `Accept` says.
 - **Not XML.** The definition, query, system and FHIR Connect routes keep their own representations.
 ### Contributions

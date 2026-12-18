@@ -11,7 +11,6 @@ using System.Xml;
 using System.Xml.Linq;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.Content;
-using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
@@ -41,26 +40,27 @@ internal static class EhrRepresentation
         NewLineHandling = NewLineHandling.Entitize,
     };
 
-    /// <summary>A response with <paramref name="statusCode"/> whose body is the EHR resource of <paramref name="ehr"/>.</summary>
+    /// <summary>
+    /// A response with <paramref name="statusCode"/> whose body is the EHR resource of <paramref name="ehr"/>; an embedded
+    /// status canonical XML cannot carry is answered as <see cref="OpenEhrRmContent"/> answers any such content, with
+    /// <paramref name="committed"/> the minimal answer of a committed write.
+    /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The status is to be embedded and the latest EHR_STATUS version holds no EHR_STATUS: the store is inconsistent.
     /// </exception>
-    public static IResult Result(HttpContext context, EhrView ehr, OpenEhrCompatibilityOptions compatibility, int statusCode = StatusCodes.Status200OK)
+    public static IResult Result(
+        HttpContext context, EhrView ehr, OpenEhrCompatibilityOptions compatibility, int statusCode = StatusCodes.Status200OK, IResult? committed = null)
     {
         Ehr resource = OpenEhrRmResources.Ehr(ehr);
         if (!compatibility.EmbedEhrStatusInEhr)
         {
-            return OpenEhrRmContent.Result(context, resource, statusCode);
+            return OpenEhrRmContent.Result(context, resource, statusCode, committed);
         }
 
-        return OpenEhrRmContent.Representation(context.Request) switch
-        {
-            OpenEhrMediaTypes.Json => new OpenEhrBytesResult(WithEmbeddedStatus(resource, CurrentStatus(ehr)), OpenEhrJsonContent.ContentType, statusCode),
-            OpenEhrMediaTypes.Xml => OpenEhrRmContent.XmlResult(
-                WithEmbeddedStatus(resource, CurrentStatus(ehr), OpenEhrRmContent.XmlNamespace(context)),
-                statusCode),
-            _ => OpenEhrRmContent.NotAcceptable(),
-        };
+        EhrStatus status = CurrentStatus(ehr);
+
+        return OpenEhrRmContent.Result(
+            context, statusCode, () => WithEmbeddedStatus(resource, status), ns => WithEmbeddedStatus(resource, status, ns), committed);
     }
 
     // The spec document with the ehr_status element's content replaced by the status's root element: its XML attributes

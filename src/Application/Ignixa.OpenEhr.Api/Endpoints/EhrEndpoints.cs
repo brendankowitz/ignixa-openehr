@@ -164,12 +164,13 @@ internal static class EhrEndpoints
         context.Response.Headers.LastModified = OpenEhrLastModified.Format(ehr.TimeCreated);
         context.Response.Headers.Location = OpenEhrLocation.For(context, "ehr", ehrId);
         prefer.SetPreferenceApplied(context.Response);
+        IResult minimal = TypedResults.StatusCode(StatusCodes.Status201Created);
 
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(ehrId), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => EhrRepresentation.Result(context, ehr, compatibility, StatusCodes.Status201Created),
-            _ => TypedResults.StatusCode(StatusCodes.Status201Created),
+            OpenEhrReturnPreference.Representation => EhrRepresentation.Result(context, ehr, compatibility, StatusCodes.Status201Created, minimal),
+            _ => minimal,
         };
     }
 
