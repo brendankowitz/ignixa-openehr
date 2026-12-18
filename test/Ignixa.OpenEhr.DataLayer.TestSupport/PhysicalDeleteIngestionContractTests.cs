@@ -136,6 +136,56 @@ public abstract partial class PhysicalDeleteContractTests
     }
 
     [Fact]
+    public async Task GivenPendingAndFailedReceiptsOfAVersionlessSourceWithoutAnAssociation_WhenItIsTombstoned_ThenTheyGoWithThePurgeAndCountTowardsItsBound()
+    {
+        // The sync job recorded failures for two versions of the source; the versionless commit has no association, so
+        // neither receipt blocks the purge, but the purge tombstones the source and must not leave its raw ids behind.
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var composition = Guid.NewGuid();
+        SourceResourceKey source = TestWrites.SourceVersion("obs-v").Resource;
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, composition, TestRm.At(1)) with { IngestedSource = source });
+        SourceVersionKey pending = TestWrites.SourceVersion("obs-v", "5");
+        SourceVersionKey failed = TestWrites.SourceVersion("obs-v", "6");
+        SourceVersionKey unrelated = TestWrites.SourceVersion("obs-other", "1");
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, pending, "refused", 3, CancellationToken.None)).State.ShouldBe(ReceiptState.Pending);
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, failed, "refused", 1, CancellationToken.None)).State.ShouldBe(ReceiptState.Failed);
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, unrelated, "refused", 3, CancellationToken.None)).State.ShouldBe(ReceiptState.Pending);
+        PurgeTarget target = PurgeTarget.Composition(ehr.EhrId, composition);
+        var expected = new PurgeCounts(
+            Versions: 1, VersionedObjects: 1, ContributionsRemoved: 1, ContributionsTrimmed: 0, ItemTags: 0, Receipts: 2, Associations: 0, Ehrs: 0, DirectoryLinks: 0, SubjectLinks: 0);
+
+        (await Purge(stores).PurgeAsync(Tenant1, target, Audit, (int)expected.Rows - 1, CancellationToken.None)).ShouldBe(new PurgeResult.LimitExceeded(expected));
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, pending, CancellationToken.None)).ShouldNotBeNull();
+        PurgeResult.Purged purged = (await Purge(stores).PurgeAsync(Tenant1, target, Audit, (int)expected.Rows, CancellationToken.None)).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Counts.ShouldBe(expected);
+        purged.Tombstone.SourceKeys.Count.ShouldBe(1);
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, pending, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, failed, CancellationToken.None)).ShouldBeNull();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, unrelated, CancellationToken.None)).ShouldNotBeNull().State.ShouldBe(ReceiptState.Pending);
+    }
+
+    [Fact]
+    public async Task GivenPendingReceiptsOfAVersionlessSourceThatKeepsAnOwner_WhenOneOfItsCompositionsIsPurged_ThenTheyStay()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        SourceResourceKey source = TestWrites.SourceVersion("obs-v").Resource;
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, first, TestRm.At(1)) with { IngestedSource = source });
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, second, TestRm.At(2)) with { IngestedSource = source });
+        SourceVersionKey pending = TestWrites.SourceVersion("obs-v", "5");
+        await stores.Ingestion.RecordFailureAsync(Tenant1, pending, "refused", 3, CancellationToken.None);
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, first))).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Counts.Receipts.ShouldBe(0);
+        purged.Tombstone.SourceKeys.ShouldBeEmpty();
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, pending, CancellationToken.None)).ShouldNotBeNull();
+    }
+
+    [Fact]
     public async Task GivenASourceIngestedWithoutAVersionIdIntoTwoCompositions_WhenOneIsPurged_ThenTheOtherOwnsItUntilItIsPurgedToo()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();

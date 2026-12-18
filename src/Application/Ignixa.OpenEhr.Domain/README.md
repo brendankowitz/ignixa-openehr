@@ -91,7 +91,7 @@ included); the item tags on the object and on each version; its references from 
 left with other references keeps its uid, audit, time and the order of the rest; one left empty is removed); the
 associations pointing at it; the versionless ingestion provenance of every contribution holding a removed version (removed with it, or cleared from a trimmed one; no row of its own in `PurgeCounts`); the receipts attributable to it (a committed receipt by the contribution it committed:
 one that held a removed version, removed or trimmed, whatever its source's association says now, since that may have
-moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association); one template reference per removed
+moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association; and every other Pending or Failed receipt of a source the purge erases at resource scope, below, so no receipt keeps an erased source's raw ids; all counted in `Receipts`); one template reference per removed
 COMPOSITION version naming a template; and any data the store derives per version (a node index, a path-index side
 table), in the same transaction. The EHR stays. An EHR purge removes every versioned object of the EHR (compositions,
 EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the directory link, the subject link
@@ -125,7 +125,7 @@ Patient its EHR_STATUS history names even when it has no receipt or association)
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,
-or one pointing elsewhere, never blocks; neither does a Failed receipt (it is removed with the target).
+or one pointing elsewhere, never blocks (it is removed with the purge all the same when the purge erases its source at resource scope); neither does a Failed receipt (it is removed with the target).
 
 **Reserved ids.** A purged EHR id and the uid of every versioned object a purge removed are never created again in the
 tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`. A commit planned against the target before

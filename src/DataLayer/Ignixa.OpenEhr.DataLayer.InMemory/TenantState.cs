@@ -669,14 +669,18 @@ internal sealed class TenantState
                 return new PurgeResult.PendingReceipt();
             }
 
-            PurgePlan plan = PlanPurge(target, objects, objectUids, sources);
+            // The sources erased at resource scope are known before the bound is checked, so their remaining receipts are
+            // staged and counted with the rest of the closure.
+            PurgePlan planned = PlanPurge(target, objects, objectUids, sources);
+            SourceResourceKey[] erased = ErasedSources(target, objects, planned);
+            PurgePlan plan = WithUnsettledReceiptsOf(erased, planned);
             if (plan.Counts.Rows > maxRows)
             {
                 return new PurgeResult.LimitExceeded(plan.Counts);
             }
 
             // Every committed receipt the purge removes is an erased source version, digested whatever else survives.
-            SourceKeyDigest[] digests = [.. ErasedSources(target, objects, plan).Select(key => digester.Digest(tenantId, key, keyId))];
+            SourceKeyDigest[] digests = [.. erased.Select(key => digester.Digest(tenantId, key, keyId))];
             SourceKeyDigest[] versionDigests =
             [
                 .. plan.Receipts
@@ -889,6 +893,51 @@ internal sealed class TenantState
 
         _lastOwnerTrackingSize = owned.Count;
         return [.. candidates.Where(key => !owned.Contains(key))];
+    }
+
+    // A source erased at resource scope keeps no receipt naming it: its Pending and Failed receipts the plan does not
+    // already remove (one whose source has no association into the target, such as the sync job's failures of a source
+    // first committed without a version id) go with the purge too, counted as receipts. Which Pending receipts block a
+    // purge is unchanged (HasPendingReceipt: by association only). A scan of the tenant's receipts, made only when the
+    // purge erases a source (the in-memory store keeps no receipt index by source; a SQL store seeks by source).
+    private PurgePlan WithUnsettledReceiptsOf(SourceResourceKey[] erased, PurgePlan plan)
+    {
+        if (erased.Length == 0)
+        {
+            return plan;
+        }
+
+        HashSet<SourceResourceKey> erasedSources = [.. erased];
+        HashSet<SourceVersionKey> planned = [.. plan.Receipts];
+        SourceVersionKey[] unsettled =
+        [
+            .. _receipts.Values
+                .Where(receipt => receipt.State != ReceiptState.Committed
+                    && erasedSources.Contains(receipt.Key.Resource)
+                    && !planned.Contains(receipt.Key))
+                .Select(receipt => receipt.Key),
+        ];
+        if (unsettled.Length == 0)
+        {
+            return plan;
+        }
+
+        PurgeCounts counts = plan.Counts;
+        return plan with
+        {
+            Receipts = [.. plan.Receipts, .. unsettled],
+            Counts = new PurgeCounts(
+                counts.Versions,
+                counts.VersionedObjects,
+                counts.ContributionsRemoved,
+                counts.ContributionsTrimmed,
+                counts.ItemTags,
+                counts.Receipts + unsettled.Length,
+                counts.Associations,
+                counts.Ehrs,
+                counts.DirectoryLinks,
+                counts.SubjectLinks),
+        };
     }
 
     // Whether a contribution the purge neither removes nor trims recorded the source as ingested without a version id.

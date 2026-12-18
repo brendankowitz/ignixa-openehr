@@ -482,7 +482,7 @@ README ("C-DOMAIN@3 (physical delete)") and `IPhysicalDelete`: for a composition
 (logical deletions included), the item tags on it and its versions, its references from contributions (a contribution
 left with other references keeps its uid, audit, time and their order; one left empty is removed), the associations
 pointing at it and the receipts attributable to it (a committed receipt by the contribution it committed, never by an
-association that may since have moved to another EHR; a Failed one by its source's association), the versionless
+association that may since have moved to another EHR; a Failed one by its source's association; and every other Pending or Failed receipt of a source the purge erases at resource scope, such as the sync job's failures for a source first committed without a version id, which has no association to block or attribute by), the versionless
 ingestion provenance of every contribution holding a removed version (removed with the contribution, cleared from a
 trimmed one), and its template references; the EHR stays. For an EHR, every
 versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
@@ -578,7 +578,8 @@ answers 501 for it. Before it may:
 - run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
   (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending
   receipt check, the row counts (`SELECT COUNT` per `PurgeCounts` class, the logical rows only, never the derived node-index
-  or path-index rows; compared with the bound before any `DELETE`), the tombstone
+  or path-index rows; the Pending and Failed receipts of the sources erased at resource scope included, so the owner
+  rules are decided before the counts; compared with the bound before any `DELETE`), the tombstone
   insert and every delete; a refusal or an exception rolls everything back;
 - delete, in that transaction, every row class of the closure, including the node index rows the commit derives per
   COMPOSITION version and any later derived per-version table (the AQL path-index side table): a derived row never

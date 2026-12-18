@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// ingestion receipts attributable to it (a committed receipt by the contribution it committed: one that held a removed
 /// version, whether the contribution goes or is trimmed, whatever its source's association says now, since that may have
 /// moved to another EHR; a Pending or Failed receipt, which has no contribution, by its source's association pointing at
-/// it); the versionless ingestion provenance (<see cref="ContributionWrite.IngestedSource"/>) of every contribution
+/// it; and, once the purge knows the sources it erases at resource scope (see Tombstone), every other Pending or Failed
+/// receipt of those sources, so no receipt names an erased source; all counted as receipts towards the bound, while only
+/// the association decides which Pending receipt refuses the purge); the versionless ingestion provenance (<see cref="ContributionWrite.IngestedSource"/>) of every contribution
 /// holding a removed version (gone with a removed contribution, cleared from a trimmed one, which counts no extra row);
 /// one template reference per removed COMPOSITION version
 /// that names a template (a template left unreferenced can be replaced and deleted again); and any data the store
