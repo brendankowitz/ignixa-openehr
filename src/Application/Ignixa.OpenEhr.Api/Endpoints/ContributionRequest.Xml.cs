@@ -22,6 +22,11 @@ internal sealed partial class ContributionRequest
     private const string XsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
     private const string XsNamespace = "http://www.w3.org/2001/XMLSchema";
 
+    // The prefixes a re-rooted RM value declares for XML Schema instance and XML Schema: one character each, so an xsi:type
+    // is never longer than the body's (whose prefixes are at least that long).
+    private const string StagedXsiPrefix = "i";
+    private const string StagedXsPrefix = "s";
+
     // The structural budgets of OpenEhrXml's reader, which reads every RM value of the envelope: 256 levels below and
     // including a value's root element, and 64 XML attributes (namespace declarations included) on any element. The
     // deepest values, a commit audit's committer, start at XmlReader depth 3 (contribution, versions, commit_audit), so the
@@ -60,10 +65,11 @@ internal sealed partial class ContributionRequest
     /// The first pass checks that it is well-formed XML within the RM reader's budgets (<see cref="OpenEhrXmlReaderOptions.Default"/>
     /// totals, and per element its depth and attribute count, mirrored here) and counts the root's <c>versions</c>, stopping
     /// at the first past the bound, which is then the answer (<c>versions has more than N items.</c>) whatever follows; the
-    /// second reads the envelope and the RM values in it. Any XML that is not a canonical envelope, any RM value that
-    /// <see cref="OpenEhrXml"/> refuses and an RM value longer, once re-rooted, than the RM reader's default document budget
-    /// or the body are one fixed message that neither quotes nor locates the input. Otherwise the first problem in document
-    /// order is the answer.
+    /// second reads the envelope and the RM values in it, each staged in turn as a UTF-8 document no longer than the body
+    /// plus its root's namespace declarations (a body in another encoding can take more bytes in UTF-8). Any XML that is
+    /// not a canonical envelope, any RM value that <see cref="OpenEhrXml"/> refuses and an RM value past that length are
+    /// one fixed message that neither quotes nor locates the input. Otherwise the first problem in document order is the
+    /// answer.
     /// </para>
     /// </remarks>
     public static OpenEhrResult<ContributionRequest> ParseXml(byte[] body, int maxVersions)
@@ -79,9 +85,8 @@ internal sealed partial class ContributionRequest
         try
         {
             using XmlReader reader = CreateXmlReader(body);
-            long maxValueLength = Math.Max(OpenEhrXmlReaderOptions.Default.MaxDocumentSize, body.Length);
 
-            return new XmlEnvelopeReader(reader, maxValueLength).Contribution();
+            return new XmlEnvelopeReader(reader, body.Length).Contribution();
         }
         catch (XmlEnvelopeException exception)
         {
@@ -172,15 +177,6 @@ internal sealed partial class ContributionRequest
             MaxCharactersInDocument = Math.Max(1, body.Length),
         });
 
-    // As OpenEhrXml writes: a carriage return stays a character reference, so the value reads back as it was read.
-    private static XmlWriterSettings CreateValueWriterSettings() => new()
-    {
-        OmitXmlDeclaration = true,
-        Indent = false,
-        NewLineHandling = NewLineHandling.Entitize,
-        CheckCharacters = true,
-    };
-
     // The envelope reader streams, so the first problem ends the read from wherever it is met.
     [SuppressMessage("Design", "CA1064:Exceptions should be public", Justification = "Internal unwinding signal; always caught inside ParseXml and converted to its problem.")]
     [SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "Every instance carries the problem it signals.")]
@@ -191,14 +187,17 @@ internal sealed partial class ContributionRequest
 
     // Reads a body the scan accepted. Each method starts with the reader on its element's start tag and leaves it on the
     // node after the element's end.
-    private sealed class XmlEnvelopeReader(XmlReader reader, long maxValueLength)
+    private sealed class XmlEnvelopeReader(XmlReader reader, int bodyLength)
     {
+        private readonly char[] _chunk = new char[4096];
         private string _ns = string.Empty;
+        private string _rootDeclarations = string.Empty;
 
         public ContributionRequest Contribution()
         {
             reader.MoveToContent();
             _ns = reader.NamespaceURI;
+            _rootDeclarations = $" xmlns=\"{_ns}\" xmlns:{StagedXsiPrefix}=\"{XsiNamespace}\" xmlns:{StagedXsPrefix}=\"{XsNamespace}\"";
             EnvelopeType(ContributionTypes, isRoot: true);
 
             Guid? uid = null;
@@ -434,10 +433,10 @@ internal sealed partial class ContributionRequest
         private T Rm<T>()
             where T : class
         {
-            string xml = Value();
+            using MemoryStream xml = Value();
             try
             {
-                return OpenEhrXml.Deserialize<T>(xml, new OpenEhrXmlReaderOptions { MaxDocumentSize = maxValueLength });
+                return OpenEhrXml.Deserialize<T>(xml, new OpenEhrXmlReaderOptions { MaxDocumentSize = xml.Length });
             }
             catch (OpenEhrXmlException)
             {
@@ -445,52 +444,66 @@ internal sealed partial class ContributionRequest
             }
         }
 
-        // The element the reader is on as a document of its own, as OpenEhrXml writes one: every element in the envelope's
-        // namespace as the default namespace, xsi and xs declared on the root, each xsi:type as the name it resolves to
-        // where the body declares its prefix (unprefixed for the envelope's namespace, xs: for XML Schema), and XML
-        // attributes in no namespace as they are. Escaping grows text up to sixfold, so text and attribute values are
-        // written in chunks and the length is checked after each: no more than a chunk's worth is written past the budget.
-        private string Value()
+        // The element the reader is on as a UTF-8 document of its own, which OpenEhrXml reads as it reads one it wrote: every
+        // element in the envelope's namespace, declared as the default on the root with XML Schema instance and XML Schema;
+        // each xsi:type as the name it resolves to where the body declares its prefix (see TypeName); XML attributes in no
+        // namespace, text and CDATA as the characters they hold. Nothing is written longer than the body writes it: markup
+        // without prefixes, in-tag whitespace or namespace declarations; an escape only where the body must have a reference
+        // at least as long; an xsi:type no longer than its shortest QName; CDATA as it is. So for a UTF-8 body the document
+        // is no longer than the element's bytes plus the root's declarations, the cap; a body in another encoding can take
+        // more bytes in UTF-8, and a value past the cap is refused.
+        private MemoryStream Value()
         {
-            using StringWriter text = new(CultureInfo.InvariantCulture);
-            using (XmlWriter writer = XmlWriter.Create(text, CreateValueWriterSettings()))
+            Utf8Staging xml = new(bodyLength + (long)_rootDeclarations.Length);
+            int depth = reader.Depth;
+            bool empty = StartElement(xml, isRoot: true);
+            reader.Read();
+            if (!empty)
             {
-                int depth = reader.Depth;
-                bool empty = StartElement(writer, text, isRoot: true);
-                reader.Read();
-                if (!empty)
+                // The ']' ending the character data written since the last markup: a '>' after two would end a CDATA section.
+                int brackets = 0;
+                while (reader.Depth > depth)
                 {
-                    while (reader.Depth > depth)
+                    switch (reader.NodeType)
                     {
-                        switch (reader.NodeType)
-                        {
-                            case XmlNodeType.Element:
-                                StartElement(writer, text, isRoot: false);
-                                break;
-                            case XmlNodeType.EndElement:
-                                writer.WriteFullEndElement();
-                                break;
-                            case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
-                                WriteChunked(writer, text, reader.Value);
-                                break;
-                            default:
-                                throw Refuse();
-                        }
+                        case XmlNodeType.Element:
+                            StartElement(xml, isRoot: false);
+                            brackets = 0;
+                            break;
+                        case XmlNodeType.EndElement:
+                            EndElement(xml);
+                            brackets = 0;
+                            break;
+                        case XmlNodeType.CDATA:
+                            // Never holds "]]>" or a carriage return (line ends read as line feeds), so it is copied as it is.
+                            xml.Append("<![CDATA[");
+                            for (int read; (read = reader.ReadValueChunk(_chunk, 0, _chunk.Length)) > 0;)
+                            {
+                                xml.Append(_chunk.AsSpan(0, read));
+                            }
 
-                        reader.Read();
-                        WithinBudget(writer, text);
+                            xml.Append("]]>");
+                            brackets = 0;
+                            break;
+                        case XmlNodeType.Text or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
+                            brackets = CopyText(xml, brackets);
+                            break;
+                        default:
+                            throw Refuse();
                     }
 
-                    writer.WriteFullEndElement();
                     reader.Read();
                 }
+
+                EndElement(xml);
+                reader.Read();
             }
 
-            return text.ToString();
+            return xml.Complete();
         }
 
         // Writes the start tag of the element the reader is on (and its end, when it is empty, returning true).
-        private bool StartElement(XmlWriter writer, StringWriter text, bool isRoot)
+        private bool StartElement(Utf8Staging xml, bool isRoot)
         {
             if (reader.NamespaceURI != _ns)
             {
@@ -498,11 +511,11 @@ internal sealed partial class ContributionRequest
             }
 
             bool empty = reader.IsEmptyElement;
-            writer.WriteStartElement(reader.LocalName, _ns);
+            xml.Append('<');
+            xml.Append(reader.LocalName);
             if (isRoot)
             {
-                writer.WriteAttributeString("xmlns", "xsi", null, XsiNamespace);
-                writer.WriteAttributeString("xmlns", "xs", null, XsNamespace);
+                xml.Append(_rootDeclarations);
             }
 
             for (bool more = reader.MoveToFirstAttribute(); more; more = reader.MoveToNextAttribute())
@@ -512,14 +525,15 @@ internal sealed partial class ContributionRequest
                     case XmlnsNamespace:
                         break;
                     case "":
-                        writer.WriteStartAttribute(reader.LocalName);
-                        WriteChunked(writer, text, reader.Value);
-                        writer.WriteEndAttribute();
+                        xml.Append(' ');
+                        xml.Append(reader.LocalName);
+                        xml.Append('=');
+                        CopyAttributeValue(xml);
                         break;
                     case XsiNamespace when reader.LocalName == "type":
-                        writer.WriteStartAttribute("xsi", "type", XsiNamespace);
-                        WriteChunked(writer, text, TypeName(reader.Value) ?? throw Refuse());
-                        writer.WriteEndAttribute();
+                        xml.Append($" {StagedXsiPrefix}:type=\"");
+                        xml.Append(TypeName(reader.Value) ?? throw Refuse());
+                        xml.Append('"');
                         break;
                     default:
                         throw Refuse();
@@ -527,62 +541,201 @@ internal sealed partial class ContributionRequest
             }
 
             reader.MoveToElement();
-            if (empty)
-            {
-                writer.WriteEndElement();
-            }
+            xml.Append(empty ? "/>" : ">");
 
             return empty;
         }
 
-        // Writes value escaped, a chunk at a time, refusing it once the document is over its budget. A chunk never ends
-        // between the halves of a surrogate pair, which the writer would refuse.
-        private void WriteChunked(XmlWriter writer, StringWriter text, string value)
+        private void EndElement(Utf8Staging xml)
         {
-            const int ChunkLength = 4096;
-            for (int start = 0; start < value.Length;)
-            {
-                int length = Math.Min(ChunkLength, value.Length - start);
-                if (start + length < value.Length && char.IsHighSurrogate(value[start + length - 1]))
-                {
-                    length--;
-                }
-
-                writer.WriteString(value.Substring(start, length));
-                WithinBudget(writer, text);
-                start += length;
-            }
+            xml.Append("</");
+            xml.Append(reader.LocalName);
+            xml.Append('>');
         }
 
-        private void WithinBudget(XmlWriter writer, StringWriter text)
+        // The attribute value the reader is on, in the body's quotes, escaped only where the body must have a reference:
+        // '&', '<', those quotes, and a tab, line feed or carriage return (literal ones read as spaces).
+        private void CopyAttributeValue(Utf8Staging xml)
         {
-            writer.Flush();
-            if (text.GetStringBuilder().Length > maxValueLength)
+            char quote = reader.QuoteChar;
+            xml.Append(quote);
+            foreach (char character in reader.Value)
             {
-                throw Refuse();
+                if (character == quote)
+                {
+                    xml.Append(quote == '"' ? "&#34;" : "&#39;");
+                    continue;
+                }
+
+                switch (character)
+                {
+                    case '&':
+                        xml.Append("&amp;");
+                        break;
+                    case '<':
+                        xml.Append("&lt;");
+                        break;
+                    case '\t':
+                        xml.Append("&#9;");
+                        break;
+                    case '\n':
+                        xml.Append("&#xA;");
+                        break;
+                    case '\r':
+                        xml.Append("&#xD;");
+                        break;
+                    default:
+                        xml.Append(character);
+                        break;
+                }
             }
+
+            xml.Append(quote);
+        }
+
+        // The character data the reader is on, a chunk at a time, escaped only where the body must have a reference: '&',
+        // '<', a carriage return (line ends read as line feeds) and a '>' after "]]". Returns the ']' it ends with, counting
+        // on from brackets.
+        private int CopyText(Utf8Staging xml, int brackets)
+        {
+            for (int read; (read = reader.ReadValueChunk(_chunk, 0, _chunk.Length)) > 0;)
+            {
+                foreach (char character in _chunk.AsSpan(0, read))
+                {
+                    switch (character)
+                    {
+                        case '&':
+                            xml.Append("&amp;");
+                            break;
+                        case '<':
+                            xml.Append("&lt;");
+                            break;
+                        case '\r':
+                            xml.Append("&#xD;");
+                            break;
+                        case '>' when brackets >= 2:
+                            xml.Append("&gt;");
+                            break;
+                        default:
+                            xml.Append(character);
+                            break;
+                    }
+
+                    brackets = character == ']' ? brackets + 1 : 0;
+                }
+            }
+
+            return brackets;
         }
 
         // The xsi:type the reader is on as a name with no prefix of the body's: unprefixed when it names a type in the
-        // envelope's namespace, xs: when in XML Schema's; null for a prefix bound to neither or not bound at all.
+        // envelope's namespace, with the staged XML Schema prefix when in XML Schema's; null when it is not a QName (an
+        // NCName, or two joined by a colon) or its prefix is bound to neither namespace or not bound at all.
         private string? TypeName(string value)
         {
             string text = value.Trim(XmlWhitespace);
             int colon = text.IndexOf(':', StringComparison.Ordinal);
-            if (colon < 0)
-            {
-                return text;
-            }
-
-            if (colon == 0)
+            string localName = text[(colon + 1)..];
+            if (!IsNCName(localName))
             {
                 return null;
             }
 
-            string localName = text[(colon + 1)..];
-            string? ns = reader.LookupNamespace(text[..colon]);
+            if (colon < 0)
+            {
+                return localName;
+            }
 
-            return ns == _ns ? localName : ns == XsNamespace ? "xs:" + localName : null;
+            string prefix = text[..colon];
+            if (!IsNCName(prefix))
+            {
+                return null;
+            }
+
+            string? ns = reader.LookupNamespace(prefix);
+
+            return ns == _ns ? localName : ns == XsNamespace ? $"{StagedXsPrefix}:{localName}" : null;
         }
+    }
+
+    // A re-rooted RM value in UTF-8, refused as not canonical once past its cap. The document grows to no more than the cap,
+    // so a value holds at most the cap (one and a half while it last grows) plus a buffer of 4 Ki characters and its bytes.
+    private sealed class Utf8Staging(long cap)
+    {
+        private const int BufferLength = 4096;
+        private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+        private readonly long _cap = Math.Min(cap, Array.MaxLength);
+        private readonly Encoder _encoder = Utf8.GetEncoder();
+        private readonly char[] _characters = new char[BufferLength];
+        private readonly byte[] _bytes = new byte[Utf8.GetMaxByteCount(BufferLength)];
+        private byte[] _document = [];
+        private int _length;
+        private int _count;
+
+        public void Append(char character)
+        {
+            if (_count == BufferLength)
+            {
+                Flush(final: false);
+            }
+
+            _characters[_count++] = character;
+        }
+
+        public void Append(ReadOnlySpan<char> characters)
+        {
+            foreach (char character in characters)
+            {
+                Append(character);
+            }
+        }
+
+        // The document, read only and positioned at its start.
+        public MemoryStream Complete()
+        {
+            Flush(final: true);
+
+            return new MemoryStream(_document, 0, _length, writable: false);
+        }
+
+        // A high surrogate ending the buffer is kept by the encoder until its pair follows.
+        private void Flush(bool final)
+        {
+            int length = _encoder.GetBytes(_characters, 0, _count, _bytes, 0, final);
+            _count = 0;
+            long needed = (long)_length + length;
+            if (needed > _cap)
+            {
+                throw new XmlEnvelopeException(NotCanonicalXml());
+            }
+
+            if (needed > _document.Length)
+            {
+                Array.Resize(ref _document, (int)Math.Min(_cap, Math.Max(needed, 2L * _document.Length)));
+            }
+
+            _bytes.AsSpan(0, length).CopyTo(_document.AsSpan(_length));
+            _length = (int)needed;
+        }
+    }
+
+    // As RmXmlReader checks a name: an NCName of characters each a name character (supplementary ones are not).
+    private static bool IsNCName(string name)
+    {
+        if (name.Length == 0 || !XmlConvert.IsStartNCNameChar(name[0]))
+        {
+            return false;
+        }
+
+        foreach (char character in name.AsSpan(1))
+        {
+            if (!XmlConvert.IsNCNameChar(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

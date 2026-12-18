@@ -548,8 +548,14 @@ every element in that namespace, each attribute an element of its name, one `ver
   an RM value may have below the envelope. It also counts the root's `versions` elements and stops at the first one past
   `Api:MaxContributionVersions`, which is then the answer (`versions has more than N items.`), whatever follows it and
   before any RM value is decoded. A body that is not well-formed or is over a budget before that point is the fixed
-  error below. The second pass reads the envelope and decodes its RM values. A value longer, once re-rooted, than both
-  the RM reader's default document budget and the body is refused.
+  error below. The second pass reads the envelope and decodes its RM values, one at a time. Each value is staged as a
+  UTF-8 document of its own: the envelope's namespace and XML Schema's declared once on its root, element names without
+  prefixes, text and XML attribute values escaped only where the body must have used a reference at least as long, and
+  CDATA as it is. It is capped at the body's length plus those declarations, and the RM reader's document budget is the
+  staged length, so decoding a value holds at most about that cap (about one and a half times it while the staging buffer
+  last grows) beyond the buffered body. A UTF-8 or ASCII body never reaches the cap. A body in another declared encoding
+  whose value takes more bytes in UTF-8 than the body has (e.g. ISO-8859-1 text that is mostly accented) is refused.
+  An `xsi:type` must be a QName: an NCName, or two joined by one colon.
 - Anything that is not a canonical XML envelope is 400 with the fixed item
   `The request body is not canonical XML for a CONTRIBUTION.`, which neither quotes nor locates the input. This covers
   malformed XML, a DTD, another root or namespace, an unknown, misplaced or repeated element, a foreign attribute, an

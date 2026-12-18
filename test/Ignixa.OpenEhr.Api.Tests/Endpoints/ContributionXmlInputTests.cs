@@ -31,6 +31,7 @@ public sealed class ContributionXmlInputTests
     private const string Secret = "Zq7Secret";
     private const string NotCanonical = "The request body is not canonical XML for a CONTRIBUTION.";
     private const string V2 = OpenEhrXml.V2NamespaceUri;
+    private const string V1 = OpenEhrXml.V1NamespaceUri;
     private const string XsiUri = "http://www.w3.org/2001/XMLSchema-instance";
     private const string Envelope = $"<contribution xmlns=\"{V2}\" xmlns:xsi=\"{XsiUri}\">";
 
@@ -228,6 +229,14 @@ public sealed class ContributionXmlInputTests
         $"<contribution xmlns=\"{V2}\" xmlns:xsi=\"{XsiUri}\" xsi:type=\"COMPOSITION\"><audit><system_id>{Secret}</system_id></audit></contribution>",
         $"{Envelope}<versions xsi:type=\"p:UPDATE_VERSION\"><lifecycle_state>{Secret}</lifecycle_state></versions><audit/></contribution>",
         $"{Envelope}<versions xmlns:f=\"urn:f\" xsi:type=\"f:UPDATE_VERSION\"><lifecycle_state>{Secret}</lifecycle_state></versions><audit/></contribution>",
+        $"{Envelope}<versions xmlns:oe=\"{V2}\"><data xsi:type=\"COMPOSITION\"><name xsi:type=\"oe:xs:string\">{Secret}</name></data></versions><audit/></contribution>",
+        $"{Envelope}<versions xmlns:oe=\"{V2}\"><data xsi:type=\"oe:COMPOSITION:{Secret}\"/></versions><audit/></contribution>",
+        $"{Envelope}<versions><data xsi:type=\":COMPOSITION\"><name>{Secret}</name></data></versions><audit/></contribution>",
+        $"{Envelope}<versions><data xsi:type=\"COMPOSITION {Secret}\"/></versions><audit/></contribution>",
+        $"{Envelope}<versions xmlns:oe=\"{V2}\" xsi:type=\"oe:oe:UPDATE_VERSION\"><lifecycle_state>{Secret}</lifecycle_state></versions><audit/></contribution>",
+        $"{Envelope}<versions><data xsi:type=\"COMPOSITION\"><name xmlns=\"{V1}\"><value>{Secret}</value></name></data></versions><audit/></contribution>",
+        $"{Envelope}<versions xmlns:v1=\"{V1}\"><data xsi:type=\"v1:COMPOSITION\"><name><value>{Secret}</value></name></data></versions><audit/></contribution>",
+        $"<contribution xmlns=\"{V1}\"><audit xmlns=\"{V2}\"><system_id>{Secret}</system_id></audit></contribution>",
         $"{Envelope}<audit xsi:type=\"{Secret}\"/></contribution>",
         $"{Envelope}<uid xsi:nil=\"true\"/><audit/></contribution>",
         $"{Envelope}<audit secret=\"{Secret}\"/></contribution>",
@@ -324,11 +333,10 @@ public sealed class ContributionXmlInputTests
         await ShouldBeInvalidAsync(response, error);
     }
 
-    // An RM value is re-rooted as a document of its own, escaped as canonical XML writes it; once that is longer than the RM
-    // reader's default document budget (50 MiB, in characters) and the body, it is refused, even though the body is within
-    // its limit and the 14 M '>' (56 M characters escaped) read as a valid DV_TEXT value.
+    // An RM value is re-rooted as a UTF-8 document of its own, escaped no more than the body escapes it: 14 M '>' (56 M
+    // characters were each escaped as canonical XML writes it, past the RM reader's 50 MiB default) read as the DV_TEXT they are.
     [Fact]
-    public async Task GivenAValueThatEscapingTakesPastTheDocumentBudget_WhenPostedAsXml_Then400WithAFixedMessage()
+    public async Task GivenAValueOfCharactersXmlCanEscape_WhenPostedAsXml_ThenItIsReadWithoutGrowingPastTheBody()
     {
         await using OpenEhrFactory factory = Factory().WithSetting("OpenEhr:Api:MaxJsonBodyBytes", "20000000");
         using HttpClient client = factory.CreateClient();
@@ -339,8 +347,71 @@ public sealed class ContributionXmlInputTests
 
         using HttpResponseMessage response = await PostXmlAsync(client, ehrId, xml, Xml);
 
-        await ShouldBeInvalidAsync(response, NotCanonical);
-        _requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    // Text and attribute values read as the body writes them: references, CDATA, a ']]>' only a reference can write, a
+    // carriage return only a reference can write (a literal line break is a line feed), and an attribute in single quotes.
+    [Fact]
+    public async Task GivenValuesWrittenWithReferencesAndCData_WhenPostedAsXml_ThenTheyAreReadAsTheirCharacters()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Body(
+            [Contributions.Create(Compositions.Evaluation)], Contributions.Audit("249", "Dr. Envelope", "the envelope", systemId: null));
+        string xml = Contributions.Xml(body).Replace(
+            "the envelope", "a]]&gt;b&#xD;c<![CDATA[&<\"]]]]>\t'&#34;&amp;&lt;&#x10000;\r\nd", StringComparison.Ordinal);
+        int nodeId = xml.IndexOf("archetype_node_id=\"", StringComparison.Ordinal) + "archetype_node_id=\"".Length;
+        int nodeIdEnd = xml.IndexOf('"', nodeId);
+        string archetypeNodeId = xml[nodeId..nodeIdEnd];
+        xml = string.Concat(
+            xml.AsSpan(0, nodeId - "archetype_node_id=\"".Length),
+            string.Create(CultureInfo.InvariantCulture, $"archetype_node_id = '&#{(int)archetypeNodeId[0]};{archetypeNodeId[1..]}'"),
+            xml.AsSpan(nodeIdEnd + 1));
+
+        using HttpResponseMessage response = await PostXmlAsync(client, ehrId, xml, Xml, ("Prefer", "return=representation"));
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
+        using JsonDocument contribution = JsonDocument.Parse(created);
+        contribution.RootElement.GetProperty("audit").GetProperty("description").GetProperty("value").GetString()
+            .ShouldBe("a]]>b\rc&<\"]]\t'\"&<\U00010000\nd");
+    }
+
+    // A body in another encoding is read in that encoding, and each RM value staged as UTF-8, no longer than the body (and
+    // the re-rooted namespace declarations): one whose characters take more bytes in UTF-8 than the body has is refused.
+    [Theory]
+    [InlineData(10, HttpStatusCode.Created)]
+    [InlineData(100_000, HttpStatusCode.BadRequest)]
+    public async Task GivenALatin1Body_WhenPostedAsXml_ThenItIsReadUnlessAValueOutgrowsTheBodyInUtf8(int characters, HttpStatusCode status)
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string description = new('\u00E9', characters);
+        string body = Contributions.Body(
+            [Contributions.Create(Compositions.Evaluation)], Contributions.Audit("249", "Dr. Envelope", "the envelope", systemId: null));
+        string xml = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>"
+            + Contributions.Xml(body).Replace("the envelope", description, StringComparison.Ordinal);
+        using var content = new ByteArrayContent(Encoding.Latin1.GetBytes(xml));
+        content.Headers.ContentType = new MediaTypeHeaderValue(Xml);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution") { Content = content };
+        request.Headers.Add("Prefer", "return=representation");
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        if (status == HttpStatusCode.BadRequest)
+        {
+            await ShouldBeInvalidAsync(response, NotCanonical);
+            _requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
+            return;
+        }
+
+        string created = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(status, created);
+        using JsonDocument contribution = JsonDocument.Parse(created);
+        contribution.RootElement.GetProperty("audit").GetProperty("description").GetProperty("value").GetString().ShouldBe(description);
     }
 
     // Each failure the canonical JSON envelope names is named for the XML envelope alike, never with the value.
