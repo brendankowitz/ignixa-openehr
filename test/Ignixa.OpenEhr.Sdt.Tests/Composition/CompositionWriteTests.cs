@@ -1,0 +1,155 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Text;
+using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
+using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
+
+namespace Ignixa.OpenEhr.Sdt.Tests.Compositions;
+
+/// <summary>Writing typed compositions through the public formats: exact documents, refusals, limits and concurrency.</summary>
+public class CompositionWriteTests
+{
+    private const string Root = "minimal_observation.en.v1";
+
+    /// <summary>The STRUCTURED form of <see cref="CompositionReadTests.ObservationFlat"/>, every segment explicit.</summary>
+    private const string ObservationStructured = $$"""
+        {
+          "{{Root}}": {
+            "category": [{ "|code": "433", "|value": "event", "|terminology": "openehr" }],
+            "language": [{ "|code": "en", "|terminology": "ISO_639-1" }],
+            "territory": [{ "|code": "UY", "|terminology": "ISO_3166-1" }],
+            "composer": [{ "|name": "Dr. House" }],
+            "context": [{ "start_time": ["2021-10-16T15:16:16.166-03:00"], "setting": [{ "|code": "225", "|value": "home", "|terminology": "openehr" }] }],
+            "minimal:0": [{
+              "language": [{ "|code": "en", "|terminology": "ISO_639-1" }],
+              "encoding": [{ "|code": "UTF-8", "|terminology": "IANA_character-sets" }],
+              "time": ["2021-09-22T22:06:22.359-03:00"],
+              "text": ["first value"],
+              "history_origin": ["2021-09-22T22:06:22.352-03:00"]
+            }]
+          }
+        }
+        """;
+
+    private static WebTemplate Observation => Template(OptFixtures.MinimalObservation);
+
+    private static Rm.Composition ObservationComposition => Parse(CompositionReadTests.ObservationCanonical);
+
+    [Fact]
+    public void GivenACanonicalComposition_WhenWrittenAsFlat_ThenExactlyTheHandWrittenFields() =>
+        Normalize(WriteFlat(Observation, ObservationComposition)).ShouldBe(Normalize(CompositionReadTests.ObservationFlat));
+
+    [Fact]
+    public void GivenACanonicalComposition_WhenWrittenAsStructured_ThenExactlyTheGroupedOccurrences() =>
+        Normalize(WriteStructured(Observation, ObservationComposition)).ShouldBe(Normalize(ObservationStructured));
+
+    [Fact]
+    public void GivenBothWrittenShapes_WhenRead_ThenEachRestoresTheCanonicalComposition()
+    {
+        Canonical(ReadFlat(Observation, WriteFlat(Observation, ObservationComposition)).Accepted()).ShouldBe(CompositionReadTests.ObservationCanonical.Trim());
+        Canonical(ReadStructured(Observation, WriteStructured(Observation, ObservationComposition)).Accepted()).ShouldBe(CompositionReadTests.ObservationCanonical.Trim());
+    }
+
+    [Fact]
+    public void GivenAnEventCompositionWithoutContext_WhenWritten_ThenUnrepresentableWithNoOutput()
+    {
+        Rm.Composition composition = ObservationComposition;
+        composition.Context = null;
+
+        WriteRefusal(Observation, composition).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/context"));
+        WriteRefusal(Observation, composition, structured: true).ShouldBe(Issue("unrepresentable", "No lossless field representation.", "/context"));
+    }
+
+    [Fact]
+    public void GivenACompositionOfAnotherTemplate_WhenWritten_ThenTemplateMismatch()
+    {
+        Rm.Composition composition = ObservationComposition;
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = "another" };
+
+        WriteRefusal(Observation, composition).ShouldBe(Issue("template-mismatch", "Template identity mismatch."));
+    }
+
+    [Fact]
+    public void GivenACyclicGraph_WhenWritten_ThenCycle()
+    {
+        Rm.Composition composition = ObservationComposition;
+        var cluster = new Cluster { ArchetypeNodeId = "at9999", Name = new DvText { Value = "Loop" } };
+        cluster.Items = [cluster];
+        Tree(composition).Items!.Add(cluster);
+
+        WriteRefusal(Observation, composition).ShouldBe(Issue("cycle", "Cyclic RM graph."));
+    }
+
+    [Fact]
+    public void GivenAnElementTheTemplateDoesNotDefine_WhenWritten_ThenTheSmallestAddressableOwnerIsAFragment()
+    {
+        Rm.Composition composition = ObservationComposition;
+        Tree(composition).Items!.Add(new Element { ArchetypeNodeId = "at9999", Name = new DvText { Value = "Extra" }, Value = new DvText { Value = "x" } });
+
+        string flat = WriteFlat(Observation, composition);
+
+        Keys(flat).ShouldContain($"{Root}/minimal:0|raw");
+        Keys(flat).ShouldNotContain($"{Root}/minimal:0/text");
+        Canonical(ReadFlat(Observation, flat).Accepted()).ShouldBe(Canonical(composition));
+    }
+
+    [Fact]
+    public void GivenAMissingMandatoryAttribute_WhenWritten_ThenMissingRequiredAtItsRmPath()
+    {
+        Rm.Composition composition = ObservationComposition;
+        composition.Territory = null;
+
+        WriteRefusal(Observation, composition).ShouldBe(Issue("missing-required", "Required field missing.", "/territory"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenTheOutputLimit_WhenExactlyTheDocumentsSize_ThenWrittenAndWhenOneByteLess_ThenOutputLimitWithNoOutput(bool structured)
+    {
+        string written = structured ? WriteStructured(Observation, ObservationComposition) : WriteFlat(Observation, ObservationComposition);
+        int need = Encoding.UTF8.GetByteCount(written);
+
+        string exact = structured
+            ? WriteStructured(Observation, ObservationComposition, new SdtFormatOptions { MaxOutputBytes = need })
+            : WriteFlat(Observation, ObservationComposition, new SdtFormatOptions { MaxOutputBytes = need });
+        exact.ShouldBe(written);
+        WriteRefusal(Observation, ObservationComposition, structured, new SdtFormatOptions { MaxOutputBytes = need - 1 })
+            .ShouldBe(new SdtIssue("/", "output-limit", "Format limit exceeded.", SdtIssueSeverity.Error, SdtIssueKind.Limit));
+    }
+
+    [Fact]
+    public void GivenOneFormatInstanceUsedConcurrently_WhenWritten_ThenEveryDocumentIsIndependentAndEqual()
+    {
+        WebTemplate template = Observation;
+        string expected = WriteFlat(template, ObservationComposition);
+        string[] results = new string[64];
+
+        Parallel.For(0, results.Length, index => results[index] = Flat.Write(ObservationComposition, template).GetRawText());
+
+        results.ShouldAllBe(json => json == expected);
+    }
+
+    [Fact]
+    public void GivenAWrittenDocument_WhenTheCompositionChangesAfterwards_ThenTheDocumentIsUnaffected()
+    {
+        Rm.Composition composition = ObservationComposition;
+        JsonElement written = Flat.Write(composition, Observation, Options());
+
+        composition.Composer = new PartyIdentified { Name = "Changed" };
+
+        written.GetProperty($"{Root}/composer|name").GetString().ShouldBe("Dr. House");
+    }
+
+    internal static string[] Keys(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        return [.. document.RootElement.EnumerateObject().Select(property => property.Name)];
+    }
+
+    private static ItemTree Tree(Rm.Composition composition) => (ItemTree)((Observation)composition.Content![0]).Data!.Events![0].Data!;
+}

@@ -3,19 +3,136 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections;
 using System.Text.Json;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 
-/// <summary>The write pipeline of both shapes.</summary>
+/// <summary>
+/// The write pipeline of both shapes: preflight the graph (template identity, registered types, cycles, depth,
+/// mandatory attributes, an event composition's context), plan its fields, and write them as FLAT or STRUCTURED into a
+/// buffer bounded by <see cref="SdtFormatOptions.MaxOutputBytes"/>. Only a complete document is returned, as an
+/// independent value; any refusal throws <see cref="SdtWriteException"/> and nothing is returned.
+/// </summary>
 internal static class SdtWriter
 {
+    private const string EventCategory = "433";
+
     public static JsonElement Write(Composition composition, WebTemplate template, SdtFormatOptions? options, SdtShape shape)
     {
         ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(template);
-        throw new NotImplementedException("Writing is the next step of slice 5.");
+        var ledger = new SdtLedger(options ?? SdtFormatOptions.Default);
+        try
+        {
+            Preflight(composition, template, ledger);
+            SdtEmitter emission = SdtEmitter.Emit(composition, template, ledger);
+            return SdtJsonOutput.Write(emission, template.Tree.Id, shape, ledger);
+        }
+        catch (SdtRefusalException refusal)
+        {
+            throw new SdtWriteException(refusal.Issue);
+        }
     }
+
+    /// <summary>Checks what must hold before any field is selected; each failure is a fixed refusal.</summary>
+    private static void Preflight(Composition composition, WebTemplate template, SdtLedger ledger)
+    {
+        if (template.Source is not { } source)
+        {
+            throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
+        }
+
+        if (composition.ArchetypeNodeId != source.Definition.ArchetypeId
+            || composition.ArchetypeDetails?.ArchetypeId?.Value != source.Definition.ArchetypeId
+            || composition.ArchetypeDetails?.TemplateId?.Value != source.TemplateId)
+        {
+            throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal: null);
+        }
+
+        CheckGraph(composition, ledger);
+        if (RmValidator.CheckMandatory(composition) is [var first, ..])
+        {
+            bool cardinality = first.Rule == RmValidationRules.Cardinality;
+            throw SdtRefusals.Refuse(
+                cardinality ? SdtIssueCodes.Cardinality : SdtIssueCodes.MissingRequired,
+                cardinality ? SdtIssueCodes.CardinalityMessage : SdtIssueCodes.MissingRequiredMessage,
+                ordinal: null,
+                first.Path);
+        }
+
+        // Reading creates an event context for an event composition and where the template requires one, so a graph
+        // without one has no field form that restores it (slice 4 ruling).
+        bool requiresContext = composition.Category?.DefiningCode is { TerminologyId.Value: "openehr", CodeString: EventCategory }
+            || template.Tree.Children.Any(child => child.Route is [{ Attribute: "context" }] && child.Min >= 1);
+        if (composition.Context is null && requiresContext)
+        {
+            throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null, "/context");
+        }
+    }
+
+    /// <summary>
+    /// Walks every RM object reachable through registered attributes with an explicit stack: each must be of a
+    /// registered type (an unknown subclass would be lost), none may be its own ancestor (<c>cycle</c>) and none deeper
+    /// than <see cref="SdtFormatOptions.MaxDepth"/>. Shared subgraphs are walked, and charged, once per path.
+    /// </summary>
+    private static void CheckGraph(Composition composition, SdtLedger ledger)
+    {
+        var active = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<(object Value, int Depth, bool Exit)>();
+        pending.Push((composition, 1, false));
+        while (pending.TryPop(out (object Value, int Depth, bool Exit) current))
+        {
+            if (current.Exit)
+            {
+                active.Remove(current.Value);
+                continue;
+            }
+
+            ledger.ChargeWork(1);
+            if (current.Depth > ledger.Options.MaxDepth)
+            {
+                throw SdtLedger.Exceeded(SdtIssueCodes.DepthLimit, ordinal: null);
+            }
+
+            if (!RmTypeRegistry.TryGetByClrType(current.Value.GetType(), out RmTypeInfo? info))
+            {
+                throw SdtRefusals.Refuse(SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null);
+            }
+
+            if (!active.Add(current.Value))
+            {
+                throw SdtRefusals.Refuse(SdtIssueCodes.Cycle, SdtIssueCodes.CycleMessage, ordinal: null);
+            }
+
+            pending.Push((current.Value, current.Depth, true));
+            foreach (RmAttributeInfo attribute in info.Attributes)
+            {
+                ledger.ChargeWork(1);
+                if (attribute.Get(current.Value) is not { } member || IsLeaf(member))
+                {
+                    continue;
+                }
+
+                IEnumerable items = member switch
+                {
+                    IDictionary dictionary => dictionary.Values,
+                    IEnumerable enumerable => enumerable,
+                    _ => new[] { member },
+                };
+                foreach (object? item in items)
+                {
+                    ledger.ChargeWork(1);
+                    if (item is not null && !IsLeaf(item))
+                    {
+                        pending.Push((item, current.Depth + 1, false));
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool IsLeaf(object member) => member is string or byte[] || member.GetType().IsValueType;
 }

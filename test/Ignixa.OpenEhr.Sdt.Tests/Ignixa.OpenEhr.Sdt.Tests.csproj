@@ -31,6 +31,10 @@
     <None Include="../../vendor/openehr-cnf-templates/**/*.opt" LinkBase="cnf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/openfhir-fixtures/blood_pressure/Blood Pressure.opt" Link="openfhir/Blood Pressure.opt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../vendor/openfhir-fixtures/kds/laborbericht/KDS_Laborbericht.opt" Link="openfhir/KDS_Laborbericht.opt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The vendored openEHR CNF canonical compositions (Apache-2.0, see vendor/openehr-cnf-compositions): the round-trip corpus of the formats. -->
+    <None Include="../../vendor/openehr-cnf-compositions/compositions/**/*.json" LinkBase="cnf-compositions/compositions" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/data_load/compositions/*.json" LinkBase="cnf-compositions/data_load" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../vendor/openehr-cnf-compositions/query/data_load/compositions/*.json" LinkBase="cnf-compositions/query" CopyToOutputDirectory="PreserveNewest" />
     <!-- The EHRbase 2.39.0 web template captures and their upload log (vendor/ehrbase-oracle, evidence for the oracle comparison). -->
     <None Include="../../vendor/ehrbase-oracle/captures/templates/**/*.json" LinkBase="ehrbase-oracle/templates" CopyToOutputDirectory="PreserveNewest" />
     <!-- The EHRbase FLAT and STRUCTURED captures of the three combination templates whose second sibling EHRbase spells `minimal2` (sdt-second-id). -->

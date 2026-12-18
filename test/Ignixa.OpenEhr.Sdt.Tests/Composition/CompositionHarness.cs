@@ -42,6 +42,23 @@ internal static class CompositionHarness
         return Structured.Read(document.RootElement, template, Options(options));
     }
 
+    /// <summary>Writes <paramref name="composition"/> as FLAT and returns the JSON text.</summary>
+    public static string WriteFlat(WebTemplate template, Rm.Composition composition, SdtFormatOptions? options = null) =>
+        Flat.Write(composition, template, Options(options)).GetRawText();
+
+    /// <summary>Writes <paramref name="composition"/> as STRUCTURED and returns the JSON text.</summary>
+    public static string WriteStructured(WebTemplate template, Rm.Composition composition, SdtFormatOptions? options = null) =>
+        Structured.Write(composition, template, Options(options)).GetRawText();
+
+    /// <summary>The refusal of writing <paramref name="composition"/> in <paramref name="structured"/> or FLAT form.</summary>
+    public static SdtIssue WriteRefusal(WebTemplate template, Rm.Composition composition, bool structured = false, SdtFormatOptions? options = null)
+    {
+        SdtWriteException refusal = Should.Throw<SdtWriteException>(() => (structured ? (Func<JsonElement>)(() => Structured.Write(composition, template, Options(options))) : () => Flat.Write(composition, template, Options(options)))());
+        refusal.InnerException.ShouldBeNull();
+        refusal.Message.ShouldBe(refusal.Issue.Message);
+        return refusal.Issue;
+    }
+
     /// <summary>Returns the composition of a successful read, failing with its refusal otherwise.</summary>
     public static Rm.Composition Accepted(this SdtReadResult result)
     {

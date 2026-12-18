@@ -84,6 +84,35 @@ internal static class SdtRmAttributes
             : null;
 
     /// <summary>
+    /// Returns the <c>_</c> spelling of registered attribute <paramref name="attribute"/> on an owner of RM type
+    /// <paramref name="ownerRmType"/> (the inverse of <see cref="Resolve"/>), or <see langword="null"/> when the allowlist
+    /// has none. <c>name</c> and <c>archetype_details</c> are identity, which the writer handles itself.
+    /// </summary>
+    public static string? SpellingOf(string attribute, string ownerRmType)
+    {
+        if (!RmTypeRegistry.TryGet(ownerRmType, out RmTypeInfo? owner))
+        {
+            return null;
+        }
+
+        foreach ((string spelling, (string Owner, string Attribute, string? SubPath) entry) in Allowlist)
+        {
+            if (entry.Attribute == attribute && spelling is not ("name" or ArchetypeDetails) && owner.Conforms(entry.Owner))
+            {
+                return spelling;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when allowlisted <paramref name="spelling"/> takes a descriptor-owned sub-path (<see cref="SubPathOf"/>);
+    /// a leaf takes suffixes only.
+    /// </summary>
+    public static bool TakesSubPath(string spelling) => Allowlist.TryGetValue(spelling, out (string Owner, string Attribute, string? SubPath) entry) && entry.SubPath is not null;
+
+    /// <summary>
     /// True when a node of <paramref name="rmType"/> is a structure that holds fields rather than a value: a locatable,
     /// or an event context, ISM transition or instruction details.
     /// </summary>
