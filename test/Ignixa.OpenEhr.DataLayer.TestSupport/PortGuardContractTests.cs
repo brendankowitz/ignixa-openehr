@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Tags;
@@ -93,6 +94,15 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
         if (stores.Folders is { } folders)
         {
             calls["Folders.GetDirectoryUidAsync"] = () => folders.GetDirectoryUidAsync(none, ehrId, token);
+        }
+
+        // Likewise for the physical delete capability (PhysicalDeleteContractTests requires it).
+        if (stores.PhysicalDelete is { } purge)
+        {
+            calls["PhysicalDelete.PurgeAsync"] = () => purge.PurgeAsync(
+                none, PurgeTarget.Ehr(ehrId), new PurgeAudit("admin", PurgeReason.GdprErasure), 10, token);
+            calls["PhysicalDelete.GetTombstoneAsync"] = () => purge.GetTombstoneAsync(none, PurgeTarget.Ehr(ehrId), token);
+            calls["PhysicalDelete.IsSourceTombstonedAsync"] = () => purge.IsSourceTombstonedAsync(none, receipt.Resource, token);
         }
 
         foreach ((string name, Func<Task> call) in calls)

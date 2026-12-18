@@ -77,6 +77,12 @@ public sealed record OpenEhrStoreSet(
     public IIngestionReceiptQuery? ReceiptQuery => Ingestion as IIngestionReceiptQuery;
 
     /// <summary>
+    /// Gets <see cref="UnitOfWork"/> as an <see cref="IPhysicalDelete"/>, or null when the store does not implement that
+    /// optional capability. Derived from <see cref="UnitOfWork"/>, as the application finds it.
+    /// </summary>
+    public IPhysicalDelete? PhysicalDelete => UnitOfWork as IPhysicalDelete;
+
+    /// <summary>
     /// Gets the AQL executor over the same store, or null when the DataLayer does not supply one; only a DataLayer that
     /// runs <see cref="AqlExecutorContractTests"/> must set it.
     /// </summary>

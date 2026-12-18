@@ -5,6 +5,7 @@
 
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Domain.Queries;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Domain.Tags;
@@ -35,16 +36,16 @@ internal sealed class TenantState
     private readonly Dictionary<Guid, StoredVersionedObject> _objects = [];
 
     // Each EHR's directory (IFolderStore): the uid of its one FOLDER versioned object, set with the commit that creates it
-    // and never removed by a logical delete. A physical delete of a directory must remove the link together with its
-    // versions and contributions, and a physical delete of an EHR must remove that EHR's link, under this same lock (else an
-    // EHR created again with the same id would inherit a dangling link).
+    // and never removed by a logical delete. A physical delete of the EHR removes that EHR's link together with the
+    // directory's versions and contributions, under this same lock.
     private readonly Dictionary<Guid, Guid> _directoryByEhr = [];
     private readonly Dictionary<Guid, StoredContribution> _contributions = [];
     // Each template with the revision of its text, taken when it was stored (StoredTemplate), so commits never hash text.
     private readonly Dictionary<string, StoredTemplate> _templates = new(StringComparer.Ordinal);
 
     // The number of stored COMPOSITION versions naming each template id (ordinal), from their stored snapshots: a template
-    // with a count is referenced (ITemplateLifecycle). Versions are never removed, so a count only grows.
+    // with a count is referenced (ITemplateLifecycle). Only a physical delete removes versions; it decrements the counts
+    // of the versions it removes and drops a count that reaches zero, so every entry is positive.
     private readonly Dictionary<string, int> _templateReferences = new(StringComparer.Ordinal);
 
     // Each owner's protected template ids (ITemplateLifecycle.ProtectAsync), never empty: a released owner is removed. Kept
@@ -60,6 +61,13 @@ internal sealed class TenantState
     private readonly Dictionary<SourceVersionKey, SourceReceipt> _receipts = [];
     private readonly Dictionary<SourceResourceKey, SourceAssociation> _associations = [];
     private readonly Dictionary<string, DateTimeOffset> _checkpoints = new(StringComparer.Ordinal);
+
+    // Physical delete (IPhysicalDelete). The tombstone of each purged EHR, by EHR id; every versioned object uid a purge
+    // removed, with its EHR, its kind and the tombstone of the purge that removed it; both are reserved ids, never created
+    // again. And every source key digest a tombstone keeps. Tombstones are never removed, so these only grow.
+    private readonly Dictionary<Guid, PurgeTombstone> _purgedEhrs = [];
+    private readonly Dictionary<Guid, (Guid EhrId, VersionedObjectKind Kind, PurgeTombstone Tombstone)> _purgedObjects = [];
+    private readonly HashSet<SourceKeyDigest> _tombstonedSources = [];
 
     public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
     {
@@ -334,6 +342,15 @@ internal sealed class TenantState
         }
     }
 
+    // Every target with a tag list, whether or not the target still exists (for tests).
+    public IReadOnlyList<ItemTagTarget> TaggedTargets()
+    {
+        lock (_gate)
+        {
+            return [.. _itemTags.Keys];
+        }
+    }
+
     // Every record is decided against the state before any is applied, then all are applied, so the call is one atomic step.
     // The records' revisions were taken before the lock (StoredTemplate); a record without one (unpaired surrogate) matches
     // nothing stored.
@@ -589,6 +606,241 @@ internal sealed class TenantState
         }
     }
 
+    // IPhysicalDelete. Every outcome is decided, everything to remove discovered, every digest made and the tombstone built
+    // before the first mutation (ApplyPurge), all under the lock commits take: a refusal or an exception (a digest without
+    // a key) leaves the state untouched, and no commit, tag write or other purge of the tenant can interleave.
+    public PurgeResult Purge(
+        TenantId tenantId, PurgeTarget target, PurgeAudit audit, int maxRows, ISourceKeyDigester digester, TimeProvider timeProvider)
+    {
+        lock (_gate)
+        {
+            if (FindTombstone(target) is { } existing)
+            {
+                return new PurgeResult.AlreadyPurged(existing);
+            }
+
+            if (!_ehrs.ContainsKey(target.EhrId))
+            {
+                return new PurgeResult.EhrNotFound();
+            }
+
+            if (ObjectsToPurge(target) is not { } objects)
+            {
+                return new PurgeResult.CompositionNotFound();
+            }
+
+            HashSet<Guid> objectUids = [.. objects.Select(stored => stored.Uid)];
+            HashSet<SourceResourceKey> sources =
+            [
+                .. _associations.Values
+                    .Where(association => association.EhrId == target.EhrId && objectUids.Contains(association.VersionedObjectUid))
+                    .Select(association => association.Key),
+            ];
+            if (HasPendingReceipt(sources))
+            {
+                return new PurgeResult.PendingReceipt();
+            }
+
+            PurgePlan plan = PlanPurge(target, objects, objectUids, sources);
+            if (plan.Counts.Rows > maxRows)
+            {
+                return new PurgeResult.LimitExceeded(plan.Counts);
+            }
+
+            SourceKeyDigest[] digests = [.. SourceKeysOf(target, objects, sources).Select(key => digester.Digest(tenantId, key))];
+            var tombstone = new PurgeTombstone(
+                tenantId, target, PurgeTombstone.DeletionTimeOf(timeProvider.GetUtcNow()), audit, digests);
+            ApplyPurge(target, plan, tombstone);
+            return new PurgeResult.Purged(tombstone, plan.Counts);
+        }
+    }
+
+    public PurgeTombstone? GetTombstone(PurgeTarget target)
+    {
+        lock (_gate)
+        {
+            return FindTombstone(target);
+        }
+    }
+
+    // The key is digested once per key id among the kept digests, so a digest kept from before a key rotation still
+    // matches; a key id the provider no longer has throws (fail closed). Without a kept digest, no key is needed.
+    public bool IsSourceTombstoned(TenantId tenantId, SourceResourceKey key, ISourceKeyDigester digester)
+    {
+        lock (_gate)
+        {
+            foreach (string keyId in _tombstonedSources.Select(digest => digest.KeyId).Distinct(StringComparer.Ordinal))
+            {
+                if (_tombstonedSources.Contains(digester.Digest(tenantId, key, keyId)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    // The target's own tombstone, or, for a composition its EHR's purge removed, that purge's tombstone. Another kind's uid
+    // (the purged EHR's EHR_STATUS or FOLDER) is not a composition, so it is covered by none.
+    private PurgeTombstone? FindTombstone(PurgeTarget target)
+    {
+        if (target.CompositionUid is not { } uid)
+        {
+            return _purgedEhrs.GetValueOrDefault(target.EhrId);
+        }
+
+        return _purgedObjects.TryGetValue(uid, out (Guid EhrId, VersionedObjectKind Kind, PurgeTombstone Tombstone) purged)
+            && purged.EhrId == target.EhrId
+            && purged.Kind == VersionedObjectKind.Composition
+                ? purged.Tombstone
+                : null;
+    }
+
+    // Every versioned object of the EHR (a scan: the in-memory store keeps no index by EHR), or the one composition; null
+    // when the EHR has no composition with the uid.
+    private StoredVersionedObject[]? ObjectsToPurge(PurgeTarget target)
+    {
+        if (target.CompositionUid is not { } uid)
+        {
+            return [.. _objects.Values.Where(stored => stored.EhrId == target.EhrId)];
+        }
+
+        return FindObject(target.EhrId, uid) is { Kind: VersionedObjectKind.Composition } composition ? [composition] : null;
+    }
+
+    // ADR 2613, decision 3: a receipt in the Pending state for the target refuses its purge until it settles. A receipt is
+    // attributed to the target through its source resource's association; one whose source has no association, or one
+    // into another target, never blocks. The one place this rule lives.
+    private bool HasPendingReceipt(HashSet<SourceResourceKey> associatedSources) =>
+        _receipts.Values.Any(receipt => receipt.State == ReceiptState.Pending && associatedSources.Contains(receipt.Key.Resource));
+
+    private PurgePlan PlanPurge(
+        PurgeTarget target, StoredVersionedObject[] objects, HashSet<Guid> objectUids, HashSet<SourceResourceKey> sources)
+    {
+        StoredVersion[] versions = [.. objects.SelectMany(stored => stored.Versions)];
+        HashSet<string> versionUids = new(versions.Select(version => version.Uid), StringComparer.Ordinal);
+
+        // A contribution belongs to one EHR, so an EHR purge takes all of the EHR's; a composition purge takes those of its
+        // versions, keeping the ones that still reference other versions (in their order).
+        StoredContribution[] touched = target.IsEhr
+            ? [.. _contributions.Values.Where(contribution => contribution.EhrId == target.EhrId)]
+            : [.. versions.Select(version => version.ContributionUid).Distinct().Select(uid => _contributions[uid])];
+        List<Guid> removed = [];
+        List<StoredContribution> trimmed = [];
+        foreach (StoredContribution contribution in touched)
+        {
+            (string Uid, VersionedObjectKind Kind)[] remaining =
+                [.. contribution.Versions.Where(version => !versionUids.Contains(version.Uid))];
+            if (remaining.Length == 0)
+            {
+                removed.Add(contribution.Uid);
+            }
+            else
+            {
+                trimmed.Add(contribution with { Versions = remaining });
+            }
+        }
+
+        HashSet<Guid> removedContributions = [.. removed];
+        SourceVersionKey[] receipts =
+        [
+            .. _receipts.Values
+                .Where(receipt => sources.Contains(receipt.Key.Resource)
+                    || (receipt.State == ReceiptState.Committed
+                        && receipt.ContributionUid is { } contributionUid
+                        && removedContributions.Contains(contributionUid)))
+                .Select(receipt => receipt.Key),
+        ];
+        ItemTagTarget[] tagTargets = [.. _itemTags.Keys.Where(tagTarget => objectUids.Contains(tagTarget.VersionedObjectUid))];
+        Dictionary<string, int> templateReferences = versions
+            .Where(version => version.TemplateId is not null)
+            .GroupBy(version => version.TemplateId!, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        var counts = new PurgeCounts(
+            versions.Length,
+            objects.Length,
+            removed.Count,
+            trimmed.Count,
+            tagTargets.Sum(tagTarget => _itemTags[tagTarget].Length),
+            receipts.Length,
+            sources.Count);
+        return new PurgePlan(objects, removed, trimmed, tagTargets, receipts, [.. sources], templateReferences, counts);
+    }
+
+    // The source resources the tombstone keeps digests of: those associated into the target and, for an EHR, the FHIR
+    // Patient of every subject link its EHR_STATUS versions named.
+    private static IEnumerable<SourceResourceKey> SourceKeysOf(
+        PurgeTarget target, StoredVersionedObject[] objects, HashSet<SourceResourceKey> sources)
+    {
+        IEnumerable<SourceResourceKey> patients = target.IsEhr
+            ? objects
+                .Where(stored => stored.Kind == VersionedObjectKind.EhrStatus)
+                .SelectMany(stored => stored.Versions)
+                .Select(version => version.SubjectLink?.FhirPatientSource)
+                .OfType<SourceResourceKey>()
+            : [];
+        return sources.Concat(patients).Distinct();
+    }
+
+    // Nothing below can fail: the plan, the digests and the tombstone were produced before, and the reference counts it
+    // lowers are those of versions it found stored.
+    private void ApplyPurge(PurgeTarget target, PurgePlan plan, PurgeTombstone tombstone)
+    {
+        foreach (StoredVersionedObject removed in plan.Objects)
+        {
+            _objects.Remove(removed.Uid);
+            _purgedObjects[removed.Uid] = (removed.EhrId, removed.Kind, tombstone);
+        }
+
+        foreach ((string templateId, int count) in plan.TemplateReferences)
+        {
+            int left = _templateReferences.GetValueOrDefault(templateId) - count;
+            if (left > 0)
+            {
+                _templateReferences[templateId] = left;
+            }
+            else
+            {
+                _templateReferences.Remove(templateId);
+            }
+        }
+
+        foreach (Guid contributionUid in plan.RemovedContributions)
+        {
+            _contributions.Remove(contributionUid);
+        }
+
+        foreach (StoredContribution contribution in plan.TrimmedContributions)
+        {
+            _contributions[contribution.Uid] = contribution;
+        }
+
+        foreach (ItemTagTarget tagTarget in plan.TagTargets)
+        {
+            _itemTags.Remove(tagTarget);
+        }
+
+        foreach (SourceVersionKey receipt in plan.Receipts)
+        {
+            _receipts.Remove(receipt);
+        }
+
+        foreach (SourceResourceKey association in plan.Associations)
+        {
+            _associations.Remove(association);
+        }
+
+        _tombstonedSources.UnionWith(tombstone.SourceKeys);
+        if (target.IsEhr)
+        {
+            _ehrs.Remove(target.EhrId);
+            SetSubject(target.EhrId, null);
+            _directoryByEhr.Remove(target.EhrId);
+            _purgedEhrs[target.EhrId] = tombstone;
+        }
+    }
+
     private StoredVersionedObject? FindObject(Guid ehrId, Guid uid) =>
         _objects.TryGetValue(uid, out StoredVersionedObject? stored) && stored.EhrId == ehrId ? stored : null;
 
@@ -697,7 +949,8 @@ internal sealed class TenantState
         bool exists = _ehrs.ContainsKey(contribution.EhrId);
         if (contribution.NewEhr is not null)
         {
-            return exists ? new CommitResult.EhrAlreadyExists(contribution.EhrId) : null;
+            // A purged EHR's id is reserved (IPhysicalDelete): it stays taken.
+            return exists || _purgedEhrs.ContainsKey(contribution.EhrId) ? new CommitResult.EhrAlreadyExists(contribution.EhrId) : null;
         }
 
         return exists ? null : new CommitResult.EhrNotFound(contribution.EhrId);
@@ -789,7 +1042,8 @@ internal sealed class TenantState
                 return new CommitResult.DirectoryAlreadyExists(contribution.EhrId);
             }
 
-            return _objects.ContainsKey(write.VersionedObjectUid)
+            // A purged object's uid is reserved (IPhysicalDelete): it stays taken.
+            return _objects.ContainsKey(write.VersionedObjectUid) || _purgedObjects.ContainsKey(write.VersionedObjectUid)
                 ? new CommitResult.VersionedObjectAlreadyExists(write.VersionedObjectUid)
                 : null;
         }

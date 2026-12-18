@@ -10,7 +10,7 @@
     <PackageReference Include="Autofac" />
   </ItemGroup>
 
-  <!-- ProtectionOwners: tests assert that released protection owners leave no entry behind. -->
+  <!-- ProtectionOwners and TaggedTargets: tests assert that released protection owners and purged targets leave no entry behind. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Ignixa.OpenEhr.DataLayer.InMemory.Tests" />
     <InternalsVisibleTo Include="Ignixa.OpenEhr.Application.Tests" />
