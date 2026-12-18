@@ -120,6 +120,22 @@ public sealed class SdtSettingsTests
     }
 
     [Fact]
+    public void GivenAnOverBudgetListWhoseRowsAreAlsoInvalid_WhenValidated_ThenOnlyTheByteRuleIsReportedAndNoRowIsChecked()
+    {
+        // Every row is invalid on its own (unknown group, blank code, control character in the language) and repeats the
+        // one before; were rows validated before the byte total, each would add failures of its own.
+        SdtOptions options = new();
+        for (int i = 0; i < 3000; i++)
+        {
+            options.TerminologyRows.Add(Row("bad group", "e\tn", " ", new string('d', 400)));
+        }
+
+        options.TerminologyRows.Add(null!);
+
+        Failures(options).ShouldBe(["TerminologyRows: the rows total more than 1048576 bytes of UTF-8."]);
+    }
+
+    [Fact]
     public void GivenMultibyteTextWithinTheCharacterLimits_WhenTotalled_ThenBytesNotCharactersCount()
     {
         // 700 rows of 512 characters each, 509 of them three bytes: 358,400 display characters, about 1.08 million bytes.

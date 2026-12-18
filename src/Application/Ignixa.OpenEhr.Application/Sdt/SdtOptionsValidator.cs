@@ -9,7 +9,8 @@ using Ignixa.OpenEhr.Sdt;
 namespace Ignixa.OpenEhr.Application.Sdt;
 
 /// <summary>
-/// Validates <see cref="SdtOptions"/> (M1-F29). Every failure is reported, in option order. A message names the option by
+/// Validates <see cref="SdtOptions"/> (M1-F29). Every failure is reported, in option order, except that a list over the row
+/// count or the UTF-8 byte budget is refused on that rule alone, before any row is checked. A message names the option by
 /// its index and field (<c>TerminologyRows[i].Code</c>) and the rule, and never quotes a configured value: a display
 /// text is the operator's own terminology.
 /// </summary>
@@ -54,7 +55,13 @@ public static class SdtOptionsValidator
             return failures;
         }
 
-        long totalBytes = 0;
+        if (ExceedsByteBudget(rows))
+        {
+            // Likewise nothing else is checked, and the count stopped at the first row over the budget.
+            failures.Add($"TerminologyRows: the rows total more than {MaxTotalUtf8Bytes} bytes of UTF-8.");
+            return failures;
+        }
+
         List<(int Index, SdtTerminologyRow Row)> valid = [];
         for (int i = 0; i < rows.Count; i++)
         {
@@ -65,7 +72,6 @@ public static class SdtOptionsValidator
                 continue;
             }
 
-            totalBytes += Utf8Bytes(row.Group) + Utf8Bytes(row.Language) + Utf8Bytes(row.Code) + Utf8Bytes(row.Display);
             int before = failures.Count;
             ValidateGroup(row.Group, i, failures);
             ValidateText(row.Language, "Language", "language", MaxLanguageLength, i, failures);
@@ -77,13 +83,28 @@ public static class SdtOptionsValidator
             }
         }
 
-        if (totalBytes > MaxTotalUtf8Bytes)
-        {
-            failures.Add($"TerminologyRows: the rows total more than {MaxTotalUtf8Bytes} bytes of UTF-8.");
-        }
-
         ValidateConsistency(valid, failures);
         return failures;
+    }
+
+    private static bool ExceedsByteBudget(IList<SdtTerminologyRowOptions> rows)
+    {
+        long totalBytes = 0;
+        foreach (SdtTerminologyRowOptions? row in rows)
+        {
+            if (row is null)
+            {
+                continue;
+            }
+
+            totalBytes += Utf8Bytes(row.Group) + Utf8Bytes(row.Language) + Utf8Bytes(row.Code) + Utf8Bytes(row.Display);
+            if (totalBytes > MaxTotalUtf8Bytes)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static int Utf8Bytes(string? text) => text is null ? 0 : Encoding.UTF8.GetByteCount(text);
