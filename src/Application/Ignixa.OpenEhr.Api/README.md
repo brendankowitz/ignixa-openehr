@@ -453,7 +453,8 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   `Api:CanonicalXmlNamespace` names; `V2` by default). `ETag`, `Last-Modified`, `Location` and `Preference-Applied` are
   the same in either representation.
 - **Request bodies.** The optional EHR_STATUS of `POST /ehr` and `PUT /ehr/{ehr_id}`, the EHR_STATUS of
-  `PUT .../ehr_status`, and the COMPOSITION of a composition create or update are read as their `Content-Type`
+  `PUT .../ehr_status`, the COMPOSITION of a composition create or update, and the `NewContribution` of
+  `POST /ehr/{ehr_id}/contribution` (see [Contributions](#contributions)) are read as their `Content-Type`
   says: `application/xml` (any case, parameters ignored) as canonical XML in either namespace (`v1` or `v2`),
   anything the route also consumes (`application/json`) as canonical JSON; any other content type is 415. The
   request and the answer are negotiated independently: an XML body may ask for a JSON answer and the reverse. An XML
@@ -467,13 +468,13 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   with this Prefer, this resource produces application/json.`, checked first, before any identifier, header or body is
   read and before anything is sent to the Application. `return=minimal` has no body and is unaffected.
 - **Errors** are the JSON error body whatever `Accept` says.
-- **Not XML.** `POST /ehr/{ehr_id}/contribution` consumes JSON only (an XML body is 415; its answer may be XML). The
-  definition, query, system and FHIR Connect routes keep their own representations.
+- **Not XML.** The definition, query, system and FHIR Connect routes keep their own representations.
 ### Contributions
 
-The body is the spec's `NewContribution`, read as strictly as `OpenEhrJson` reads RM objects (`ContributionRequest`):
+The body is the spec's `NewContribution`, in canonical JSON or canonical XML by its `Content-Type`, read as strictly as
+`OpenEhrJson` and `OpenEhrXml` read RM objects (`ContributionRequest`). In JSON it is
 a JSON object with only the spec's attributes, each at most once (`null` is absent), every RM value in it read by
-`OpenEhrJson` at its static type.
+`OpenEhrJson` at its static type; XML is described [below](#a-newcontribution-in-xml).
 
 - `uid` (optional): a HIER_OBJECT_ID whose value is a bare UUID in the canonical form route identifiers take (else 400,
   `uid is not a contribution uid ...`, without the value); none, and the server mints one. `versions` and `audit` are
@@ -512,6 +513,47 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   value is an openEHR ISO 8601 date-time (a possibly partial date, or a full date with `T` and a time; the Rm's
   `Iso8601DateTime`), else 400 naming the field (`audit.time_committed is not an ISO 8601 date-time.`,
   `versions[i].commit_audit.time_committed ...`), never the value; a valid one is replaced too.
+
+#### A NewContribution in XML
+
+The REST envelope is not an RM CONTRIBUTION and has no XSD, so the Api reads it as canonical XML writes the JSON form's
+object tree (`ContributionRequest.ParseXml`): a root element `contribution` in either openEHR namespace (`v1` or `v2`),
+every element in that namespace, each attribute an element of its name, one `versions` element per version, and a
+`_type` an `xsi:type` (unprefixed, or with a prefix bound to that namespace, wherever it is declared). For example:
+
+```xml
+<contribution xmlns="http://schemas.openehr.org/v2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <versions xsi:type="UPDATE_VERSION">
+    <lifecycle_state><value>complete</value><defining_code>...</defining_code></lifecycle_state>
+    <data xsi:type="COMPOSITION" archetype_node_id="...">...</data>
+    <commit_audit><change_type>...</change_type><committer xsi:type="PARTY_IDENTIFIED">...</committer></commit_audit>
+  </versions>
+  <audit><change_type>...</change_type><committer xsi:type="PARTY_IDENTIFIED">...</committer></audit>
+</contribution>
+```
+
+- The JSON form's attributes, checks and messages apply unchanged (uid, version bound, `signature`, ORIGINAL_VERSION
+  `uid` and `contribution`, system ids, `time_committed`, audits). Every RM value is read by `OpenEhrXml` at its static
+  type, as a document of its own in the envelope's namespace. An audit's `system_id` is text only. Only the root may
+  carry `xsi:schemaLocation` or `xsi:noNamespaceSchemaLocation`, which are ignored and never resolved. Namespace
+  declarations are allowed anywhere; any other XML attribute on an envelope element, and any text between its elements,
+  is not canonical.
+- XML cannot tell an absent list from an empty one, so no `versions` element is the empty list: 400
+  `A contribution needs at least one version.`, as `"versions": []` is. Any `attestations` element is a non-empty list
+  (400 `versions[i].attestations is not supported.`).
+- **Bounds.** The body is read within `Api:MaxJsonBodyBytes` (413 over it) and then twice by the parser `OpenEhrXml`
+  uses (DTDs refused, nothing resolved, no more characters than the body has bytes). The first pass checks
+  well-formedness and the RM reader's budgets: the element, attribute and text node totals of
+  `OpenEhrXmlReaderOptions.Default`, at most 64 XML attributes on an element, and no element deeper than the 256 levels
+  an RM value may have below the envelope. It also counts the root's `versions` elements and stops at the first one past
+  `Api:MaxContributionVersions`, which is then the answer (`versions has more than N items.`), whatever follows it and
+  before any RM value is decoded. A body that is not well-formed or is over a budget before that point is the fixed
+  error below. The second pass reads the envelope and decodes its RM values. A value longer, once re-rooted, than both
+  the RM reader's default document budget and the body is refused.
+- Anything that is not a canonical XML envelope is 400 with the fixed item
+  `The request body is not canonical XML for a CONTRIBUTION.`, which neither quotes nor locates the input. This covers
+  malformed XML, a DTD, another root or namespace, an unknown, misplaced or repeated element, a foreign attribute, an
+  unknown `xsi:type` and an RM value `OpenEhrXml` refuses. Otherwise the first problem in document order is the answer.
 
 #### Commit errors
 
@@ -1078,7 +1120,7 @@ parses client XML answers the client's errors itself (template upload: the Appli
   is absent is not applied either; every stored template is returned (see [Definition endpoints](#definition-endpoints)).
 - EHR API representations other than canonical JSON and canonical XML (`application/openehr.wt+json`,
   `application/openehr.wt.flat+json`, `application/openehr.wt.structured+json`) are not supported: 406 for `Accept`,
-  415 for a request body. A contribution's `NewContribution` body is JSON only (an XML body is 415).
+  415 for a request body.
 - In canonical XML, the EHR resource's `ehr_status` with `Api:Compatibility:EmbedEhrStatusInEhr` carries
   `xsi:type="EHR_STATUS"`, which the XSD's OBJECT_REF does not admit; off by default.
 - The EHR resource omits `ehr_access`, which the RM makes mandatory: this server has no EHR_ACCESS. The RM's optional
@@ -1141,8 +1183,6 @@ parses client XML answers the client's errors itself (template upload: the Appli
 
 - **The `charset` of an XML request body is ignored.** Its encoding is the one its byte order mark or XML declaration
   names (UTF-8 by default), as `OpenEhrXml` reads streams; a `Content-Type` charset that disagrees is not refused.
-- **No XML `NewContribution`.** A contribution commit reads only JSON (`ContributionRequest`); an XML envelope needs
-  its own bounded reader producing the same versions, audit and uid, and is future work.
 - **Serialized RESULT_SETs are held while slow clients read them (F109).** A `200` from `/query/aql` is written whole
   into pooled buffers before it is sent (`AqlResultSetContent`: a cell that cannot be written fails before anything is
   sent, and the body gives `Content-Length`), and those buffers, with the executor's rows, are held until the client

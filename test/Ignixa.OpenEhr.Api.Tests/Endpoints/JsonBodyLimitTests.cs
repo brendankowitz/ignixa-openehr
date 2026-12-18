@@ -50,7 +50,7 @@ public sealed class JsonBodyLimitTests
         requests.ShouldBeEmpty();
     }
 
-    // Every endpoint that reads a canonical XML body; the contribution envelope is JSON only.
+    // Every endpoint that reads a canonical XML body.
     public static TheoryData<string, string, string?> XmlEndpoints => new()
     {
         { "POST", $"{SingleTenantBase}/ehr", null },
@@ -58,6 +58,7 @@ public sealed class JsonBodyLimitTests
         { "PUT", $"{SingleTenantBase}/ehr/{EhrId}/ehr_status", $"\"{EhrId}::ignixa-openehr::1\"" },
         { "POST", $"{SingleTenantBase}/ehr/{EhrId}/composition", null },
         { "PUT", $"{SingleTenantBase}/ehr/{EhrId}/composition/{VersionedObjectUid}", $"\"{VersionedObjectUid}::ignixa-openehr::1\"" },
+        { "POST", $"{SingleTenantBase}/ehr/{EhrId}/contribution", null },
     };
 
     [Theory]

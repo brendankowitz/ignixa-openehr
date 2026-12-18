@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
 /// <summary>
 /// Canonical XML on the RM resources of the EHR API (ITS-REST 1.1.0 overview, "Data representation"): <c>Accept</c> selects
 /// canonical JSON (the default) or canonical XML for every RM response body, and <c>Content-Type</c>, independently, selects
-/// how an EHR_STATUS or COMPOSITION request body is read. Contributions are still read as canonical JSON only.
+/// how an EHR_STATUS, COMPOSITION or NewContribution request body is read.
 /// </summary>
 public sealed class CanonicalXmlRepresentationTests
 {
@@ -94,6 +94,7 @@ public sealed class CanonicalXmlRepresentationTests
         ("PUT", $"{Base}/ehr/{EhrId}/ehr_status", "EHR_STATUS", $"\"{EhrId}::{SystemId}::1\""),
         ("POST", $"{Base}/ehr/{EhrId}/composition", "COMPOSITION", null),
         ("PUT", $"{Base}/ehr/{EhrId}/composition/{VersionedObjectUid}", "COMPOSITION", $"\"{VersionedObjectUid}::{SystemId}::1\""),
+        ("POST", $"{Base}/ehr/{EhrId}/contribution", "CONTRIBUTION", null),
     ];
 
     // Bodies that are not canonical XML: unclosed, with a DTD, of no RM type, in a foreign namespace, JSON, and blank.
@@ -382,21 +383,22 @@ public sealed class CanonicalXmlRepresentationTests
         requests.ShouldBeEmpty();
     }
 
-    // A NewContribution envelope is not an RM type, so its XML form needs its own reader; until then it is refused.
+    // A NewContribution envelope is not an RM type; its canonical XML form is read by the contribution endpoint's own reader.
     [Fact]
-    public async Task GivenAnXmlBody_WhenAContributionIsPosted_Then415AndNothingIsCommitted()
+    public async Task GivenAnXmlBody_WhenAContributionIsPosted_ThenItIsCommittedAndAnotherContentTypeIs415()
     {
         await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
         using HttpClient client = factory.CreateClient();
         Arranged arranged = await ArrangeAsync(client);
 
-        using HttpResponseMessage response = await SendAsync(
-            client, "POST", arranged.Uri("ehr/{ehr}/contribution"), XmlOf("composition", OpenEhrXmlNamespace.V2), Xml);
-        using HttpResponseMessage history = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri("ehr/{ehr}/versioned_composition/{object}/revision_history"));
-        using JsonDocument items = await history.ReadJsonAsync();
+        using HttpResponseMessage xml = await SendAsync(
+            client, "POST", arranged.Uri("ehr/{ehr}/contribution"), XmlOf("contribution", OpenEhrXmlNamespace.V2), Xml, ("Prefer", "return=identifier"));
+        using HttpResponseMessage text = await SendAsync(client, "POST", arranged.Uri("ehr/{ehr}/contribution"), Body("contribution"), "text/plain");
 
-        (await response.ShouldBeOpenEhrErrorAsync(415)).ShouldBe("The request content type is not supported; this resource consumes application/json.");
-        items.RootElement.GetProperty("items").GetArrayLength().ShouldBe(1);
+        xml.StatusCode.ShouldBe(HttpStatusCode.Created, await xml.Content.ReadAsStringAsync());
+        using JsonDocument identifier = await xml.ReadJsonAsync();
+        identifier.RootElement.GetProperty("uid").GetString().ShouldBe(xml.ETagUid());
+        (await text.ShouldBeOpenEhrErrorAsync(415)).ShouldBe("The request content type is not supported; this resource consumes application/json, application/xml.");
     }
 
     [Fact]
@@ -545,7 +547,7 @@ public sealed class CanonicalXmlRepresentationTests
         using HttpResponseMessage notAcceptable = await client.SendJsonAsync(
             HttpMethod.Get, arranged.Uri("ehr/{ehr}/ehr_status"), null, Header("Accept", "text/plain"));
         using HttpResponseMessage unsupported = await SendAsync(
-            client, "POST", arranged.Uri("ehr/{ehr}/contribution"), XmlOf("composition", OpenEhrXmlNamespace.V2), Xml);
+            client, "POST", arranged.Uri("ehr/{ehr}/contribution"), Body("contribution"), "text/plain");
 
         (await notAcceptable.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotAcceptable);
         notAcceptable.Headers.Vary.ShouldBe(["Accept"]);
@@ -649,6 +651,7 @@ public sealed class CanonicalXmlRepresentationTests
     {
         "status" or "subject" => OpenEhrXml.Serialize(OpenEhrJson.Deserialize<EhrStatus>(Body(key)!), ns),
         "composition" or "revised" => OpenEhrXml.Serialize(OpenEhrJson.Deserialize<Composition>(Body(key)!), ns),
+        "contribution" => Contributions.Xml(Body(key)!, ns),
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
     };
 

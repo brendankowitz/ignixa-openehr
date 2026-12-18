@@ -23,7 +23,7 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// The CONTRIBUTION endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
 /// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>): commit and read. A commit's body
-/// is a canonical JSON NewContribution; the CONTRIBUTION a read or a commit's representation answers is canonical JSON or
+/// is a canonical JSON or canonical XML NewContribution (<see cref="ContributionRequest"/>); the CONTRIBUTION a read or a commit's representation answers is canonical JSON or
 /// canonical XML (<see cref="OpenEhrRmContent"/>). A contribution carries its audits in its body, so the
 /// <c>openehr-version</c> and <c>openehr-audit-details</c> headers are not read here.
 /// </summary>
@@ -37,7 +37,7 @@ internal static class ContributionEndpoints
     public static void MapContributionEndpoints(this RouteGroupBuilder group)
     {
         string contributions = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{ContributionSegment}";
-        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json], [Json, Xml]);
+        group.MapPost(contributions, CommitContributionAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
         group.MapGet($"{contributions}/{{{EhrRouteParameters.ContributionUid}}}", GetContributionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
     }
 
@@ -62,8 +62,11 @@ internal static class ContributionEndpoints
             return CommitProblem(ehrId.Problem);
         }
 
-        OpenEhrResult<ContributionRequest> request = ContributionRequest.Parse(
-            await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken), options.Value.MaxContributionVersions);
+        byte[] body = await OpenEhrJsonContent.ReadBodyAsync(context.Request, options.Value, cancellationToken);
+        int maxVersions = options.Value.MaxContributionVersions;
+        OpenEhrResult<ContributionRequest> request = OpenEhrRmContent.IsXml(context.Request)
+            ? ContributionRequest.ParseXml(body, maxVersions)
+            : ContributionRequest.Parse(body, maxVersions);
         if (!request.IsSuccess)
         {
             return CommitProblem(request.Problem);

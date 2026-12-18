@@ -105,9 +105,12 @@ internal static class OpenEhrRmContent
                 $"The requested media type is not supported; with this Prefer, this resource produces {OpenEhrMediaTypes.Json}.")
             : null;
 
-    // Media type parameters are ignored, as the content negotiation filter ignores them: the encoding of an XML body comes
-    // from its byte order mark or XML declaration, not from a charset parameter.
-    private static bool IsXml(HttpRequest request) =>
+    /// <summary>
+    /// Whether the request body is canonical XML by its <c>Content-Type</c>; otherwise it is canonical JSON, the content
+    /// negotiation filter having refused any other media type. Media type parameters are ignored, as that filter ignores
+    /// them: the encoding of an XML body comes from its byte order mark or XML declaration, not from a charset parameter.
+    /// </summary>
+    internal static bool IsXml(HttpRequest request) =>
         MediaTypeHeaderValue.TryParse(request.ContentType, out MediaTypeHeaderValue? contentType)
         && contentType.MediaType.Equals(OpenEhrMediaTypes.Xml, StringComparison.OrdinalIgnoreCase);
 
