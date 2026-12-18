@@ -51,6 +51,13 @@ public class FlatIdentifierListParserTests
     [InlineData("a:b::c::d::e", 1, 1)]
     [InlineData("a:::b::c::d", 3, 1)]
     [InlineData("a::b::c:", 7, 1)]
+    [InlineData("::::::", 4, 2)]
+    [InlineData("::::::::", 4, 2)]
+    [InlineData("a;b", 1, 1)]
+    [InlineData("a::;", 3, 1)]
+    [InlineData("a::b::c::d::", 10, 2)]
+    [InlineData("a::b::c::::", 9, 2)]
+    [InlineData("::::id::t::::", 9, 2)]
     public void GivenMalformedList_WhenParsed_ThenInvalidValueAtTheOffendingToken(string text, int start, int length) =>
         Refused(text).ShouldBe(Issue("invalid-value", SdtIssueKind.Identifier, start, length));
 
@@ -120,6 +127,25 @@ public class FlatIdentifierListParserTests
     }
 
     [Fact]
+    public void GivenSeparatorsFarPastWhatARowCanHold_WhenParsed_ThenAllocationDoesNotGrowWithTheExcess()
+    {
+        string text = Repeat("::", 2 * 1024 * 1024);
+        string doubled = Repeat("::", 4 * 1024 * 1024);
+        FlatIdentifierListParser.Parse(text);
+
+        long allocated = Allocated(() => FlatIdentifierListParser.Parse(text));
+        long allocatedDoubled = Allocated(() => FlatIdentifierListParser.Parse(doubled));
+
+        Refused(doubled).ShouldBe(Issue("invalid-value", SdtIssueKind.Identifier, 4, 2));
+        allocated.ShouldBeLessThan(MisplacedTokenEnvelope);
+        allocatedDoubled.ShouldBeLessThan(MisplacedTokenEnvelope);
+        (allocatedDoubled - allocated).ShouldBeLessThan(256);
+    }
+
+    /// <summary>Bytes of a refusal reached through at most seven tokens: the tokenizer, grammar, token list and exception.</summary>
+    private const long MisplacedTokenEnvelope = 8 * 1024;
+
+    [Fact]
     public void GivenListsWithMoreRows_WhenParsed_ThenWorkGrowsByTheSameAmountPerRow()
     {
         long[] work = [.. Enumerable.Range(1, 200).Select(count =>
@@ -154,4 +180,6 @@ public class FlatIdentifierListParserTests
         $"{row.Issuer}|{row.Assigner}|{row.Id}|{row.Type}@{row.Span.Start}+{row.Span.Length}";
 
     private static string Rows(int count) => string.Join(';', Enumerable.Repeat("i::a::id::t", count));
+
+    private static string Repeat(string unit, int count) => string.Concat(Enumerable.Repeat(unit, count));
 }

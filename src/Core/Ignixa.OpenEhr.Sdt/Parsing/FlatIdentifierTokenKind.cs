@@ -23,6 +23,12 @@ internal enum FlatIdentifierTokenKind
     /// <summary>A <c>:</c> that is not part of <c>::</c>; components cannot hold one.</summary>
     StrayColon,
 
+    /// <summary>
+    /// A token the row grammar cannot accept at its position: a <c>::</c> after the third or with no id before it, or a
+    /// <c>;</c> before the third <c>::</c>.
+    /// </summary>
+    Misplaced,
+
     /// <summary>Text that is not well-formed UTF-16.</summary>
     InvalidCharacter,
 

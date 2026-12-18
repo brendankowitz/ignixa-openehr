@@ -12,11 +12,16 @@ namespace Ignixa.OpenEhr.Sdt.Parsing;
 
 /// <summary>
 /// Superpower tokenizer for a compact identifier list. It reads each Unicode scalar once and never fails: a lone
-/// <c>:</c>, text that is not well-formed UTF-16, or a <c>;</c> past the row limit becomes one terminal invalid token and
-/// tokenizing stops there, so no token is built beyond the limit. One instance tokenizes one text; it is not thread-safe.
+/// <c>:</c>, text that is not well-formed UTF-16, a <c>;</c> past the row limit, or a token the row grammar must refuse
+/// at its position becomes one terminal invalid token and tokenizing stops there, so no token is built beyond what the
+/// grammar can accept. It follows the grammar's <c>component "::" component "::" id "::" component</c> row shape by
+/// counting the separators of the current row, which is why one row never holds more than seven tokens.
+/// One instance tokenizes one text; it is not thread-safe.
 /// </summary>
 internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdentifierTokenKind>
 {
+    private const int SeparatorsPerRow = 3;
+
     /// <summary>Gets one unit per scalar read and per token produced.</summary>
     public long WorkUnits { get; private set; }
 
@@ -28,6 +33,8 @@ internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdent
         string text = span.Source!;
         int offset = 0;
         int rows = 1;
+        int separators = 0;
+        FlatIdentifierTokenKind previous = FlatIdentifierTokenKind.End;
         while (offset < text.Length)
         {
             int start = offset;
@@ -37,11 +44,37 @@ internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdent
                 case FlatIdentifierSyntax.Colon:
                     bool pair = offset + 1 < text.Length && text[offset + 1] == FlatIdentifierSyntax.Colon;
                     offset += pair ? 2 : 1;
-                    kind = pair ? FlatIdentifierTokenKind.Separator : FlatIdentifierTokenKind.StrayColon;
+                    if (!pair)
+                    {
+                        kind = FlatIdentifierTokenKind.StrayColon;
+                    }
+                    else if (separators == SeparatorsPerRow || (separators == SeparatorsPerRow - 1 && previous != FlatIdentifierTokenKind.Text))
+                    {
+                        kind = FlatIdentifierTokenKind.Misplaced;
+                    }
+                    else
+                    {
+                        separators++;
+                        kind = FlatIdentifierTokenKind.Separator;
+                    }
+
                     break;
                 case FlatIdentifierSyntax.RowSeparator:
                     offset++;
-                    kind = rows == maxRows ? FlatIdentifierTokenKind.RowLimit : FlatIdentifierTokenKind.RowSeparator;
+                    if (rows == maxRows)
+                    {
+                        kind = FlatIdentifierTokenKind.RowLimit;
+                    }
+                    else if (separators < SeparatorsPerRow)
+                    {
+                        kind = FlatIdentifierTokenKind.Misplaced;
+                    }
+                    else
+                    {
+                        kind = FlatIdentifierTokenKind.RowSeparator;
+                        separators = 0;
+                    }
+
                     rows++;
                     break;
                 default:
@@ -65,6 +98,8 @@ internal sealed class FlatIdentifierTokenizer(int maxRows) : Tokenizer<FlatIdent
             {
                 yield break;
             }
+
+            previous = kind;
         }
     }
 

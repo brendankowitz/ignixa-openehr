@@ -103,7 +103,7 @@ internal sealed class FlatIdentifierGrammar
         Lexeme token = input.ConsumeToken().Value;
         return token.Kind switch
         {
-            K.StrayColon => throw Refuse(token),
+            K.StrayColon or K.Misplaced => throw Refuse(token),
             K.InvalidCharacter => throw new FlatParseAbortedException(SdtIssueCodes.Refusal(
                 SdtIssueCodes.InvalidCharacter, SdtIssueCodes.InvalidCharacterMessage, SdtIssueKind.Character, SpanOf(token))),
             K.RowLimit => throw new FlatParseAbortedException(SdtIssueCodes.LimitExceeded(SdtIssueCodes.ArrayLimit, SpanOf(token))),
