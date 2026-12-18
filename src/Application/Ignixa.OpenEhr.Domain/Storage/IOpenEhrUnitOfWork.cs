@@ -10,6 +10,7 @@ namespace Ignixa.OpenEhr.Domain.Storage;
 /// <summary>
 /// Applies a contribution atomically. Implementations are registered as singletons, shared with the other storage ports
 /// and called concurrently by the application's handlers: they must be thread-safe (see <see cref="ITemplateStore"/>).
+/// A unit of work that is not an <see cref="IFolderStore"/> is never given a FOLDER version.
 /// </summary>
 public interface IOpenEhrUnitOfWork
 {
@@ -19,7 +20,7 @@ public interface IOpenEhrUnitOfWork
     /// maintain a node index (SQL Server) derive the node rows from each <see cref="VersionWrite.Data"/> inside the same
     /// transaction. Every precondition is checked inside the same lock or transaction that applies the contribution, so
     /// a concurrent writer cannot invalidate a check before the write: the EHR exists (or not, for a new EHR); when
-    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition), the EHR's
+    /// <see cref="ContributionWrite.RequiresModifiableEhr"/> is set (the contribution writes a composition or a FOLDER), the EHR's
     /// latest EHR_STATUS before the contribution, or for a new EHR the EHR_STATUS it is created with, is modifiable; a
     /// stated <see cref="ContributionWrite.ExpectedSubject"/> is the subject the EHR is linked to (judged the same way),
     /// and a stated <see cref="ContributionWrite.ExpectedSubjectLink"/> is its whole link (a store that declares

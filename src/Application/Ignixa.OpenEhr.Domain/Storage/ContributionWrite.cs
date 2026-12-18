@@ -10,7 +10,8 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.Domain.Storage;
 
 /// <summary>
-/// A contribution to commit atomically: one or more versions, each of a different versioned object. An EHR_STATUS
+/// A contribution to commit atomically: one or more versions, each of a different versioned object, at most one of them a
+/// FOLDER (an EHR has one directory). An EHR_STATUS
 /// is created only together with its EHR, so a <see cref="NewEhr"/> write carries exactly one EHR_STATUS create
 /// (for the same EHR id) and a write without it carries none. The shape is validated on construction.
 /// </summary>
@@ -63,6 +64,12 @@ public sealed record ContributionWrite
             throw new ArgumentException("A contribution can hold only one version per versioned object.", nameof(versions));
         }
 
+        // An EHR has at most one directory, so a second FOLDER version could only be a second directory.
+        if (snapshot.Count(v => v.Kind == VersionedObjectKind.Folder) > 1)
+        {
+            throw new ArgumentException("A contribution can hold at most one FOLDER version: an EHR has one directory.", nameof(versions));
+        }
+
         ValidateNewEhr(ehrId, snapshot, newEhr);
         Uid = uid;
         EhrId = ehrId;
@@ -70,7 +77,7 @@ public sealed record ContributionWrite
         TimeCommitted = timeCommitted;
         Versions = snapshot;
         NewEhr = newEhr;
-        RequiresModifiableEhr = snapshot.Any(v => v.Kind == VersionedObjectKind.Composition);
+        RequiresModifiableEhr = snapshot.Any(v => v.Kind is VersionedObjectKind.Composition or VersionedObjectKind.Folder);
     }
 
     /// <summary>Gets the contribution uid.</summary>
@@ -96,15 +103,15 @@ public sealed record ContributionWrite
 
     /// <summary>
     /// Gets a value indicating whether the EHR must be modifiable for the contribution to apply: true exactly when the
-    /// contribution writes a COMPOSITION version, since <c>is_modifiable</c> governs everything in the EHR but its
-    /// EHR_STATUS (a status-only contribution is allowed on an EHR that is not modifiable, and is how it is made
-    /// modifiable again). It is derived from <see cref="Versions"/>, so no writer can leave it out. The store checks it
+    /// contribution writes a COMPOSITION or a FOLDER (directory) version, since <c>is_modifiable</c> governs everything in
+    /// the EHR but its EHR_STATUS (a status-only contribution is allowed on an EHR that is not modifiable, and is how it is
+    /// made modifiable again). It is derived from <see cref="Versions"/>, so no writer can leave it out. The store checks it
     /// in the same lock or transaction that applies the contribution, so a concurrent status change cannot slip in
     /// between the check and the write; when the EHR is not modifiable the commit returns
     /// <see cref="CommitResult.EhrNotModifiable"/> and applies nothing. The status in effect before the contribution's
-    /// compositions decides: for an existing EHR that is its latest EHR_STATUS before this contribution (an EHR_STATUS
-    /// version in the same contribution does not count); for a <see cref="NewEhr"/>, which has no earlier status, it is
-    /// the EHR_STATUS the contribution creates it with.
+    /// compositions and FOLDER decides: for an existing EHR that is its latest EHR_STATUS before this contribution (an
+    /// EHR_STATUS version in the same contribution does not count); for a <see cref="NewEhr"/>, which has no earlier
+    /// status, it is the EHR_STATUS the contribution creates it with.
     /// </summary>
     public bool RequiresModifiableEhr { get; }
 

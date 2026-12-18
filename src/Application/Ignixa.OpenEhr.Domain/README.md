@@ -40,3 +40,24 @@ interrupted), since nothing else does.
 Contract suites: `TemplateLifecycleContractTests` (the port, protection included) and
 `TemplateRevisionPreconditionContractTests` (the precondition, which a subscribing store's unit of work declares with
 `IEnforcesTemplateRevisions`); the in-memory store subscribes to both, the SQL Server store to neither yet.
+
+## C-DOMAIN@3 (EHR directory)
+
+Additive: a store that implements none of it is never given a FOLDER version nor asked for one (the application answers
+every directory request 501 first), so it keeps its behaviour.
+
+| Member | Contract |
+| --- | --- |
+| `VersionedObjectKind.Folder` (3) | The EHR's directory FOLDER: versioned like the other kinds, and deletable (a data-less delete version), as a COMPOSITION is. `VersionWrite` requires its data to be a `Folder`. |
+| `ContributionWrite` | Holds at most one FOLDER version (`ArgumentException` on construction); `RequiresModifiableEhr` is true for a contribution that writes a COMPOSITION or a FOLDER. |
+| `CommitResult.DirectoryAlreadyExists(EhrId)` | A FOLDER create in an EHR that already has a directory (also one whose latest version is a deletion); checked with the version's preconditions, before `VersionedObjectAlreadyExists` (so also for a create reusing the directory's uid); nothing applied. |
+| `IFolderStore : IVersionedObjectStore, IOpenEhrUnitOfWork` | The optional capability, found by type check on the versioned object store (reads) and the unit of work too (writes). The store keeps each EHR's directory link, set atomically with the FOLDER create, at most one per EHR, never removed by a logical delete (an update after the deletion restores the same object). |
+| `IFolderStore.GetDirectoryUidAsync` | The EHR's directory uid, or null when the EHR has none or does not exist (callers check the EHR first). |
+
+A physical delete (not implemented) must remove the directory's link, versions and contributions in one lock or
+transaction, and a physical delete of an EHR must remove that EHR's link in the same lock or transaction (else an EHR
+created again with the same id inherits a dangling link). Item tags (`ItemTagTarget`) name compositions and EHR_STATUSes only, so no store is asked to tag a FOLDER.
+Contract suite: `DirectoryStoreContractTests` (the link, restore after delete, versioned reads, tenant isolation, the
+modifiability lock, and the races of two creates, two updates, an update and a delete, two deletes, two restores, and a
+write and an EHR_STATUS lock); the in-memory store subscribes, the SQL Server store not yet (its obligations are in the
+Application README, "EHR directory").

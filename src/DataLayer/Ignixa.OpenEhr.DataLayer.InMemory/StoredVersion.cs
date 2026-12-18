@@ -125,6 +125,7 @@ internal sealed record StoredVersion(
         {
             VersionedObjectKind.Composition => OpenEhrJson.Deserialize<Composition>(json),
             VersionedObjectKind.EhrStatus => OpenEhrJson.Deserialize<EhrStatus>(json),
+            VersionedObjectKind.Folder => OpenEhrJson.Deserialize<Folder>(json),
             _ => throw new InvalidOperationException("Unknown versioned object kind."),
         };
 }

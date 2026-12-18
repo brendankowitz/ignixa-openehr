@@ -32,6 +32,7 @@ public sealed class DeleteItemTagHandler(IEhrStore ehrs, IVersionedObjectStore v
 
         ArgumentNullException.ThrowIfNull(request.UidBasedId);
         ArgumentNullException.ThrowIfNull(request.Key);
+        ItemTagRules.ThrowIfNotTaggable(request.Kind);
 
         OpenEhrResult<UidBasedTarget> uid = UidBasedTarget.Parse(request.UidBasedId);
         if (!uid.IsSuccess)

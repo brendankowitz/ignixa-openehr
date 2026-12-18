@@ -89,6 +89,12 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
                 none, "fhir-connect", [new TemplateRecord("t", "<t/>", "c", null, TestRm.At(1))], token);
         }
 
+        // Likewise for the directory capability (DirectoryStoreContractTests requires it).
+        if (stores.Folders is { } folders)
+        {
+            calls["Folders.GetDirectoryUidAsync"] = () => folders.GetDirectoryUidAsync(none, ehrId, token);
+        }
+
         foreach ((string name, Func<Task> call) in calls)
         {
             await Should.ThrowAsync<ArgumentException>(call, name);

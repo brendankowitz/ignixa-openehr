@@ -52,6 +52,13 @@ public sealed record OpenEhrStoreSet(
     public IItemTagStore? ItemTags => VersionedObjects as IItemTagStore;
 
     /// <summary>
+    /// Gets <see cref="VersionedObjects"/> as an <see cref="IFolderStore"/>, or null when the store does not implement that
+    /// optional capability. Derived from <see cref="VersionedObjects"/>, as the application finds it for directory reads;
+    /// directory writes also need <see cref="UnitOfWork"/> to be one.
+    /// </summary>
+    public IFolderStore? Folders => VersionedObjects as IFolderStore;
+
+    /// <summary>
     /// Gets <see cref="Templates"/> as an <see cref="ITemplateLifecycle"/>, or null when the store does not implement that
     /// optional port. Derived from <see cref="Templates"/>, as the application finds it, so it is always the same store.
     /// </summary>

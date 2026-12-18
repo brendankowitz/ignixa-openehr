@@ -13,4 +13,10 @@ public enum VersionedObjectKind
 
     /// <summary>An EHR_STATUS.</summary>
     EhrStatus = 2,
+
+    /// <summary>
+    /// A FOLDER: the EHR's directory (<c>EHR.directory</c>), at most one per EHR. Only a store that implements
+    /// <see cref="IFolderStore"/> is given or asked for one.
+    /// </summary>
+    Folder = 3,
 }

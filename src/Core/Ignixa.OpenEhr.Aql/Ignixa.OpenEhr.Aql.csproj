@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Aql.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Superpower" />
   </ItemGroup>
 
