@@ -779,7 +779,8 @@ the Api owns added at the end of `meta`:
   after the server path base), never built from `Host`. It repeats the query string, parameter values included, to
   the caller who sent them.
 - `_schema_version`: `1.1.0`, the ITS-REST release that defines the RESULT_SET and that `OPTIONS /` reports.
-- `fetch` and `offset` only when the request gave them; `resultsize` is the rows returned. `_executed_aql` is not
+- `fetch` is the requested value or the configured default when applied (no request `fetch` and no AQL `LIMIT`);
+  `offset` is written only when requested. `resultsize` is the number of rows returned. `_executed_aql` is not
   written; the top-level `name` is written only for stored execution (see `AqlResultSetJson`). The default
   `Utf8JsonWriter` encoder escapes HTML-sensitive characters as `\u0026`, `\u003C` and so on.
 - Rows are never truncated: a result over the executor's row or byte caps is 400 (not executable).

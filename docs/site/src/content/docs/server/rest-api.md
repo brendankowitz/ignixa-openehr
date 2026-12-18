@@ -46,8 +46,8 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
-Deferred beyond v0.1: canonical XML, FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, stored queries, openEHR
-REST admin endpoints and the demographic API.
+Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, openEHR REST admin endpoints and the
+demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
 endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
@@ -104,8 +104,10 @@ Templates are provisioned per tenant as OPT 1.4 XML and parsed with
 
 ## EHR API
 
-The EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION endpoints exchange canonical JSON only: an `Accept` without JSON is
-406 and another request content type is 415. `DELETE` does not check `Accept`, because its 204 has no body.
+Supported EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION routes negotiate canonical JSON or canonical XML. `Content-Type`
+selects the format of a request body; `Accept` selects the response representation where both formats are available,
+with JSON as the default. Unsupported request media types are 415 and unacceptable response media types are 406.
+`DELETE` does not check `Accept`, because its 204 has no body.
 
 - **Route identifiers.** `ehr_id`, a versioned object uid and a `contribution_uid` must be a canonical hyphenated UUID
   (8-4-4-4-12 hexadecimal digits, nothing around it); a version uid must be an `OBJECT_VERSION_ID`. Anything else is
@@ -325,7 +327,8 @@ The [Api reference](/ignixa-openehr/reference/api/#sql-workload-isolation) has a
   the response. The admission limits cover running the query only, so many slow readers can each hold a multiple of
   `MaxResultBytes`. Keep `MaxResultBytes` modest and bound connections at the server or a reverse proxy.
 - The query `200` carries no `ETag`: results are not cached or addressable.
-- Stored queries are not supported; only ad-hoc queries run.
+- Stored query definitions are available under `/definition/query`. Stored execution routes under `/query` are mapped
+  when AQL is enabled, but no shipped storage provider supports both stored definitions and AQL execution.
 
 ## Content negotiation
 

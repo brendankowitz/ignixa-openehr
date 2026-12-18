@@ -106,7 +106,7 @@ otherwise the host fails to start. An unset AQL guardrail imposes no application
 | `Api:MaxContributionVersions` | 500 | 1 to 10,000 | Most versions in one contribution; over it, 400. |
 | `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution, AQL `POST`), or the server's request body limit if that is lower; over it, 413. |
 | `Api:MaxFhirConnectBodyBytes` | 8388608 (8 MiB) | 1 to 104,857,600 | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`), or the server's request body limit if that is lower; over it, 413. `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`. The default is the engine's own bound, so raising it does not let the engine read more. |
-| `Api:Aql:Enabled` | `false` | `true` or `false` | Maps the `/query/aql` endpoints; see [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
+| `Api:Aql:Enabled` | `false` | `true` or `false` | Maps both ad-hoc and stored query execution routes under `/query`. Stored query definition routes under `/definition/query` are unaffected. See [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
 | `Api:Aql:MaxQueryLength`, `MaxQueryParameters`, `MaxQueryParameterValueLength` | 16384, 64, 4096 | | The AQL request bounds; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
 | `Api:Compatibility:EmbedEhrStatusInEhr` | `false` | `true` or `false` | Interoperability testing only, not for production. When `true`, EHR answers carry the current EHR_STATUS as `ehr_status` instead of the OBJECT_REF; see [Deviations from the specification](/ignixa-openehr/server/rest-api/#deviations-from-the-specification). |
 
