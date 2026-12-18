@@ -47,7 +47,14 @@ internal static class ValueHarness
         string element, string json, SdtFormatOptions? options, string? language, WebTemplate template, SdtValueSlot? slot, Func<JsonElement, WebTemplate, SdtFormatOptions?, SdtStagingResult> stage)
     {
         using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 1024 });
-        SdtStagingResult staged = stage(document.RootElement, template, options);
+        return ReadParsed(element, document.RootElement, options, language, template, slot, stage);
+    }
+
+    /// <summary>Stages an already parsed document and reads <paramref name="element"/>'s value, for allocation probes that exclude parsing.</summary>
+    public static ValueRead ReadParsed(
+        string element, JsonElement root, SdtFormatOptions? options, string? language, WebTemplate template, SdtValueSlot? slot, Func<JsonElement, WebTemplate, SdtFormatOptions?, SdtStagingResult> stage)
+    {
+        SdtStagingResult staged = stage(root, template, options);
         if (!staged.IsSuccess)
         {
             return new ValueRead(null, staged.Issue, [], staged.Ledger);
