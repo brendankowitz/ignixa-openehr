@@ -3,11 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Xml;
 using Ignixa.OpenEhr.Api.Configuration;
 using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Api.Headers;
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -166,19 +168,63 @@ internal static class OpenEhrRmContent
 
     // The body is already within the JSON body limit, so the document budget is its own length: that limit, not the
     // reader's default budget, is what bounds an RM request body. Only OpenEhrXmlException is input that is not canonical
-    // XML; any other exception is a defect and propagates.
+    // XML (and an XmlException from the root check, which reads the same bytes with the same parser); any other exception
+    // is a defect and propagates.
     private static OpenEhrResult<T> ReadXml<T>(byte[] body)
         where T : class
     {
         try
         {
+            if (!HasCanonicalRoot<T>(body))
+            {
+                return NotCanonicalXml<T>();
+            }
+
             using MemoryStream stream = new(body, writable: false);
 
             return OpenEhrXml.Deserialize<T>(stream, new OpenEhrXmlReaderOptions { MaxDocumentSize = Math.Max(1, body.Length) });
         }
-        catch (OpenEhrXmlException)
+        catch (Exception exception) when (exception is OpenEhrXmlException or XmlException)
         {
-            return new OpenEhrProblem.Invalid([$"The request body is not canonical XML for a {OpenEhrJsonContent.RmTypeName<T>()}."]);
+            return NotCanonicalXml<T>();
         }
     }
+
+    private static OpenEhrProblem.Invalid NotCanonicalXml<T>() =>
+        new([$"The request body is not canonical XML for a {OpenEhrJsonContent.RmTypeName<T>()}."]);
+
+    // OpenEhrXml reads a document as the type asked for whatever its root is called, so the root is checked first: the
+    // type's canonical element, in either openEHR namespace. Only the start of the document is read.
+    private static bool HasCanonicalRoot<T>(byte[] body)
+    {
+        using XmlReader reader = CreateXmlReader(body);
+
+        return reader.MoveToContent() == XmlNodeType.Element
+            && reader.LocalName == CanonicalRoot<T>()
+            && reader.NamespaceURI is OpenEhrXml.V1NamespaceUri or OpenEhrXml.V2NamespaceUri;
+    }
+
+    private static string CanonicalRoot<T>() =>
+        typeof(T) == typeof(EhrStatus) ? "ehr_status"
+        : typeof(T) == typeof(Composition) ? "composition"
+        : throw new InvalidOperationException($"{typeof(T).Name} is not read from a standalone canonical XML request.");
+
+    /// <summary>
+    /// The parser OpenEhrXml reads untrusted input with: no DTD (so no entity is declared or expanded), nothing resolved,
+    /// comments and processing instructions skipped, whitespace kept, characters checked, and no more characters than the
+    /// body has bytes. Each reader has its own name table, so the untrusted names are collected with it.
+    /// </summary>
+    internal static XmlReader CreateXmlReader(byte[] body) => XmlReader.Create(
+        new MemoryStream(body, writable: false),
+        new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            IgnoreComments = true,
+            IgnoreProcessingInstructions = true,
+            IgnoreWhitespace = false,
+            CheckCharacters = true,
+            CloseInput = true,
+            MaxCharactersInDocument = Math.Max(1, body.Length),
+        });
 }

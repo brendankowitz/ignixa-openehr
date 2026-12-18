@@ -463,8 +463,10 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   request and the answer are negotiated independently: an XML body may ask for a JSON answer and the reverse. An XML
   body is read within `Api:MaxJsonBodyBytes` (413 over it) and then parsed by `OpenEhrXml` with that body's length as
   its document budget (DTDs refused, nothing resolved, the element, attribute and text budgets of
-  `OpenEhrXmlReaderOptions`). A body that is not canonical XML for the RM type (malformed, a DTD, another root, a
-  foreign namespace, blank) is 400 with the fixed item `The request body is not canonical XML for a <RM type>.`; it
+  `OpenEhrXmlReaderOptions`). Before that, the root element must be the RM type's canonical one (`ehr_status` or
+  `composition`) in one of the two openEHR namespaces; the rest of the document is not read for it. A body that is not
+  canonical XML for the RM type (malformed, a DTD, another root, a foreign namespace, no namespace, blank) is 400 with
+  the fixed item `The request body is not canonical XML for a <RM type>.`; it
   neither quotes nor locates the input. An empty body on an EHR create is no body, in XML too.
 - **`return=identifier`.** The `{"uid": "..."}` body is JSON in either case, since it is not an RM type. A write with
   that preference whose `Accept` does not allow `application/json` is 406 `The requested media type is not supported;

@@ -418,6 +418,68 @@ public sealed class CanonicalXmlRepresentationTests
         requests.ShouldBeEmpty();
     }
 
+    // The body's root must be the RM type's canonical element in an openEHR namespace: a document of any other root, or of
+    // none, is not canonical XML for it, however well its content would otherwise read as that type.
+    public static TheoryData<string, string, string, string?, string, bool> WrongRootXmlWrites()
+    {
+        TheoryData<string, string, string, string?, string, bool> data = new();
+        string[] roots = ["ehr", "ehr_status", "composition", "contribution", "EHR_STATUS", "COMPOSITION"];
+        foreach ((string method, string uri, string rmType, string? ifMatch) in UnarrangedXmlWriteRows.Where(row => row.RmType != "CONTRIBUTION"))
+        {
+            string canonical = CanonicalRoot(rmType);
+            foreach (string root in roots.Where(root => root != canonical))
+            {
+                data.Add(method, uri, rmType, ifMatch, root, false);
+            }
+
+            data.Add(method, uri, rmType, ifMatch, canonical, true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WrongRootXmlWrites))]
+    public async Task GivenABodyWhoseRootIsNotTheRmTypesInAnOpenEhrNamespace_WhenWrittenAsXml_Then400WithAFixedMessageAndNothingIsSent(
+        string method, string uri, string rmType, string? ifMatch, string root, bool unqualified)
+    {
+        XDocument document = XDocument.Parse(XmlOf(rmType == "COMPOSITION" ? "composition" : "status", OpenEhrXmlNamespace.V2));
+        if (unqualified)
+        {
+            // Moving every element out of its namespace, and dropping the declarations, puts the whole document in none.
+            foreach (XElement element in document.Root.ShouldNotBeNull().DescendantsAndSelf().ToList())
+            {
+                element.Attribute("xmlns")?.Remove();
+                element.Name = XName.Get(element.Name.LocalName);
+            }
+        }
+        else
+        {
+            document.Root.ShouldNotBeNull().Name = V2 + root;
+        }
+
+        string body = document.ToString(SaveOptions.DisableFormatting);
+        if (unqualified)
+        {
+            body.ShouldNotContain(OpenEhrXml.V2NamespaceUri);
+        }
+
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = ifMatch is null
+            ? await SendAsync(client, method, uri, body, Xml)
+            : await SendAsync(client, method, uri, body, Xml, ("If-Match", ifMatch));
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe(OpenEhrProblemResults.InvalidMessage);
+        errors.ShouldBe([$"The request body is not canonical XML for a {rmType}."]);
+        requests.ShouldBeEmpty();
+    }
+
+    private static string CanonicalRoot(string rmType) => rmType == "COMPOSITION" ? "composition" : "ehr_status";
+
     // A NewContribution envelope is not an RM type; its canonical XML form is read by the contribution endpoint's own reader.
     [Fact]
     public async Task GivenAnXmlBody_WhenAContributionIsPosted_ThenItIsCommittedAndAnotherContentTypeIs415()

@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Xml;
+using Ignixa.OpenEhr.Api.Content;
 using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Rm;
@@ -83,7 +84,7 @@ internal sealed partial class ContributionRequest
 
         try
         {
-            using XmlReader reader = CreateXmlReader(body);
+            using XmlReader reader = OpenEhrRmContent.CreateXmlReader(body);
 
             return new XmlEnvelopeReader(reader, body.Length).Contribution();
         }
@@ -111,7 +112,7 @@ internal sealed partial class ContributionRequest
         string? ns = null;
         try
         {
-            using XmlReader reader = CreateXmlReader(body);
+            using XmlReader reader = OpenEhrRmContent.CreateXmlReader(body);
             while (reader.Read())
             {
                 switch (reader.NodeType)
@@ -158,23 +159,6 @@ internal sealed partial class ContributionRequest
 
         return XmlScan.Readable;
     }
-
-    // The parser OpenEhrXml reads untrusted input with: no DTD (so no entity is declared or expanded), nothing resolved,
-    // comments and processing instructions skipped, whitespace kept, characters checked, and no more characters than the
-    // body has bytes. Each reader has its own name table, so the untrusted names are collected with it.
-    private static XmlReader CreateXmlReader(byte[] body) => XmlReader.Create(
-        new MemoryStream(body, writable: false),
-        new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            IgnoreComments = true,
-            IgnoreProcessingInstructions = true,
-            IgnoreWhitespace = false,
-            CheckCharacters = true,
-            CloseInput = true,
-            MaxCharactersInDocument = Math.Max(1, body.Length),
-        });
 
     // The envelope reader streams, so the first problem ends the read from wherever it is met.
     [SuppressMessage("Design", "CA1064:Exceptions should be public", Justification = "Internal unwinding signal; always caught inside ParseXml and converted to its problem.")]
