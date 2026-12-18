@@ -17,6 +17,7 @@ using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
@@ -192,6 +193,7 @@ public sealed class CanonicalXmlRepresentationTests
     [InlineData("application/xml, */*", Xml)]
     [InlineData("application/xml, */*;q=0.1", Xml)]
     [InlineData("application/xml;q=bogus, */*", Json)]
+    [InlineData("broken application/json, application/xml;q=0.5", Xml)]
     [InlineData("application/xml;q=0.5, */*", Json)]
     [InlineData("application/xml;q=0, */*", Json)]
     [InlineData("application/json;q=0, */*", Xml)]
@@ -217,6 +219,7 @@ public sealed class CanonicalXmlRepresentationTests
     [InlineData("text/plain")]
     [InlineData("application/json;q=0, application/xml;q=0")]
     [InlineData("application/json;q=bogus")]
+    [InlineData("broken application/json")]
     [InlineData("application/json;q=0.8;q=0.7, application/xml;q=1.001")]
     [InlineData("application/xml;q=\"1\"")]
     [InlineData("application/*;q=0, text/*")]
@@ -234,6 +237,30 @@ public sealed class CanonicalXmlRepresentationTests
 
         (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotAcceptable);
         response.Headers.Vary.ShouldBe(["Accept"]);
+    }
+
+    [Fact]
+    public async Task GivenWhitespaceInARawAcceptWeightAssignment_WhenAnRmResourceIsRead_ThenFixed406()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await client.CreateEhrAsync();
+
+        // HttpClient normalizes legal media-type parameter whitespace before TestServer sees it.
+        HttpContext response = await factory.Server.SendAsync(context =>
+        {
+            context.Request.Method = HttpMethods.Get;
+            context.Request.Scheme = "http";
+            context.Request.Host = new HostString("localhost");
+            context.Request.Path = $"{Base}/ehr/{ehrId}/ehr_status";
+            context.Request.Headers.Accept = "application/json;q = 0.8";
+        });
+
+        using Stream body = response.Response.Body;
+        response.Response.StatusCode.ShouldBe(StatusCodes.Status406NotAcceptable);
+        response.Response.Headers.Vary.ToArray().ShouldBe(["Accept"]);
+        using JsonDocument error = await JsonDocument.ParseAsync(body);
+        error.RootElement.GetProperty("message").GetString().ShouldBe(NotAcceptable);
     }
 
     [Fact]

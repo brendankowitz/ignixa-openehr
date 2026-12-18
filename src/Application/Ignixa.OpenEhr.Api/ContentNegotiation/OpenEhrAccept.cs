@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Api.Headers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 
@@ -21,7 +22,7 @@ public static class OpenEhrAccept
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrEmpty(mediaType);
 
-        return !request.Headers.ContainsKey(HeaderNames.Accept) || Preference(request.GetTypedHeaders().Accept, mediaType).Quality > 0;
+        return !request.Headers.TryGetValue(HeaderNames.Accept, out var accept) || Preference(ParseRanges(accept), mediaType).Quality > 0;
     }
 
     /// <summary>
@@ -36,12 +37,12 @@ public static class OpenEhrAccept
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(produced);
 
-        if (!request.Headers.ContainsKey(HeaderNames.Accept))
+        if (!request.Headers.TryGetValue(HeaderNames.Accept, out var accept))
         {
             return produced.Count == 0 ? null : produced[0];
         }
 
-        IList<MediaTypeHeaderValue> ranges = request.GetTypedHeaders().Accept;
+        (MediaTypeHeaderValue MediaType, int Quality)[] ranges = ParseRanges(accept).ToArray();
         string? selected = null;
         (int Quality, int Specificity) best = (0, 0);
         foreach (string mediaType in produced)
@@ -60,15 +61,15 @@ public static class OpenEhrAccept
 
     // The quality the most specific matching ranges give produced (the highest among equally specific ones), and that
     // specificity; (0, 0) when no range matches.
-    private static (int Quality, int Specificity) Preference(IList<MediaTypeHeaderValue> ranges, string produced)
+    private static (int Quality, int Specificity) Preference(IEnumerable<(MediaTypeHeaderValue MediaType, int Quality)> ranges, string produced)
     {
         int bestSpecificity = 0;
         int quality = 0;
 
-        foreach (MediaTypeHeaderValue range in ranges)
+        foreach ((MediaTypeHeaderValue range, int rangeQuality) in ranges)
         {
             int specificity = Specificity(range, produced);
-            if (specificity == 0 || specificity < bestSpecificity || Quality(range) is not int rangeQuality)
+            if (specificity == 0 || specificity < bestSpecificity)
             {
                 continue;
             }
@@ -80,19 +81,36 @@ public static class OpenEhrAccept
         return (quality, bestSpecificity);
     }
 
-    // The tolerant media-type parser keeps the raw parameter values. Its Quality property cannot distinguish missing
-    // q from all malformed q values, nor reject duplicate weights.
-    private static int? Quality(MediaTypeHeaderValue range)
+    private static IEnumerable<(MediaTypeHeaderValue MediaType, int Quality)> ParseRanges(IEnumerable<string?> lines)
+    {
+        foreach (string? line in lines)
+        {
+            foreach (string member in HeaderValueText.SplitComplete(line ?? string.Empty, ','))
+            {
+                // The platform list parser may recover a range from inside a malformed member. Parse each whole member
+                // instead, after checking the weight spacing that the single-value parser would normalize.
+                if (Quality(member) is int quality && MediaTypeHeaderValue.TryParse(member, out MediaTypeHeaderValue? mediaType))
+                {
+                    yield return (mediaType, quality);
+                }
+            }
+        }
+    }
+
+    private static int? Quality(string member)
     {
         int? quality = null;
-        foreach (NameValueHeaderValue parameter in range.Parameters)
+        foreach (string rawParameter in HeaderValueText.SplitComplete(member, ';').Skip(1))
         {
-            if (!parameter.Name.Equals("q", StringComparison.OrdinalIgnoreCase))
+            ReadOnlySpan<char> parameter = rawParameter.AsSpan().Trim(" \t");
+            int equals = parameter.IndexOf('=');
+            ReadOnlySpan<char> name = equals < 0 ? parameter : parameter[..equals].TrimEnd(" \t");
+            if (!name.Equals("q", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (quality.HasValue || !TryParseQuality(parameter.Value.AsSpan(), out int parsed))
+            if (quality.HasValue || equals != 1 || !TryParseQuality(parameter[2..], out int parsed))
             {
                 return null;
             }

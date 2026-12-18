@@ -16,6 +16,11 @@ public sealed class OpenEhrAcceptTests
 
     [Theory]
     [InlineData("")]
+    [InlineData("broken application/json")]
+    [InlineData("""broken "quote\", application/json, end" """)]
+    [InlineData("application/json;q =0.8")]
+    [InlineData("application/json;q= 0.8")]
+    [InlineData("application/json;Q\t=\t0.8")]
     [InlineData("application/json;q=bogus")]
     [InlineData("application/json;q")]
     [InlineData("application/json;q=")]
@@ -39,6 +44,11 @@ public sealed class OpenEhrAcceptTests
 
     [Theory]
     [InlineData(null, null, true, true, Json)]
+    [InlineData("broken application/json, application/xml;q=0.5", null, false, true, Xml)]
+    [InlineData("application/json;q = 0.9, application/xml;q=0.5", null, false, true, Xml)]
+    [InlineData("""broken "quote\", application/json, end", application/xml;q=0.5""", null, false, true, Xml)]
+    [InlineData("""application/xml;q=0.5, broken "unterminated, application/json""", null, false, true, Xml)]
+    [InlineData("""application/xml; profile="semi;Q = 0.0, quote\""; q=0.9, application/json;q=0.5""", null, true, true, Xml)]
     [InlineData("application/xml;q=bogus, */*", null, true, true, Json)]
     [InlineData("application/json;q=0;q=0.4, */*", null, true, true, Json)]
     [InlineData("application/xml;q=\"0.8\", application/json;q=0.123", null, true, false, Json)]
