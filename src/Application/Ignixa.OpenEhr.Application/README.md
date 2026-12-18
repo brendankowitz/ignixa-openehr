@@ -513,8 +513,10 @@ holds through one of them. Surviving data without such an owner does not hold it
 under one receipt created two compositions and one is purged, that receipt goes with the trimmed contribution, so the
 source is tombstoned although the other composition survives (its data stays; only a re-ingest of the source is
 refused). An owner created after the purge does not lift a digest (digests are never removed). A version digest
-refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; data written
-without a receipt or association (through the openEHR API) leaves no digest. `IPhysicalDelete.IsSourceVersionTombstonedAsync`
+refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; no digest is
+written when there is no qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (data
+written through the openEHR API under a subject that is not a FHIR Patient link leaves none; an EHR purge still digests the
+FHIR Patient its EHR_STATUS history names, even with no receipt or association). `IPhysicalDelete.IsSourceVersionTombstonedAsync`
 matches either kind for a source version and is the check FHIR ingestion makes (`IsSourceTombstonedAsync` matches the
 resource digest alone). That check in the ingestion paths is a separate change; until it lands, nothing refuses a
 re-ingest, and a re-ingest of an erased source that creates new objects (new uids) is not prevented (the reserved ids

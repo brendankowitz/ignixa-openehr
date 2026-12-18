@@ -116,8 +116,9 @@ none is ever removed, so an owner created later does not lift it. Surviving data
 source back: when one contribution under one receipt created two compositions and one is purged, the receipt goes with
 the trimmed contribution, so the source is tombstoned although the other composition survives (its data stays; only a
 re-ingest of the source is refused). A version digest refuses only that version, never the
-source's surviving versions (their receipts still replay) or a new version; data with no receipt or association
-(written through the openEHR API) leaves no digest at all.
+source's surviving versions (their receipts still replay) or a new version; no digest is written when there is no
+qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (an EHR purge digests the FHIR
+Patient its EHR_STATUS history names even when it has no receipt or association).
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,

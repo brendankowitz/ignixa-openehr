@@ -63,8 +63,10 @@ namespace Ignixa.OpenEhr.Domain;
 /// compositions and one of them is purged, the receipt goes with the trimmed contribution, so the source is tombstoned
 /// although the other composition survives (its data stays; a re-ingest of the source is what is refused). An owner
 /// created after the purge does not lift a digest: digests are never removed. A version digest refuses that version
-/// only, never the source's surviving versions (their receipts still replay) nor a new version; data that has no receipt
-/// or association leaves no digest. <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
+/// only, never the source's surviving versions (their receipts still replay) nor a new version; no digest is written when
+/// there is no qualifying receipt, association, or FHIR Patient subject link in the purged EHR's history (an EHR purge
+/// digests the FHIR Patient its EHR_STATUS history names even without a receipt or association).
+/// <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
 /// <see cref="IsSourceTombstonedAsync"/> the resource digest only.
 /// </para>
 /// <para>
