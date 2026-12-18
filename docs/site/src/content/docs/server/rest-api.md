@@ -57,7 +57,9 @@ Experimental standalone item tags use JSON and return 501 if the storage provide
 Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, physical delete and the demographic API.
 
 The [`Ignixa.OpenEhr.Client`](/ignixa-openehr/core-sdk/client/) library implements the client side of the openEHR REST
-endpoints above: system options, templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL.
+endpoints above: system options, templates (and the tenant-admin template replace and delete), EHR, EHR_STATUS,
+compositions, contributions, item tags, ad-hoc AQL and stored queries. It sends and reads canonical JSON, or canonical
+XML on request.
 
 The FHIR Connect operations and the FHIR sync job's admin route are not part of the openEHR REST API and are mapped
 outside its base routes, tenant-qualified only:

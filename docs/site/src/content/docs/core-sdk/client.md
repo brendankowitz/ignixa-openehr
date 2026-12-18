@@ -4,8 +4,9 @@ description: A typed openEHR REST API 1.1 client over HttpClient.
 ---
 
 `Ignixa.OpenEhr.Client` is a typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options,
-ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions and ad-hoc AQL. It exchanges RM types from
-`Ignixa.OpenEhr.Rm` as canonical JSON through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
+ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, contributions, item
+tags, ad-hoc AQL and stored queries. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
+on request, through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
 package dependencies. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
 through it; see [Getting Started](/ignixa-openehr/getting-started/).
 
@@ -48,9 +49,78 @@ the AQL methods need the server's AQL endpoints enabled and its SQL Server store
 | Compositions | `CreateCompositionAsync`, `GetCompositionAsync`, `UpdateCompositionAsync`, `DeleteCompositionAsync`, `GetVersionedCompositionAsync`, `GetCompositionRevisionHistoryAsync`, `GetCompositionVersionAsync`, `GetCompositionVersionByIdAsync` |
 | Contributions | `CreateContributionAsync`, `GetContributionAsync` |
 | AQL | `ExecuteAqlAsync` (POST), `ExecuteAqlWithGetAsync` (GET) |
+| Stored queries | `StoreQueryAsync`, `ListStoredQueriesAsync`, `GetStoredQueryAsync`, `ExecuteStoredQueryAsync` (POST), `ExecuteStoredQueryWithGetAsync` (GET) |
+| Item tags | `ListEhrTagsAsync`, and for a composition or an EHR_STATUS `Get...TagsAsync`, `Set...TagsAsync`, `Delete...TagsAsync` |
+| Template administration | `ReplaceTemplateAsync`, `DeleteTemplateAsync` |
 
 Every method takes a `CancellationToken`. Each call sends exactly one request, with no retries; put resilience in the
 `HttpClient` pipeline.
+
+## Canonical XML
+
+RM objects travel as canonical JSON by default. Pass `OpenEhrClientOptions` to use canonical XML instead:
+
+```csharp
+var client = new OpenEhrClient(httpClient, address, options: new OpenEhrClientOptions
+{
+    Format = OpenEhrContentFormat.Xml,          // default: Json
+    XmlNamespace = OpenEhrXmlNamespace.V1,      // default: V2 (http://schemas.openehr.org/v2)
+});
+```
+
+With `Xml`, the EHR_STATUS and COMPOSITION bodies of creates and updates are sent as `application/xml` in the chosen
+namespace, and RM reads (and writes that ask for a representation) send `Accept: application/xml, application/json;q=0.1`.
+Identifier answers, system options, the template list, item tags, AQL, stored queries and error bodies stay JSON;
+templates are XML in either format. Every response body is decoded by its `Content-Type`, so a server that answers in
+the other format is still read, and `OpenEhrResponse.MediaType` reports what was actually received.
+
+## Stored queries
+
+A stored query is AQL the server keeps under a qualified name and a version. Definitions and executions are JSON in
+either format.
+
+```csharp
+await client.StoreQueryAsync("org.example::vitals", "SELECT e/ehr_id/value FROM EHR e", version: "1.0.0");
+OpenEhrResponse<OpenEhrStoredQuery> latest = await client.GetStoredQueryAsync("org.example::vitals", "1");   // partial version
+
+OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
+    new OpenEhrStoredQueryRequest("org.example::vitals") { Version = "1", Fetch = 20 });
+```
+
+- `StoreQueryAsync` without a version, or with a partial one, lets the server assign the next; the assigned version is
+  read from the response's `Location` into `OpenEhrStoredQueryVersion`. An existing exact version is a 409.
+- A partial version resolves to the highest match, for `GetStoredQueryAsync` and for execution.
+- `ExecuteStoredQueryAsync` (POST) requires `Fetch`; `ExecuteStoredQueryWithGetAsync` leaves paging to the server.
+  Parameters and `EhrId` are validated like those of `OpenEhrAqlQuery`.
+
+## Unsupported AQL features
+
+A query the server refuses is an `OpenEhrApiException` with status 400. When the error body names the unsupported AQL
+feature in its `unsupportedFeature` string, it is exposed as `OpenEhrApiException.UnsupportedFeature`; otherwise it is
+null. The Ignixa server currently names no feature, so it is null on its 400s.
+
+## Item tags
+
+The item-tag routes tag a COMPOSITION or an EHR_STATUS and are JSON only. `Set...TagsAsync` replaces the target's whole
+list (an empty list clears it) and answers 204 by default, or the stored tags with `OpenEhrReturn.Representation`.
+`Delete...TagsAsync` removes every tag with exactly that key and is a 404 for a key the target does not have.
+`ListEhrTagsAsync` lists an EHR's tags across targets, with optional exact `key`, `value` and `targetPath` filters.
+
+```csharp
+await client.SetCompositionTagsAsync(ehrId, versionedObjectUid,
+    [new OpenEhrItemTagUpdate("follow-up", value: "check BP", targetPath: "/content[1]/name/value")]);
+OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>> tags = await client.ListEhrTagsAsync(ehrId, key: "follow-up");
+```
+
+A versioned object uid and a version uid address separate tag lists. A server without item-tag storage answers 501.
+
+## Template administration
+
+`ReplaceTemplateAsync(templateId, templateXml)` and `DeleteTemplateAsync(templateId)` call the Ignixa tenant-admin routes
+`PUT` and `DELETE {root}/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}`. They need an address from
+`OpenEhrServiceAddress.ForTenant` and a caller who is an administrator of the tenant; 401 and 403 are `Rejected`
+exceptions. Both answer the template's `OpenEhrTemplateMetadata`. Replacing or deleting a template that stored
+compositions use is a 409; an identical replace is a no-op.
 
 ## Addressing
 
@@ -80,7 +150,7 @@ are the caller's and are not inspected.
   commits, use `CreateContributionAsync` with an `OpenEhrNewContribution`.
 - Responses expose the same two headers unparsed as `OpenEhrVersion` and `OpenEhrAuditDetails`; the legacy
   `openEHR-AUDIT_DETAILS` name is read when the new one is absent.
-- `Location` is exposed only on 201 Created.
+- `Location` is exposed on 201 Created and on the stored-query PUT's 200.
 
 ## Errors
 
@@ -91,7 +161,7 @@ checks the response in this order. The first failing check throws `OpenEhrApiExc
 | Order | `OpenEhrFailureReason` | Meaning |
 | --- | --- | --- |
 | 1 | `BodyTooLarge` | The body exceeds `HttpClient.MaxResponseContentBufferSize`, whatever the status. No error details are read. |
-| 2 | `Rejected` | Any other non-2xx status. `ServerMessage`, `Code` and `Errors` are filled from an openEHR error body when there is one. |
+| 2 | `Rejected` | Any other non-2xx status. `ServerMessage`, `Code`, `Errors` and `UnsupportedFeature` are filled from an openEHR error body when there is one. |
 | 3 | `UnexpectedStatus` | A 2xx status the request does not allow, such as 204 to a read. |
 | 4 | `UnreadableBody` | The body is not the expected representation. |
 
