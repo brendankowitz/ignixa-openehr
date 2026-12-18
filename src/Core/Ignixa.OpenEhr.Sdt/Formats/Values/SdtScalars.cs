@@ -143,7 +143,7 @@ internal static class SdtScalars
 
     /// <summary>
     /// Decodes canonical base64 <paramref name="text"/> (UTF-8), or returns <see langword="null"/> when it is not: the
-    /// length, alphabet and padding are checked before the octets are allocated, the unused bits after decoding.
+    /// length, alphabet and padding are checked before the octets are allocated.
     /// </summary>
     private static byte[]? Decode(ReadOnlySpan<byte> text, SdtValueScope scope, int ordinal)
     {
@@ -156,12 +156,14 @@ internal static class SdtScalars
         int length = (text.Length / 4 * 3) - padding;
         scope.Ledger.ChargeWork(1 + SdtLedger.ScanUnits(length), ordinal);
         byte[] octets = new byte[length];
+
+        // The decoder also refuses non-zero unused bits in the final quantum, so only the canonical encoding decodes.
         if (System.Buffers.Text.Base64.DecodeFromUtf8(text, octets, out _, out int written) != OperationStatus.Done || written != length)
         {
             return null;
         }
 
-        return HasZeroUnusedBits(text, octets, padding) ? octets : null;
+        return octets;
     }
 
     private static bool IsAlphabet(ReadOnlySpan<byte> text)
@@ -175,18 +177,5 @@ internal static class SdtScalars
         }
 
         return true;
-    }
-
-    /// <summary>True when the final quantum re-encodes to itself, so its unused bits are zero and the encoding is the canonical one.</summary>
-    private static bool HasZeroUnusedBits(ReadOnlySpan<byte> text, byte[] octets, int padding)
-    {
-        if (padding == 0)
-        {
-            return true;
-        }
-
-        Span<byte> quantum = stackalloc byte[4];
-        System.Buffers.Text.Base64.EncodeToUtf8(octets.AsSpan(octets.Length - (3 - padding)), quantum, out _, out _);
-        return quantum.SequenceEqual(text[^4..]);
     }
 }

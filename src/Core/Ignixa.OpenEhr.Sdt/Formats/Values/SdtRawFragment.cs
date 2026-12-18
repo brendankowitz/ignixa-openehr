@@ -30,9 +30,11 @@ internal static class SdtRawFragment
     private const int SerializerCeiling = SdtFormatOptions.MaxNestingCeiling;
 
     /// <summary>
-    /// Reads the fragment of <paramref name="input"/> for <paramref name="slot"/>: <c>invalid-raw</c> for a primitive slot,
-    /// a missing, repeated or non-string <c>_type</c>, or content the serializer refuses; <c>wrong-type</c> for a type that
-    /// does not conform; <c>depth-limit</c> when the fragment and the levels enclosing the slot exceed the serializer's ceiling.
+    /// Reads the fragment of <paramref name="input"/> for <paramref name="slot"/>: <c>wrong-type</c> for a top-level
+    /// <c>_type</c> that does not conform to the slot; <c>invalid-raw</c> for a primitive slot, a missing, repeated or
+    /// non-string <c>_type</c>, or content the serializer refuses or whose bounds do not have the slot's logical type
+    /// (nested content is the fragment's, so it is invalid rather than of the wrong type); <c>depth-limit</c> when the
+    /// fragment and the levels enclosing the slot exceed the serializer's ceiling.
     /// </summary>
     public static object Read(SdtValueInput input, SdtStagedField field, SdtValueSlot slot, SdtValueScope scope)
     {
@@ -63,7 +65,7 @@ internal static class SdtRawFragment
             throw SdtRefusals.Raw(field.Ordinal, input.Path);
         }
 
-        return SdtLogicalTypes.Conforms(value, expected, scope.Ledger) ? value : throw input.WrongType(field.Ordinal);
+        return SdtLogicalTypes.Conforms(value, expected, scope.Ledger) ? value : throw SdtRefusals.Raw(field.Ordinal, input.Path);
     }
 
     /// <summary>

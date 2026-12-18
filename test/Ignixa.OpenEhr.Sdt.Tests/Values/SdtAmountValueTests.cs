@@ -93,12 +93,15 @@ public class SdtAmountValueTests
         Read("quantity", """{ "|magnitude": 1, "/_normal_range|raw": { "_type": "DV_INTERVAL", "lower": { "_type": "DV_QUANTITY", "magnitude": 1 }, "upper_unbounded": true, "lower_unbounded": false, "lower_included": true, "upper_included": false } }""")
             .Json().ShouldContain("\"" + """normal_range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1},""");
 
-    [Theory]
-    [InlineData("DV_INTERVAL", "DV_COUNT")]
-    [InlineData("DV_INTERVAL<DV_COUNT>", "DV_COUNT")]
-    public void GivenNormalRangeFragmentOfAnotherBoundType_WhenRead_ThenWrongType(string type, string boundType) =>
-        Read("quantity", $$"""{ "|magnitude": 1, "/_normal_range|raw": { "_type": "{{type}}", "lower": { "_type": "{{boundType}}", "magnitude": 1 }, "upper_unbounded": true, "lower_unbounded": false, "lower_included": true, "upper_included": false } }""")
+    [Fact]
+    public void GivenNormalRangeFragmentClosedOverAnotherBoundType_WhenRead_ThenWrongType() =>
+        Read("quantity", """{ "|magnitude": 1, "/_normal_range|raw": { "_type": "DV_INTERVAL<DV_COUNT>", "lower": { "_type": "DV_COUNT", "magnitude": 1 }, "upper_unbounded": true, "lower_unbounded": false, "lower_included": true, "upper_included": false } }""")
             .Refused().ShouldBe(Issue("wrong-type", "Incompatible RM type.", 1, "/value/normal_range"));
+
+    [Fact]
+    public void GivenBareIntervalFragmentWithBoundsOfAnotherType_WhenRead_ThenInvalidRawSinceTheWideStorageIsCheckedAgainstTheLogicalType() =>
+        Read("quantity", """{ "|magnitude": 1, "/_normal_range|raw": { "_type": "DV_INTERVAL", "lower": { "_type": "DV_COUNT", "magnitude": 1 }, "upper_unbounded": true, "lower_unbounded": false, "lower_included": true, "upper_included": false } }""")
+            .Refused().ShouldBe(Issue("invalid-raw", "Invalid canonical fragment.", 1, "/value/normal_range"));
 
     [Fact]
     public void GivenFullQuantity_WhenRoundTripped_ThenEveryPartIsEmittedInDescriptorOrder() =>

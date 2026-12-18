@@ -144,7 +144,7 @@ internal static class ValueHarness
             foreach ((string key, string json) in properties)
             {
                 writer.WritePropertyName(key);
-                writer.WriteRawValue(json);
+                writer.WriteRawValue(json, skipInputValidation: true);
             }
 
             writer.WriteEndObject();
