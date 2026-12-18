@@ -60,6 +60,17 @@ public abstract record CommitResult
     /// <summary>A new EHR was given with an EHR id that already exists in the tenant.</summary>
     public sealed record EhrAlreadyExists(Guid EhrId) : CommitResult;
 
+    /// <summary>
+    /// The contribution ingests a FHIR source a physical delete erased (<see cref="IPhysicalDelete"/>), so nothing was
+    /// applied: the ingestion's receipt names a source version whose version digest, or whose source's resource digest, a
+    /// tombstone keeps; or the contribution's <see cref="ContributionWrite.IngestedSource"/> is a source whose resource
+    /// digest is kept; or it creates a new EHR stating, as <see cref="ContributionWrite.ExpectedSubjectLink"/>, a FHIR
+    /// Patient link whose Patient's resource digest is kept. <paramref name="Key"/> is the source refused. Only a store that
+    /// implements <see cref="IPhysicalDelete"/> keeps tombstones, so only such a store answers it; it is checked first of
+    /// the preconditions (see <see cref="IPhysicalDelete"/>).
+    /// </summary>
+    public sealed record SourcePurged(SourceResourceKey Key) : CommitResult;
+
     /// <summary>Another EHR in the tenant is already linked to the subject.</summary>
     public sealed record SubjectAlreadyLinked(SubjectKey Subject, Guid ExistingEhrId) : CommitResult;
 

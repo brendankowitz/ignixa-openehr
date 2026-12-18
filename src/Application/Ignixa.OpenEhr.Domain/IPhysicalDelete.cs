@@ -84,6 +84,31 @@ namespace Ignixa.OpenEhr.Domain;
 /// recreates the purged EHR or objects. It does not stop a later commit that creates new objects, with new uids, in an EHR
 /// that survives: that is new data, and for FHIR ingestion the digest checks govern it.
 /// </para>
+/// <para>
+/// <b>Ingestion enforcement.</b> The store refuses to ingest an erased source again, under the same lock (or transaction)
+/// that applies the write, so a purge and an ingestion of the same source are serialised: the ingestion either committed
+/// first and the purge removed it, or it is refused. <see cref="IOpenEhrUnitOfWork.CommitAsync"/> answers
+/// <see cref="CommitResult.SourcePurged"/>, applying nothing (no version, contribution, receipt, association or
+/// checkpoint), when the <see cref="IngestionWrite.Receipt"/> names a version whose version digest, or whose source's
+/// resource digest, is kept (<see cref="IsSourceVersionTombstonedAsync"/>); when
+/// <see cref="ContributionWrite.IngestedSource"/> (a source without a version id, so without a receipt) has a kept
+/// resource digest (<see cref="IsSourceTombstonedAsync"/>); or when the contribution is a FHIR writer's (it carries an
+/// ingestion write or an <see cref="ContributionWrite.IngestedSource"/>, or states a
+/// <see cref="ContributionWrite.ExpectedSubjectLink"/>), creates a new EHR, and the EHR_STATUS it is created with names a
+/// FHIR Patient link (<see cref="SubjectLinkIdentity.FhirPatientSource"/>, as the purge derives it) whose Patient has a
+/// kept resource digest. The receipt is checked first, then the ingested source, then the Patient. The check runs after
+/// the programmer-error checks a commit makes before any precondition (the association's EHR and target, the stated
+/// link's key, the captures, the stated templates' coverage: <see cref="ArgumentException"/>) and before every
+/// precondition (the checks that throw later in the order, such as a commit time earlier than the EHR's creation, come
+/// after it), so an erased source answers <see cref="CommitResult.SourcePurged"/> whatever else (a purged EHR or object,
+/// a contribution uid in use, a receipt already committed, an association conflict) the commit would have met: the
+/// refusal is terminal, a retry cannot change it.
+/// A contribution with none of those markers (the REST API's) is never checked. <see cref="IIngestionStore.RecordFailureAsync"/>
+/// records nothing for an erased source version and throws <see cref="SourcePurgedException"/>. Each check is a lookup in
+/// the store's digest index (one HMAC per digest kind per kept key id), never a scan; with no tombstone kept in the tenant
+/// it needs no key, and with one kept under a key id the provider no longer has it throws
+/// <see cref="PurgeKeyUnavailableException"/> (fail closed), changing nothing.
+/// </para>
 /// </remarks>
 public interface IPhysicalDelete : IOpenEhrUnitOfWork
 {

@@ -23,8 +23,18 @@ public interface IIngestionStore
     /// <see cref="ReceiptState.Failed"/> once attempts reach <paramref name="maxAttempts"/>, otherwise
     /// <see cref="ReceiptState.Pending"/>. A <see cref="ReceiptState.Committed"/> receipt is returned unchanged.
     /// </summary>
+    /// <remarks>
+    /// A store that implements <see cref="IPhysicalDelete"/> records nothing for a source version a physical delete erased
+    /// (its version digest or its source's resource digest is kept, as <see cref="IPhysicalDelete.IsSourceVersionTombstonedAsync"/>
+    /// answers), checked under the same lock or transaction as the write: it throws <see cref="Purge.SourcePurgedException"/>,
+    /// so no receipt brings the erased key back. That check needs no purge key while the tenant keeps no tombstone, and
+    /// throws <see cref="Purge.PurgeKeyUnavailableException"/> when a kept digest's key id has no key. A store without the
+    /// capability keeps no tombstones and never throws either.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxAttempts"/> is less than 1.</exception>
+    /// <exception cref="Purge.SourcePurgedException">The source version was erased by a physical delete; nothing was recorded.</exception>
+    /// <exception cref="Purge.PurgeKeyUnavailableException">The tenant keeps a digest whose key id has no key; nothing was recorded.</exception>
     Task<SourceReceipt> RecordFailureAsync(
         TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, CancellationToken cancellationToken);
 
