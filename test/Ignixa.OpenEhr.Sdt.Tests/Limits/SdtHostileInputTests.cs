@@ -228,6 +228,26 @@ public class SdtHostileInputTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenALongTextWrittenInSegments_WhenRead_ThenItRoundTripsAndTheOutputNeedIsItsExactSize(bool structured)
+    {
+        // Longer than one segment, with a surrogate pair across the first segment boundary and characters JSON escapes.
+        WebTemplate template = CompositionHarness.Template(OptFixtures.MinimalObservation);
+        string text = new string('a', 4095) + "\U0001F600" + string.Concat(Enumerable.Repeat("é\u2028\"\\<\U0001F600", 2000));
+        Rm.Composition composition = CompositionHarness.Parse(CompositionReadTests.ObservationCanonical);
+        ((Rm.DvText)((Rm.Element)((Rm.ItemTree)((Rm.Observation)composition.Content![0]).Data!.Events![0].Data!).Items![0]).Value!).Value = text;
+        Func<SdtFormatOptions, JsonElement> write = structured ? options => Structured.Write(composition, template, options) : options => Flat.Write(composition, template, options);
+
+        JsonElement written = write(new SdtFormatOptions());
+        int need = Encoding.UTF8.GetByteCount(written.GetRawText());
+
+        CompositionHarness.Canonical(Read(template, structured, written.GetRawText(), Options()).Accepted()).ShouldBe(CompositionHarness.Canonical(composition));
+        write(new SdtFormatOptions { MaxOutputBytes = need }).GetRawText().ShouldBe(written.GetRawText());
+        Should.Throw<SdtWriteException>(() => write(new SdtFormatOptions { MaxOutputBytes = need - 1 })).Issue.Code.ShouldBe("output-limit");
+    }
+
     private const string MultimediaCase = SdtReadLimitTests.MultimediaCase;
 
     /// <summary>A string member replaced by nested arrays after serialization (JsonNode writes at most 1,000 levels).</summary>
