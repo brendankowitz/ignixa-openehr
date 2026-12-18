@@ -392,6 +392,15 @@ JsonElement written = flat.Write(composition, webTemplate);                   //
   issue and returns nothing. Values the fields cannot carry go into the smallest addressable typed fragment (`|raw`);
   where none is legal the write is refused `unrepresentable`. An occurrence with nothing but derived identity (an empty
   section) is written with its `_name`, so reading restores it.
+* A fragment is no way around the template or a field's check, in either direction. Every locatable on a web template
+  route keeps its route's node id and archetype identity. One no route reaches must be admitted by the operational
+  template, and its subtree is checked against what admits it: the child constraint of its node id, a slot whose
+  `archetype_id/value matches {/pattern/}` assertions include and do not exclude its archetype id (any other assertion
+  form is `unsupported-template`), or an attribute the template leaves open. Below an open attribute or a slot filler
+  no archetype root may claim a template or an archetype id other than its own node id. Identity changes are
+  `template-mismatch`; unadmitted objects are `template-mismatch` on read and `unrepresentable` on write. An
+  `ELEMENT.null_flavour` outside the four openEHR codes is `invalid-value` on read and `unrepresentable` on write, as
+  its `_null_flavour` field is.
 * Fields on the node generated for an event's `offset` are unknown (`unknown-key`): the offset is derived from the
   event time and the history origin, not an RM attribute. An event composition (`433`) without context is refused on
   write (`unrepresentable`): reading would create one.

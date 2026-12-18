@@ -36,21 +36,18 @@ internal static class SdtLocatableIdentity
     /// template id of the nested archetype root (no blanket child template id); <c>rm_version</c> is the RM release these
     /// types implement, <see cref="RmRelease.Version"/>.
     /// </summary>
-    public static Archetyped? Details(OperationalTemplate template, WebTemplateRouteStep? step)
-    {
-        if ((step is null ? template.Definition : step.UseSite) is not CArchetypeRoot root)
-        {
-            return null;
-        }
+    public static Archetyped? Details(OperationalTemplate template, WebTemplateRouteStep? step) =>
+        (step is null ? template.Definition : step.UseSite) is CArchetypeRoot root ? Details(root, step is null ? template.TemplateId : root.TemplateId) : null;
 
-        string? templateId = step is null ? template.TemplateId : root.TemplateId;
-        return new Archetyped
-        {
-            ArchetypeId = new ArchetypeId { Value = root.ArchetypeId },
-            TemplateId = string.IsNullOrWhiteSpace(templateId) ? null : new TemplateId { Value = templateId },
-            RmVersion = RmRelease.Version,
-        };
-    }
+    /// <summary>RM ARCHETYPED of an archetype root used below the composition: its archetype id and its own nonblank template id.</summary>
+    public static Archetyped Details(CArchetypeRoot root) => Details(root, root.TemplateId);
+
+    private static Archetyped Details(CArchetypeRoot root, string? templateId) => new()
+    {
+        ArchetypeId = new ArchetypeId { Value = root.ArchetypeId },
+        TemplateId = string.IsNullOrWhiteSpace(templateId) ? null : new TemplateId { Value = templateId },
+        RmVersion = RmRelease.Version,
+    };
 
     /// <summary>
     /// True when explicit archetype details <paramref name="actual"/> keep the identity of a route whose derived details are

@@ -211,16 +211,6 @@ public class CompositionFragmentRouteTests
         DefiningCode = new Rm.CodePhrase { TerminologyId = new TerminologyId { Value = "local" }, CodeString = "zz" },
     };
 
-    /// <summary>The one whole-occurrence fragment of a written FLAT or STRUCTURED document.</summary>
-    private static JsonObject RawFragment(JsonNode node) => TryRawFragment(node) ?? throw new ShouldAssertException("No fragment.");
-
-    private static JsonObject? TryRawFragment(JsonNode node) => node switch
-    {
-        JsonObject obj => obj.FirstOrDefault(property => property.Key.EndsWith("|raw", StringComparison.Ordinal) && property.Value is JsonObject).Value?.AsObject()
-            ?? obj.Select(property => property.Value is null ? null : TryRawFragment(property.Value)).FirstOrDefault(found => found is not null),
-        JsonArray array => array.Select(item => item is null ? null : TryRawFragment(item)).FirstOrDefault(found => found is not null),
-        _ => null,
-    };
 
     /// <summary>The observation with a non-derived name on its hidden item tree, which only its whole fragment carries.</summary>
     private static Rm.Composition FragmentComposition()

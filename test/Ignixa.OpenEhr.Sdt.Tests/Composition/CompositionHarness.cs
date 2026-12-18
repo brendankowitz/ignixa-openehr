@@ -96,6 +96,17 @@ internal static class CompositionHarness
     /// <summary>Returns the relative path of a fixture file under the test output directory.</summary>
     public static string Text(string relativePath) => File.ReadAllText(Path.Combine([AppContext.BaseDirectory, .. relativePath.Split('/')]), Encoding.UTF8);
 
+    /// <summary>The first whole-occurrence fragment (<c>|raw</c> object) of a written FLAT or STRUCTURED document, depth first.</summary>
+    public static JsonObject RawFragment(JsonNode document) => TryRawFragment(document) ?? throw new ShouldAssertException("No fragment.");
+
+    private static JsonObject? TryRawFragment(JsonNode node) => node switch
+    {
+        JsonObject obj => obj.FirstOrDefault(property => property.Key.EndsWith("|raw", StringComparison.Ordinal) && property.Value is JsonObject).Value?.AsObject()
+            ?? obj.Select(property => property.Value is null ? null : TryRawFragment(property.Value)).FirstOrDefault(found => found is not null),
+        JsonArray array => array.Select(item => item is null ? null : TryRawFragment(item)).FirstOrDefault(found => found is not null),
+        _ => null,
+    };
+
     private static JsonNode? Sorted(JsonNode? node) => node switch
     {
         JsonObject obj => new JsonObject(obj.OrderBy(property => property.Key, StringComparer.Ordinal)
