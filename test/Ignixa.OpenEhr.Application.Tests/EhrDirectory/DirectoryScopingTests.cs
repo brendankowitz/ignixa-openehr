@@ -113,6 +113,10 @@ public sealed class DirectoryScopingTests
             new SetItemTagsCommand(Tenant, ehr.EhrId, VersionedObjectKind.Folder, uid, [new ItemTagInput("k", null, null)]), CancellationToken.None));
         await Should.ThrowAsync<ArgumentException>(() => new DeleteItemTagHandler(App.Store, App.Store).HandleAsync(
             new DeleteItemTagCommand(Tenant, ehr.EhrId, VersionedObjectKind.Folder, uid, "k"), CancellationToken.None));
+
+        // A uid that can name no stored target builds no target, so only the handler's own check refuses the kind.
+        await Should.ThrowAsync<ArgumentException>(() => new GetItemTagsHandler(App.Store, App.Store).HandleAsync(
+            new GetItemTagsQuery(Tenant, ehr.EhrId, VersionedObjectKind.Folder, $"{uid}::ext"), CancellationToken.None));
     }
 
     private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
