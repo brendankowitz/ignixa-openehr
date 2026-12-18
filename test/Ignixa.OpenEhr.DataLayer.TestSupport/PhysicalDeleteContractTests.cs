@@ -409,6 +409,50 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenACompositionIngestedFromAPatientTheEhrIsLinkedTo_WhenItIsPurged_ThenThePatientStaysUntilTheEhrIsPurged()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        (EhrIds ehr, _) = await CreatePatientEhrAsync(stores, Tenant1);
+        var composition = Guid.NewGuid();
+        var patientVersion = new SourceVersionKey(PatientSource, "1");
+        await CommitAsync(
+            stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, composition, TestRm.At(1)), TestWrites.Ingestion(patientVersion, ehr.EhrId, composition));
+        IPhysicalDelete purge = Purge(stores);
+
+        PurgeTombstone tombstone = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, composition)))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        // The EHR's live subject link still owns the Patient: only the erased version is tombstoned.
+        tombstone.SourceKeys.ShouldBeEmpty();
+        (await purge.IsSourceTombstonedAsync(Tenant1, PatientSource, CancellationToken.None)).ShouldBeFalse();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, patientVersion, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, new SourceVersionKey(PatientSource, "2"), CancellationToken.None)).ShouldBeFalse();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, Patient, CancellationToken.None)).ShouldBe(ehr.EhrId);
+
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone.SourceKeys.Count.ShouldBe(1);
+
+        (await purge.IsSourceTombstonedAsync(Tenant1, PatientSource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, new SourceVersionKey(PatientSource, "2"), CancellationToken.None)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GivenACompositionIngestedFromAPatientAnotherEhrIsLinkedTo_WhenItsEhrIsPurged_ThenThePatientIsNotTombstoned()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        (EhrIds linked, _) = await CreatePatientEhrAsync(stores, Tenant1);
+        EhrIds other = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        var composition = Guid.NewGuid();
+        var patientVersion = new SourceVersionKey(PatientSource, "1");
+        await CommitAsync(
+            stores, Tenant1, TestWrites.CreateComposition(other.EhrId, composition, TestRm.At(1)), TestWrites.Ingestion(patientVersion, other.EhrId, composition));
+
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(other.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone.SourceKeys.ShouldBeEmpty();
+
+        (await Purge(stores).IsSourceTombstonedAsync(Tenant1, PatientSource, CancellationToken.None)).ShouldBeFalse();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, Patient, CancellationToken.None)).ShouldBe(linked.EhrId);
+    }
+
+    [Fact]
     public async Task GivenAnEhrRelinkedFromAPatientNoOtherEhrLinks_WhenItIsPurged_ThenItsCurrentAndEarlierPatientsAreTombstoned()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();

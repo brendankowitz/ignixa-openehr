@@ -23,6 +23,9 @@ public sealed record SubjectLinkIdentity
     /// <summary>The party type (<c>PARTY_REF.type</c>) of a FHIR Patient link.</summary>
     public const string FhirPatientPartyType = "PERSON";
 
+    /// <summary>The FHIR resource type of the source a FHIR Patient link names (<see cref="FhirPatientSource"/>).</summary>
+    public const string FhirPatientResourceType = "Patient";
+
     /// <summary>Initializes a new instance of the <see cref="SubjectLinkIdentity"/> class.</summary>
     /// <exception cref="ArgumentException"><paramref name="scheme"/> or <paramref name="partyType"/> is empty.</exception>
     /// <exception cref="ArgumentNullException">A part is null.</exception>
@@ -55,7 +58,7 @@ public sealed record SubjectLinkIdentity
     public SourceResourceKey? FhirPatientSource =>
         string.Equals(Scheme, FhirPatientScheme, StringComparison.Ordinal)
         && string.Equals(PartyType, FhirPatientPartyType, StringComparison.Ordinal)
-            ? new SourceResourceKey(Key.Namespace, "Patient", Key.Id)
+            ? new SourceResourceKey(Key.Namespace, FhirPatientResourceType, Key.Id)
             : null;
 
     /// <summary>

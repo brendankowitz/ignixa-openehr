@@ -808,8 +808,8 @@ internal sealed class TenantState
 
     // The source resources the purge erases, whose digests its tombstone keeps: those whose associations it removes, those
     // whose committed receipts it removes, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a
-    // surviving owner (an association or a committed receipt the purge does not remove) is not erased: its digest would
-    // make ingestion refuse the source for the data that survives.
+    // surviving owner (an association or a committed receipt the purge does not remove, or, for a Patient, a subject link
+    // that survives the purge) is not erased: its digest would make ingestion refuse the source for the data that survives.
     private IEnumerable<SourceResourceKey> ErasedSources(PurgeTarget target, StoredVersionedObject[] objects, PurgePlan plan)
     {
         HashSet<SourceResourceKey> removedAssociations = [.. plan.Associations];
@@ -828,21 +828,25 @@ internal sealed class TenantState
             .Concat(committed)
             .Concat(PatientSources(target, objects))
             .Distinct()
-            .Where(key => !survivingOwners.Contains(key));
+            .Where(key => !survivingOwners.Contains(key) && !HasSurvivingSubjectLink(key, target));
     }
 
-    // For an EHR, the FHIR Patients of its subject links: the current one (which no other EHR can hold, links being unique)
-    // and every earlier one its EHR_STATUS versions named that no other EHR links now (by subject key, decided under this
-    // lock). A Patient another EHR links now is that EHR's live link, so erasing this EHR must not tombstone it.
-    private IEnumerable<SourceResourceKey> PatientSources(PurgeTarget target, StoredVersionedObject[] objects) =>
+    // Whether a Patient source, however the purge came to it (an association, a receipt or a subject link), is the subject
+    // of an EHR's link that survives the purge: any EHR's for a composition purge, another EHR's for an EHR purge (whose
+    // own link goes with it). Compared by subject key (namespace and id), whatever the link's scheme.
+    private bool HasSurvivingSubjectLink(SourceResourceKey key, PurgeTarget target) =>
+        string.Equals(key.ResourceType, SubjectLinkIdentity.FhirPatientResourceType, StringComparison.Ordinal)
+        && _ehrBySubject.TryGetValue(new SubjectKey(key.SourceEndpoint, key.LogicalId), out Guid linked)
+        && !(target.IsEhr && linked == target.EhrId);
+
+    // For an EHR, the FHIR Patients of the subject links its EHR_STATUS versions named, the current one and earlier ones; a
+    // Patient another EHR links now is that EHR's live link and is filtered out with the other surviving owners.
+    private static IEnumerable<SourceResourceKey> PatientSources(PurgeTarget target, StoredVersionedObject[] objects) =>
         target.IsEhr
             ? objects
                 .Where(stored => stored.Kind == VersionedObjectKind.EhrStatus)
                 .SelectMany(stored => stored.Versions)
-                .Select(version => version.SubjectLink)
-                .OfType<SubjectLinkIdentity>()
-                .Where(link => !(_ehrBySubject.TryGetValue(link.Key, out Guid linked) && linked != target.EhrId))
-                .Select(link => link.FhirPatientSource)
+                .Select(version => version.SubjectLink?.FhirPatientSource)
                 .OfType<SourceResourceKey>()
             : [];
 

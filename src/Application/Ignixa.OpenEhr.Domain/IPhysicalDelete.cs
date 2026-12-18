@@ -50,7 +50,8 @@ namespace Ignixa.OpenEhr.Domain;
 /// each earlier link its EHR_STATUS history names that no other EHR links now by that subject key (one that does is the
 /// other EHR's live link), decided under the same lock. A source that keeps a
 /// surviving owner after the purge (an association or a committed receipt the purge does not remove, in another EHR or
-/// for a surviving composition) is not erased and gets no digest, so the erasure never blocks ingestion for the data
+/// for a surviving composition; or, for a Patient however it became a candidate, an EHR subject link with its subject key
+/// that the purge does not remove) is not erased and gets no digest, so the erasure never blocks ingestion for the data
 /// that survives; the last purge that removes its last owner tombstones it. Besides these resource digests, the
 /// tombstone keeps a version digest (<see cref="ISourceKeyDigester.Digest(TenantId, SourceVersionKey, string)"/>) of every
 /// committed receipt the purge removes, whatever survives, so an erased source version is recognised even while its
