@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Diagnostics;
+using System.Reflection;
 using Ignixa.FhirPath.Parser;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 using Superpower.Model;
@@ -17,6 +18,55 @@ namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
 public class PublishedFhirPathTokenizationTests
 {
     private const string Text = "meta.security.code";
+
+    [Theory]
+    [InlineData("$", "resource./* gap */\"meta\".tag")]
+    [InlineData("$", " \t resource.meta.tag")]
+    [InlineData("$", "/* gap */FHIRROOT.meta.tag")]
+    [InlineData(" /* lead */ $", "resource./* gap */\"meta\".tag")]
+    [InlineData("", " /* gap */ meta.tag")]
+    public void GivenARefusedTargetWithABadTail_WhenResolving_ThenTheWriterSharesOneTokenizationAndOneRecovery(string lead, string prefix)
+    {
+        var suffix = prefix + "#bad";
+        var path = lead + suffix;
+        var session = new WriterSession();
+        var writer = session.Create("Observation");
+        session.Write(writer, writer.Root, "status", "final");
+        List<string> inputs = [];
+
+        // Wrap the actual per-thread published tokenizer caches, without exposing a writer configuration hook.
+        var dialect = typeof(PublishedFhirPathParser).GetField("_publishedTokenizer", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var navigation = typeof(RefusedResourceNavigation).GetField("_tokenize", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousDialect = dialect.GetValue(null);
+        var previousNavigation = navigation.GetValue(null);
+        try
+        {
+            dialect.SetValue(null, Count(FhirPathTokenizer.CreateWithTrivia().TryTokenize));
+            navigation.SetValue(null, Count(FhirPathTokenizer.Create().TryTokenize));
+
+            writer.Resolve(writer.Root, path, false, WriterSession.Origin).ShouldBeNull();
+        }
+        finally
+        {
+            dialect.SetValue(null, previousDialect);
+            navigation.SetValue(null, previousNavigation);
+        }
+
+        session.Issues.Select(issue => (issue.Code, issue.FhirPath)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirPath, "Observation." + path),
+            (FhirConnectIssueCodes.ResourceWithheld, "Observation." + path),
+        ]);
+        session.Issues[0].Message.ShouldBe("mapping 'test': unsupported construct at position 0");
+        writer.Build().ShouldBeNull();
+        inputs.ShouldBe([suffix, prefix]);
+
+        Func<string, Result<TokenList<FhirPathTokenKind>>> Count(Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) => source =>
+        {
+            inputs.Add(source);
+            return tokenize(source);
+        };
+    }
 
     [Fact]
     public void GivenTokenizerThatRefusesEveryText_WhenParsing_ThenItStopsAfterOneRecoveryWithAFixedFailure()
@@ -42,11 +92,12 @@ public class PublishedFhirPathTokenizationTests
         var thrown = Should.Throw<UnreachableException>(() => Parse(Text, _ =>
         {
             calls++;
-            return Result.Empty<TokenList<FhirPathTokenKind>>(TextSpan.None);
+            return Result.Empty<TokenList<FhirPathTokenKind>>(TextSpan.None, "upstream diagnostic: " + Text);
         }));
 
         calls.ShouldBe(1);
         thrown.Message.ShouldBe("The published tokenizer refused the text without an offset inside it.");
+        thrown.InnerException.ShouldBeNull();
     }
 
     [Fact]
@@ -102,6 +153,32 @@ public class PublishedFhirPathTokenizationTests
         }).ShouldNotBeNull();
 
         calls.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("a.ofType(FHIR.string)", 6)] // string -> strin
+    [InlineData("a.where(code.value=7)", 4)] // code -> cod
+    [InlineData("a.where(code=12)", 6)] // 12 -> 1
+    [InlineData("a.where(code=  -12)", 6)] // The minus token starts one space too early.
+    public void GivenTokensThatDisagreeWithThePublishedAst_WhenParsing_ThenTheAdapterFailsWithoutExposingTheStep(string text, int tokenIndex)
+    {
+        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
+
+        var thrown = Should.Throw<UnreachableException>(() => Parse(text, source =>
+        {
+            var original = tokenizer.TryTokenize(source);
+            var tokens = original.Value.ToArray();
+            var left = tokens[tokenIndex];
+            var right = tokens[tokenIndex + 1];
+            var offset = right.Span.Position.Absolute - 1;
+            var earlier = new Position(offset, 1, offset + 1);
+            tokens[tokenIndex] = new Token<FhirPathTokenKind>(left.Kind, new TextSpan(source, left.Span.Position, left.Span.Length - 1));
+            tokens[tokenIndex + 1] = new Token<FhirPathTokenKind>(right.Kind, new TextSpan(source, earlier, right.Span.Length + 1));
+            return Result.Value(new TokenList<FhirPathTokenKind>(tokens), original.Location, original.Remainder);
+        }));
+
+        thrown.Message.ShouldBe("the published FHIRPath parser does not read the matched step at position 2 as its shape");
+        thrown.InnerException.ShouldBeNull();
     }
 
     private static IReadOnlyList<FhirPathChunk>? Parse(string text, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize) =>
