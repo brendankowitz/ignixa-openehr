@@ -810,25 +810,46 @@ internal sealed class TenantState
     // whose committed receipts it removes, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a
     // surviving owner (an association or a committed receipt the purge does not remove, or, for a Patient, a subject link
     // that survives the purge) is not erased: its digest would make ingestion refuse the source for the data that survives.
-    private IEnumerable<SourceResourceKey> ErasedSources(PurgeTarget target, StoredVersionedObject[] objects, PurgePlan plan)
+    // The candidates come first; ownership is then looked up for them alone (nothing when there are none), so the cost
+    // follows the purge's own sources, not the tenant's.
+    private SourceResourceKey[] ErasedSources(PurgeTarget target, StoredVersionedObject[] objects, PurgePlan plan)
     {
-        HashSet<SourceResourceKey> removedAssociations = [.. plan.Associations];
-        HashSet<SourceVersionKey> removedReceipts = [.. plan.Receipts];
-        HashSet<SourceResourceKey> survivingOwners =
+        HashSet<SourceResourceKey> candidates =
         [
-            .. _associations.Keys.Where(key => !removedAssociations.Contains(key)),
-            .. _receipts.Values
-                .Where(receipt => receipt.State == ReceiptState.Committed && !removedReceipts.Contains(receipt.Key))
-                .Select(receipt => receipt.Key.Resource),
+            .. plan.Associations,
+            .. plan.Receipts.Where(key => _receipts[key].State == ReceiptState.Committed).Select(key => key.Resource),
+            .. PatientSources(target, objects),
         ];
-        IEnumerable<SourceResourceKey> committed = plan.Receipts
-            .Where(key => _receipts[key].State == ReceiptState.Committed)
-            .Select(key => key.Resource);
-        return plan.Associations
-            .Concat(committed)
-            .Concat(PatientSources(target, objects))
-            .Distinct()
-            .Where(key => !survivingOwners.Contains(key) && !HasSurvivingSubjectLink(key, target));
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        HashSet<SourceResourceKey> removedAssociations = [.. plan.Associations];
+        HashSet<SourceResourceKey> owned =
+        [
+            .. candidates.Where(key => (_associations.ContainsKey(key) && !removedAssociations.Contains(key)) || HasSurvivingSubjectLink(key, target)),
+        ];
+
+        // Receipts have no index by source resource, so the scan matches each against the candidates; it stops once
+        // every candidate is known to be owned.
+        HashSet<SourceVersionKey> removedReceipts = [.. plan.Receipts];
+        foreach (SourceReceipt receipt in _receipts.Values)
+        {
+            if (owned.Count == candidates.Count)
+            {
+                break;
+            }
+
+            if (receipt.State == ReceiptState.Committed
+                && candidates.Contains(receipt.Key.Resource)
+                && !removedReceipts.Contains(receipt.Key))
+            {
+                owned.Add(receipt.Key.Resource);
+            }
+        }
+
+        return [.. candidates.Where(key => !owned.Contains(key))];
     }
 
     // Whether a Patient source, however the purge came to it (an association, a receipt or a subject link), is the subject
