@@ -62,10 +62,12 @@ public abstract record CommitResult
 
     /// <summary>
     /// The contribution ingests a FHIR source a physical delete erased (<see cref="IPhysicalDelete"/>), so nothing was
-    /// applied: the ingestion's receipt names a source version whose version digest, or whose source's resource digest, a
-    /// tombstone keeps; or the contribution's <see cref="ContributionWrite.IngestedSource"/> is a source whose resource
-    /// digest is kept; or it creates a new EHR stating, as <see cref="ContributionWrite.ExpectedSubjectLink"/>, a FHIR
-    /// Patient link whose Patient's resource digest is kept. <paramref name="Key"/> is the source refused. Only a store that
+    /// applied (but the removal of the refused version's own Pending or Failed receipt, if any): the ingestion's receipt
+    /// names a source version whose version digest, or whose source's resource digest, a tombstone keeps; or the
+    /// contribution's <see cref="ContributionWrite.IngestedSource"/> is a source whose resource digest is kept; or it is a
+    /// FHIR writer's (it carries an ingestion write or an <see cref="ContributionWrite.IngestedSource"/>, or states a
+    /// <see cref="ContributionWrite.ExpectedSubjectLink"/>) and creates a new EHR whose EHR_STATUS names a FHIR Patient
+    /// link whose Patient's resource digest is kept. <paramref name="Key"/> is the source refused. Only a store that
     /// implements <see cref="IPhysicalDelete"/> keeps tombstones, so only such a store answers it; it is checked first of
     /// the preconditions (see <see cref="IPhysicalDelete"/>).
     /// </summary>

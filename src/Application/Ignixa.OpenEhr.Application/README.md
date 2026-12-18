@@ -490,7 +490,9 @@ ingestion provenance of every contribution holding a removed version (removed wi
 trimmed one), and its template references; the EHR stays. For an EHR, every
 versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
 subject link and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, every
-other EHR. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary
+other EHR. A composition purge leaves the items of the EHR's FOLDER versions that reference the purged composition's
+uid as they are (an object reference, no clinical content); since the uid is reserved, the reference never resolves
+again. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary
 409 (`EhrAlreadyExists`, `VersionedObjectAlreadyExists`), and a commit planned against the target before the purge fails
 after it rather than recreating the purged EHR or objects; a later commit that creates new objects (new uids) in an EHR
 that survives is new data and is not stopped by the purge.
@@ -551,7 +553,10 @@ Nothing in the application checks the digests beforehand; the store's answer is 
   /ehr` for the erased Patient's subject) is not checked and needs no key. A version digest refuses that version only: a
   surviving version still replays, and a new version of a source that still has an owner is new data. An ingestion that
   creates new objects in a surviving EHR is governed by these digest checks, not by the reserved ids (which stop only
-  the purged EHR id and object uids from being created again).
+  the purged EHR id and object uids from being created again). So once a REST `POST /ehr` recreates an EHR for the
+  erased Patient (an unchecked write, with a new EHR id), `$commit` and the sync job find that EHR by the Patient's link
+  and ingest the Patient's other, non-erased sources into it (the new-EHR check applies only to a FHIR writer creating
+  the EHR); the erased sources stay refused by their own digests.
 - **Keys.** With no tombstone digest in the tenant no key is needed, so a tenant that never purged ingests exactly as
   before, keys configured or not. With digests kept, each check makes one HMAC per digest kind per kept key id (index
   lookups, never a scan); a kept key id the provider no longer has throws `PurgeKeyUnavailableException` for every checked
@@ -600,10 +605,11 @@ answers 501 for it. Before it may:
   (tenant, key id, HMAC, kind; indexed for the lookup by tenant, key id and HMAC, so a lookup costs one indexed seek per
   digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
   transaction for the purge's candidate sources only, by indexed seeks (receipts, associations and versionless
-  provenance by tenant and source resource, subject links by subject key). The in-memory store keeps no receipt index by source, so its owner discovery
-  scans every receipt of the tenant under the lock whenever a candidate stays unowned (that is, whenever the purge writes a
-  resource digest), and none when the purge has no candidate, and the reserved ids (tenant, EHR id or versioned object
-  uid) that `CommitAsync`'s existence checks consult, answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
+  provenance by tenant and source resource, subject links by subject key). (The in-memory store keeps no receipt index
+  by source, so its owner discovery scans every receipt of the tenant under the lock whenever a candidate stays unowned,
+  that is, whenever the purge writes a resource digest, and none when the purge has no candidate.);
+- keep the reserved ids (tenant, EHR id or versioned object uid) that `CommitAsync`'s existence checks consult,
+  answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
 - take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
   SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
   SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),

@@ -519,7 +519,15 @@ namespace Ignixa.OpenEhr.Application;
 /// looked up in the requesting Patient's EHR first, and one not found there is the wrong-Patient refusal (422, as the
 /// other subject refusals). Only a contribution found there whose shape cannot be replayed is the 409, a conflict with
 /// what another writer stored, for which there is no server-error problem type; a replayable one whose composition's
-/// FEEDER_AUDIT subject names another Patient is again the 422.
+/// FEEDER_AUDIT subject names another Patient is again the 422. <see cref="AlreadyExists"/> also when a physical delete
+/// erased the FHIR source version, the source, or (for a new EHR) its Patient, so the store refuses it: 409 with
+/// <c>ContributionCommitter.SourcePurgedMessage</c>, "The FHIR source was physically deleted from this server and is not
+/// ingested again.", nothing written and never planned again. <see cref="NotFound"/> when a source without a version id
+/// was committed and its new composition physically deleted before it could be read back: 404 with "The committed
+/// composition was physically deleted before it could be read back." (committing it again would re-create the erased
+/// data). A server fault, with no problem type: when the tenant keeps tombstone digests under a retained key id the purge
+/// key provider no longer has, the store throws <c>PurgeKeyUnavailableException</c>, nothing written (fail closed, even
+/// when the source matches under another key id), which the Api answers 500.
 /// </description>
 /// </item>
 /// <item>
@@ -576,7 +584,8 @@ public abstract record OpenEhrProblem
     /// versioned object exists, the EHR already has a directory, the tenant already has a template with the template id (or one stored compositions use,
     /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
     /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
-    /// it cannot replay, or a physical delete is refused while a FHIR ingestion receipt for its target is pending or because
+    /// it cannot replay, or ingests a FHIR source a physical delete erased (the source, one of its versions, or a new
+    /// EHR's Patient), or a physical delete is refused while a FHIR ingestion receipt for its target is pending or because
     /// it exceeds the server's synchronous bound. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;

@@ -41,7 +41,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// holding a removed version (gone with a removed contribution, cleared from a trimmed one, which counts no extra row);
 /// one template reference per removed COMPOSITION version
 /// that names a template (a template left unreferenced can be replaced and deleted again); and any data the store
-/// derives per version (a node index, a path-index side table). The EHR stays. An EHR purge removes every versioned
+/// derives per version (a node index, a path-index side table). The EHR stays, and so do the items of its FOLDER
+/// versions that reference the purged uid (an object reference, no clinical content; the uid is reserved, so it never
+/// resolves again). An EHR purge removes every versioned
 /// object of the EHR (compositions, EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the
 /// directory link, the subject link (both directions), and the EHR record. A purge keeps ingestion checkpoints,
 /// templates and template protections, stored queries, and every other EHR's data.
@@ -132,7 +134,7 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// state exists for a source resource whose association points into the target (<see cref="PurgeResult.PendingReceipt"/>;
     /// a receipt whose source has no association, or one into another target, never blocks); the rows the purge would
     /// remove (<see cref="PurgeCounts.Rows"/>: every logical row of the closure, the EHR record, directory link and subject
-/// link included, derived per-version rows excluded) exceed <paramref name="maxRows"/> (<see cref="PurgeResult.LimitExceeded"/>);
+    /// link included, derived per-version rows excluded) exceed <paramref name="maxRows"/> (<see cref="PurgeResult.LimitExceeded"/>);
     /// otherwise <see cref="PurgeResult.Purged"/>.
     /// </summary>
     /// <param name="tenantId">The tenant whose data it is.</param>
