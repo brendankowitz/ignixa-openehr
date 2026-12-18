@@ -44,3 +44,70 @@ BEGIN
 
     CREATE INDEX IX_ItemTag_Target ON dbo.ItemTag (TenantId, EhrId, ObjectUid, TrunkVersion);
 END;
+
+-- This deploy and its backfill require quiesced old writers. The deployer applies this batch and the ledger
+-- entry in one transaction. UTF-8 conversion alone would silently replace invalid UTF-16 (e.g. lone
+-- surrogates); require an exact byte-for-byte, equal-length round trip before accepting its SHA-256.
+-- Reconstitute the UTF-16 bytes before applying the UTF-8 collation: a direct column cast on SQL Server
+-- 2022 can use the source column's legacy code page, even with an explicit COLLATE in the expression.
+ALTER TABLE dbo.Template ADD Revision binary(32) NULL;
+EXEC sys.sp_executesql N'
+    UPDATE t
+    SET Revision = CASE WHEN DATALENGTH(t.OptXml) = DATALENGTH(r.OptXml)
+        AND raw.OptUtf16 = CONVERT(varbinary(max), r.OptXml)
+        THEN HASHBYTES(''SHA2_256'', CONVERT(varbinary(max), u.OptUtf8)) END
+    FROM dbo.Template AS t
+    CROSS APPLY (VALUES (CONVERT(varbinary(max), t.OptXml))) AS raw(OptUtf16)
+    CROSS APPLY (VALUES (CONVERT(varchar(max), CONVERT(nvarchar(max), raw.OptUtf16) COLLATE Latin1_General_100_BIN2_UTF8))) AS u(OptUtf8)
+    CROSS APPLY (VALUES (CONVERT(nvarchar(max), u.OptUtf8))) AS r(OptXml);
+
+    IF EXISTS (SELECT 1 FROM dbo.Template WHERE Revision IS NULL)
+        THROW 51005, ''Template revision backfill found OPT text that does not round-trip as strict UTF-8.'', 1;
+
+    ALTER TABLE dbo.Template ALTER COLUMN Revision binary(32) NOT NULL;
+';
+
+-- A historical template id may never have had a matching Template row. Only the version is the parent.
+CREATE TABLE dbo.CompositionTemplateReference
+(
+    TenantId       int              NOT NULL,
+    EhrId          uniqueidentifier NOT NULL,
+    ObjectUid      uniqueidentifier NOT NULL,
+    TrunkVersion   int              NOT NULL,
+    TemplateId     nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    TemplateIdHash AS CAST(HASHBYTES('SHA2_256', TemplateId) AS binary(32)) PERSISTED NOT NULL,
+    CONSTRAINT PK_CompositionTemplateReference PRIMARY KEY CLUSTERED (TenantId, EhrId, ObjectUid, TrunkVersion),
+    CONSTRAINT CK_CompositionTemplateReference_TenantId CHECK (TenantId > 0),
+    CONSTRAINT FK_CompositionTemplateReference_ObjectVersion FOREIGN KEY (TenantId, EhrId, ObjectUid, TrunkVersion)
+        REFERENCES dbo.ObjectVersion (TenantId, EhrId, ObjectUid, TrunkVersion)
+);
+
+-- OPENJSON's default value column is nvarchar(max). Type 1 is a JSON string; do not coerce numeric/boolean ids.
+INSERT dbo.CompositionTemplateReference (TenantId, EhrId, ObjectUid, TrunkVersion, TemplateId)
+SELECT v.TenantId, v.EhrId, v.ObjectUid, v.TrunkVersion, id.[value]
+FROM dbo.ObjectVersion AS v
+JOIN dbo.VersionedObject AS o ON (o.TenantId = v.TenantId AND o.EhrId = v.EhrId AND o.ObjectUid = v.ObjectUid)
+CROSS APPLY OPENJSON(v.DataJson, '$.archetype_details.template_id') AS id
+WHERE o.Kind = 1 AND v.DataJson IS NOT NULL AND id.[type] = 1
+    AND id.[key] = N'value' AND DATALENGTH(id.[key]) = DATALENGTH(N'value');
+
+CREATE NONCLUSTERED INDEX IX_CompositionTemplateReference_TemplateId
+    ON dbo.CompositionTemplateReference (TenantId, TemplateIdHash);
+
+-- Protection, unlike reference history, can only name a template currently stored in this tenant.
+-- Owner ids are unbounded. Store exact UTF-16 code units; the tenant lock owns logical set uniqueness.
+CREATE TABLE dbo.TemplateProtection
+(
+    TenantId      int           NOT NULL,
+    TemplateKey   bigint        NOT NULL,
+    ProtectionKey bigint        IDENTITY NOT NULL,
+    OwnerId       varbinary(max) NOT NULL,
+    OwnerIdHash   AS CAST(HASHBYTES('SHA2_256', OwnerId) AS binary(32)) PERSISTED NOT NULL,
+    CONSTRAINT PK_TemplateProtection PRIMARY KEY CLUSTERED (TenantId, TemplateKey, ProtectionKey),
+    CONSTRAINT CK_TemplateProtection_TenantId CHECK (TenantId > 0),
+    CONSTRAINT FK_TemplateProtection_Template FOREIGN KEY (TenantId, TemplateKey)
+        REFERENCES dbo.Template (TenantId, TemplateKey)
+);
+
+CREATE NONCLUSTERED INDEX IX_TemplateProtection_Owner
+    ON dbo.TemplateProtection (TenantId, OwnerIdHash);

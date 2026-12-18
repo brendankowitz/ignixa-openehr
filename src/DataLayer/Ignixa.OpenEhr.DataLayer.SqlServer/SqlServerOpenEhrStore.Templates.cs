@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Data;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Templates;
 using Microsoft.Data.SqlClient;
@@ -23,17 +24,13 @@ public sealed partial class SqlServerOpenEhrStore
     // tenant write lock taken by RunInWriteTransactionAsync.
     private const string AddTemplateSql =
         """
-        IF EXISTS (SELECT 1 FROM dbo.Template WHERE TenantId = @tenantId AND
+        IF NOT EXISTS (SELECT 1 FROM dbo.Template WHERE TenantId = @tenantId AND
         """ + " " + TemplateIdMatches +
         """
         )
-            SELECT CAST(0 AS bit);
-        ELSE
-        BEGIN
-            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp)
-            VALUES (@tenantId, @templateId, @optXml, @concept, @archetypeId, @createdTimestamp);
-            SELECT CAST(1 AS bit);
-        END;
+            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp, Revision)
+            OUTPUT inserted.TemplateKey
+            VALUES (@tenantId, @templateId, @optXml, @concept, @archetypeId, @createdTimestamp, @revision);
         """;
 
     private const string SelectTemplateColumns =
@@ -56,23 +53,32 @@ public sealed partial class SqlServerOpenEhrStore
     public async Task<bool> AddAsync(TenantId tenantId, TemplateRecord templateRecord, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(templateRecord);
+        byte[] revision = GetTemplateRevisionBytes(templateRecord.OptXml);
         return await RunInWriteTransactionAsync(
             tenantId,
-            async (transaction, ct) =>
-            {
-                await using SqlCommand command = CreateCommand(
-                    transaction,
-                    tenantId,
-                    AddTemplateSql,
-                    SqlParameters.NVarCharMax("@templateId", templateRecord.TemplateId),
-                    SqlParameters.NVarCharMax("@optXml", templateRecord.OptXml),
-                    SqlParameters.NVarCharMax("@concept", templateRecord.Concept),
-                    SqlParameters.NVarCharMax("@archetypeId", templateRecord.ArchetypeId),
-                    SqlParameters.DateTime2Utc("@createdTimestamp", templateRecord.CreatedTimestamp));
-                return (bool)(await command.ExecuteScalarAsync(ct))!;
-            },
+            async (transaction, ct) => await InsertTemplateAsync(transaction, tenantId, templateRecord, revision, ct) is not null,
             cancellationToken);
     }
+
+    private static async Task<long?> InsertTemplateAsync(
+        SqlTransaction transaction, TenantId tenantId, TemplateRecord template, byte[] revision, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = CreateCommand(
+            transaction, tenantId, AddTemplateSql,
+            [SqlParameters.NVarCharMax("@templateId", template.TemplateId), .. TemplatePayloadParameters(template, revision)]);
+        return (long?)await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private static byte[] GetTemplateRevisionBytes(string optXml) => Convert.FromHexString(TemplateRevision.Of(optXml).Value);
+
+    private static SqlParameter[] TemplatePayloadParameters(TemplateRecord template, byte[] revision) =>
+    [
+        SqlParameters.NVarCharMax("@optXml", template.OptXml),
+        SqlParameters.NVarCharMax("@concept", template.Concept),
+        SqlParameters.NVarCharMax("@archetypeId", template.ArchetypeId),
+        SqlParameters.DateTime2Utc("@createdTimestamp", template.CreatedTimestamp),
+        new SqlParameter("@revision", SqlDbType.Binary, 32) { Value = revision },
+    ];
 
     /// <inheritdoc />
     public async Task<TemplateRecord?> GetAsync(TenantId tenantId, string templateId, CancellationToken cancellationToken)

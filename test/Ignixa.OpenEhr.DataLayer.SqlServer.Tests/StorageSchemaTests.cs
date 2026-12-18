@@ -20,6 +20,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
     private static readonly string[] StorageTables =
     [
+        "CompositionTemplateReference",
         "Contribution",
         "Ehr",
         "IngestionAssociation",
@@ -31,6 +32,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         "StoredQuery",
         "SubjectLink",
         "Template",
+        "TemplateProtection",
         "VersionedObject",
     ];
 
@@ -85,6 +87,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
         tenantScopedForeignKeys.ShouldBe(
         [
+            "CompositionTemplateReference->ObjectVersion",
             "Contribution->Ehr",
             "IngestionAssociation->VersionedObject",
             "IngestionReceipt->Contribution",
@@ -95,6 +98,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "ObjectVersion->Contribution",
             "ObjectVersion->VersionedObject",
             "SubjectLink->Ehr",
+            "TemplateProtection->Template",
             "VersionedObject->Ehr",
         ]);
     }
@@ -135,6 +139,7 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
 
         characterColumns.ShouldBe(
         [
+            "CompositionTemplateReference.TemplateId Latin1_General_100_BIN2",
             "Contribution.AuditJson Latin1_General_100_BIN2",
             "Ehr.SystemId Latin1_General_100_BIN2",
             "IngestionAssociation.LogicalId Latin1_General_100_BIN2",
@@ -419,8 +424,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
         TestSql.ExecuteAsync(
             database,
             """
-            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp)
-            VALUES (@tenantId, @templateId, N'<template/>', NULL, NULL, SYSUTCDATETIME());
+            INSERT INTO dbo.Template (TenantId, TemplateId, OptXml, Concept, ArchetypeId, CreatedTimestamp, Revision)
+            VALUES (@tenantId, @templateId, N'<template/>', NULL, NULL, SYSUTCDATETIME(), HASHBYTES('SHA2_256', '<template/>'));
             """,
             ("@tenantId", tenantId),
             ("@templateId", templateId));

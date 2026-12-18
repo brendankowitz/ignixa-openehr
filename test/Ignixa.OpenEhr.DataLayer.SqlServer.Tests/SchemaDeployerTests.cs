@@ -134,7 +134,13 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         var store = new SqlServerOpenEhrStore(_ => database);
         var template = new TemplateRecord(
             "kept", "<template/>", null, null, new DateTimeOffset(2026, 12, 11, 1, 2, 3, TimeSpan.Zero));
-        await store.AddAsync(new TenantId(1), template, CancellationToken.None);
+        // A pre-upgrade writer had no Revision column; seed its exact row rather than using the current writer.
+        await TestSql.ExecuteAsync(
+            database,
+            "INSERT dbo.Template (TenantId, TemplateId, OptXml, CreatedTimestamp) VALUES (1, @id, @xml, @created);",
+            ("@id", template.TemplateId),
+            ("@xml", template.OptXml),
+            ("@created", template.CreatedTimestamp.UtcDateTime));
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("StoredQuery");
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldNotContain("ItemTag");
 
@@ -143,6 +149,8 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.StoredQuery;")).ShouldBe(0);
         (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ItemTag;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.CompositionTemplateReference;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.TemplateProtection;")).ShouldBe(0);
         (await store.GetAsync(new TenantId(1), "kept", CancellationToken.None)).ShouldBe(template);
     }
 
@@ -155,6 +163,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.StringsAsync(database, StorageTablesSql)).ShouldBe(
         [
+            "CompositionTemplateReference",
             "Contribution",
             "Ehr",
             "IngestionAssociation",
@@ -167,6 +176,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "StoredQuery",
             "SubjectLink",
             "Template",
+            "TemplateProtection",
             "VersionedObject",
         ]);
     }
