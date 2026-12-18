@@ -25,11 +25,13 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>
 /// The EHR_STATUS and VERSIONED_EHR_STATUS endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
-/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>). Canonical JSON only.
+/// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>), in canonical JSON or canonical
+/// XML (<see cref="OpenEhrRmContent"/>).
 /// </summary>
 internal static class EhrStatusEndpoints
 {
-    private const string Json = "application/json";
+    private const string Json = OpenEhrMediaTypes.Json;
+    private const string Xml = OpenEhrMediaTypes.Xml;
     private const string EhrStatusSegment = "ehr_status";
 
     /// <summary>
@@ -41,13 +43,13 @@ internal static class EhrStatusEndpoints
         string status = $"/ehr/{{{EhrRouteParameters.EhrId}}}/{EhrStatusSegment}";
         string versioned = $"/ehr/{{{EhrRouteParameters.EhrId}}}/versioned_ehr_status";
         string byVersion = $"{{{EhrRouteParameters.VersionUid}}}";
-        group.MapGet(status, GetEhrStatusAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{status}/{byVersion}", GetEhrStatusByVersionAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapPut(status, UpdateEhrStatusAsync).WithOpenEhrMediaTypes([Json], [Json]);
-        group.MapGet(versioned, GetVersionedEhrStatusAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapGet($"{versioned}/version/{byVersion}", GetVersionByIdAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapGet(status, GetEhrStatusAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{status}/{byVersion}", GetEhrStatusByVersionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapPut(status, UpdateEhrStatusAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
+        group.MapGet(versioned, GetVersionedEhrStatusAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/revision_history", GetRevisionHistoryAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/version", GetVersionAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapGet($"{versioned}/version/{byVersion}", GetVersionByIdAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
     }
 
     private static Task<IResult> GetEhrStatusAsync(
@@ -139,6 +141,11 @@ internal static class EhrStatusEndpoints
         IOptions<OpenEhrApiOptions> options,
         CancellationToken cancellationToken)
     {
+        if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
+        {
+            return notAcceptable;
+        }
+
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
@@ -157,7 +164,7 @@ internal static class EhrStatusEndpoints
             return UpdateProblem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus> status = await OpenEhrJsonContent.ReadAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
+        OpenEhrResult<EhrStatus> status = await OpenEhrRmContent.ReadAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (!status.IsSuccess)
         {
             return UpdateProblem(status.Problem);
@@ -183,6 +190,7 @@ internal static class EhrStatusEndpoints
 
     private static async Task<IResult> GetVersionedEhrStatusAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -197,12 +205,13 @@ internal static class EhrStatusEndpoints
             new GetVersionedObjectQuery(tenant.TenantId, ehrId.Value, VersionedObjectKind.EhrStatus, null), cancellationToken);
 
         return result.IsSuccess
-            ? OpenEhrJsonContent.Result(OpenEhrRmResources.VersionedEhrStatus(result.Value))
+            ? OpenEhrRmContent.Result(context, OpenEhrRmResources.VersionedEhrStatus(result.Value))
             : Problem(result.Problem);
     }
 
     private static async Task<IResult> GetRevisionHistoryAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -216,7 +225,7 @@ internal static class EhrStatusEndpoints
         OpenEhrResult<RevisionHistory> result = await mediator.SendAsync(
             new GetRevisionHistoryQuery(tenant.TenantId, ehrId.Value, VersionedObjectKind.EhrStatus, null), cancellationToken);
 
-        return result.IsSuccess ? OpenEhrJsonContent.Result(result.Value) : Problem(result.Problem);
+        return result.IsSuccess ? OpenEhrRmContent.Result(context, result.Value) : Problem(result.Problem);
     }
 
     // The VERSIONED_EHR_STATUS reads (versioned_ehr_status_get, _revision_history, _version_get_at_time and

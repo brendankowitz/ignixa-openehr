@@ -26,11 +26,13 @@ namespace Ignixa.OpenEhr.Api.Endpoints;
 /// <summary>
 /// The EHR resource endpoints of the EHR API (ITS-REST 1.1.0, specifications-ITS-REST commit
 /// <c>9d25ea783f790512e05f908ef743626b4f7e8d2c</c>, <c>ehr-validation.openapi.yaml</c>): create (with a new or a given id),
-/// read by id and read by subject. Canonical JSON only; a create's optional body is an EHR_STATUS.
+/// read by id and read by subject. The EHR and a create's optional EHR_STATUS body are canonical JSON or canonical XML
+/// (<see cref="OpenEhrRmContent"/>).
 /// </summary>
 internal static class EhrEndpoints
 {
-    private const string Json = "application/json";
+    private const string Json = OpenEhrMediaTypes.Json;
+    private const string Xml = OpenEhrMediaTypes.Xml;
     private const string SubjectIdParameter = "subject_id";
     private const string SubjectNamespaceParameter = "subject_namespace";
 
@@ -41,10 +43,10 @@ internal static class EhrEndpoints
     public static void MapEhrEndpoints(this RouteGroupBuilder group)
     {
         string ehr = $"/ehr/{{{EhrRouteParameters.EhrId}}}";
-        group.MapPost("/ehr", CreateEhrAsync).WithOpenEhrMediaTypes([Json], [Json]);
-        group.MapGet("/ehr", GetEhrBySubjectAsync).WithOpenEhrMediaTypes([], [Json]);
-        group.MapPut(ehr, CreateEhrWithIdAsync).WithOpenEhrMediaTypes([Json], [Json]);
-        group.MapGet(ehr, GetEhrAsync).WithOpenEhrMediaTypes([], [Json]);
+        group.MapPost("/ehr", CreateEhrAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
+        group.MapGet("/ehr", GetEhrBySubjectAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
+        group.MapPut(ehr, CreateEhrWithIdAsync).WithOpenEhrMediaTypes([Json, Xml], [Json, Xml]);
+        group.MapGet(ehr, GetEhrAsync).WithOpenEhrMediaTypes([], [Json, Xml]);
     }
 
     private static async Task<IResult> CreateEhrAsync(
@@ -55,13 +57,18 @@ internal static class EhrEndpoints
         IOptions<OpenEhrCompatibilityOptions> compatibility,
         CancellationToken cancellationToken)
     {
+        if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
+        {
+            return notAcceptable;
+        }
+
         OpenEhrResult<AuditInput> audit = OpenEhrAuditHeaders.From(context.Request);
         if (!audit.IsSuccess)
         {
             return CreateProblem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
+        OpenEhrResult<EhrStatus>? status = await OpenEhrRmContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
             return CreateProblem(status.Problem);
@@ -81,6 +88,11 @@ internal static class EhrEndpoints
         IOptions<OpenEhrCompatibilityOptions> compatibility,
         CancellationToken cancellationToken)
     {
+        if (OpenEhrRmContent.IdentifierNotAcceptable(context.Request) is { } notAcceptable)
+        {
+            return notAcceptable;
+        }
+
         OpenEhrResult<Guid> ehrId = EhrRouteParameters.Uuid(ehrIdText, EhrRouteParameters.EhrId);
         if (!ehrId.IsSuccess)
         {
@@ -93,7 +105,7 @@ internal static class EhrEndpoints
             return CreateProblem(audit.Problem);
         }
 
-        OpenEhrResult<EhrStatus>? status = await OpenEhrJsonContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
+        OpenEhrResult<EhrStatus>? status = await OpenEhrRmContent.ReadOptionalAsync<EhrStatus>(context.Request, options.Value, cancellationToken);
         if (status is { IsSuccess: false })
         {
             return CreateProblem(status.Problem);
@@ -107,6 +119,7 @@ internal static class EhrEndpoints
 
     private static async Task<IResult> GetEhrAsync(
         [FromRoute(Name = EhrRouteParameters.EhrId)] string ehrIdText,
+        HttpContext context,
         TenantContext tenant,
         IMediator mediator,
         IOptions<OpenEhrCompatibilityOptions> compatibility,
@@ -120,7 +133,7 @@ internal static class EhrEndpoints
 
         OpenEhrResult<EhrView> result = await mediator.SendAsync(new GetEhrQuery(tenant.TenantId, ehrId.Value), cancellationToken);
 
-        return result.IsSuccess ? EhrRepresentation.Result(result.Value, compatibility.Value) : Problem(result.Problem);
+        return result.IsSuccess ? EhrRepresentation.Result(context, result.Value, compatibility.Value) : Problem(result.Problem);
     }
 
     private static async Task<IResult> GetEhrBySubjectAsync(
@@ -139,7 +152,7 @@ internal static class EhrEndpoints
         OpenEhrResult<EhrView> result = await mediator.SendAsync(
             new GetEhrBySubjectQuery(tenant.TenantId, new SubjectKey(subjectNamespace, subjectId)), cancellationToken);
 
-        return result.IsSuccess ? EhrRepresentation.Result(result.Value, compatibility.Value) : Problem(result.Problem);
+        return result.IsSuccess ? EhrRepresentation.Result(context, result.Value, compatibility.Value) : Problem(result.Problem);
     }
 
     // 201 with the EHR's location, its id as the ETag (the spec's ETag_EHR) and its creation time; the body follows Prefer.
@@ -155,7 +168,7 @@ internal static class EhrEndpoints
         return prefer.Return switch
         {
             OpenEhrReturnPreference.Identifier => TypedResults.Json(new ResourceIdentifier(ehrId), statusCode: StatusCodes.Status201Created),
-            OpenEhrReturnPreference.Representation => EhrRepresentation.Result(ehr, compatibility, StatusCodes.Status201Created),
+            OpenEhrReturnPreference.Representation => EhrRepresentation.Result(context, ehr, compatibility, StatusCodes.Status201Created),
             _ => TypedResults.StatusCode(StatusCodes.Status201Created),
         };
     }

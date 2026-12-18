@@ -1,0 +1,131 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Api.ContentNegotiation;
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Api.Headers;
+using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Serialization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+
+namespace Ignixa.OpenEhr.Api.Content;
+
+/// <summary>
+/// Reads and writes the RM resources of the EHR API in either canonical representation (ITS-REST 1.1.0 overview, "Data
+/// representation"): canonical JSON, the default, or canonical XML. A request body is read as its <c>Content-Type</c>
+/// says and a response is written as the request's <c>Accept</c> prefers (<see cref="OpenEhrAccept.Select"/>), each
+/// independently of the other. Every route that uses this declares both media types it consumes or produces, so the
+/// content negotiation filter has already refused a request that names neither.
+/// </summary>
+internal static class OpenEhrRmContent
+{
+    /// <summary>The content type of every canonical XML response.</summary>
+    public const string XmlContentType = "application/xml; charset=utf-8";
+
+    // Canonical JSON first: it is the server's preference when the client has none.
+    private static readonly string[] Representations = [OpenEhrMediaTypes.Json, OpenEhrMediaTypes.Xml];
+
+    /// <summary>
+    /// Reads the request body as <typeparamref name="T"/> in the representation its <c>Content-Type</c> names, within the
+    /// JSON body limit, which bounds every RM request body. Canonical JSON is read by
+    /// <see cref="OpenEhrJsonContent.ReadAsync{T}"/>; canonical XML, in either openEHR namespace, by <see cref="OpenEhrXml"/>,
+    /// and a body that is not canonical XML for <typeparamref name="T"/> is <see cref="OpenEhrProblem.Invalid"/> with a
+    /// fixed message that neither quotes nor locates the input.
+    /// </summary>
+    /// <exception cref="BadHttpRequestException">The body is over the JSON body limit: status 413.</exception>
+    public static async Task<OpenEhrResult<T>> ReadAsync<T>(HttpRequest request, OpenEhrApiOptions options, CancellationToken cancellationToken)
+        where T : class
+    {
+        return IsXml(request)
+            ? ReadXml<T>(await OpenEhrJsonContent.ReadBodyAsync(request, options, cancellationToken))
+            : await OpenEhrJsonContent.ReadAsync<T>(request, options, cancellationToken);
+    }
+
+    /// <summary>Reads an optional request body as <see cref="ReadAsync{T}"/> does; null when the body has no bytes at all.</summary>
+    /// <exception cref="BadHttpRequestException">As for <see cref="ReadAsync{T}"/>.</exception>
+    public static async Task<OpenEhrResult<T>?> ReadOptionalAsync<T>(HttpRequest request, OpenEhrApiOptions options, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (!IsXml(request))
+        {
+            return await OpenEhrJsonContent.ReadOptionalAsync<T>(request, options, cancellationToken);
+        }
+
+        byte[] body = await OpenEhrJsonContent.ReadBodyAsync(request, options, cancellationToken);
+
+        return body.Length == 0 ? null : ReadXml<T>(body);
+    }
+
+    /// <summary>
+    /// A response with <paramref name="statusCode"/> whose body is <paramref name="rmObject"/> in the representation the
+    /// request prefers: canonical JSON, or canonical XML in the configured namespace
+    /// (<see cref="OpenEhrCanonicalXmlOptions.CanonicalXmlNamespace"/>).
+    /// </summary>
+    public static IResult Result(HttpContext context, object rmObject, int statusCode = StatusCodes.Status200OK) =>
+        Representation(context.Request) switch
+        {
+            OpenEhrMediaTypes.Json => OpenEhrJsonContent.Result(rmObject, statusCode),
+            OpenEhrMediaTypes.Xml => XmlResult(OpenEhrXml.SerializeToUtf8Bytes(rmObject, XmlNamespace(context)), statusCode),
+            _ => NotAcceptable(),
+        };
+
+    /// <summary>
+    /// The representation of a response to <paramref name="request"/>: <see cref="OpenEhrMediaTypes.Json"/>,
+    /// <see cref="OpenEhrMediaTypes.Xml"/>, or null when it accepts neither.
+    /// </summary>
+    public static string? Representation(HttpRequest request) => OpenEhrAccept.Select(request, Representations);
+
+    /// <summary>The namespace canonical XML responses are written in.</summary>
+    public static OpenEhrXmlNamespace XmlNamespace(HttpContext context) =>
+        context.RequestServices.GetRequiredService<IOptions<OpenEhrCanonicalXmlOptions>>().Value.CanonicalXmlNamespace;
+
+    /// <summary>A response with <paramref name="statusCode"/> whose body is the canonical XML document <paramref name="xml"/>.</summary>
+    public static IResult XmlResult(byte[] xml, int statusCode) => new OpenEhrBytesResult(xml, XmlContentType, statusCode);
+
+    /// <summary>The 406 for a request that accepts neither representation, as the content negotiation filter words it.</summary>
+    public static OpenEhrErrorResult NotAcceptable() => OpenEhrErrorResult.Of(
+        StatusCodes.Status406NotAcceptable,
+        $"The requested media type is not supported; this resource produces {string.Join(", ", Representations)}.");
+
+    /// <summary>
+    /// The 406 for a write that asks for <c>Prefer: return=identifier</c>, whose <c>{"uid": ...}</c> body has no canonical XML
+    /// form, but does not accept JSON; null when the write may go ahead. A write checks this before it reads or changes
+    /// anything, so a refused answer leaves nothing behind.
+    /// </summary>
+    public static OpenEhrErrorResult? IdentifierNotAcceptable(HttpRequest request) =>
+        OpenEhrPrefer.From(request).Return == OpenEhrReturnPreference.Identifier && !OpenEhrAccept.Allows(request, OpenEhrMediaTypes.Json)
+            ? OpenEhrErrorResult.Of(
+                StatusCodes.Status406NotAcceptable,
+                $"The requested media type is not supported; with this Prefer, this resource produces {OpenEhrMediaTypes.Json}.")
+            : null;
+
+    // Media type parameters are ignored, as the content negotiation filter ignores them: the encoding of an XML body comes
+    // from its byte order mark or XML declaration, not from a charset parameter.
+    private static bool IsXml(HttpRequest request) =>
+        MediaTypeHeaderValue.TryParse(request.ContentType, out MediaTypeHeaderValue? contentType)
+        && contentType.MediaType.Equals(OpenEhrMediaTypes.Xml, StringComparison.OrdinalIgnoreCase);
+
+    // The body is already within the JSON body limit, so the document budget is its own length: that limit, not the
+    // reader's default budget, is what bounds an RM request body. Only OpenEhrXmlException is input that is not canonical
+    // XML; any other exception is a defect and propagates.
+    private static OpenEhrResult<T> ReadXml<T>(byte[] body)
+        where T : class
+    {
+        try
+        {
+            using MemoryStream stream = new(body, writable: false);
+
+            return OpenEhrXml.Deserialize<T>(stream, new OpenEhrXmlReaderOptions { MaxDocumentSize = Math.Max(1, body.Length) });
+        }
+        catch (OpenEhrXmlException)
+        {
+            return new OpenEhrProblem.Invalid([$"The request body is not canonical XML for a {OpenEhrJsonContent.RmTypeName<T>()}."]);
+        }
+    }
+}
