@@ -429,7 +429,7 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Order of checks.** The content negotiation filter runs before the endpoint: an `Accept` that allows no
   representation the route produces (406) and a request body of a content type the route does not consume (415) are
   answered first, so a 415 is given before the `return=identifier` 406 below, whatever `Prefer` and `Accept` say. Then
-  a `return=identifier` that `Accept` refuses (406, on every write), then route identifiers, then
+  for RM writes, a `return=identifier` that `Accept` refuses (406), then route identifiers, then
   `If-Match`, then the audit headers, then the body
   (over `Api:MaxJsonBodyBytes`: 413); the first that fails is the answer (400 otherwise), before
   anything reaches Medino. `version_at_time` is read only where the spec declares it: on
@@ -438,6 +438,26 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Times.** `Last-Modified` is the version's commit time (the EHR's creation for an EHR create); `time_created` and
   `time_committed` are written to the millisecond with their offset. A composition's first commit is always strictly
   after its EHR's creation, so the two never share an instant.
+
+### Item tags
+
+The experimental ITS-REST 1.1.0 ITEM_TAG routes (`ehr-validation.openapi.yaml`, specifications-ITS-REST
+`9d25ea783f790512e05f908ef743626b4f7e8d2c`) are available under the same authenticated tenant bases as the other EHR
+routes. They use JSON only and require a store that implements item tags (otherwise 501).
+
+| Endpoint | Answer |
+| --- | --- |
+| `GET /ehr/{ehr_id}/tags` | 200 with the EHR's tags across targets, or `[]`. The optional filters `tag_key`, `tag_value`, and `tag_target_path` can be combined; each may appear at most once (400 otherwise). |
+| `GET /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags` | 200 with the target's tags, or `[]` for an existing target with none. A container UUID and a version UID address separate tag lists. |
+| `PUT /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags` | Replaces the target's whole list; `[]` clears it. Default or `return=minimal`: bodyless 204. `return=representation`: 200 with the stored `ITEM_TAG[]`, and `Accept` is checked before any write. `return=identifier` falls back to 204 without `Preference-Applied`; explicit supported return preferences are acknowledged. |
+| `DELETE /ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags/{key}` | Removes every tag with that exact key on the target, regardless of `target_path`, and returns bodyless 204. A missing key returns 404. |
+
+PUT accepts an array of up to 100 `UPDATE_ITEM_TAG` objects, each with a string `key` and optional strings `value` and
+`target_path`. The JSON byte limit (`Api:MaxJsonBodyBytes` or the server's lower limit) applies. Unknown or repeated
+properties, nulls and wrong JSON types return 400; the server supplies `target` and `owner_id` in responses. Both are
+references in the `local` namespace. The target id identifies the container (`HIER_OBJECT_ID`) or version
+(`OBJECT_VERSION_ID`); the owner id is the EHR's `HIER_OBJECT_ID`. Absent `value` and `target_path` are omitted.
+Tag keys are case-sensitive. RM read/write tag headers are not part of this feature.
 
 ### Representations
 
@@ -1196,8 +1216,8 @@ parses client XML answers the client's errors itself (template upload: the Appli
   no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR returns 404, addressing the behavior recorded as NE-008.
   Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
   among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
-- The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
-  request headers are ignored. `/directory` is not mapped.
+- Standalone [item-tag routes](#item-tags) are supported, but RM reads and writes do not integrate the
+  `openehr-item-tag` or `openehr-version-item-tag` headers; those request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
   than accepted, since the server keeps neither. A version's attributes are the spec's UPDATE_VERSION ones, also under
   `_type: ORIGINAL_VERSION`, where (and only where) the ORIGINAL_VERSION `uid` and `contribution` are also accepted;

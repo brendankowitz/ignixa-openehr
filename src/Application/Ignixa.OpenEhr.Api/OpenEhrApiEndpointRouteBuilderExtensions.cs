@@ -62,6 +62,7 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         group.MapEhrStatusEndpoints();
         group.MapCompositionEndpoints();
         group.MapContributionEndpoints();
+        group.MapItemTagEndpoints();
         if (aqlEnabled)
         {
             group.MapQueryEndpoints();
