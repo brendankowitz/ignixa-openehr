@@ -44,6 +44,8 @@ Numeric comparisons use exact decimals with magnitude below `10^20` and no nonze
 
 The fact plan requires **both `READ_COMMITTED_SNAPSHOT` ON and a session known to be at `READ COMMITTED`**. The executor does not change either setting or take a tenant reader lock. With default locking `READ COMMITTED`, another isolation level or no affirmative capability result, it runs the original typed JSON query. A metadata-only check routes the command; the fact statement checks again rather than trusting a previous connection or setting. Changing RCSI requires other connections to leave the database. A forced disconnect cannot carry an in-flight statement across the change, and a reconnected command must pass its own check.
 
+Azure SQL Database enables RCSI by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. If startup confirms that RCSI is off, the host logs `population AQL index disabled: RCSI off` once. The service does not change the setting.
+
 Only this shape qualifies (variable names, literal archetype and node IDs, comparison and threshold may vary):
 
 ```sql
