@@ -115,6 +115,17 @@ The population query (reported only) read 45,715,046 `Node` rows (all seeks, but
 
 **Run 6 (same compiler, corrected warm-up rule): scoped p95 210.8 ms, target missed.** All 10 warm-ups and 300 timed samples completed and returned the expected rows (min 67.0 ms, median 117.2 ms, max 505.7 ms). The actual scoped plan still used seven tenant-and-EHR-keyed Node seeks and read 1,760 Node rows; the plan was parallel and one leaf seek estimated 12,415 rows against 110 actual. The population query read 45,657,866 Node rows and took 131,388.4 ms on the first warm-up, so it stopped without a p95. Store-commit p95 was 30.2 ms across 100 samples.
 
+#### Matched trials (100 warm-ups, 300 timed samples, same 1M fixture and hardware)
+
+| Trial | EHR-scoped median / p95 / max | Scoped actual plan | Population first warm-up | Commit p95 |
+| --- | ---: | --- | ---: | ---: |
+| Run 7: unhinted control | 140.3 / 244.8 / 699.7 ms | Parallel; 7 tenant-and-EHR-keyed Node seeks, 1,760 rows read | 143.742 s | 63.3 ms |
+| Run 8: scoped `MAXDOP 1` | 23.4 / **36.4** / 86.0 ms | Serial; 7 tenant-and-EHR-keyed Node seeks, 1,980 rows read | 135.235 s | 75.0 ms |
+
+Both trials completed all 100 warm-ups and verified all 300 sampled results. Only the hinted trial met the scoped p95 target. Neither population series measured a p95: both stopped after the first warm-up, and both used unhinted SQL. Commit p95 uses 100 samples in each trial and is not gated.
+
+The compiler emits the statement-local `OPTION (MAXDOP 1)` only for an ordinary forward, non-DISTINCT, nonaggregate selection with a valid typed root EHR equality and a main path join. Queries spanning historical versions are excluded. The hint avoids parallel exchanges when the cost model overestimates these scoped path joins; it neither changes the query's results nor limits database or population-query parallelism. A single EHR can still contain many compositions, so the benchmark is evidence for its measured shape, not a latency guarantee for every EHR.
+
 ## Migration notes
 
 - **Ingestion receipt paging (`0004`).** Deploy before using the receipt query port. This migration adds `IX_IngestionReceipt_StateEndpoint` and a UTF-16 ordinal sort-key function without rewriting receipt rows. The index selects the tenant/state and, when supplied, endpoint hash; SQL Server does the exact keyset comparison and sort because the unbounded keys cannot be indexed directly. Only the requested page crosses the connection. Schedule the index build in a quiet window because it can block writes. A least-privilege runtime principal needs `EXECUTE` on the scalar function in addition to its table permissions. After deploying, run `GRANT EXECUTE ON OBJECT::dbo.ReceiptOrdinalKey TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
