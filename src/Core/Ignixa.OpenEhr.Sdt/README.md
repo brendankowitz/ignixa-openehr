@@ -535,7 +535,9 @@ fragment, never an omitted value. The CNF corpus pins where fragments occur and 
 non-derived nested template id), `_uid|raw` for a version-like `HIER_OBJECT_ID`, `_participation:i|raw` and
 `_other_participation:i|raw` for a mode no terminology row resolves (or a participation time), and the nearest
 addressable owner (for example `current_activity|raw`) for the non-derived archetype details of a hidden level. A
-fragment is no way around the template:
+hidden level that holds no occurrence (an item tree with no items, an event whose data is empty; an observation's
+data history is kept by its `history_origin`) has no field to be recreated from, so its nearest addressable owner is
+the fragment too (for example `<entry>:0|raw`). A fragment is no way around the template:
 
 * Every locatable on a web template route keeps its route's node id and archetype identity. One no route reaches must
   be admitted by the operational template, and its subtree is checked against what admits it: the one child

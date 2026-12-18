@@ -275,7 +275,8 @@ internal sealed class SdtEmitter
     /// <summary>
     /// Accounts a level the template collapses: its identity must be re-derivable (node id, name, archetype details), an
     /// observation's data history carries its origin as <c>history_origin</c>, and everything else must be reached by
-    /// the routes below it.
+    /// the routes below it. A level that holds no occurrence (and no origin of its own) has no field for reading to
+    /// recreate it from, so it cannot be carried by fields either.
     /// </summary>
     private bool Hidden(
         object element, RmTypeInfo info, WebTemplateRouteStep step, object owner, WebTemplateNode retained, List<(WebTemplateNode Node, int Step)> routes, List<Match> matches, ref HistoryMatch? origin, SdtRmPathNode path)
@@ -297,15 +298,24 @@ internal sealed class SdtEmitter
             }
         }
 
+        HistoryMatch? before = origin;
         if (step.Attribute == "data" && owner is Observation && element is History<ItemStructure> history && origin is null)
         {
             accounted.Add("origin");
             origin = history.Origin is { } time ? new HistoryMatch(time, path.Then("origin")) : null;
         }
 
+        int matched = matches.Count;
         if (!Level(element, info, retained, routes, accounted, matches, ref origin, path))
         {
             return false;
+        }
+
+        if (matches.Count == matched && ReferenceEquals(origin, before))
+        {
+            // Reading recreates a collapsed level only below a field: one holding nothing a route reaches (and no
+            // history_origin) would vanish, so its nearest addressable owner carries it (design section 6).
+            return Fail(_fields.Count, path);
         }
 
         foreach (RmAttributeInfo attribute in info.Attributes)
