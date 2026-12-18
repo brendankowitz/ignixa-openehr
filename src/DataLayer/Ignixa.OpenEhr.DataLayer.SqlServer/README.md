@@ -120,6 +120,14 @@ Allow hours and sufficient space for data, the atomic migration log and tempdb. 
 
 **Writes.** Only `SqlServerOpenEhrStore.CommitAsync` is timed, with a prebuilt two-event composition and a separate pre-created EHR per call. Both arms use the test command recorder. In the control only, it replaces the exact numeric write batch in the scratch database with `RETURN;`, retaining extraction, payload and round trip. The delta isolates SQL maintenance, not all extraction cost. Outside timing the harness verifies commit success, 11 Nodes, four exact facts and complete coverage (control: zero facts and incomplete), and measures physical log bytes written via `sys.dm_io_virtual_file_stats`. These database-wide deltas include block rounding and possible background writes, not exact transaction record sizes. No reads are benchmarked after these commits.
 
+#### Schema 5 trial, 2026-12-19 — incomplete
+
+Harness `65e5b6dc`, Debug .NET 10. Dedicated SQL Server 2022 Developer 16.0.4335.5 container on Ubuntu 22.04.5, compatibility 160, SIMPLE recovery, RCSI verified ON. SQL Server reported 16 logical CPUs and 25,675 MB physical memory. The AMD EPYC 9V74 host had 8 cores / 16 logical CPUs and 64 GiB RAM. Other workloads shared the Docker Desktop VM (16 CPUs, 31.3 GiB).
+
+The first attempt lost the connection during the v4 load. After Docker recovered, a new scratch run finished loading 1,000,000 compositions and updating v4 statistics in **1:29:56.095** (33,928 MB of data files). The log had **746,586,112 bytes allocated** before `SchemaDeployer.DeployAsync(..., 5, ...)`. After **36.597 s** the connection reset in `SqlNumericPathIndex.Backfill.WriteBatchAsync` (SQL client error 10054). The log-size probe failed (1225), and the Docker engine pipe was unavailable at cleanup. This is elapsed time to interruption, **not** a completed migration time. The client did not confirm commit, rollback or log growth. These failures do not establish a transaction-size limit.
+
+Post-upgrade fixture validation, all five timing series and full-size plan capture were not reached. There is no 1M structural scan cost, latency percentile, fallback proof or commit overhead result for this build. Small-fixture integration checks are not substitutes for the gates. Rerun on a stable, reserved SQL host before drawing performance conclusions.
+
 #### Historical pre-index environment
 
 Host AMD EPYC 9V74 80-Core (8 cores, 16 logical), 64 GiB. Docker Desktop VM with 16 logical CPUs and 31.3 GiB. SQL Server 2022 Developer RTM-CU28-GDR 16.0.4335.5 on Ubuntu 22.04 in a container, database compatibility level 160, 16 logical CPUs and 25,675 MB visible memory, max server memory left at the default, recovery model SIMPLE, 33.7 GB of data files. Other containers were running on the host during the measurement (other agents' SQL Server containers and a FHIR control plane, each using part of a CPU), so treat the figures as indicative of an order of magnitude, not as precise.
