@@ -28,11 +28,15 @@ internal static class SdtRmAttributes
 
     private const string IntervalEvent = "INTERVAL_EVENT";
 
+    private const string DateTimeType = "DV_DATE_TIME";
+
     /// <summary>
     /// Each spelling's owner class, registered attribute and the type its descriptor-owned sub-path starts from, or
-    /// <see langword="null"/> for a leaf that takes suffixes only. Identifiers, times, the string location, references and
-    /// the null flavour and reason are leaves; <c>_name</c> is text, so it takes the text sub-paths (mappings, language,
-    /// encoding) a coded name may carry.
+    /// <see langword="null"/> for a leaf that takes suffixes only. Identifiers, the string location, references and the
+    /// null flavour and reason are leaves; <c>_name</c> is text, so it takes the text sub-paths (mappings, language,
+    /// encoding) a coded name may carry; the date-times <c>_end_time</c> and <c>_expiry_time</c> take a date-time's
+    /// sub-paths (<c>/_accuracy</c>, ranges) like the generated node of the same attribute, since one RM slot takes the
+    /// same sub-paths whichever spelling reaches it.
     /// </summary>
     private static readonly FrozenDictionary<string, (string Owner, string Attribute, string? SubPath)> Allowlist = new Dictionary<string, (string, string, string?)>(StringComparer.Ordinal)
     {
@@ -41,7 +45,7 @@ internal static class SdtRmAttributes
         ["feeder_audit"] = ("LOCATABLE", "feeder_audit", "FEEDER_AUDIT"),
         ["name"] = ("LOCATABLE", "name", "DV_TEXT"),
         [ArchetypeDetails] = ("LOCATABLE", ArchetypeDetails, null),
-        ["end_time"] = ("EVENT_CONTEXT", "end_time", null),
+        ["end_time"] = ("EVENT_CONTEXT", "end_time", DateTimeType),
         ["location"] = ("EVENT_CONTEXT", "location", null),
         ["health_care_facility"] = ("EVENT_CONTEXT", "health_care_facility", "PARTY_IDENTIFIED"),
         ["participation"] = ("EVENT_CONTEXT", "participations", "PARTICIPATION"),
@@ -49,7 +53,7 @@ internal static class SdtRmAttributes
         ["other_participation"] = ("ENTRY", "other_participations", "PARTICIPATION"),
         ["work_flow_id"] = ("ENTRY", "workflow_id", null),
         ["guideline_id"] = ("CARE_ENTRY", "guideline_id", null),
-        ["expiry_time"] = ("INSTRUCTION", "expiry_time", null),
+        ["expiry_time"] = ("INSTRUCTION", "expiry_time", DateTimeType),
         ["wf_definition"] = ("INSTRUCTION", "wf_definition", "DV_PARSABLE"),
         ["reason"] = ("ISM_TRANSITION", "reason", "DV_TEXT"),
         ["instruction_details"] = ("ACTION", "instruction_details", null),

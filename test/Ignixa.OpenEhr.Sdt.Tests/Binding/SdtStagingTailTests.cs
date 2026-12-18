@@ -30,7 +30,7 @@ public class SdtStagingTailTests
     [InlineData("minimal/minimal:0/history_origin/x", "/content[0]", 33, 1)]
     [InlineData("minimal/minimal:0/_link:0/meaning|code", "/content[0]", 26, 7)]
     [InlineData("minimal/minimal:0/_feeder_audit/originating_system_audit/provider/_relationship|code", "/content[0]", 66, 13)]
-    [InlineData("minimal/context/_end_time/_accuracy", "/context", 26, 9)]
+    [InlineData("minimal/context/_end_time/_mapping:0|code", "/context", 26, 10)]
     [InlineData("minimal/context/_location/x", "/context", 26, 1)]
     [InlineData("minimal/context/_health_care_facility/_relationship|code", "/context", 38, 13)]
     [InlineData("minimal/minimal:0/text/_mapping:0/target/_mapping:0|code", Items, 41, 10)]
@@ -122,6 +122,18 @@ public class SdtStagingTailTests
     public void GivenStructuredSubPaths_WhenStaged_ThenARepeatedSoleItemKeepsIndexZeroAndASingleOneHasNone() =>
         StructuredLines(Eva, """{ "minimal": { "minimal": [ { "text": [ { "_mapping": [ { "target": [ { "|code": "c" } ] } ], "_language": [ { "|code": "en" } ] } ] } ] } }""")
             .ShouldBe(FlatLines(Eva, """{ "minimal/minimal:0/text/_language|code": "en", "minimal/minimal:0/text/_mapping:0/target|code": "c" }"""));
+
+    [Fact]
+    public void GivenDateTimeAttributesSpelledWithTheMarker_WhenStaged_ThenTheyTakeTheDateTimeSubPathsLikeAGeneratedNode()
+    {
+        FlatLines(Eva, """{ "minimal/context/_end_time": "2020", "minimal/context/_end_time/_accuracy": "PT1S" }""")
+            .ShouldContain("    = end_time/_accuracy \"PT1S\"");
+        WebTemplate instruction = WebTemplateTrees.Generate(OptFixtures.MinimalInstruction);
+        FlatLines(instruction, """{ "minimal_instruction.en.v1/minimal:0/expiry_time/_accuracy": "PT1S" }""")
+            .ShouldBe(FlatLines(instruction, """{ "minimal_instruction.en.v1/minimal:0/_expiry_time/_accuracy": "PT1S" }"""));
+        FlatRefusal(instruction, """{ "minimal_instruction.en.v1/minimal:0/_expiry_time/_accuracy": "PT1S", "minimal_instruction.en.v1/minimal:0/expiry_time/_accuracy": "PT1S" }""")
+            .Code.ShouldBe("duplicate-field");
+    }
 
     [Fact]
     public void GivenElementMetadataSpelledOnAChoice_WhenStaged_ThenItLandsOnTheElement() =>
