@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Collections.Immutable;
+using Ignixa.OpenEhr.Sdt.Ast;
 using Ignixa.OpenEhr.Sdt.Formats.Fields;
 
 namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
@@ -20,6 +21,8 @@ internal sealed class SdtStagingDriver
     private readonly SdtTemplateIndex _index;
     private readonly SdtStagingObject _root;
     private readonly Dictionary<string, SdtStagedContextField> _contextFields = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SdtIndexGroup> _contextGroups = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Group, int Index)> _contextIndices = [];
     private string? _rootName;
     private bool _usesArchetypeRoot;
 
@@ -50,6 +53,11 @@ internal sealed class SdtStagingDriver
                 throw SdtRefusals.Refuse(SdtIssueCodes.DuplicateField, SdtIssueCodes.DuplicateFieldMessage, field.Ordinal);
             }
 
+            if (contextField.Index is { } index && field.Key is FlatContextKey { Field: var spelled })
+            {
+                AddContextIndex(SdtContextFamilies.IndexGroupOf(contextField.Name), index, spelled.IndexSpan ?? new SdtSpan(spelled.Span.End, 0), field.Ordinal);
+            }
+
             return;
         }
 
@@ -66,6 +74,7 @@ internal sealed class SdtStagingDriver
             throw SdtRefusals.Refuse(SdtIssueCodes.MissingRequired, SdtIssueCodes.MissingRequiredMessage, ordinal: null);
         }
 
+        CheckContextDensity();
         SdtStagedObject root = _root.Freeze(this);
         SdtStagedContextField[] context = [.. _contextFields.Values];
         Ledger.ChargeWork(context.Length);
@@ -112,6 +121,29 @@ internal sealed class SdtStagingDriver
         };
         target.Touch(Ordinal);
         return target;
+    }
+
+    /// <summary>Records a newly seen index of a context index group; repeats within one group (several families of one participation) count once.</summary>
+    private void AddContextIndex(string group, int index, SdtSpan span, int ordinal)
+    {
+        Ledger.ChargeWork(1, ordinal);
+        if (_contextIndices.Add((group, index)))
+        {
+            (_contextGroups.TryGetValue(group, out SdtIndexGroup? indices) ? indices : _contextGroups[group] = new SdtIndexGroup()).Add(index, span, ordinal);
+        }
+    }
+
+    /// <summary>Refuses a context index group whose indices are not exactly 0 to the highest (<c>cardinality</c>).</summary>
+    private void CheckContextDensity()
+    {
+        Ledger.ChargeWork(_contextGroups.Count);
+        foreach (SdtIndexGroup group in _contextGroups.Values)
+        {
+            if (!group.IsDense)
+            {
+                throw SdtRefusals.Refuse(SdtIssueCodes.Cardinality, SdtIssueCodes.CardinalityMessage, group.HighestOrdinal, kind: SdtIssueKind.Index, span: group.HighestSpan);
+            }
+        }
     }
 
     private SdtStagingObject Anchor(SdtStagingObject occurrence)

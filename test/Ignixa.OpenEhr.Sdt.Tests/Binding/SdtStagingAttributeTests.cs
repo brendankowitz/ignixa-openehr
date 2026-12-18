@@ -190,6 +190,50 @@ public class SdtStagingAttributeTests
             .ShouldBe(Issue("duplicate-field", "Field assigned twice.", ordinal: 1));
 
     [Fact]
+    public void GivenIndexedContextFieldNotStartingAtZero_WhenStaged_ThenCardinality() =>
+        FlatRefusal(Eva, """{ "minimal/minimal:0/text": "t", "ctx/participation_name:5": "A" }""")
+            .ShouldBe(Issue("cardinality", "Invalid occurrence count.", kind: SdtIssueKind.Index, span: (23, 1), ordinal: 1));
+
+    [Fact]
+    public void GivenParticipationFamiliesSharingIndices_WhenStaged_ThenTheyAreOneDenseGroup() =>
+        FlatLines(Eva, """
+            {
+              "minimal/minimal:0/text": "t",
+              "ctx/participation_function:1": "B",
+              "ctx/participation_name:0": "A"
+            }
+            """).TakeLast(2).ShouldBe(["ctx participation_function:1 \"B\"", "ctx participation_name:0 \"A\""]);
+
+    [Fact]
+    public void GivenParticipationFamiliesWithAHole_WhenStaged_ThenCardinalityAtTheHighestIndex() =>
+        FlatRefusal(Eva, """
+            {
+              "ctx/participation_function:2": "C",
+              "ctx/participation_name:0": "A",
+              "minimal/minimal:0/text": "t"
+            }
+            """).ShouldBe(Issue("cardinality", "Invalid occurrence count.", kind: SdtIssueKind.Index, span: (27, 1), ordinal: 0));
+
+    [Fact]
+    public void GivenLinksAndParticipations_WhenStaged_ThenEachFamilyCountsItsOwnIndices() =>
+        FlatRefusal(Eva, """{ "minimal/minimal:0/text": "t", "ctx/participation_name:0": "A", "ctx/link:1|type": "t" }""")
+            .ShouldBe(Issue("cardinality", "Invalid occurrence count.", kind: SdtIssueKind.Index, span: (9, 1), ordinal: 2));
+
+    [Fact]
+    public void GivenStructuredContextFieldSpelledPositionallyAndIndexed_WhenStaged_ThenMixedEncodingIsRefusedInEitherOrder()
+    {
+        StructuredRefusal(Eva, """{ "minimal": { "minimal": [ { "text": [ "t" ] } ] }, "ctx": { "participation_name": [ "A" ], "participation_name:1": "B" } }""")
+            .ShouldBe(Issue("invalid-shape", "Invalid JSON shape.", ordinal: 5));
+        StructuredRefusal(Eva, """{ "minimal": { "minimal": [ { "text": [ "t" ] } ] }, "ctx": { "participation_name:1": "B", "participation_name": [ "A" ] } }""")
+            .ShouldBe(Issue("invalid-shape", "Invalid JSON shape.", ordinal: 5));
+    }
+
+    [Fact]
+    public void GivenStructuredIndexedContextFieldWithAHole_WhenStaged_ThenCardinality() =>
+        StructuredRefusal(Eva, """{ "minimal": { "minimal": [ { "text": [ "t" ] } ] }, "ctx": { "participation_name:1": "B" } }""")
+            .ShouldBe(Issue("cardinality", "Invalid occurrence count.", kind: SdtIssueKind.Index, span: (19, 1), ordinal: 4));
+
+    [Fact]
     public void GivenContextFragment_WhenStaged_ThenInvalidRaw() =>
         FlatRefusal(Eva, """{ "ctx/language|raw": { "_type": "CODE_PHRASE" } }""")
             .ShouldBe(Issue("invalid-raw", "Invalid canonical fragment.", kind: SdtIssueKind.Suffix, span: (13, 3), ordinal: 0));

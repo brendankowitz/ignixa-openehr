@@ -9,11 +9,14 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Binding;
 
 /// <summary>
 /// The <c>ctx/</c> families this library accepts (design section 5); every other context field is refused with
-/// <c>unknown-context</c>. The indexed families require <c>:i</c> and the others refuse it. Which suffixes each takes and
+/// <c>unknown-context</c>. The indexed families require <c>:i</c> and the others refuse it; the indices of each index
+/// group must be dense. Which suffixes each takes and
 /// what it defaults are decided by context resolution, after every field has bound.
 /// </summary>
 internal static class SdtContextFamilies
 {
+    private const string Participation = "participation";
+
     private static readonly FrozenSet<string> Single = FrozenSet.Create(
         StringComparer.Ordinal,
         "language",
@@ -37,19 +40,27 @@ internal static class SdtContextFamilies
         "action_ism_transition_current_state",
         "instruction_narrative");
 
-    private static readonly FrozenSet<string> Indexed = FrozenSet.Create(
-        StringComparer.Ordinal,
-        "participation_name",
-        "participation_function",
-        "participation_mode",
-        "participation_id",
-        "participation_identifiers",
-        "link");
+    /// <summary>The indexed families and the index group each counts in: the <c>participation_*</c> families describe one participation per index.</summary>
+    private static readonly FrozenDictionary<string, string> Indexed = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["participation_name"] = Participation,
+        ["participation_function"] = Participation,
+        ["participation_mode"] = Participation,
+        ["participation_id"] = Participation,
+        ["participation_identifiers"] = Participation,
+        ["link"] = "link",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Returns whether <paramref name="name"/> is accepted, and whether it is indexed.</summary>
     public static bool TryGet(string name, out bool isIndexed)
     {
-        isIndexed = Indexed.Contains(name);
+        isIndexed = Indexed.ContainsKey(name);
         return isIndexed || Single.Contains(name);
     }
+
+    /// <summary>
+    /// Returns the group whose indices an indexed family counts in: indices are dense per group (0 to the highest), so
+    /// <c>participation_name:0</c> and <c>participation_function:1</c> together are two participations.
+    /// </summary>
+    public static string IndexGroupOf(string indexedFamily) => Indexed[indexedFamily];
 }

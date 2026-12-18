@@ -81,8 +81,8 @@ internal sealed class StructuredFrame
     }
 
     /// <summary>
-    /// Records whether a segment of this occurrence object is indexed explicitly (<c>id:i</c>) or by array position
-    /// (<c>id</c>); one node spelled both ways is a mixed encoding (<c>invalid-shape</c>).
+    /// Records whether a segment of this occurrence object, or a field of the context object, is indexed explicitly
+    /// (<c>id:i</c>) or by array position (<c>id</c>); one name spelled both ways is a mixed encoding (<c>invalid-shape</c>).
     /// </summary>
     public void AddEncoding(FlatSegment segment, SdtContext context, int ordinal)
     {

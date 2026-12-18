@@ -102,6 +102,7 @@ internal static class StructuredFieldReader
                 return null;
             case StructuredFrameKind.Context:
                 FlatSegment field = Parse(name, StructuredPropertyRole.ContextField, context, ordinal).Segment!;
+                frame.AddEncoding(field, context, ordinal);
                 return ContextValue(field, value, ordinal, depth, frames, context);
             default:
                 if (name is not ['|', ..])
