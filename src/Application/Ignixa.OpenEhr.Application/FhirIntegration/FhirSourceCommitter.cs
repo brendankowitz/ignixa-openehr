@@ -978,12 +978,13 @@ internal sealed class FhirSourceCommitter(
             return new OpenEhrProblem.AlreadyExists(NotReplayable);
         }
 
-        // The receipt, the contribution and the version were read separately, so a purge in between can have trimmed the
-        // contribution to a version the receipt never named alone (it held two compositions, one purged), removing the
-        // receipt with the trim. A purge removes every committed receipt whose contribution it touches, and no receipt is
-        // ever recorded again for an existing contribution uid, so the same receipt committed to the same contribution
-        // now means the contribution read is the one it committed; otherwise the candidate is discarded and the caller
-        // goes on as for a source without a receipt, where the store refuses an erased version.
+        // The receipt, the contribution and the version were read separately, so a purge in between can have trimmed
+        // the contribution to a version the receipt never named alone (it held two compositions, one purged), removing
+        // the receipt with the trim. A purge removes every committed receipt whose contribution it touches, and a
+        // receipt a purge removed can never be recorded again (the purge digests its source version and the store
+        // refuses it, see IPhysicalDelete), so the same receipt still committed to the same contribution means no purge
+        // touched that contribution since it was read; otherwise the candidate is discarded and the caller goes on as
+        // for a source without a receipt, where the store refuses an erased version.
         if (!await IsCommittedToAsync(source.TenantId, receipt, contributionUid, cancellationToken).ConfigureAwait(false))
         {
             return null;
