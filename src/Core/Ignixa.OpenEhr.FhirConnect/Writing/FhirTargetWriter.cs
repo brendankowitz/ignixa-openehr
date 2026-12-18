@@ -1547,69 +1547,23 @@ public sealed class FhirTargetWriter
 
     private static bool MayAddressResourceMeta(WriteNode start, string text, IReadOnlyList<PathStep> prefix, bool speculative)
     {
-        if (start.Parent is not null)
+        for (var node = start; node is not null; node = node.Parent)
         {
-            for (var node = start; node is not null; node = node.Parent)
+            if (IsResourceMeta(node))
             {
-                if (IsResourceMeta(node))
-                {
-                    return true;
-                }
+                return true;
             }
-
-            return false;
         }
 
         foreach (var step in prefix)
         {
             if (step.Kind == PathStepKind.Element)
             {
-                return step.Name == "meta";
+                return start.Parent is null && step.Name == "meta";
             }
         }
 
-        // The rejected syntax left no element to establish whether this is the resource's own Meta. Look only
-        // for an exact name in a plausible navigation position, not a quoted value or a longer identifier.
-        return speculative && NamesMeta(text);
-
-        static bool NamesMeta(string text)
-        {
-            var atStep = true;
-            for (var index = 0; index < text.Length; index++)
-            {
-                var ch = text[index];
-                if (char.IsWhiteSpace(ch) || (atStep && ch == '('))
-                {
-                    continue;
-                }
-
-                if (ch is '\'' or '"' or '`')
-                {
-                    var start = index + 1;
-                    while (++index < text.Length && text[index] != ch)
-                    {
-                        if (text[index] == '\\')
-                        {
-                            index++;
-                        }
-                    }
-
-                    if (atStep && ch == '`' && index < text.Length && text.AsSpan(start, index - start) is "meta")
-                    {
-                        return true;
-                    }
-                }
-                else if (atStep && text.AsSpan(index).StartsWith("meta", StringComparison.Ordinal)
-                    && (index + 4 == text.Length || (text[index + 4] != '_' && !char.IsLetterOrDigit(text[index + 4]))))
-                {
-                    return true;
-                }
-
-                atStep = ch == '.';
-            }
-
-            return false;
-        }
+        return speculative && RefusedResourceNavigation.MayNameMeta(text, atResourceRoot: start.Parent is null);
     }
 
     internal void WithholdOwner(FhirWriteOrigin origin, string path)

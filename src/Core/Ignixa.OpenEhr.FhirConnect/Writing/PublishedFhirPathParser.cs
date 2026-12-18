@@ -136,13 +136,11 @@ internal sealed class PublishedFhirPathParser
             return (steps, error);
         });
 
-    // The dialect's lexemes over the published tokens: contiguous from the start, then at most one lexeme without a
-    // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text. The
-    // tokenizer refuses a text at the first offset it cannot read, so the text before that offset tokenizes; one
-    // tokenization of it recovers every token the dialect can use. Any other result is an invariant failure.
-    private static List<Lexeme> Lex(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
+    // At most one recovery pass, up to the offset that the published tokenizer first refused.
+    internal static TokenList<FhirPathTokenKind> TokenizePrefix(string source,
+        Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize, out int? refusedAt)
     {
-        var source = text[start..];
+        refusedAt = null;
         var result = tokenize(source);
         if (!result.HasValue)
         {
@@ -152,6 +150,7 @@ internal sealed class PublishedFhirPathParser
                 throw new UnreachableException("The published tokenizer refused the text without an offset inside it.");
             }
 
+            refusedAt = offset;
             result = tokenize(source[..offset]);
             if (!result.HasValue)
             {
@@ -159,9 +158,17 @@ internal sealed class PublishedFhirPathParser
             }
         }
 
+        return result.Value;
+    }
+
+    // The dialect's lexemes over the published tokens: contiguous from the start, then at most one lexeme without a
+    // kind where the dialect stops agreeing with the tokens, and a final kindless lexeme at the end of the text.
+    private static List<Lexeme> Lex(string text, int start, Func<string, Result<TokenList<FhirPathTokenKind>>> tokenize)
+    {
+        var tokens = TokenizePrefix(text[start..], tokenize, out _);
         List<Lexeme> lexemes = [];
         var position = start;
-        foreach (var token in result.Value)
+        foreach (var token in tokens)
         {
             var tokenStart = start + token.Span.Position.Absolute;
             var tokenEnd = tokenStart + token.Span.Length;
