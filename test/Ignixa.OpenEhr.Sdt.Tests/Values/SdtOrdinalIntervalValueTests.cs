@@ -125,8 +125,8 @@ public class SdtOrdinalIntervalValueTests
 
     [Fact]
     public void GivenQuantityIntervalBoundNodes_WhenRead_ThenEachBoundIsAQuantity() =>
-        Read("quantity_interval", """{ "/lower|magnitude": 1, "/lower|unit": "kg", "/upper|magnitude": 2, "|upper_included": false }""").Json()
-            .ShouldBe("""{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1,"units":"kg"},"upper":{"_type":"DV_QUANTITY","magnitude":2},"lower_unbounded":false,"upper_unbounded":false,"lower_included":true,"upper_included":false}""");
+        Read("quantity_interval", """{ "/lower|magnitude": 1, "/lower|unit": "kg", "/upper|magnitude": 2, "/upper|unit": "kg", "|upper_included": false }""").Json()
+            .ShouldBe("""{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1,"units":"kg"},"upper":{"_type":"DV_QUANTITY","magnitude":2,"units":"kg"},"lower_unbounded":false,"upper_unbounded":false,"lower_included":true,"upper_included":false}""");
 
     [Fact]
     public void GivenUnboundedSide_WhenRead_ThenItIsExcludedByDefault() =>

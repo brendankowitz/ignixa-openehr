@@ -11,7 +11,7 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 
 /// <summary>
 /// The descriptors of amounts (design section 4) with the amount extras. <c>DV_QUANTITY</c> is <c>|magnitude</c>
-/// (required, a real), <c>|unit</c>, <c>|precision</c>, <c>|units_system</c> and <c>|units_display_name</c>;
+/// (required, a real), <c>|unit</c> (required), <c>|precision</c>, <c>|units_system</c> and <c>|units_display_name</c>;
 /// <c>DV_COUNT</c> its bare Int64 magnitude; <c>DV_PROPORTION</c> <c>|numerator</c>, <c>|denominator</c> (nonzero) and
 /// <c>|type</c> (0 to 4), all required, and <c>|precision</c>, with the calculated quotient as its bare value: emitted
 /// when finite, and on input only checked against the components, never used to replace them. A proportion outside
@@ -50,7 +50,7 @@ internal static class SdtAmountCodec
         var quantity = new DvQuantity
         {
             Magnitude = SdtScalars.Real(input, Magnitude, scope) ?? throw input.Missing(),
-            Units = SdtScalars.String(input, Unit, scope),
+            Units = SdtScalars.String(input, Unit, scope) ?? throw input.Missing(),
             Precision = SdtScalars.Int32(input, Precision, scope),
             UnitsSystem = SdtScalars.String(input, UnitsSystem, scope),
             UnitsDisplayName = SdtScalars.String(input, UnitsDisplayName, scope),
@@ -101,14 +101,14 @@ internal static class SdtAmountCodec
         return proportion;
     }
 
+    /// <summary>Writes a quantity; one without its units would be refused on reading, so it needs a fragment.</summary>
     public static bool WriteQuantity(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
-        if (value.GetType() != typeof(DvQuantity) || !writer.OnlyHandled(value, QuantityMembers))
+        if (value is not DvQuantity { Units: not null } quantity || value.GetType() != typeof(DvQuantity) || !writer.OnlyHandled(value, QuantityMembers))
         {
             return false;
         }
 
-        var quantity = (DvQuantity)value;
         writer.Real(at, "magnitude", quantity.Magnitude);
         writer.String(at, "unit", quantity.Units);
         writer.Integer(at, "precision", quantity.Precision);

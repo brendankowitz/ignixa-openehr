@@ -156,7 +156,7 @@ public class SdtValueFragmentTests
     [Fact]
     public void GivenTheWorkAReadNeeds_WhenTheBudgetIsNeedOrNeedMinusOne_ThenItPassesOrIsRefused()
     {
-        const string Fields = """{ "|magnitude": 1, "/_normal_range/lower|magnitude": 0, "/_normal_range|upper_unbounded": true }""";
+        const string Fields = """{ "|magnitude": 1, "|unit": "kg", "/_normal_range/lower|magnitude": 0, "/_normal_range/lower|unit": "kg", "/_normal_range|upper_unbounded": true }""";
         long need = Read("quantity", Fields).Ledger.Work;
         Read("quantity", Fields, new SdtFormatOptions { MaxWorkUnits = (int)need }).Issue.ShouldBeNull();
         SdtIssue refusal = Read("quantity", Fields, new SdtFormatOptions { MaxWorkUnits = (int)need - 1 }).Refused();

@@ -19,7 +19,7 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// side not to be included). Written are a true unbounded flag and every false included flag, as in the
 /// specification's example, plus a true included flag on an unbounded side, the one value the read default would
 /// change. A reference range carries
-/// <c>/meaning</c> (text or coded) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
+/// <c>/meaning</c> (text or coded, required) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
 /// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type. A bound
 /// without a template node of its own takes the slot's template evidence: an ordered value's range passes the value's,
 /// so an ordinal bound in <c>_normal_range</c> derives its terminology from the element's rows.
@@ -55,11 +55,9 @@ internal static class SdtIntervalCodec
     {
         input.Expect(ReferenceRangeShape);
         object range = slot.Storage!.Create();
-        if (input.Child(Meaning, Meaning) is { } meaning)
-        {
-            SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
-            slot.Storage.FindAttribute(Meaning)!.Set(range, SdtValueCodec.Read(meaning, meaningSlot, scope));
-        }
+        SdtValueInput meaning = input.Child(Meaning, Meaning) ?? throw input.Missing();
+        SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
+        slot.Storage.FindAttribute(Meaning)!.Set(range, SdtValueCodec.Read(meaning, meaningSlot, scope));
 
         SdtValueSlot intervalSlot = RangeSlot(slot);
         object interval = intervalSlot.Storage!.Create();
@@ -73,10 +71,14 @@ internal static class SdtIntervalCodec
         && writer.OnlyHandled(value, IntervalMembers)
         && WriteBounds(value, info, slot, writer, at);
 
-    /// <summary>Writes a reference range; one without a range cannot be carried, since a read always creates it.</summary>
+    /// <summary>
+    /// Writes a reference range; one without a range cannot be carried, since a read always creates it, and one without
+    /// its meaning would be refused on reading, so either needs a fragment.
+    /// </summary>
     public static bool WriteReferenceRange(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
         if (!IsGeneric(value, "REFERENCE_RANGE", out RmTypeInfo? info) || !writer.OnlyHandled(value, ReferenceRangeMembers)
+            || info.FindAttribute(Meaning)!.Get(value) is not { } meaning
             || info.FindAttribute(Range)!.Get(value) is not { } interval
             || !IsGeneric(interval, "DV_INTERVAL", out RmTypeInfo? intervalInfo) || !writer.OnlyHandled(interval, IntervalMembers))
         {
@@ -84,7 +86,7 @@ internal static class SdtIntervalCodec
         }
 
         SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
-        writer.Value(at.Then(Meaning, false), info.FindAttribute(Meaning)!.Get(value), meaningSlot);
+        writer.Value(at.Then(Meaning, false), meaning, meaningSlot);
         return WriteBounds(interval, intervalInfo, RangeSlot(slot), writer, at);
     }
 
