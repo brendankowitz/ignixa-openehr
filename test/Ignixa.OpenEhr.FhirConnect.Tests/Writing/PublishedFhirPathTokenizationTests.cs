@@ -21,6 +21,8 @@ public class PublishedFhirPathTokenizationTests
 
     [Theory]
     [InlineData("$", "resource./* gap */\"meta\".tag")]
+    [InlineData("$", " \t resource.meta.tag")]
+    [InlineData("$", "/* gap */FHIRROOT.meta.tag")]
     [InlineData(" /* lead */ $", "resource./* gap */\"meta\".tag")]
     [InlineData("", " /* gap */ meta.tag")]
     public void GivenARefusedTargetWithABadTail_WhenResolving_ThenTheWriterSharesOneTokenizationAndOneRecovery(string lead, string prefix)

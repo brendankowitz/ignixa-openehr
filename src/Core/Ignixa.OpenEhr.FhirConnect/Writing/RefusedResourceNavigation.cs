@@ -46,7 +46,7 @@ internal static class RefusedResourceNavigation
 
             // These writer-only markers are illegal in a standalone route. Skip just the marker before spending
             // the tokenizer budget on its significant suffix. A published axis such as $this stays in the stream.
-            if (ch == '#' || (ch == '$' && IsMappingAnchor(text.AsSpan(lead.Position.Absolute))))
+            if (ch == '#' || (ch == '$' && MayStartMappingAnchor(text.AsSpan(lead.Position.Absolute))))
             {
                 marker = ch;
                 return PublishedFhirPathParser.TokenizePrefix(text[(lead.Position.Absolute + 1)..], tokenize);
@@ -58,14 +58,37 @@ internal static class RefusedResourceNavigation
         groups = 0;
         return PublishedFhirPathParser.TokenizePrefix(text, tokenize);
 
-        static bool IsMappingAnchor(ReadOnlySpan<char> text) =>
+        // A trivia prefix only makes the dollar a candidate. The first significant token must still be the exact name.
+        static bool MayStartMappingAnchor(ReadOnlySpan<char> text) =>
             text.StartsWith("$resource", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith("$fhirRoot", StringComparison.OrdinalIgnoreCase);
+            || text.StartsWith("$fhirRoot", StringComparison.OrdinalIgnoreCase)
+            || (text.Length > 1 && char.IsWhiteSpace(text[1]))
+            || text.StartsWith("$/*", StringComparison.Ordinal)
+            || text.StartsWith("$//", StringComparison.Ordinal);
     }
 
     public static bool MayNameMeta(TokenList<FhirPathTokenKind> tokens, char marker, int groups, bool atResourceRoot)
     {
-        var needsDot = false;
+        var needsDot = marker == '$';
+        if (needsDot)
+        {
+            if (tokens.IsAtEnd)
+            {
+                return false;
+            }
+
+            var anchor = Take(ref tokens);
+            var name = anchor.Span.Source.AsSpan(anchor.Position.Absolute, anchor.Span.Length);
+            if (anchor.Kind != FhirPathTokenKind.Identifier
+                || !(name.Equals("resource", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("fhirRoot", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            atResourceRoot = true;
+        }
+
         while (!tokens.IsAtEnd)
         {
             var token = Take(ref tokens);
@@ -93,21 +116,6 @@ internal static class RefusedResourceNavigation
             }
 
             var spelling = token.Span.Source.AsSpan(token.Position.Absolute, token.Span.Length);
-            if (marker == '$')
-            {
-                if (token.Kind != FhirPathTokenKind.Identifier
-                    || !(spelling.Equals("resource", StringComparison.OrdinalIgnoreCase)
-                        || spelling.Equals("fhirRoot", StringComparison.OrdinalIgnoreCase)))
-                {
-                    return false;
-                }
-
-                atResourceRoot = true;
-                needsDot = true;
-                marker = '\0';
-                continue;
-            }
-
             if (token.Kind == FhirPathTokenKind.ExternalConstant && spelling is "%resource" or "%rootResource")
             {
                 atResourceRoot = true;
