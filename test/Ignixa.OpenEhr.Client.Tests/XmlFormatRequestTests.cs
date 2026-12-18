@@ -136,6 +136,23 @@ public sealed class XmlFormatRequestTests
     }
 
     [Theory]
+    [InlineData("CreateEhr")]
+    [InlineData("UpdateEhrStatus")]
+    [InlineData("CreateComposition")]
+    [InlineData("UpdateComposition")]
+    public async Task GivenXmlFormat_WhenSendingRm_ThenTheBytesAreUtf8WithoutAMarkAndDeclareUtf8(string call)
+    {
+        // The server reads an RM XML body by its declaration, so the declaration must agree with the bytes; no charset is needed.
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NotFound);
+
+        await Should.ThrowAsync<OpenEhrApiException>(() => Write(TestClient.CreateXml(handler), call, OpenEhrReturn.Minimal));
+
+        byte[] bytes = handler.SingleRequest.BodyBytes.ShouldNotBeNull();
+        bytes.AsSpan(0, 3).SequenceEqual((byte[])[0xEF, 0xBB, 0xBF]).ShouldBeFalse();
+        System.Text.Encoding.UTF8.GetString(bytes).ShouldStartWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+    }
+
+    [Theory]
     [InlineData("CreateComposition", OpenEhrXmlNamespace.V2, OpenEhrXml.V2NamespaceUri)]
     [InlineData("CreateComposition", OpenEhrXmlNamespace.V1, OpenEhrXml.V1NamespaceUri)]
     [InlineData("UpdateComposition", OpenEhrXmlNamespace.V2, OpenEhrXml.V2NamespaceUri)]

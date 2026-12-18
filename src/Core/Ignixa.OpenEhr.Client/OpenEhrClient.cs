@@ -68,7 +68,6 @@ public sealed class OpenEhrClient(
     private static readonly HttpStatusCode[] Created = [HttpStatusCode.Created];
     private static readonly HttpStatusCode[] NoContent = [HttpStatusCode.NoContent];
     private static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly OpenEhrServiceAddress _address = address ?? throw new ArgumentNullException(nameof(address));
@@ -104,7 +103,7 @@ public sealed class OpenEhrClient(
 
     /// <summary>
     /// <c>PUT /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}</c>: replaces an existing template with
-    /// <paramref name="templateXml"/>, sent as <c>application/xml</c>. The server answers 200 with the template's metadata; the
+    /// <paramref name="templateXml"/>, sent as UTF-8 <c>application/xml; charset=utf-8</c> whatever its XML declaration names. The server answers 200 with the template's metadata; the
     /// OPT must be valid and name <paramref name="templateId"/>, and replacing a template that stored compositions use is a 409
     /// unless the XML is identical.
     /// </summary>
@@ -137,7 +136,6 @@ public sealed class OpenEhrClient(
     public Task<OpenEhrResponse<OpenEhrTemplateMetadata>> DeleteTemplateAsync(string templateId, CancellationToken cancellationToken = default)
         => ReadAsync(TemplateAdminRequest(HttpMethod.Delete, Segment(templateId, nameof(templateId))), Ok, OpenEhrTemplateMetadata.Parse, cancellationToken);
 
-    /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
     /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
     /// <exception cref="OpenEhrXmlException">
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
@@ -329,7 +327,7 @@ public sealed class OpenEhrClient(
         byte[] body;
         try
         {
-            body = StrictUtf8.GetBytes(aql);
+            body = Utf8Text.Strict.GetBytes(aql);
         }
         catch (EncoderFallbackException)
         {
@@ -398,11 +396,12 @@ public sealed class OpenEhrClient(
 
     /// <summary>
     /// <c>GET /ehr/{ehr_id}/tags[?tag_key=&amp;tag_value=&amp;tag_target_path=]</c>: the EHR's item tags across every target. The filters
-    /// are exact matches and combine; one that is null is not sent.
+    /// are exact matches and combine; one that is null or empty is not sent (the server treats an empty filter as absent).
     /// </summary>
     /// <remarks>
     /// Item tags are JSON only, in either <see cref="OpenEhrContentFormat"/>. The server answers 501 when its storage has no item tags.
     /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="ehrId"/> is empty, <c>.</c> or <c>..</c>, or a filter holds an unpaired surrogate. Nothing is sent.</exception>
     public Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> ListEhrTagsAsync(string ehrId, string? key = null, string? value = null, string? targetPath = null, CancellationToken cancellationToken = default)
         => ReadAsync(Request(HttpMethod.Get, EhrPath(ehrId) + "/tags" + TagFilters(key, value, targetPath), Json), Ok, OpenEhrItemTag.ParseList, cancellationToken);
 
@@ -430,7 +429,7 @@ public sealed class OpenEhrClient(
     /// whatever its target path, and answers 204. The server answers 404 when there is none, and refuses with 400 a key that holds
     /// a <c>/</c> or a literal <c>%2F</c>, which a path segment cannot carry; <see cref="SetCompositionTagsAsync"/> can still remove those.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>, or holds an unpaired surrogate. Nothing is sent.</exception>
     public Task<OpenEhrResponse> DeleteCompositionTagsAsync(string ehrId, string uidBasedId, string key, CancellationToken cancellationToken = default)
         => DeleteTagsAsync("composition", ehrId, uidBasedId, key, cancellationToken);
 
@@ -444,7 +443,7 @@ public sealed class OpenEhrClient(
         => SetTagsAsync("ehr_status", ehrId, uidBasedId, tags, returnPreference, cancellationToken);
 
     /// <summary><c>DELETE /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}</c>: removes every tag with exactly this key from the EHR_STATUS; see <see cref="DeleteCompositionTagsAsync"/>.</summary>
-    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>, or holds an unpaired surrogate. Nothing is sent.</exception>
     public Task<OpenEhrResponse> DeleteEhrStatusTagsAsync(string ehrId, string uidBasedId, string key, CancellationToken cancellationToken = default)
         => DeleteTagsAsync("ehr_status", ehrId, uidBasedId, key, cancellationToken);
 
@@ -482,34 +481,33 @@ public sealed class OpenEhrClient(
     }
 
     private Task<OpenEhrResponse> DeleteTagsAsync(string target, string ehrId, string uidBasedId, string key, CancellationToken cancellationToken)
-        => SendAsync(
-            Request(HttpMethod.Delete, TagsPath(target, ehrId, uidBasedId) + "/" + Segment(key, nameof(key)), Json),
-            NoContent,
-            (metadata, _, _) => metadata,
-            cancellationToken);
+    {
+        // Escaping would turn an unpaired surrogate into U+FFFD and address, and delete, a different tag.
+        string path = TagsPath(target, ehrId, uidBasedId) + "/" + Segment(key, nameof(key));
+        Utf8Text.RequireValid(key, nameof(key));
+        return SendAsync(Request(HttpMethod.Delete, path, Json), NoContent, (metadata, _, _) => metadata, cancellationToken);
+    }
 
     private static string TagsPath(string target, string ehrId, string uidBasedId)
         => EhrPath(ehrId) + "/" + target + "/" + Segment(uidBasedId, nameof(uidBasedId)) + "/tags";
 
+    // An empty filter is left out like a null one: the server treats it as absent. Each is checked for unpaired surrogates
+    // first, which escaping would send as U+FFFD, a different filter.
     private static string TagFilters(string? key, string? value, string? targetPath)
     {
         List<string> filters = [];
-        if (key is not null)
-        {
-            filters.Add("tag_key=" + Uri.EscapeDataString(key));
-        }
-
-        if (value is not null)
-        {
-            filters.Add("tag_value=" + Uri.EscapeDataString(value));
-        }
-
-        if (targetPath is not null)
-        {
-            filters.Add("tag_target_path=" + Uri.EscapeDataString(targetPath));
-        }
-
+        AddFilter(filters, "tag_key", key, nameof(key));
+        AddFilter(filters, "tag_value", value, nameof(value));
+        AddFilter(filters, "tag_target_path", targetPath, nameof(targetPath));
         return filters.Count == 0 ? string.Empty : "?" + string.Join('&', filters);
+    }
+
+    private static void AddFilter(List<string> filters, string name, string? value, string paramName)
+    {
+        if (!string.IsNullOrEmpty(value))
+        {
+            filters.Add(name + "=" + Uri.EscapeDataString(Utf8Text.RequireValid(value, paramName)));
+        }
     }
 
     // A tag write answers 204, or 200 with the stored tags under return=representation.
@@ -577,7 +575,9 @@ public sealed class OpenEhrClient(
         return content;
     }
 
-    // Checked before anything is sent; the parser's message is not kept because it quotes the template.
+    // Checked before anything is sent; the parser's message is not kept because it quotes the template. The bytes are UTF-8
+    // whatever the XML declaration says, so the charset must say so: the server prefers it to the declaration, and without
+    // it a template declaring ISO-8859-1 would be decoded as Latin-1 and stored garbled.
     private static ByteArrayContent TemplateContent(string templateXml)
     {
         ArgumentNullException.ThrowIfNull(templateXml);
@@ -586,7 +586,9 @@ public sealed class OpenEhrClient(
             throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
         }
 
-        return Content(Encoding.UTF8.GetBytes(templateXml), Xml);
+        ByteArrayContent content = Content(Encoding.UTF8.GetBytes(templateXml), Xml);
+        content.Headers.ContentType!.CharSet = "utf-8";
+        return content;
     }
 
     // Template uploads answer with nothing, {"template_id": "..."} or the stored template as XML.

@@ -237,14 +237,66 @@ public sealed class ItemTagEndpointTests
         handler.SingleRequest.Uri.ShouldBe($"{Ehr}/tags?tag_key=flag");
     }
 
-    [Fact]
-    public async Task GivenAnEmptyFilterValue_WhenListEhrTags_ThenTheEmptyFilterIsSent()
+    [Theory]
+    [InlineData("", "v", "/p", "?tag_value=v&tag_target_path=%2Fp")]
+    [InlineData("k", "", "/p", "?tag_key=k&tag_target_path=%2Fp")]
+    [InlineData("k", "v", "", "?tag_key=k&tag_value=v")]
+    [InlineData("", "", "", "")]
+    public async Task GivenAnEmptyFilter_WhenListEhrTags_ThenItIsOmittedLikeANullOne(string key, string value, string targetPath, string query)
     {
+        // The server treats an empty filter as absent, so it is not sent.
         var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "[]");
 
-        await TestClient.Create(handler).ListEhrTagsAsync(Fixtures.EhrId, value: string.Empty);
+        await TestClient.Create(handler).ListEhrTagsAsync(Fixtures.EhrId, key, value, targetPath);
 
-        handler.SingleRequest.Uri.ShouldBe($"{Ehr}/tags?tag_value=");
+        handler.SingleRequest.Uri.ShouldBe($"{Ehr}/tags{query}");
+    }
+
+    [Theory]
+    [InlineData("key")]
+    [InlineData("value")]
+    [InlineData("targetPath")]
+    public async Task GivenInvalidUnicodeFilter_WhenListEhrTags_ThenThrowsWithoutQuotingTheTextAndNothingIsSent(string filter)
+    {
+        // Built at run time: an attribute argument cannot carry an unpaired surrogate. Escaping would send U+FFFD, a different filter.
+        string bad = "secret" + '\uD800';
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, "[]");
+        OpenEhrClient client = TestClient.Create(handler);
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => client.ListEhrTagsAsync(
+            Fixtures.EhrId,
+            key: filter == "key" ? bad : null,
+            value: filter == "value" ? bad : null,
+            targetPath: filter == "targetPath" ? bad : null));
+
+        exception.ParamName.ShouldBe(filter);
+        exception.Message.ShouldNotContain("secret");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(Targets))]
+    public async Task GivenInvalidUnicodeKey_WhenDeleteTags_ThenThrowsWithoutQuotingTheTextAndNothingIsSent(string target)
+    {
+        // Escaping would turn the lone surrogate into U+FFFD and could delete a different tag.
+        string bad = "secret" + '\uD800';
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent);
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(() => Delete(TestClient.Create(handler), target, Fixtures.VersionedObjectUid, bad));
+
+        exception.ParamName.ShouldBe("key");
+        exception.Message.ShouldNotContain("secret");
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAValidSurrogatePairKey_WhenDeleteTags_ThenItIsEscapedAsItsUtf8Bytes()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.NoContent);
+
+        await TestClient.Create(handler).DeleteEhrStatusTagsAsync(Fixtures.EhrId, Fixtures.VersionedObjectUid, "\uD83D\uDE00");
+
+        handler.SingleRequest.Uri.ShouldBe($"{Ehr}/ehr_status/{Fixtures.VersionedObjectUid}/tags/%F0%9F%98%80");
     }
 
     [Theory]

@@ -18,8 +18,6 @@ namespace Ignixa.OpenEhr.Client;
 /// </summary>
 internal static class XmlText
 {
-    private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     /// <summary>A template body: decoded, and one well-formed document without a DTD.</summary>
     public static string Read(byte[] body, MediaTypeHeaderValue? contentType)
     {
@@ -36,7 +34,7 @@ internal static class XmlText
         }
 
         (Encoding? marked, int preambleLength) = ByteOrderMark(body);
-        Encoding encoding = marked ?? Declared(contentType!.CharSet) ?? StrictUtf8;
+        Encoding encoding = marked ?? Declared(contentType!.CharSet) ?? Utf8Text.Strict;
         try
         {
             return encoding.GetString(body, preambleLength, body.Length - preambleLength);
@@ -88,7 +86,7 @@ internal static class XmlText
         [0x00, 0x00, 0xFE, 0xFF, ..] => (new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true), 4),
         [0xFF, 0xFE, ..] => (new UnicodeEncoding(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true), 2),
         [0xFE, 0xFF, ..] => (new UnicodeEncoding(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true), 2),
-        [0xEF, 0xBB, 0xBF, ..] => (StrictUtf8, 3),
+        [0xEF, 0xBB, 0xBF, ..] => (Utf8Text.Strict, 3),
         _ => (null, 0),
     };
 

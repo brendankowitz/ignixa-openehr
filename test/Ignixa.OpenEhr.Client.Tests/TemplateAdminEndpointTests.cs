@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Net;
+using System.Text;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 
 namespace Ignixa.OpenEhr.Client.Tests;
@@ -33,7 +34,7 @@ public sealed class TemplateAdminEndpointTests
         RecordedRequest request = handler.SingleRequest;
         request.Method.ShouldBe("PUT");
         request.Uri.ShouldBe($"{Admin}/t1");
-        request.Header("Content-Type").ShouldBe("application/xml");
+        request.Header("Content-Type").ShouldBe("application/xml; charset=utf-8");
         request.Header("Accept").ShouldBe("application/json");
         request.Header("Prefer").ShouldBeNull();
         request.Header("If-Match").ShouldBeNull();
@@ -44,6 +45,40 @@ public sealed class TemplateAdminEndpointTests
         response.Value.ArchetypeId.ShouldBe("openEHR-EHR-COMPOSITION.encounter.v1");
         response.Value.CreatedTimestamp.ShouldBe("2024-01-15T10:30:00.000Z");
         response.Value.Version.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenTemplateTheStoreRecordedNoConceptOrArchetypeFor_WhenReplacingAndDeleting_ThenTheOmittedFieldsAreNull()
+    {
+        // The server omits a concept or archetype id it did not record, so the delete that already happened must not throw.
+        const string Omitted = """{"template_id":"t1","created_timestamp":"2024-01-15T10:30:00.000Z"}""";
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, Omitted).Respond(HttpStatusCode.OK, Omitted);
+        OpenEhrClient client = Tenant(handler);
+
+        OpenEhrResponse<OpenEhrTemplateMetadata> replaced = await client.ReplaceTemplateAsync("t1", TemplateXml);
+        OpenEhrResponse<OpenEhrTemplateMetadata> deleted = await client.DeleteTemplateAsync("t1");
+
+        foreach (OpenEhrTemplateMetadata metadata in new[] { replaced.Value, deleted.Value })
+        {
+            metadata.TemplateId.ShouldBe("t1");
+            metadata.Concept.ShouldBeNull();
+            metadata.ArchetypeId.ShouldBeNull();
+            metadata.CreatedTimestamp.ShouldBe("2024-01-15T10:30:00.000Z");
+        }
+    }
+
+    [Fact]
+    public async Task GivenTemplateDeclaringLatin1WithNonAsciiText_WhenReplacing_ThenItIsSentAsUtf8LabelledUtf8()
+    {
+        // With no charset the server would decode these bytes by the Latin-1 declaration and store mojibake.
+        const string Latin1Xml = """<?xml version="1.0" encoding="ISO-8859-1"?><template xmlns="http://schemas.openehr.org/v1"><concept>Résumé</concept></template>""";
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, MetadataJson);
+
+        await Tenant(handler).ReplaceTemplateAsync("t1", Latin1Xml);
+
+        RecordedRequest request = handler.SingleRequest;
+        request.Header("Content-Type").ShouldBe("application/xml; charset=utf-8");
+        request.BodyBytes.ShouldBe(Encoding.UTF8.GetBytes(Latin1Xml));
     }
 
     [Fact]
@@ -212,10 +247,13 @@ public sealed class TemplateAdminEndpointTests
 
     [Theory]
     [InlineData("{}")]
+    [InlineData("""{"template_id":"t1"}""")]
     [InlineData("""{"template_id":"t1","concept":"c","archetype_id":"a"}""")]
-    [InlineData("""{"template_id":"t1","concept":"c","created_timestamp":"2024-01-15T10:30:00.000Z"}""")]
     [InlineData("""{"template_id":7,"concept":"c","archetype_id":"a","created_timestamp":"x"}""")]
+    [InlineData("""{"template_id":"t1","concept":7,"archetype_id":"a","created_timestamp":"x"}""")]
+    [InlineData("""{"template_id":"t1","concept":"c","archetype_id":["a"],"created_timestamp":"x"}""")]
     [InlineData("""{"template_id":"\uD800","concept":"c","archetype_id":"a","created_timestamp":"x"}""")]
+    [InlineData("""{"template_id":"t1","concept":"\uD800","archetype_id":"a","created_timestamp":"x"}""")]
     [InlineData("[]")]
     [InlineData("null")]
     public async Task GivenMetadataThatBreaksTheShape_WhenReplacingOrDeleting_ThenThrowsUnreadableBody(string body)
@@ -257,7 +295,7 @@ public sealed class TemplateAdminEndpointTests
         await client.DeleteTemplateAsync("t1");
 
         handler.Requests.Select(r => r.Header("Accept")).ShouldBe(["application/json", "application/json"]);
-        handler.Requests[0].Header("Content-Type").ShouldBe("application/xml");
+        handler.Requests[0].Header("Content-Type").ShouldBe("application/xml; charset=utf-8");
         handler.Requests[0].Body.ShouldBe(TemplateXml);
     }
 

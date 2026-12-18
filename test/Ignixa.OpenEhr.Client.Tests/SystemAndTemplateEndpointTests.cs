@@ -64,7 +64,7 @@ public sealed class SystemAndTemplateEndpointTests
         RecordedRequest request = handler.SingleRequest;
         request.Method.ShouldBe("POST");
         request.Uri.ShouldBe("https://ehr.example.org/openehr/v1/definition/template/adl1.4");
-        request.Header("Content-Type").ShouldBe("application/xml");
+        request.Header("Content-Type").ShouldBe("application/xml; charset=utf-8");
         request.Header("Prefer").ShouldBe("return=minimal");
         request.Header("Accept").ShouldBe("application/json");
         request.Body.ShouldBe(TemplateXml);
@@ -125,17 +125,43 @@ public sealed class SystemAndTemplateEndpointTests
     }
 
     [Fact]
-    public async Task GivenMetadataWithoutRequiredConcept_WhenListTemplates_ThenThrowsInvalidResponse()
+    public async Task GivenMetadataTheServerOmittedConceptAndArchetypeFrom_WhenListTemplates_ThenThoseAreNull()
     {
         var handler = new FakeHttpMessageHandler().Respond(
             HttpStatusCode.OK,
-            """[{"template_id":"t1","archetype_id":"openEHR-EHR-COMPOSITION.report.v1","created_timestamp":"2024-02-01T00:00:00Z"}]""");
+            """[{"template_id":"t1","created_timestamp":"2024-02-01T00:00:00Z"},{"template_id":"t2","concept":null,"archetype_id":null,"created_timestamp":"2024-02-01T00:00:00Z"}]""");
+
+        OpenEhrResponse<IReadOnlyList<OpenEhrTemplateMetadata>> response = await TestClient.Create(handler).ListTemplatesAsync();
+
+        response.Value.Select(t => t.TemplateId).ShouldBe(["t1", "t2"]);
+        response.Value.ShouldAllBe(t => t.Concept == null && t.ArchetypeId == null);
+    }
+
+    [Fact]
+    public async Task GivenMetadataWithoutCreatedTimestamp_WhenListTemplates_ThenThrowsInvalidResponse()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(
+            HttpStatusCode.OK,
+            """[{"template_id":"t1","concept":"c","archetype_id":"openEHR-EHR-COMPOSITION.report.v1"}]""");
 
         OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(() => TestClient.Create(handler).ListTemplatesAsync());
 
         exception.StatusCode.ShouldBe(HttpStatusCode.OK);
         exception.Message.ShouldBe("The openEHR server sent an invalid response to the GET request with status 200 (OK): the body could not be read as the expected representation.");
         exception.Reason.ShouldBe(OpenEhrFailureReason.UnreadableBody);
+    }
+
+    [Fact]
+    public async Task GivenTemplateDeclaringLatin1WithNonAsciiText_WhenUploadTemplate_ThenItIsSentAsUtf8LabelledUtf8()
+    {
+        // With no charset the server would decode these bytes by the Latin-1 declaration and store mojibake.
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+
+        await TestClient.Create(handler).UploadTemplateAsync(Latin1TemplateXml);
+
+        RecordedRequest request = handler.SingleRequest;
+        request.Header("Content-Type").ShouldBe("application/xml; charset=utf-8");
+        request.BodyBytes.ShouldBe(Encoding.UTF8.GetBytes(Latin1TemplateXml));
     }
 
     [Fact]

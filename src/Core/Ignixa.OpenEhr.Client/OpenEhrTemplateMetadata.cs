@@ -13,8 +13,8 @@ public sealed class OpenEhrTemplateMetadata
     {
         TemplateId = RestJson.RequiredString(obj, "template_id");
         Version = RestJson.OptionalString(obj, "version");
-        Concept = RestJson.RequiredString(obj, "concept");
-        ArchetypeId = RestJson.RequiredString(obj, "archetype_id");
+        Concept = RestJson.OptionalString(obj, "concept");
+        ArchetypeId = RestJson.OptionalString(obj, "archetype_id");
         CreatedTimestamp = RestJson.RequiredString(obj, "created_timestamp");
     }
 
@@ -22,9 +22,11 @@ public sealed class OpenEhrTemplateMetadata
 
     public string? Version { get; }
 
-    public string Concept { get; }
+    /// <summary>The template's concept; null when the server did not record one, and omitted from its response.</summary>
+    public string? Concept { get; }
 
-    public string ArchetypeId { get; }
+    /// <summary>The archetype id of the template's root; null when the server did not record one, and omitted from its response.</summary>
+    public string? ArchetypeId { get; }
 
     /// <summary>The ISO 8601 timestamp exactly as the server sent it.</summary>
     public string CreatedTimestamp { get; }
