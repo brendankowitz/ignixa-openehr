@@ -12,9 +12,10 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// <summary>
 /// The descriptors of amounts (design section 4) with the amount extras. <c>DV_QUANTITY</c> is <c>|magnitude</c>
 /// (required, a real), <c>|unit</c>, <c>|precision</c>, <c>|units_system</c> and <c>|units_display_name</c>;
-/// <c>DV_COUNT</c> its bare Int64 magnitude; <c>DV_PROPORTION</c> <c>|numerator</c>, <c>|denominator</c> and <c>|type</c>
-/// (required) and <c>|precision</c>, with the calculated quotient as its bare value: emitted when finite, and on input
-/// only checked against the components, never used to replace them.
+/// <c>DV_COUNT</c> its bare Int64 magnitude; <c>DV_PROPORTION</c> <c>|numerator</c>, <c>|denominator</c> (nonzero) and
+/// <c>|type</c> (0 to 4), all required, and <c>|precision</c>, with the calculated quotient as its bare value: emitted
+/// when finite, and on input only checked against the components, never used to replace them. A proportion outside
+/// those ranges is refused on input and written as a fragment.
 /// </summary>
 internal static class SdtAmountCodec
 {
@@ -67,8 +68,8 @@ internal static class SdtAmountCodec
     }
 
     /// <summary>
-    /// Reads a proportion; a bare quotient must equal <c>numerator / denominator</c> as the same binary64 value
-    /// (<c>invalid-value</c> otherwise, including for a zero denominator, whose quotient is not finite).
+    /// Reads a proportion; a zero denominator, a type outside 0 to 4, or a bare quotient that is not
+    /// <c>numerator / denominator</c> as the same binary64 value is <c>invalid-value</c>, in that order.
     /// </summary>
     public static object ReadProportion(SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
@@ -80,6 +81,16 @@ internal static class SdtAmountCodec
             Type = SdtScalars.Int32(input, Type, scope) ?? throw input.Missing(),
             Precision = SdtScalars.Int32(input, Precision, scope),
         };
+
+        if (proportion.Denominator == 0)
+        {
+            throw input.Invalid(input.Field(Denominator)!);
+        }
+
+        if (!IsKind(proportion.Type))
+        {
+            throw input.Invalid(input.Field(Type)!);
+        }
 
         if (SdtScalars.Real(input, SdtValueShape.Bare, scope) is { } quotient && quotient != proportion.Numerator / proportion.Denominator)
         {
@@ -122,12 +133,14 @@ internal static class SdtAmountCodec
 
     public static bool WriteProportion(object value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
-        if (value.GetType() != typeof(DvProportion) || !writer.OnlyHandled(value, ProportionMembers))
+        if (value is not DvProportion { Denominator: not 0 } proportion
+            || !IsKind(proportion.Type)
+            || value.GetType() != typeof(DvProportion)
+            || !writer.OnlyHandled(value, ProportionMembers))
         {
             return false;
         }
 
-        var proportion = (DvProportion)value;
         double quotient = proportion.Numerator / proportion.Denominator;
         if (double.IsFinite(quotient))
         {
@@ -141,4 +154,7 @@ internal static class SdtAmountCodec
         SdtOrderedExtras.WriteAmount(proportion, slot, writer, at);
         return true;
     }
+
+    /// <summary>True for a proportion kind of the RM: ratio, unitary, percent, fraction or integer fraction (0 to 4).</summary>
+    private static bool IsKind(int type) => type is >= 0 and <= 4;
 }

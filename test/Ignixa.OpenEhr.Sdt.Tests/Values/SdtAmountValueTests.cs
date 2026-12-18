@@ -195,12 +195,29 @@ public class SdtAmountValueTests
         Read("proportion", """{ "": 0.25, "|numerator": 1, "|denominator": 4, "|type": 2 }""").Json()
             .ShouldBe("""{"_type":"DV_PROPORTION","numerator":1,"denominator":4,"type":2}""");
 
-    [Theory]
-    [InlineData("0.26", "4")]
-    [InlineData("0", "0")]
-    public void GivenQuotientThatIsNotNumeratorOverDenominator_WhenRead_ThenInvalidValueAndTheComponentsAreNotReplaced(string quotient, string denominator) =>
-        Read("proportion", $$"""{ "": {{quotient}}, "|numerator": 1, "|denominator": {{denominator}}, "|type": 2 }""").Refused()
+    [Fact]
+    public void GivenQuotientThatIsNotNumeratorOverDenominator_WhenRead_ThenInvalidValueAndTheComponentsAreNotReplaced() =>
+        Read("proportion", """{ "": 0.26, "|numerator": 1, "|denominator": 4, "|type": 2 }""").Refused()
             .ShouldBe(Issue(InvalidValue, InvalidValueMessage, 0));
+
+    [Theory]
+    [InlineData("""{ "|numerator": 1, "|denominator": 0, "|type": 2 }""", 1)]
+    [InlineData("""{ "": 0, "|numerator": 1, "|denominator": -0.0, "|type": 2 }""", 2)]
+    public void GivenZeroDenominator_WhenRead_ThenInvalidValueAtTheDenominator(string fields, int ordinal) =>
+        Read("proportion", fields).Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, ordinal));
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void GivenProportionKindOutsideZeroToFour_WhenRead_ThenInvalidValueAtTheType(int type) =>
+        Read("proportion", $$"""{ "|numerator": 1, "|denominator": 4, "|type": {{type}} }""").Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, 2));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public void GivenProportionKindAtTheBoundsOfZeroToFour_WhenRead_ThenItIsKept(int type) =>
+        Read("proportion", $$"""{ "|numerator": 1, "|denominator": 4, "|type": {{type}} }""").Json()
+            .ShouldBe($$"""{"_type":"DV_PROPORTION","numerator":1,"denominator":4,"type":{{type}}}""");
 
     [Fact]
     public void GivenProportionWithoutType_WhenRead_ThenMissingRequired() =>
@@ -211,9 +228,25 @@ public class SdtAmountValueTests
         RoundTrip("proportion", new DvProportion { Numerator = 1, Denominator = 3, Type = 3 })
             .ShouldBe([" 0.3333333333333333", "|numerator 1", "|denominator 3", "|type 3"]);
 
+    [Theory]
+    [MemberData(nameof(ProportionsOutOfRange))]
+    public void GivenProportionWithZeroDenominatorOrKindOutsideZeroToFour_WhenWritten_ThenItNeedsAFragmentAndRoundTrips(DvProportion proportion)
+    {
+        Write("proportion", proportion).RequiresFragment.ShouldBeTrue();
+        RoundTrip("proportion", proportion).ShouldBe(["|raw"]);
+    }
+
+    public static TheoryData<DvProportion> ProportionsOutOfRange() =>
+    [
+        new DvProportion { Numerator = 1, Denominator = 0, Type = 0 },
+        new DvProportion { Numerator = 1, Denominator = -0.0, Type = 0 },
+        new DvProportion { Numerator = 1, Denominator = 4, Type = -1 },
+        new DvProportion { Numerator = 1, Denominator = 4, Type = 5 },
+    ];
+
     [Fact]
-    public void GivenProportionWithZeroDenominator_WhenRoundTripped_ThenNoQuotientIsEmitted() =>
-        RoundTrip("proportion", new DvProportion { Numerator = 1, Denominator = 0, Type = 0 }).ShouldBe(["|numerator 1", "|denominator 0", "|type 0"]);
+    public void GivenProportionWhoseQuotientOverflows_WhenRoundTripped_ThenNoQuotientIsEmitted() =>
+        RoundTrip("proportion", new DvProportion { Numerator = 1e308, Denominator = 1e-308, Type = 0 }).ShouldBe(["|numerator 1E+308", "|denominator 1E-308", "|type 0"]);
 
     [Fact]
     public void GivenQuotientInTheStructuredValueCarrier_WhenRead_ThenItIsTheBareQuotient() =>
