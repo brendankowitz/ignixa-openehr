@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.Text;
+using Ignixa.OpenEhr.FhirConnect.Engine;
 using Ignixa.OpenEhr.FhirConnect.Writing;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
@@ -46,6 +47,28 @@ internal sealed record FhirPathOutcome(int? Start, string? Error, IReadOnlyList<
         return PublishedFhirPathParser.TryParse(text, out var parsed, out var refusal)
             ? new(null, null, Describe(parsed), null)
             : new(null, refusal, Describe(PublishedFhirPathParser.ParsedPrefix(text)), null);
+    }
+
+    /// <summary>
+    /// The outcome through the production entry points: an anchored suffix starting where the mapping engine strips the
+    /// anchor goes through <see cref="FhirPathSpec.Parse"/> (its refusal steps, which the spec does not carry, are the
+    /// ones <c>ParseChunks</c> reports); any other start, and a whole path, is read as the writer reads it.
+    /// </summary>
+    public static FhirPathOutcome Production(string text, int? start = null)
+    {
+        if (start is not { } offset || FhirPathCorpus.ChunkStart(text) != offset)
+        {
+            return Candidate(text, start);
+        }
+
+        if (FhirPathSpec.Parse(text, out var error) is not { } spec)
+        {
+            PublishedFhirPathParser.ParseChunks(text, offset, out var steps, out _).ShouldBeNull();
+            return new(start, error, Describe(steps), null);
+        }
+
+        spec.Anchor.ShouldBe(offset > 0 && text.StartsWith("$resource", StringComparison.OrdinalIgnoreCase) ? FhirAnchor.Resource : FhirAnchor.FhirRoot);
+        return new(start, null, Describe(spec.Steps), Describe(spec.Chunks));
     }
 
     public bool Equals(FhirPathOutcome? other) =>

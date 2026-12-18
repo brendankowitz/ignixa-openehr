@@ -3,6 +3,11 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Ignixa.FhirPath.Parser;
+using Ignixa.OpenEhr.FhirConnect.Writing;
 using Xunit.Abstractions;
 
 namespace Ignixa.OpenEhr.FhirConnect.Tests.Writing;
@@ -16,6 +21,38 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
 {
     private const int FuzzSeed = 16016;
     private const int FuzzCount = 20_000;
+
+    // SHA-256 over "start\tprintable text\toutcome\n" for every fuzz input, in stream order, through the production entry points.
+    private const string FuzzSnapshotSha256 = "26595d509958d7428c20f12fca3374c38eb7c08f4f3d027b6eb3890f17ed2d00";
+
+    // Every refusal the production parser reports, with its position as {0}: fixed text, so no input is echoed.
+    private static readonly string[] RefusalTemplates =
+    [
+        "the name at position {0} is a reserved FHIRPath keyword",
+        "an occurrence has more than one ofType()/as() step at position {0}",
+        "where() must follow an element name at position {0}",
+        "the path ends with '.' at position {0}",
+        "the function at position {0} is not supported (only ofType, as and where are)",
+        "ofType() needs a type name at position {0}",
+        "as() needs a type name at position {0}",
+        "ofType() takes a single type name; expected ')' at position {0}",
+        "as() takes a single type name; expected ')' at position {0}",
+        "where() needs an element path at position {0}",
+        "where() supports only path = 'literal'; expected '=' at position {0}",
+        "where() supports only path = 'literal'; expected ')' at position {0}",
+        "where() has more than 64 names in its path at position {0}",
+        "where() compares with the 32-bit minimum integer, whose unsigned magnitude is not a FHIRPath integer literal, at position {0}",
+        "where() compares with an integer outside the 32-bit range at position {0}",
+        "where() compares with a decimal outside the supported range at position {0}",
+        "where() compares with a string that escapes a UTF-16 surrogate pair at position {0}",
+        "where() compares with a string that escapes a lone UTF-16 surrogate at position {0}",
+        "the string literal ends inside an escape at position {0}",
+        "unsupported escape at position {0}",
+        "the string literal is not terminated at position {0}",
+        "where() needs a single-quoted string or number at position {0}",
+        "the path ends unexpectedly at position {0}",
+        "unsupported construct at position {0}",
+    ];
 
     // The exact delta cases: one or more per approved class, per reworded legacy message, and per refused widening,
     // alongside spellings both dialects accept. Each is recorded in the fixture with its live legacy outcome.
@@ -65,6 +102,23 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
         FhirPathDivergence.LoneEscapedSurrogate, FhirPathDivergence.WherePathBound,
     ];
 
+    // The exact per-class counts; a behaviour change in either entry point moves one of them.
+    private static readonly Dictionary<FhirPathDivergence, int> FixtureTally = new()
+    {
+        [FhirPathDivergence.Identical] = 2290, [FhirPathDivergence.Reworded] = 17, [FhirPathDivergence.Int32Overflow] = 5,
+        [FhirPathDivergence.Int32Minimum] = 2, [FhirPathDivergence.DecimalOutOfRange] = 2, [FhirPathDivergence.ReservedName] = 30,
+        [FhirPathDivergence.EscapedSurrogatePair] = 1, [FhirPathDivergence.LoneEscapedSurrogate] = 6, [FhirPathDivergence.WherePathBound] = 1,
+    };
+
+    private static readonly Dictionary<FhirPathDivergence, int> FuzzTally = new()
+    {
+        [FhirPathDivergence.Identical] = 16723, [FhirPathDivergence.Reworded] = 2060, [FhirPathDivergence.Int32Overflow] = 101,
+        [FhirPathDivergence.Int32Minimum] = 77, [FhirPathDivergence.DecimalOutOfRange] = 64, [FhirPathDivergence.ReservedName] = 829,
+        [FhirPathDivergence.EscapedSurrogatePair] = 58, [FhirPathDivergence.LoneEscapedSurrogate] = 88,
+    };
+
+    public static TheoryData<string> Entries => [nameof(FhirPathOutcome.Candidate), nameof(FhirPathOutcome.Production)];
+
     [Fact]
     public void GivenTheFixture_WhenReplayingTheLegacyParser_ThenItRecordsEveryCurrentInputAndOutcome()
     {
@@ -95,15 +149,17 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
             .ShouldBeEmpty();
     }
 
-    [Fact]
-    public void GivenTheFixture_WhenParsingWithTheCandidate_ThenEveryDivergenceIsApproved()
+    [Theory]
+    [MemberData(nameof(Entries))]
+    public void GivenTheFixture_WhenParsingThroughAnEntryPoint_ThenEveryDivergenceIsApprovedAndTheTallyIsExact(string entry)
     {
+        var parse = Entry(entry);
         var fixture = LegacyFhirPathFixture.Load();
         var directed = new HashSet<FhirPathDivergence>();
-        var tally = Tally(fixture.Cases.Select(@case =>
+        var tally = Tally(parse, fixture.Cases.Select(@case =>
         {
             var divergence = FhirPathDivergenceClassifier.Classify(
-                @case.Input, @case.Legacy, FhirPathOutcome.Candidate(@case.Input, @case.Start), @case.RecordedLegacyPrefix);
+                @case.Input, @case.Legacy, parse(@case.Input, @case.Start), @case.RecordedLegacyPrefix);
             if (@case.Origin == LegacyFhirPathFixture.DirectedOrigin)
             {
                 directed.Add(divergence);
@@ -112,34 +168,74 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
             return (@case.Input, @case.Start, @case.Legacy, divergence);
         }));
 
-        Report("fixture", tally);
+        Report($"fixture via {entry} ({Routed(fixture.Cases.Select(@case => (@case.Input, @case.Start)))} anchored at the chunk start, which Production reads through FhirPathSpec)", tally);
         tally.Unexpected.ShouldBeEmpty();
         Approved.ShouldBeSubsetOf(directed);
-        tally.Counts[FhirPathDivergence.Identical].ShouldBeGreaterThan(0);
+        tally.Counts.ShouldBe(FixtureTally, ignoreOrder: true);
     }
 
-    [Fact]
-    public void GivenSeededFuzz_WhenParsingWithBothParsers_ThenEveryDivergenceIsApproved()
+    [Theory]
+    [MemberData(nameof(Entries))]
+    public void GivenSeededFuzz_WhenParsingWithLegacyAndAnEntryPoint_ThenEveryDivergenceIsApprovedAndTheTallyIsExact(string entry)
     {
-        var seeds = FhirPathCorpus.Scalars()
-            .Where(scalar => scalar.Length <= 200 && (scalar.Contains('.', StringComparison.Ordinal) || scalar.Contains('(', StringComparison.Ordinal)))
-            .Concat(Directed.Select(input => input.Text))
-            .ToList();
-
-        var tally = Tally(FhirPathCorpus.Fuzz(FuzzSeed, FuzzCount, seeds).Select(input =>
+        var parse = Entry(entry);
+        var tally = Tally(parse, FuzzInputs().Select(input =>
         {
             var legacy = FhirPathOutcome.Legacy(input.Text, input.Start);
-            var candidate = FhirPathOutcome.Candidate(input.Text, input.Start);
-            return (input.Text, input.Start, legacy, FhirPathDivergenceClassifier.Classify(input.Text, legacy, candidate, LiveLegacyPrefix(input.Text, input.Start)));
+            var outcome = parse(input.Text, input.Start);
+            return (input.Text, input.Start, legacy, FhirPathDivergenceClassifier.Classify(input.Text, legacy, outcome, LiveLegacyPrefix(input.Text, input.Start)));
         }));
 
-        Report($"fuzz seed={FuzzSeed} count={FuzzCount}", tally);
+        Report($"fuzz seed={FuzzSeed} count={FuzzCount} via {entry} ({Routed(FuzzInputs())} anchored at the chunk start, which Production reads through FhirPathSpec)", tally);
         tally.Unexpected.ShouldBeEmpty();
         tally.Accepted.ShouldBeGreaterThan(FuzzCount / 20, "the fuzz stream must exercise accepted paths, not only refusals");
-        foreach (var divergence in Approved.Except([FhirPathDivergence.WherePathBound]))
+        tally.Counts.ShouldBe(FuzzTally, ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// Legacy-free evidence over the same fuzz stream: every production outcome is deterministic, an acceptance carries
+    /// chunks exactly when it was anchored, a refusal is one fixed template positioned inside the parsed text (so it
+    /// never echoes input), each parse tokenizes at most twice (an empty text not at all), and the outcomes hash to the snapshot recorded while the
+    /// legacy oracle classified this stream. Reproduce the oracle comparison by checking out the cutover commit and
+    /// running <c>PublishedFhirPathDifferentialTests</c>; a change of the snapshot is a behaviour change.
+    /// </summary>
+    [Fact]
+    public void GivenSeededFuzz_WhenParsingThroughProduction_ThenOutcomesAreFixedPositionedAndMatchTheSnapshot()
+    {
+        var tokenizer = FhirPathTokenizer.CreateWithTrivia();
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var refused = 0;
+        foreach (var (text, start) in FuzzInputs())
         {
-            tally.Counts.GetValueOrDefault(divergence).ShouldBeGreaterThan(0, $"the fuzz stream never produced {divergence}");
+            var outcome = FhirPathOutcome.Production(text, start);
+            FhirPathOutcome.Production(text, start).ShouldBe(outcome);
+            if (outcome.Error is not { } error)
+            {
+                (outcome.Chunks is null).ShouldBe(start is null, FhirPathOutcome.Printable(text));
+            }
+            else
+            {
+                refused++;
+                outcome.Chunks.ShouldBeNull();
+                var position = FhirPathDivergenceClassifier.MessagePosition(error).ShouldNotBeNull(error);
+                position.ShouldBeInRange(start ?? 0, text.Length, FhirPathOutcome.Printable(text));
+                RefusalTemplates.ShouldContain(error.Replace($"position {position}", "position {0}", StringComparison.Ordinal));
+            }
+
+            var tokenizations = 0;
+            PublishedFhirPathParser.ParseChunks(text, start ?? 0, source =>
+            {
+                tokenizations++;
+                return tokenizer.TryTokenize(source);
+            }, out _, out _);
+            tokenizations.ShouldBeInRange(text.Length == 0 ? 0 : 1, text.Length == 0 ? 0 : 2, FhirPathOutcome.Printable(text));
+
+            digest.AppendData(Encoding.UTF8.GetBytes($"{start?.ToString(CultureInfo.InvariantCulture) ?? "-"}\t{FhirPathOutcome.Printable(text)}\t{outcome}\n"));
         }
+
+        var snapshot = Convert.ToHexStringLower(digest.GetHashAndReset());
+        output.WriteLine($"fuzz seed={FuzzSeed} count={FuzzCount}: {refused} refused, snapshot {snapshot}");
+        snapshot.ShouldBe(FuzzSnapshotSha256);
     }
 
     // The classifier is the oracle's judge; these show it rejects a candidate that fabricates, drops or misplaces.
@@ -226,13 +322,34 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
     private static Func<int, IReadOnlyList<string>?> LiveLegacyPrefix(string text, int? start) =>
         offset => FhirPathOutcome.Legacy(text[..offset], start).Steps;
 
+    private static Func<string, int?, FhirPathOutcome> Entry(string entry) => entry switch
+    {
+        nameof(FhirPathOutcome.Candidate) => FhirPathOutcome.Candidate,
+        nameof(FhirPathOutcome.Production) => FhirPathOutcome.Production,
+        _ => throw new ArgumentOutOfRangeException(nameof(entry), entry, "unknown entry point"),
+    };
+
+    // How many inputs the Production entry reads through FhirPathSpec.Parse rather than the writer's whole-path parse.
+    private static int Routed(IEnumerable<(string Text, int? Start)> inputs) =>
+        inputs.Count(input => input.Start is { } start && FhirPathCorpus.ChunkStart(input.Text) == start);
+
+    private static IEnumerable<(string Text, int? Start)> FuzzInputs()
+    {
+        var seeds = FhirPathCorpus.Scalars()
+            .Where(scalar => scalar.Length <= 200 && (scalar.Contains('.', StringComparison.Ordinal) || scalar.Contains('(', StringComparison.Ordinal)))
+            .Concat(Directed.Select(input => input.Text))
+            .ToList();
+        return FhirPathCorpus.Fuzz(FuzzSeed, FuzzCount, seeds);
+    }
+
     private static List<(string Origin, string Text, int? Start)> FixtureInputs() =>
     [
         .. FhirPathCorpus.Inputs(FhirPathCorpus.Scalars()).Select(input => (LegacyFhirPathFixture.CorpusOrigin, input.Text, input.Start)),
         .. Directed.Select(input => (LegacyFhirPathFixture.DirectedOrigin, input.Text, input.Start)),
     ];
 
-    private static DivergenceTally Tally(IEnumerable<(string Text, int? Start, FhirPathOutcome Legacy, FhirPathDivergence Divergence)> results)
+    private static DivergenceTally Tally(
+        Func<string, int?, FhirPathOutcome> parse, IEnumerable<(string Text, int? Start, FhirPathOutcome Legacy, FhirPathDivergence Divergence)> results)
     {
         var tally = new DivergenceTally();
         foreach (var (text, start, legacy, divergence) in results)
@@ -245,7 +362,7 @@ public sealed class PublishedFhirPathDifferentialTests(ITestOutputHelper output)
 
             if (divergence == FhirPathDivergence.Unexpected)
             {
-                tally.Unexpected.Add($"start={start?.ToString() ?? "-"} text={FhirPathOutcome.Printable(text)}\n  legacy:    {legacy}\n  candidate: {FhirPathOutcome.Candidate(text, start)}");
+                tally.Unexpected.Add($"start={start?.ToString() ?? "-"} text={FhirPathOutcome.Printable(text)}\n  legacy:    {legacy}\n  candidate: {parse(text, start)}");
             }
         }
 

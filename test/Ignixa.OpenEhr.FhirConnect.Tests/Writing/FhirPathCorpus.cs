@@ -88,8 +88,8 @@ internal static class FhirPathCorpus
         }
     }
 
-    // Mirrors the anchor stripping FhirPathSpec.Parse does before it calls ParseChunks.
-    private static int? ChunkStart(string text)
+    /// <summary>Mirrors the anchor stripping <c>FhirPathSpec.Parse</c> does before it calls <c>ParseChunks</c>; null when it would not.</summary>
+    public static int? ChunkStart(string text)
     {
         var start = 0;
         if (text.StartsWith('$'))

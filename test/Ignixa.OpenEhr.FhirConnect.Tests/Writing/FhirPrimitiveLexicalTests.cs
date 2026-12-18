@@ -197,21 +197,26 @@ public class FhirPrimitiveLexicalTests
         _session.SingleIssue().Code.ShouldBe(FhirConnectIssueCodes.InvalidValue);
     }
 
+    /// <summary>
+    /// <c>div</c> is the FHIRPath integer-division keyword, so the write-path dialect refuses it as a name (the approved
+    /// reserved-name refusal) before the schema sees it; a Narrative written whole is refused because narrative is not
+    /// supported. Either way nothing is written.
+    /// </summary>
     [Fact]
-    public void GivenNarrativeDiv_WhenWrittenInAnyWay_ThenRefusedBecauseNarrativeIsNotSupported()
+    public void GivenNarrativeDiv_WhenWrittenInAnyWay_ThenRefused()
     {
         var writer = _session.Create("Observation");
-        var div = _session.Resolve(writer, writer.Root, "text.div");
 
-        writer.SetPrimitive(div, "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>").ShouldBeFalse();
-        writer.SetPrimitive(div, string.Empty).ShouldBeFalse();
-        writer.SetValue(div, "xhtml", JsonValue.Create("<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"), null).ShouldBeFalse();
+        writer.Resolve(writer.Root, "text.div", false, WriterSession.Origin).ShouldBeNull();
         writer.SetValue(_session.Resolve(writer, writer.Root, "text"), "Narrative", JsonNode.Parse("""{"status":"generated","div":"<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>"}""")!, null).ShouldBeFalse();
-
         writer.Resolve(writer.Root, "text.where(div='x').status", false, WriterSession.Origin).ShouldBeNull();
 
-        _session.Issues.Count.ShouldBe(5);
-        _session.Issues.ShouldAllBe(issue => issue.Code == FhirConnectIssueCodes.FhirSchema && issue.Message.Contains("narrative", StringComparison.Ordinal));
+        _session.Issues.Select(issue => (issue.Code, issue.Message)).ShouldBe(
+        [
+            (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 5 is a reserved FHIRPath keyword"),
+            (FhirConnectIssueCodes.FhirSchema, "mapping 'test': the Narrative value does not fit the schema: narrative (xhtml) is not supported in v0.1, so it is not written"),
+            (FhirConnectIssueCodes.FhirPath, "mapping 'test': the name at position 11 is a reserved FHIRPath keyword"),
+        ]);
         writer.Build().ShouldBeJson("""{"resourceType":"Observation"}""");
     }
 
