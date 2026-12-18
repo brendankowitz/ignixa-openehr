@@ -83,6 +83,21 @@ internal sealed record VersionPlan(
             VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true)).ToResult();
     }
 
+    /// <summary>
+    /// As <see cref="NewComposition(Composition, AuditInput)"/>, but the plan's copy is read from <paramref name="content"/>,
+    /// the composition's canonical JSON as the caller already took it (bounded, see <see cref="CanonicalSnapshot"/>), so the
+    /// composition is not serialized again. The copy's root uid is dropped, as for any create.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> NewComposition(CanonicalSnapshot content, AuditInput audit)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        List<string> contentErrors = [];
+        Composition? copy = ReadCopy(content, VersionOperation.Create, contentErrors);
+        Composition? data = copy is null ? null : Validated(copy, contentErrors);
+        return Combine(null, [], contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
+            VersionOperation.Create, VersionedObjectKind.Composition, null, null, data, a, KindFromRoute: true)).ToResult();
+    }
+
     public static OpenEhrResult<VersionPlan> NewEhrStatus(EhrStatus status, AuditInput audit)
     {
         List<string> errors = [];
@@ -101,6 +116,29 @@ internal sealed record VersionPlan(
         PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
         AddError(errors, CheckDeclaredUid(composition, targetUid));
         Composition? data = ValidatedCopy(composition, VersionOperation.Update, contentErrors);
+        return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
+            VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, KindFromRoute: true)).ToResult();
+    }
+
+    /// <summary>
+    /// As <see cref="CompositionUpdate(Guid, ObjectVersionId, Composition, AuditInput)"/>, but the plan's copy is read from
+    /// <paramref name="content"/>, as for <see cref="NewComposition(CanonicalSnapshot, AuditInput)"/>; the declared uid is
+    /// checked on that copy, which carries it as given.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> CompositionUpdate(
+        Guid targetUid, ObjectVersionId precedingVersionUid, CanonicalSnapshot content, AuditInput audit)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        List<string> errors = [];
+        List<string> contentErrors = [];
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
+        Composition? copy = ReadCopy(content, VersionOperation.Update, contentErrors);
+        if (copy is not null)
+        {
+            AddError(errors, CheckDeclaredUid(copy, targetUid));
+        }
+
+        Composition? data = copy is null ? null : Validated(copy, contentErrors);
         return Combine(targetUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
             VersionOperation.Update, VersionedObjectKind.Composition, targetUid, preceding, data, a, KindFromRoute: true)).ToResult();
     }
@@ -284,10 +322,43 @@ internal sealed record VersionPlan(
         {
             // The serializer's reason may quote the offending value (a number, a string, a key), which can be patient
             // data, so the error names only where the problem is, never what the data is.
-            errors.Add($"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON.");
+            errors.Add(CannotBeRepresented(ex));
             return null;
         }
 
+        return Validated(copy, errors);
+    }
+
+    // The plan's copy read from content the caller already took the canonical JSON of; a create's copy loses its root uid,
+    // which the server assigns, as ShallowCopyWithoutUid omits it from the other copies.
+    private static Composition? ReadCopy(CanonicalSnapshot content, VersionOperation operation, List<string> errors)
+    {
+        Composition copy;
+        try
+        {
+            copy = content.Read<Composition>();
+        }
+        catch (OpenEhrJsonException ex)
+        {
+            errors.Add(CannotBeRepresented(ex));
+            return null;
+        }
+
+        if (operation == VersionOperation.Create)
+        {
+            copy.Uid = null;
+        }
+
+        return copy;
+    }
+
+    private static string CannotBeRepresented(OpenEhrJsonException ex) =>
+        $"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON.";
+
+    // The plan's own copy, validated: null with the reasons in errors when the RM refuses it.
+    private static T? Validated<T>(T copy, List<string> errors)
+        where T : Locatable
+    {
         // Validate, not only CheckMandatory: the RM lexical forms and invariants hold whatever template constrains the
         // content (template-level validation is separate). Its messages name the type, attribute and rule, never the value.
         List<string> invalid = [.. RmValidator.Validate(copy).Select(issue => $"{ContentSnapshot.SafeRmPath(issue.Path)}: {issue.Message}")];

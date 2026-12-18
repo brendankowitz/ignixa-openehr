@@ -2,7 +2,6 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
-using System.Security.Cryptography;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -10,7 +9,6 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt;
-using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Application.Compositions;
 
@@ -52,8 +50,9 @@ internal sealed class FormattedCompositionCommit(
 
     /// <summary>
     /// Commits the composition <paramref name="body"/> decodes, planned by <paramref name="plan"/> (a create or an
-    /// update of a composition), to the EHR <paramref name="ehrId"/>, answering with the committed version in
-    /// <paramref name="output"/>.
+    /// update of a composition) from the composition's bounded canonical JSON, to the EHR <paramref name="ehrId"/>,
+    /// answering with the committed version in <paramref name="output"/>. A composition whose canonical JSON passes the
+    /// payload's <see cref="SdtFormatOptions.MaxOutputBytes"/> is refused with <see cref="CanonicalSnapshot.TooLarge"/>.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<FormattedCompositionView>> CommitAsync(
@@ -61,7 +60,7 @@ internal sealed class FormattedCompositionCommit(
         Guid ehrId,
         SdtBody body,
         CompositionOutput output,
-        Func<Composition, OpenEhrResult<VersionPlan>> plan,
+        Func<CanonicalSnapshot, OpenEhrResult<VersionPlan>> plan,
         CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);
@@ -98,26 +97,31 @@ internal sealed class FormattedCompositionCommit(
                     return decoded.Problem;
                 }
 
+                // The decoded composition's canonical JSON, written once under the payload's output ceiling: planning reads
+                // its copy from it and its digest is the composition's meaning, so the graph is serialized only this once
+                // and never past the ceiling.
+                OpenEhrResult<CanonicalSnapshot> snapshot = CanonicalSnapshot.Of(decoded.Value.Composition, codecOptions.MaxOutputBytes);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!snapshot.IsSuccess)
+                {
+                    return snapshot.Problem;
+                }
+
                 // A retry decodes the same body with the template as it is now; a body that now decodes to another
                 // composition is refused rather than committed with a meaning its client did not send. The meaning is
                 // compared before planning, which could refuse the other composition for a reason of its own.
+                byte[] meaning = snapshot.Value.Digest();
                 cancellationToken.ThrowIfCancellationRequested();
-                OpenEhrResult<byte[]> meaning = MeaningOf(decoded.Value.Composition);
-                if (!meaning.IsSuccess)
-                {
-                    return meaning.Problem;
-                }
-
                 if (firstMeaning is null)
                 {
-                    firstMeaning = meaning.Value;
+                    firstMeaning = meaning;
                 }
-                else if (!meaning.Value.AsSpan().SequenceEqual(firstMeaning))
+                else if (!meaning.AsSpan().SequenceEqual(firstMeaning))
                 {
                     return new OpenEhrProblem.AlreadyExists(SdtRefusals.ChangedMeaning);
                 }
 
-                OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Composition);
+                OpenEhrResult<VersionPlan> planned = plan(snapshot.Value);
                 if (!planned.IsSuccess)
                 {
                     return planned.Problem;
@@ -159,20 +163,5 @@ internal sealed class FormattedCompositionCommit(
             afterRefusedCommit: null,
             cancellationToken);
         return committed.Map(c => new FormattedCompositionView(VersionView.From(c.Writes[0], c.Record.Uid), document, attempt!.Warnings));
-    }
-
-    // The SHA-256 of the canonical JSON of the decoded composition, before planning and before the server gives it a uid: a
-    // fixed-size digest of the clinical graph the body decoded to, or the content refusal planning would give a graph
-    // without a canonical JSON form (the serializer's reason, which can quote the content, is not reported).
-    private static OpenEhrResult<byte[]> MeaningOf(Composition composition)
-    {
-        try
-        {
-            return SHA256.HashData(OpenEhrJson.SerializeToUtf8Bytes(composition));
-        }
-        catch (OpenEhrJsonException ex)
-        {
-            return new OpenEhrProblem.Unprocessable([$"{ContentSnapshot.SafeJsonPath(ex.JsonPath)}: the content cannot be represented in canonical JSON."]);
-        }
     }
 }

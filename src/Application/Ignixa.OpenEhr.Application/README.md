@@ -875,8 +875,10 @@ version, the committed composition in the requested `CompositionOutput` (`None`,
 as `SdtWarningCount`s by allowlisted code. `SdtBody(TemplateId, SdtShape, Utf8)` copies its bytes and hands out only
 their `Length` and copies (`ToArray`), so no caller can change them between attempts; the template id is the
 `openEHR-TEMPLATE_ID` header value, compared ordinally. The body is parsed once (at most 64 MiB, depth 128); each attempt
-decodes it with the web template of its pinned template (generated and cached within the attempt only), plans and
-validates the composition as the canonical writes do, and renders the output from the copy carrying the uid the commit
+decodes it with the web template of its pinned template (generated and cached within the attempt only), takes the
+decoded composition's canonical JSON once under the payload's `SdtFormatOptions.MaxOutputBytes` (the writer refuses as
+soon as it passes it), plans and validates the composition from that JSON as the canonical writes do, and renders the
+output from the copy carrying the uid the commit
 assigns once the committer has checked the EHR and the preceding version (so a missing EHR or a stale version is answered
 as such) and before the commit, so a representation that cannot be produced is refused with nothing committed. The codecs'
 clock is one read of the injected `TimeProvider` for the command, not the commit time.
@@ -886,8 +888,9 @@ clock is one read of the injected `TimeProvider` for the command, not the commit
 | Not one well-formed JSON value in valid UTF-8 within the size and depth limits | `Invalid` 400 (fixed sentence) |
 | Key syntax, shape, duplicate field, unknown root, key, context field or suffix | `Invalid` 400, `{sentence} ({code})` |
 | Unknown template id; a template with no web template; a body that decodes to a composition of another template (checked ordinally before planning, the other id never looked up); every other read refusal; template findings | `Unprocessable` 422 (read refusals as `{sentence} ({code})`) |
+| The decoded composition's canonical JSON is larger than the payload's output ceiling | `Unprocessable` 422 (fixed sentence) |
 | The format cannot write the composition, or canonical XML cannot carry it | `NotAcceptable` 406 `The composition cannot be represented in the requested format; nothing was committed.` |
-| Template changed meanwhile | as under [Revision precondition](#template-lifecycle): retried once; another meaning or a second race is 409 |
+| Template changed meanwhile | as under [Revision precondition](#template-lifecycle): retried once; a body that now decodes to another composition (another SHA-256 of its canonical JSON, members in ordinal order, compared before planning) or a second race is 409 |
 
 No message repeats a key, value, the template id or a codec's text. The Api mapping of `NotAcceptable` and the routes are
 pending (m1-10b).

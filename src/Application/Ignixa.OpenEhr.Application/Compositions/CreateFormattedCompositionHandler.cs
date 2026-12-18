@@ -47,7 +47,7 @@ public sealed class CreateFormattedCompositionHandler(
             request.EhrId,
             request.Body,
             request.Output,
-            composition => VersionPlan.NewComposition(composition, request.Audit),
+            content => VersionPlan.NewComposition(content, request.Audit),
             cancellationToken);
     }
 }

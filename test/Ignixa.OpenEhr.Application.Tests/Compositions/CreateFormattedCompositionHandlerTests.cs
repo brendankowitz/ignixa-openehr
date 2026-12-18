@@ -318,6 +318,20 @@ public sealed class CreateFormattedCompositionHandlerTests
     }
 
     [Fact]
+    public async Task GivenABodyWhoseCompositionsCanonicalJsonExceedsTheOutputCeiling_WhenCreated_ThenTheFixedContentRefusalAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var inflating = new InflatingFlatFormat(new SdtFormatOptions().MaxOutputBytes);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(flat: inflating).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Unprocessable([CanonicalSnapshot.TooLarge]), new UnprocessableComparer());
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenAnEhrThatDoesNotExist_WhenCreated_ThenEhrNotFound()
     {
         _ = await _fixture.ProvisionAsync(OptXml);
@@ -427,6 +441,28 @@ public sealed class CreateFormattedCompositionHandlerTests
         public DateTimeOffset First { get; } = first;
 
         public override DateTimeOffset GetUtcNow() => First + (step * _reads++);
+    }
+
+    /// <summary>
+    /// Reads FLAT, then gives the composition sections that all share one long name, so its canonical JSON is past
+    /// <c>ceiling</c> while the graph stays small: as repeated template nodes naming one long, template-derived name could.
+    /// </summary>
+    private sealed class InflatingFlatFormat(int ceiling) : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            var name = new DvText { Value = new string('x', 1024 * 1024) };
+            int sections = (ceiling / name.Value.Length) + 16;
+            read.Composition.ShouldNotBeNull().Content =
+                [.. Enumerable.Range(0, sections).Select(_ => new Section { ArchetypeNodeId = "at0001", Name = name })];
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
     }
 
     /// <summary>Reads FLAT, then has the composition name another template, as a format that misreads the body could.</summary>
