@@ -12,8 +12,11 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// <summary>
 /// The extras every ordered value shares (design section 4, Extras): range (<c>/_normal_range</c>, an interval of the
 /// value's own type, and <c>/_other_reference_ranges:i</c>), status (<c>|normal_status</c>, an openEHR normal-status
-/// code, and for quantified values <c>|magnitude_status</c>) and, for amounts, <c>|accuracy</c> and
-/// <c>|accuracy_is_percent</c>. A temporal value's accuracy is a duration at <c>/_accuracy</c>, read by its own descriptor.
+/// code of <c>HHH</c> to <c>LLL</c>, and for quantified values <c>|magnitude_status</c>, one of <c>=</c>, <c>&gt;</c>,
+/// <c>&gt;=</c>, <c>&lt;</c>, <c>&lt;=</c>, <c>~</c>) and, for amounts, <c>|accuracy</c> and <c>|accuracy_is_percent</c>.
+/// A status outside its code set is <c>invalid-value</c> on input and needs a fragment on output. A range's bounds share
+/// the value's template evidence, so an ordinal bound takes its terminology from the element's rows. A temporal value's
+/// accuracy is a duration at <c>/_accuracy</c>, read by its own descriptor.
 /// </summary>
 internal static class SdtOrderedExtras
 {
@@ -25,16 +28,16 @@ internal static class SdtOrderedExtras
     private const string OtherReferenceRanges = "_other_reference_ranges";
 
     /// <summary>The range sub-paths of every ordered value.</summary>
-    public static readonly string[] RangeChildren = [NormalRange, OtherReferenceRanges];
+    public static readonly ImmutableArray<string> RangeChildren = [NormalRange, OtherReferenceRanges];
 
     /// <summary>The own parts of an ordered value that is not quantified (an ordinal).</summary>
-    public static readonly string[] OrderedOwn = [NormalStatus];
+    public static readonly ImmutableArray<string> OrderedOwn = [NormalStatus];
 
     /// <summary>The own parts of a quantified value (temporal values).</summary>
-    public static readonly string[] QuantifiedOwn = [NormalStatus, MagnitudeStatus];
+    public static readonly ImmutableArray<string> QuantifiedOwn = [NormalStatus, MagnitudeStatus];
 
     /// <summary>The own parts of an amount.</summary>
-    public static readonly string[] AmountOwn = [NormalStatus, MagnitudeStatus, Accuracy, AccuracyIsPercent];
+    public static readonly ImmutableArray<string> AmountOwn = [NormalStatus, MagnitudeStatus, Accuracy, AccuracyIsPercent];
 
     /// <summary>The registered members an ordered value's extras carry.</summary>
     public static readonly FrozenSet<string> OrderedMembers = FrozenSet.Create(StringComparer.Ordinal, "normal_status", "normal_range", "other_reference_ranges");
@@ -47,9 +50,15 @@ internal static class SdtOrderedExtras
 
     private static readonly FrozenSet<string> CodePhraseMembers = FrozenSet.Create(StringComparer.Ordinal, "terminology_id", "code_string");
 
+    /// <summary>The codes of the openEHR normal-status group.</summary>
+    private static readonly FrozenSet<string> NormalStatuses = FrozenSet.Create(StringComparer.Ordinal, "HHH", "HH", "H", "N", "L", "LL", "LLL");
+
+    /// <summary>The magnitude statuses of <c>DV_QUANTIFIED</c>.</summary>
+    private static readonly FrozenSet<string> MagnitudeStatuses = FrozenSet.Create(StringComparer.Ordinal, "=", ">", ">=", "<", "<=", "~");
+
     public static void ReadOrdered(DvOrdered value, SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
-        if (SdtScalars.String(input, NormalStatus, scope) is { } status)
+        if (Status(input, NormalStatus, NormalStatuses, scope) is { } status)
         {
             value.NormalStatus = new CodePhrase { TerminologyId = new TerminologyId { Value = SdtTerms.OpenEhr }, CodeString = status };
         }
@@ -70,7 +79,7 @@ internal static class SdtOrderedExtras
     public static void ReadQuantified(DvQuantified value, SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
     {
         ReadOrdered(value, input, slot, scope);
-        value.MagnitudeStatus = SdtScalars.String(input, MagnitudeStatus, scope);
+        value.MagnitudeStatus = Status(input, MagnitudeStatus, MagnitudeStatuses, scope);
     }
 
     public static void ReadAmount(DvAmount value, SdtValueInput input, SdtValueSlot slot, SdtValueScope scope)
@@ -84,12 +93,12 @@ internal static class SdtOrderedExtras
         value.AccuracyIsPercent = SdtScalars.Boolean(input, AccuracyIsPercent, scope);
     }
 
-    /// <summary>Writes the ordered extras; a normal status other than a plain openEHR code fails the value.</summary>
+    /// <summary>Writes the ordered extras; a normal status other than a plain openEHR code of its group fails the value.</summary>
     public static void WriteOrdered(DvOrdered value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
         if (value.NormalStatus is { } status)
         {
-            if (!IsOpenEhrCode(status, writer))
+            if (!IsOpenEhrCode(status, writer) || !NormalStatuses.Contains(status.CodeString!))
             {
                 writer.Fail();
                 return;
@@ -117,8 +126,15 @@ internal static class SdtOrderedExtras
         }
     }
 
+    /// <summary>Writes the quantified extras; a magnitude status outside its code set fails the value.</summary>
     public static void WriteQuantified(DvQuantified value, SdtValueSlot slot, SdtValueWriter writer, ImmutableArray<SdtValueStep> at)
     {
+        if (value.MagnitudeStatus is { } status && !MagnitudeStatuses.Contains(status))
+        {
+            writer.Fail();
+            return;
+        }
+
         writer.String(at, "magnitude_status", value.MagnitudeStatus);
         WriteOrdered(value, slot, writer, at);
     }
@@ -142,9 +158,17 @@ internal static class SdtOrderedExtras
         writer.Boolean(at, "accuracy_is_percent", value.AccuracyIsPercent);
     }
 
-    private static SdtValueSlot NormalRangeSlot(SdtValueSlot slot) => slot.Member("normal_range", $"DV_INTERVAL<{slot.LogicalType}>");
+    /// <summary>Returns part <paramref name="key"/> as a string of <paramref name="codes"/>, or <see langword="null"/> when absent.</summary>
+    private static string? Status(SdtValueInput input, string key, FrozenSet<string> codes, SdtValueScope scope) =>
+        SdtScalars.String(input, key, scope) is not { } status ? null
+        : codes.Contains(status) ? status
+        : throw input.Invalid(input.Field(key)!);
 
-    private static SdtValueSlot OtherReferenceRangeSlot(SdtValueSlot slot) => slot.Member("other_reference_ranges", $"REFERENCE_RANGE<{slot.LogicalType}>");
+    private static SdtValueSlot NormalRangeSlot(SdtValueSlot slot) =>
+        slot.Member("normal_range", $"DV_INTERVAL<{slot.LogicalType}>") with { Node = slot.Node, Constraint = slot.Constraint };
+
+    private static SdtValueSlot OtherReferenceRangeSlot(SdtValueSlot slot) =>
+        slot.Member("other_reference_ranges", $"REFERENCE_RANGE<{slot.LogicalType}>") with { Node = slot.Node, Constraint = slot.Constraint };
 
     private static bool IsOpenEhrCode(CodePhrase status, SdtValueWriter writer) =>
         status.GetType() == typeof(CodePhrase)

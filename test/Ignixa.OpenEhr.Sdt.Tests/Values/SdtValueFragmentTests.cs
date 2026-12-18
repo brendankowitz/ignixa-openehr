@@ -103,14 +103,14 @@ public class SdtValueFragmentTests
     [Fact]
     public void GivenFragmentOfASubtype_WhenRead_ThenTheSubtypeIsKept() =>
         Read("text", """{ "|raw": { "_type": "DV_CODED_TEXT", "value": "x", "defining_code": { "terminology_id": { "value": "local" }, "code_string": "at1" } } }""")
-            .Json().ShouldStartWith("""{"_type":"DV_CODED_TEXT","value":"x",""");
+            .Json().ShouldBe("""{"_type":"DV_CODED_TEXT","value":"x","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at1"}}""");
 
     [Fact]
     public void GivenTextOrCodedFragmentAtTheMergedLeaf_WhenRead_ThenEitherAlternativeIsRead()
     {
         Read("merged", """{ "|raw": { "_type": "DV_TEXT", "value": "free" } }""").Json().ShouldBe("""{"_type":"DV_TEXT","value":"free"}""");
         Read("merged", """{ "|raw": { "_type": "DV_CODED_TEXT", "value": "x", "defining_code": { "terminology_id": { "value": "local" }, "code_string": "at0101" } } }""")
-            .Json().ShouldStartWith("""{"_type":"DV_CODED_TEXT",""");
+            .Json().ShouldBe("""{"_type":"DV_CODED_TEXT","value":"x","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at0101"}}""");
     }
 
     [Fact]

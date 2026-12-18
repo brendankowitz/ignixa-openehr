@@ -20,7 +20,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Values;
 /// specification's example, plus a true included flag on an unbounded side, the one value the read default would
 /// change. A reference range carries
 /// <c>/meaning</c> (text or coded) and the same bounds and flags at its own level, for its <c>range</c>. Objects are
-/// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type.
+/// created as the slot's storage closure through the registry, so a widened bound slot keeps its logical type. A bound
+/// without a template node of its own takes the slot's template evidence: an ordered value's range passes the value's,
+/// so an ordinal bound in <c>_normal_range</c> derives its terminology from the element's rows.
 /// </summary>
 internal static class SdtIntervalCodec
 {
@@ -59,7 +61,7 @@ internal static class SdtIntervalCodec
             slot.Storage.FindAttribute(Meaning)!.Set(range, SdtValueCodec.Read(meaning, meaningSlot, scope));
         }
 
-        SdtValueSlot intervalSlot = slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>");
+        SdtValueSlot intervalSlot = RangeSlot(slot);
         object interval = intervalSlot.Storage!.Create();
         ReadBounds(interval, intervalSlot, input, levels: 2, scope);
         slot.Storage.FindAttribute(Range)!.Set(range, interval);
@@ -83,11 +85,19 @@ internal static class SdtIntervalCodec
 
         SdtValueSlot meaningSlot = slot.Member(Meaning, "DV_TEXT") with { AcceptsCodedText = true };
         writer.Value(at.Then(Meaning, false), info.FindAttribute(Meaning)!.Get(value), meaningSlot);
-        return WriteBounds(interval, intervalInfo, slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>"), writer, at);
+        return WriteBounds(interval, intervalInfo, RangeSlot(slot), writer, at);
     }
 
     /// <summary>The logical type of the bounds: the slot's generic argument (<c>DV_QUANTITY</c> of <c>DV_INTERVAL&lt;DV_QUANTITY&gt;</c>).</summary>
     private static string BoundType(SdtValueSlot slot) => slot.LogicalType[(slot.LogicalType.IndexOf('<', StringComparison.Ordinal) + 1)..^1];
+
+    /// <summary>The slot of a reference range's <c>range</c>, which carries the reference range's template evidence to the bounds.</summary>
+    private static SdtValueSlot RangeSlot(SdtValueSlot slot) =>
+        slot.Member(Range, $"DV_INTERVAL<{BoundType(slot)}>") with { Node = slot.Node, Constraint = slot.Constraint };
+
+    /// <summary>The slot of a bound: its own template node and constraint when it came from a bound node, else the interval's.</summary>
+    private static SdtValueSlot BoundSlot(SdtValueSlot slot, string side, SdtValueInput? boundInput) =>
+        slot.Member(side, BoundType(slot)) with { Node = boundInput?.Node ?? slot.Node, Constraint = boundInput?.Constraint ?? slot.Constraint };
 
     private static void ReadBounds(object interval, SdtValueSlot slot, SdtValueInput input, int levels, SdtValueScope scope)
     {
@@ -103,8 +113,7 @@ internal static class SdtIntervalCodec
         string attribute = levels == 2 ? Range + "/" + side : side;
         if (input.Child(side, attribute, levels) is { } boundInput)
         {
-            SdtValueSlot boundSlot = slot.Member(side, BoundType(slot)) with { Node = boundInput.Node, Constraint = boundInput.Constraint };
-            bound = SdtValueCodec.Read(boundInput, boundSlot, scope);
+            bound = SdtValueCodec.Read(boundInput, BoundSlot(slot, side, boundInput), scope);
         }
 
         bool unbounded = SdtScalars.Boolean(input, unboundedKey, scope) ?? false;
@@ -141,7 +150,7 @@ internal static class SdtIntervalCodec
             return false;
         }
 
-        writer.Value(at.Then(side, false), bound, slot.Member(side, BoundType(slot)));
+        writer.Value(at.Then(side, false), bound, BoundSlot(slot, side, null));
         if (unbounded)
         {
             writer.Boolean(at, side + "_unbounded", true);

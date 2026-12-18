@@ -30,15 +30,16 @@ public class SdtAmountValueTests
         Read("quantity", """{ "|unit": "kg" }""").Refused().ShouldBe(Issue(Missing, MissingMessage, 0));
 
     [Theory]
-    [InlineData("""{ "|magnitude": "5" }""")]
-    [InlineData("""{ "|magnitude": true }""")]
-    [InlineData("""{ "|magnitude": 1e400 }""")]
-    [InlineData("""{ "|magnitude": 1, "|precision": 1.5 }""")]
-    [InlineData("""{ "|magnitude": 1, "|precision": 2147483648 }""")]
-    [InlineData("""{ "|magnitude": 1, "|unit": 1 }""")]
-    [InlineData("""{ "|magnitude": 1, "|accuracy_is_percent": "false" }""")]
-    public void GivenPartOfTheWrongJsonKindOrRange_WhenRead_ThenInvalidValue(string fields) =>
-        Read("quantity", fields).Refused().Code.ShouldBe(InvalidValue);
+    [InlineData("""{ "|magnitude": "5" }""", 0)]
+    [InlineData("""{ "|magnitude": true }""", 0)]
+    [InlineData("""{ "|magnitude": 1e400 }""", 0)]
+    [InlineData("""{ "|magnitude": 1, "|precision": 1.5 }""", 1)]
+    [InlineData("""{ "|magnitude": 1, "|precision": 2147483648 }""", 1)]
+    [InlineData("""{ "|magnitude": 1, "|unit": 1 }""", 1)]
+    [InlineData("""{ "|magnitude": 1, "|accuracy_is_percent": "false" }""", 1)]
+    public void GivenPartOfTheWrongJsonKindOrRange_WhenRead_ThenInvalidValue(string fields, int ordinal) =>
+        Read("quantity", fields).Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, ordinal));
+
     [Fact]
     public void GivenWrongKind_WhenRead_ThenTheIssueIsFixedAtTheValue() =>
         Read("quantity", """{ "|magnitude": "five" }""").Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, 0));
@@ -81,7 +82,10 @@ public class SdtAmountValueTests
               "/_other_reference_ranges:0/lower|magnitude": 2,
               "/_other_reference_ranges:0|upper_unbounded": true
             }
-            """).Json().ShouldContain("\"" + """meaning":{"_type":"DV_CODED_TEXT","value":"High","defining_code":""");
+            """).Json().ShouldBe(
+            "{\"_type\":\"DV_QUANTITY\",\"other_reference_ranges\":[{\"_type\":\"REFERENCE_RANGE\",\"meaning\":"
+            + """{"_type":"DV_CODED_TEXT","value":"High","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at1"}},"""
+            + "\"range\":" + """{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":2},"lower_unbounded":false,"upper_unbounded":true,"lower_included":true,"upper_included":false}}],"magnitude":1}""");
 
     [Fact]
     public void GivenReferenceRangeIndicesWithAHole_WhenRead_ThenCardinality() =>
@@ -91,7 +95,7 @@ public class SdtAmountValueTests
     [Fact]
     public void GivenNormalRangeFragmentOfQuantities_WhenRead_ThenItIsStoredInTheWideClosure() =>
         Read("quantity", """{ "|magnitude": 1, "/_normal_range|raw": { "_type": "DV_INTERVAL", "lower": { "_type": "DV_QUANTITY", "magnitude": 1 }, "upper_unbounded": true, "lower_unbounded": false, "lower_included": true, "upper_included": false } }""")
-            .Json().ShouldContain("\"" + """normal_range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1},""");
+            .Json().ShouldBe("{\"_type\":\"DV_QUANTITY\",\"normal_range\":" + """{"_type":"DV_INTERVAL","lower":{"_type":"DV_QUANTITY","magnitude":1},"lower_unbounded":false,"upper_unbounded":true,"lower_included":true,"upper_included":false},"magnitude":1}""");
 
     [Fact]
     public void GivenNormalRangeFragmentClosedOverAnotherBoundType_WhenRead_ThenWrongType() =>
@@ -147,6 +151,51 @@ public class SdtAmountValueTests
             "|accuracy 0",
             "|accuracy_is_percent false",
         ]);
+
+    [Theory]
+    [InlineData("=")]
+    [InlineData(">")]
+    [InlineData(">=")]
+    [InlineData("<")]
+    [InlineData("<=")]
+    [InlineData("~")]
+    public void GivenEachMagnitudeStatusOfTheCodeSet_WhenRoundTripped_ThenItIsCarried(string status) =>
+        RoundTrip("quantity", new DvQuantity { Magnitude = 1, MagnitudeStatus = status }).ShouldBe(["|magnitude 1", $"|magnitude_status \"{status}\""]);
+
+    [Theory]
+    [InlineData("HHH")]
+    [InlineData("HH")]
+    [InlineData("H")]
+    [InlineData("N")]
+    [InlineData("L")]
+    [InlineData("LL")]
+    [InlineData("LLL")]
+    public void GivenEachNormalStatusOfTheCodeSet_WhenRoundTripped_ThenItIsCarried(string status) =>
+        RoundTrip("quantity", new DvQuantity { Magnitude = 1, NormalStatus = Phrase("openehr", status) }).ShouldBe(["|magnitude 1", $"|normal_status \"{status}\""]);
+
+    [Theory]
+    [InlineData("|magnitude_status", "=>")]
+    [InlineData("|magnitude_status", " =")]
+    [InlineData("|magnitude_status", "")]
+    [InlineData("|normal_status", "n")]
+    [InlineData("|normal_status", "HHHH")]
+    [InlineData("|normal_status", "")]
+    public void GivenStatusOutsideItsCodeSet_WhenRead_ThenInvalidValue(string key, string status) =>
+        Read("quantity", $$"""{ "|magnitude": 1, "{{key}}": "{{status}}" }""").Refused().ShouldBe(Issue(InvalidValue, InvalidValueMessage, 1));
+
+    [Theory]
+    [MemberData(nameof(QuantitiesWithAStatusOutsideItsCodeSet))]
+    public void GivenStatusOutsideItsCodeSet_WhenWritten_ThenTheValueNeedsAFragmentAndRoundTrips(DvQuantity quantity)
+    {
+        Write("quantity", quantity).RequiresFragment.ShouldBeTrue();
+        RoundTrip("quantity", quantity).ShouldBe(["|raw"]);
+    }
+
+    public static TheoryData<DvQuantity> QuantitiesWithAStatusOutsideItsCodeSet() =>
+    [
+        new DvQuantity { Magnitude = 1, MagnitudeStatus = "=>" },
+        new DvQuantity { Magnitude = 1, NormalStatus = Phrase("openehr", "n") },
+    ];
 
     [Fact]
     public void GivenNormalStatusWithPreferredTerm_WhenRoundTripped_ThenTheQuantityIsAFragment()

@@ -37,10 +37,17 @@ internal sealed record SdtValueSlot
     /// <summary>Gets the registered closure that is created and stored, or <see langword="null"/> for a primitive string.</summary>
     public RmTypeInfo? Storage { get; }
 
-    /// <summary>Gets the web template node whose inputs list the codes and labels of a coded value or ordinal, if any.</summary>
+    /// <summary>
+    /// Gets the web template node whose inputs list the codes and labels of a coded value or ordinal, if any; for an
+    /// interval or reference range, the node its bounds use when they have none of their own (an ordered value's ranges
+    /// carry the value's).
+    /// </summary>
     public WebTemplateNode? Node { get; init; }
 
-    /// <summary>Gets the effective template constraint of the value (the rows of a <c>C_DV_ORDINAL</c>), if any.</summary>
+    /// <summary>
+    /// Gets the effective template constraint of the value (the rows of a <c>C_DV_ORDINAL</c>), if any; for an interval or
+    /// reference range, the constraint its bounds use when they have none of their own, as for <see cref="Node"/>.
+    /// </summary>
     public CObject? Constraint { get; init; }
 
     /// <summary>Gets a value indicating whether this is the text alternative of a merged coded leaf, carried by <c>|other</c>.</summary>

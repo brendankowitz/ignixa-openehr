@@ -86,6 +86,39 @@ public class SdtOrdinalIntervalValueTests
     }
 
     [Fact]
+    public void GivenOrdinalBoundInTheNormalRange_WhenRead_ThenTheElementsRowsGiveItsNumberAndTerminology()
+    {
+        ValueRead read = Read("ordinal", """{ "|code": "at0101", "/_normal_range/lower|code": "999", "/_normal_range/lower|value": "Severe", "/_normal_range|upper_unbounded": true }""");
+        read.Json().ShouldBe(
+            "{\"_type\":\"DV_ORDINAL\",\"normal_range\":" + """{"_type":"DV_INTERVAL","lower":{"_type":"DV_ORDINAL","symbol":{"_type":"DV_CODED_TEXT","value":"Severe","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"SNOMED-CT"},"code_string":"999"}},"value":3},"lower_unbounded":false,"upper_unbounded":true,"lower_included":true,"upper_included":false},"symbol":{"_type":"DV_CODED_TEXT","value":"First","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at0101"}},"value":1}""");
+        read.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenOrdinalBoundInAnOtherReferenceRange_WhenRead_ThenTheElementsRowsGiveItsNumberAndTerminology() =>
+        Read("ordinal", """{ "|code": "at0101", "/_other_reference_ranges:0/meaning": "high", "/_other_reference_ranges:0/lower|code": "999", "/_other_reference_ranges:0/lower|value": "Severe", "/_other_reference_ranges:0|upper_unbounded": true }""")
+            .Json().ShouldBe(
+                "{\"_type\":\"DV_ORDINAL\",\"other_reference_ranges\":" + """[{"_type":"REFERENCE_RANGE","meaning":{"_type":"DV_TEXT","value":"high"},"range":{"_type":"DV_INTERVAL","lower":{"_type":"DV_ORDINAL","symbol":{"_type":"DV_CODED_TEXT","value":"Severe","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"SNOMED-CT"},"code_string":"999"}},"value":3},"lower_unbounded":false,"upper_unbounded":true,"lower_included":true,"upper_included":false}}],"symbol":{"_type":"DV_CODED_TEXT","value":"First","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"at0101"}},"value":1}""");
+
+    [Fact]
+    public void GivenOrdinalWithAnExternalRowBoundInItsNormalRange_WhenRoundTripped_ThenTheFieldsCarryTheBound()
+    {
+        DvOrdinal ordinal = Ordinal("local", "at0101", "First", 1);
+        ordinal.NormalRange = new DvInterval<DvOrdered> { Lower = Ordinal("SNOMED-CT", "999", "Severe", 3), UpperUnbounded = true, LowerIncluded = true };
+        RoundTrip("ordinal", ordinal).ShouldBe(
+        [
+            "|ordinal 1",
+            "|code \"at0101\"",
+            "|value \"First\"",
+            "/_normal_range/lower|ordinal 3",
+            "/_normal_range/lower|code \"999\"",
+            "/_normal_range/lower|value \"Severe\"",
+            "/_normal_range|upper_unbounded true",
+            "/_normal_range|upper_included false",
+        ]);
+    }
+
+    [Fact]
     public void GivenDateIntervalBounds_WhenRead_ThenTheBoundsHaveTheLogicalType() =>
         Read("date_interval", """{ "/lower": "2020", "/upper": "2021-02" }""").Json()
             .ShouldBe("""{"_type":"DV_INTERVAL","lower":{"_type":"DV_DATE","value":"2020"},"upper":{"_type":"DV_DATE","value":"2021-02"},"lower_unbounded":false,"upper_unbounded":false,"lower_included":true,"upper_included":true}""");
