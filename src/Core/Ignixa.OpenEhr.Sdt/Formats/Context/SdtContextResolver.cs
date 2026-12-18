@@ -164,9 +164,14 @@ internal sealed class SdtContextResolver
             return ((DvCodedText)SdtValueCodec.Read(SdtValueInput.FromStaged(staged, "/category", 1, _ledger), slot, _scope)).DefiningCode?.CodeString;
         }
 
-        DvCodedText fixedCategory = SdtContextTerms.Fixed(node, "composition category", _scope, _document.Template.DefaultLanguage, out bool unresolved)
+        DvCodedText fixedCategory = SdtContextTerms.Fixed(node, "composition category", _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
             ?? throw (unresolved ? Unresolved("/category") : Missing("/category"));
         defaults.Add(new SdtContextDefault(["category"], SdtContextSource.Template, fixedCategory));
+        if (assumed)
+        {
+            WarnAssumed("COMPOSITION.category", "/category", null);
+        }
+
         return fixedCategory.DefiningCode!.CodeString;
     }
 
@@ -184,11 +189,17 @@ internal sealed class SdtContextResolver
             new Choice(["time"], DateTime(_values.Time), SdtContextSource.Context),
             new Choice(null, null, SdtContextSource.Clock));
         bool settingExplicit = Explicit(staged, Setting);
+        string settingPath = Join(path, prefix.Add(Setting));
         Offer(
             defaults, settingExplicit, "EVENT_CONTEXT.setting", path, prefix.Add(Setting),
             new Choice([Setting], _values.Setting, SdtContextSource.Context),
-            new Choice(null, settingExplicit || _values.Setting is not null ? null : FixedSetting(Join(path, prefix.Add(Setting))), SdtContextSource.Template),
+            new Choice(null, settingExplicit || _values.Setting is not null ? null : FixedSetting(settingPath), SdtContextSource.Template),
             new Choice(null, SdtContextTerms.Coded(SdtTerms.OpenEhr, SdtContextTerms.OtherCare.Code, SdtContextTerms.OtherCare.Display), SdtContextSource.Default));
+        if (!settingExplicit && _values.SettingAssumesTerminology)
+        {
+            WarnAssumed("EVENT_CONTEXT.setting", settingPath, _fields.Ordinal(Setting));
+        }
+
         Offer(defaults, Explicit(staged, "end_time"), "EVENT_CONTEXT.end_time", path, prefix.Add("end_time"), new Choice(["end_time"], DateTime(_values.EndTime), SdtContextSource.Context));
         Offer(defaults, Explicit(staged, "location"), "EVENT_CONTEXT.location", path, prefix.Add("location"), new Choice(["location"], _values.Location, SdtContextSource.Context));
         Offer(
@@ -199,9 +210,18 @@ internal sealed class SdtContextResolver
             new Choice(ParticipationFamilies, _values.Participations, SdtContextSource.Context, Attribute("EVENT_CONTEXT", "participations")));
     }
 
-    private DvCodedText? FixedSetting(string slotPath) =>
-        SdtContextTerms.Fixed(SettingNode(), SdtContextTerms.SettingGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved)
-        ?? (unresolved ? throw Unresolved(slotPath) : null);
+    /// <summary>The setting the template fixes uniquely, applied as the default: reported when its terminology is assumed.</summary>
+    private DvCodedText? FixedSetting(string slotPath)
+    {
+        DvCodedText? setting = SdtContextTerms.Fixed(SettingNode(), SdtContextTerms.SettingGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
+            ?? (unresolved ? throw Unresolved(slotPath) : null);
+        if (assumed)
+        {
+            WarnAssumed("EVENT_CONTEXT.setting", slotPath, null);
+        }
+
+        return setting;
+    }
 
     private void Entry(SdtStagedObject entry, string path, List<SdtContextDefault> defaults)
     {
@@ -249,10 +269,16 @@ internal sealed class SdtContextResolver
         bool hasState = IsRaw(action) || (transition is not null && Explicit(transition, CurrentState));
         string transitionPath = Join(path, [IsmTransition]);
         WebTemplateNode? node = Node(Node(action.Node, IsmTransition), CurrentState);
+        bool assumed = false;
         DvCodedText? state = hasState || _values.CurrentState is not { } text
             ? null
-            : SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage)
+            : SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage, out assumed)
                 ?? throw SdtContextValues.Unresolved(_fields.Ordinal("action_ism_transition_current_state"));
+        if (assumed)
+        {
+            WarnAssumed("ISM_TRANSITION.current_state", Join(transitionPath, [CurrentState]), _fields.Ordinal("action_ism_transition_current_state"));
+        }
+
         List<SdtContextDefault> target = transition is null ? defaults : Nested(transition);
         if (!Offer(
             target, hasState, "ISM_TRANSITION.current_state", transition is null ? path : transitionPath, transition is null ? [IsmTransition, CurrentState] : [CurrentState],
@@ -263,9 +289,19 @@ internal sealed class SdtContextResolver
         }
     }
 
-    private DvCodedText? FixedState(WebTemplateNode? node, string transitionPath) =>
-        SdtContextTerms.Fixed(node, SdtContextTerms.StateGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved)
-        ?? (unresolved ? throw Unresolved(Join(transitionPath, [CurrentState])) : null);
+    /// <summary>The state the template fixes uniquely, applied as the default: reported when its terminology is assumed.</summary>
+    private DvCodedText? FixedState(WebTemplateNode? node, string transitionPath)
+    {
+        string slotPath = Join(transitionPath, [CurrentState]);
+        DvCodedText? state = SdtContextTerms.Fixed(node, SdtContextTerms.StateGroup, _scope, _document.Template.DefaultLanguage, out bool unresolved, out bool assumed)
+            ?? (unresolved ? throw Unresolved(slotPath) : null);
+        if (assumed)
+        {
+            WarnAssumed("ISM_TRANSITION.current_state", slotPath, null);
+        }
+
+        return state;
+    }
 
     /// <summary>
     /// Validates <c>ctx/action_ism_transition_current_state</c> before anything is applied, whether an action later takes
@@ -301,7 +337,7 @@ internal sealed class SdtContextResolver
             states.Add(null);
         }
 
-        if (!states.Any(node => SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage) is not null))
+        if (!states.Any(node => SdtContextTerms.Resolve(text, node, SdtContextTerms.StateGroup, null, _scope, _document.Template.DefaultLanguage, out _) is not null))
         {
             throw SdtContextValues.Unresolved(_fields.Ordinal("action_ism_transition_current_state"));
         }
@@ -433,6 +469,10 @@ internal sealed class SdtContextResolver
 
         return false;
     }
+
+    /// <summary>Reports <c>assumed-terminology</c> for an applied term taken as <c>local</c> from a template list without a terminology.</summary>
+    private void WarnAssumed(string targetClass, string path, int? ordinal) =>
+        Warn(SdtIssueCodes.AssumedTerminology, SdtIssueCodes.AssumedTerminologyMessage, targetClass, path, ordinal);
 
     private void Warn(string code, string message, string targetClass, string path, int? ordinal)
     {

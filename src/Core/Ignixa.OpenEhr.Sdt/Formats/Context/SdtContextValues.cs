@@ -53,6 +53,9 @@ internal sealed class SdtContextValues
 
     public DvCodedText? Setting { get; private init; }
 
+    /// <summary>Gets a value indicating whether <see cref="Setting"/> was taken as <c>local</c> from a template list without a terminology.</summary>
+    public bool SettingAssumesTerminology { get; private init; }
+
     public DvParsable? ActivityTiming { get; private init; }
 
     public PartyIdentified? Provider { get; private init; }
@@ -67,7 +70,12 @@ internal sealed class SdtContextValues
     public static SdtContextValues Read(SdtContextFields fields, SdtValueScope scope, WebTemplateNode? settingNode, string defaultLanguage)
     {
         bool self = fields.Flag("composer_self", scope) ?? false;
-        string? setting = fields.Text("setting", scope);
+        string? text = fields.Text("setting", scope);
+        bool settingAssumed = false;
+        DvCodedText? setting = text is null
+            ? null
+            : SdtContextTerms.Resolve(text, settingNode, SdtContextTerms.SettingGroup, SdtContextTerms.OtherCare, scope, defaultLanguage, out settingAssumed)
+                ?? throw Unresolved(fields.Ordinal("setting"));
         return new SdtContextValues
         {
             Territory = fields.Text("territory", scope),
@@ -83,9 +91,8 @@ internal sealed class SdtContextValues
             ActionTime = fields.DateTime("action_time", scope),
             EndTime = fields.DateTime("end_time", scope),
             Location = fields.Text("location", scope),
-            Setting = setting is null
-                ? null
-                : SdtContextTerms.Resolve(setting, settingNode, SdtContextTerms.SettingGroup, SdtContextTerms.OtherCare, scope, defaultLanguage) ?? throw Unresolved(fields.Ordinal("setting")),
+            Setting = setting,
+            SettingAssumesTerminology = settingAssumed,
             ActivityTiming = fields.Text("activity_timing", scope) is { } timing ? new DvParsable { Value = timing, Formalism = "timing" } : null,
             Provider = Party(fields, scope, "provider_name", "provider_id", "provider"),
             CurrentState = fields.Text("action_ism_transition_current_state", scope),

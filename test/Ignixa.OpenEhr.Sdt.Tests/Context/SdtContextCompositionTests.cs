@@ -334,4 +334,36 @@ public class SdtContextCompositionTests
         SdtContextInverse.OmitsSubject(new PartySelf { ExternalRef = Objects.ObjectHarness.Reference("1", null, "N", "PERSON") }).ShouldBeFalse();
         SdtContextInverse.OmitsSubject(new PartyIdentified { Name = "A" }).ShouldBeFalse();
     }
+
+    [Fact]
+    public void GivenATemplateCategoryListedWithoutTerminology_WhenResolved_ThenItIsLocalWithAnAssumedTerminologyWarning()
+    {
+        ContextOutcome outcome = Resolve(ContextTemplates.Events(category: "at0000", categoryTerminology: "local"), $$"""{ {{Base}}, "ctx/time": "{{Time}}", "sdt_inline.v1/obs/first:0/value": "a" }""");
+
+        outcome.Accepted().ShouldContain("/ category Template " + Local("Inline", "at0000"));
+        outcome.Warnings.ShouldBe(["assumed-terminology /category -"]);
+    }
+
+    [Fact]
+    public void GivenATemplateSettingListedWithoutTerminology_WhenItIsTheDefault_ThenItIsLocalWithAnAssumedTerminologyWarning()
+    {
+        ContextOutcome outcome = Resolve(ContextTemplates.Events(context: ContextTemplates.LocalSetting()), $$"""{ {{Base}}, "ctx/time": "{{Time}}", "sdt_inline.v1/obs/first:0/value": "a" }""");
+
+        outcome.Accepted().ShouldContain("/ context/setting Template " + Local("Inline", "at0000"));
+        outcome.Warnings.ShouldBe(["assumed-terminology /context/setting -"]);
+    }
+
+    [Theory]
+    [InlineData("Inline")]
+    [InlineData("at0000")]
+    public void GivenAContextSettingResolvedByAListWithoutTerminology_WhenApplied_ThenItIsLocalWithAnAssumedTerminologyWarning(string setting)
+    {
+        ContextOutcome outcome = Resolve(ContextTemplates.Events(context: ContextTemplates.LocalSetting()), $$"""{ {{Base}}, "ctx/time": "{{Time}}", "ctx/setting": "{{setting}}", "sdt_inline.v1/obs/first:0/value": "a" }""");
+
+        outcome.Accepted().ShouldContain("/ context/setting Context " + Local("Inline", "at0000"));
+        outcome.Warnings.ShouldBe(["assumed-terminology /context/setting 4"]);
+    }
+
+    private static string Local(string display, string code) =>
+        $$$"""{"_type":"DV_CODED_TEXT","value":"{{{display}}}","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"},"code_string":"{{{code}}}"}}""";
 }

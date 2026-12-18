@@ -15,6 +15,9 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Context;
 /// composition's language), the caller's terminology rows of the openEHR group, then the one pair Simplified Formats
 /// 6.16 states (setting <c>238</c> / <c>other care</c>). A code is never invented and a display never substituted by a
 /// code: without a source the result is <see langword="null"/>, which the caller refuses as <c>unresolved-term</c>.
+/// A template list without a terminology holds the archetype's own codes (the generator leaves <c>local</c> out), so a
+/// term taken from it is <c>local</c> and reported as assumed, for the caller to warn <c>assumed-terminology</c> where
+/// it applies the term.
 /// </summary>
 internal static class SdtContextTerms
 {
@@ -30,8 +33,10 @@ internal static class SdtContextTerms
     public static (string Code, string Display) OtherCare { get; } = ("238", "other care");
 
     /// <summary>Resolves <paramref name="text"/>, a code or a display, through the sources in order.</summary>
-    public static DvCodedText? Resolve(string text, WebTemplateNode? node, string group, (string Code, string Display)? stated, SdtValueScope scope, string defaultLanguage)
+    public static DvCodedText? Resolve(
+        string text, WebTemplateNode? node, string group, (string Code, string Display)? stated, SdtValueScope scope, string defaultLanguage, out bool assumedTerminology)
     {
+        assumedTerminology = false;
         if (text.Length == 0)
         {
             return null;
@@ -45,6 +50,7 @@ internal static class SdtContextTerms
             {
                 string terminology = input.Terminology ?? SdtTerms.Local;
                 string? display = Label(item, scope, defaultLanguage) ?? RowDisplay(terminology, group, item.Value, stated, scope);
+                assumedTerminology = display is not null && input.Terminology is null;
                 return display is null ? null : Coded(terminology, item.Value, display);
             }
         }
@@ -67,11 +73,13 @@ internal static class SdtContextTerms
 
     /// <summary>
     /// Returns the code <paramref name="node"/> lists as its only one, with its display, or <see langword="null"/> when the
-    /// list is not a single code; <paramref name="unresolved"/> is set when it is but no display is known.
+    /// list is not a single code; <paramref name="unresolved"/> is set when it is but no display is known, and
+    /// <paramref name="assumedTerminology"/> when the code is returned as <c>local</c> from a list without a terminology.
     /// </summary>
-    public static DvCodedText? Fixed(WebTemplateNode? node, string group, SdtValueScope scope, string defaultLanguage, out bool unresolved)
+    public static DvCodedText? Fixed(WebTemplateNode? node, string group, SdtValueScope scope, string defaultLanguage, out bool unresolved, out bool assumedTerminology)
     {
         unresolved = false;
+        assumedTerminology = false;
         if (CodeInput(node) is not { List: [var item] } input)
         {
             return null;
@@ -80,6 +88,7 @@ internal static class SdtContextTerms
         string terminology = input.Terminology ?? SdtTerms.Local;
         string? display = Label(item, scope, defaultLanguage) ?? RowDisplay(terminology, group, item.Value, null, scope);
         unresolved = display is null;
+        assumedTerminology = display is not null && input.Terminology is null;
         return display is null ? null : Coded(terminology, item.Value, display);
     }
 
