@@ -13,6 +13,9 @@ using Ignixa.OpenEhr.Api.ContentNegotiation;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using static Ignixa.OpenEhr.Api.Tests.Endpoints.OpenEhrRequests;
 
 namespace Ignixa.OpenEhr.Api.Tests.Endpoints;
@@ -495,6 +498,95 @@ public sealed class CanonicalXmlRepresentationTests
         composition.XPathSelectElement("uid/value").ShouldBeNull();
     }
 
+    // The representation of an RM answer depends on Accept, so a shared cache must not answer one Accept with the variant
+    // stored for another (RFC 9110, section 12.5.5).
+    [Theory]
+    [MemberData(nameof(RmReads))]
+    public async Task GivenAnRmResourceRead_WhenAnsweredInEitherRepresentation_ThenItVariesByAccept(string path, string root, string rmType)
+    {
+        _ = (root, rmType);
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage json = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri(path));
+        using HttpResponseMessage xml = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri(path), null, Header("Accept", Xml));
+
+        json.StatusCode.ShouldBe(HttpStatusCode.OK, await json.Content.ReadAsStringAsync());
+        xml.StatusCode.ShouldBe(HttpStatusCode.OK, await xml.Content.ReadAsStringAsync());
+        json.Headers.Vary.ShouldBe(["Accept"]);
+        xml.Headers.Vary.ShouldBe(["Accept"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(RmWrites))]
+    public async Task GivenAnRmWrite_WhenAnsweredWithARepresentation_ThenItVariesByAccept(
+        string method, string path, string body, string? ifMatch, HttpStatusCode status, string root)
+    {
+        _ = root;
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage response = await SendAsync(
+            client, method, arranged.Uri(path), Body(body), Json, arranged.Headers(ifMatch, ("Prefer", "return=representation"), ("Accept", Xml)));
+
+        response.StatusCode.ShouldBe(status, await response.Content.ReadAsStringAsync());
+        response.Headers.Vary.ShouldBe(["Accept"]);
+    }
+
+    [Fact]
+    public async Task GivenANegotiationError_WhenAnRmRouteAnswersIt_ThenItVariesByAccept()
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage notAcceptable = await client.SendJsonAsync(
+            HttpMethod.Get, arranged.Uri("ehr/{ehr}/ehr_status"), null, Header("Accept", "text/plain"));
+        using HttpResponseMessage unsupported = await SendAsync(
+            client, "POST", arranged.Uri("ehr/{ehr}/contribution"), XmlOf("composition", OpenEhrXmlNamespace.V2), Xml);
+
+        (await notAcceptable.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotAcceptable);
+        notAcceptable.Headers.Vary.ShouldBe(["Accept"]);
+        await unsupported.ShouldBeOpenEhrErrorAsync(415);
+        unsupported.Headers.Vary.ShouldBe(["Accept"]);
+    }
+
+    // A route with one representation answers every acceptable Accept alike, so it does not vary by it.
+    [Theory]
+    [InlineData("definition/template/adl1.4", Json)]
+    [InlineData("definition/template/adl1.4", "*/*")]
+    public async Task GivenASingleRepresentationRoute_WhenAnswered_ThenItDoesNotVaryByAccept(string path, string accept)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/{path}", null, Header("Accept", accept));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Headers.Vary.ShouldBeEmpty();
+    }
+
+    // A Vary set earlier in the pipeline keeps its tokens, and Accept is named once at most (any case; "*" already covers it).
+    [Theory]
+    [InlineData("Origin", new[] { "Origin", "Accept" })]
+    [InlineData("Origin, accept", new[] { "Origin", "accept" })]
+    [InlineData("ACCEPT", new[] { "ACCEPT" })]
+    [InlineData("*", new[] { "*" })]
+    public async Task GivenAnEarlierVary_WhenAnRmResourceIsRead_ThenItsTokensAreKeptAndAcceptIsNotRepeated(string earlier, string[] expected)
+    {
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithServices(services => services.AddSingleton<IStartupFilter>(new VaryStartupFilter(earlier)));
+        using HttpClient client = factory.CreateClient();
+        Arranged arranged = await ArrangeAsync(client);
+
+        using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, arranged.Uri("ehr/{ehr}"), null, Header("Accept", Xml));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        response.Headers.Vary.ShouldBe(expected);
+    }
+
     private static async Task<XElement> ReadXmlAsync(HttpClient client, string uri)
     {
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, uri, null, Header("Accept", Xml));
@@ -653,5 +745,20 @@ public sealed class CanonicalXmlRepresentationTests
 
         public (string Name, string Value)[] Headers(string? ifMatch, params (string Name, string Value)[] headers) =>
             ifMatch is null ? headers : [.. headers, ("If-Match", $"\"{Uri(ifMatch)[(Base.Length + 1)..]}\"")];
+    }
+
+    // Sets Vary before the rest of the pipeline runs, as a CORS or compression middleware would.
+    private sealed class VaryStartupFilter(string vary) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, nextMiddleware) =>
+            {
+                context.Response.Headers.Vary = vary;
+
+                return nextMiddleware(context);
+            });
+            next(app);
+        };
     }
 }
