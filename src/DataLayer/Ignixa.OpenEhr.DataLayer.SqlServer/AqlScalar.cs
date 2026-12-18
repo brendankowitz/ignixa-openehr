@@ -43,6 +43,8 @@ internal abstract partial record AqlScalar
         AqlIntegerLiteral integer => Number(integer.Value, "literal " + integer),
         AqlRealLiteral real => Number(real.Value, "literal " + real),
         AqlBooleanLiteral boolean => new BooleanValue(boolean.Value),
+        AqlNullLiteral => throw new AqlNotSupportedException(
+            "NULL cannot be compared: comparisons are two-valued, so a comparison with NULL has no answer; use EXISTS or NOT EXISTS to test for absence."),
         _ => throw new AqlNotSupportedException($"The literal {literal} is not supported."),
     };
 
