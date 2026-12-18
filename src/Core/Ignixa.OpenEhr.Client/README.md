@@ -1,6 +1,6 @@
 # Ignixa.OpenEhr.Client
 
-A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions, contributions, ad-hoc AQL and stored queries. RM objects travel as canonical JSON by default, or canonical XML on request (see [Formats](#formats)), using `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
+A typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options, ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, contributions, item tags, ad-hoc AQL and stored queries. RM objects travel as canonical JSON by default, or canonical XML on request (see [Formats](#formats)), using `Ignixa.OpenEhr.Serialization` and RM types from `Ignixa.OpenEhr.Rm`. The client has no reflection and no package dependencies beyond those projects.
 
 ```csharp
 var client = new OpenEhrClient(
@@ -24,7 +24,7 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteAqlAsync(
 
 ## Address
 
-`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `SingleTenant` refuses a root with a `tenant` path segment (in any case, escaped or not): pass the root above it to `ForTenant`. `HttpClient.BaseAddress` is ignored.
+`OpenEhrServiceAddress.SingleTenant(root)` targets `{root}/openehr/v1/`. `ForTenant(root, id)` targets `{root}/tenant/{id}/openehr/v1/`, the multi-tenant layout this repository's server uses. The root must be an absolute `http` or `https` URI without user info, query or fragment, and a tenant id must be positive. `SingleTenant` refuses a root with a `tenant` path segment (in any case, escaped or not): pass the root above it to `ForTenant`. `HttpClient.BaseAddress` is ignored. The tenant-admin template routes are `{root}/tenant/{id}/admin/...`, beside the openEHR base, so only a `ForTenant` address can reach them (see [Template administration](#template-administration)).
 
 Every identifier is escaped as a single path segment. Empty, `.` and `..` segments are refused, because URI normalisation would otherwise silently address a different resource.
 
@@ -60,7 +60,7 @@ An undefined `Format` or `XmlNamespace` value throws `ArgumentOutOfRangeExceptio
 - RM reads (EHR, EHR_STATUS, VERSIONED_EHR_STATUS, revision histories, versions, COMPOSITION, VERSIONED_COMPOSITION, CONTRIBUTION) and writes with `OpenEhrReturn.Representation` send `Accept: application/xml, application/json;q=0.1`. A server that cannot write a type as XML may answer in JSON, and the client reads it.
 - Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`: an identifier answer is JSON.
 - The contribution commit body stays JSON. Its shape is the REST API's own, with no canonical XML form; the contribution's representation and `GetContributionAsync` follow `Format`.
-- System options, the template list, AQL, stored queries and error bodies are JSON in either format. Templates are XML in either format.
+- System options, the template list, item tags, template replace and delete responses, AQL, stored queries and error bodies are JSON in either format. Templates are XML in either format.
 
 XML 1.0 cannot carry every string JSON can: with `Xml`, an RM object holding a control character other than tab, line feed and carriage return, U+FFFE, U+FFFF or an unpaired surrogate makes those five writes throw `OpenEhrXmlException` before anything is sent, where JSON would send it.
 
@@ -94,6 +94,48 @@ OpenEhrResponse<OpenEhrResultSet> rows = await client.ExecuteStoredQueryAsync(
 - The server requires all three of `offset`, `fetch` and `query_parameters`, non-null, on POST. The client sends `offset` 0 when `Offset` is unset (the same as none) and `{}` when there are no parameters, but it cannot invent a `fetch`: a POST without `Fetch` throws `ArgumentException` before anything is sent. Use GET to leave paging to the server.
 - A name, version or pattern is checked only as a safe single path segment: not blank, not `.` or `..`, and escaped as one segment (`org.example::vitals` is `org.example%3A%3Avitals`). The server's name and version grammar is left to the server. As route safety, executing a query named `aql` (any case) with no `Version` throws `ArgumentException` before anything is sent: `query/aql` is the server's ad-hoc AQL endpoint, so the request would run ad-hoc AQL instead of the stored query. With a version, or under a namespace (`org.example::aql`), the route is unambiguous. The definition calls have no such route, so they send the name as given. The AQL for `StoreQueryAsync` must be nonblank and valid Unicode; it is sent as strict UTF-8, never with replacement characters, and a rejected query is not quoted in the exception.
 - `StoreQueryAsync` exposes the 200's `Location` as `OpenEhrResponse.Location`. `OpenEhrStoredQueryVersion.Name` and `Version` are read from it only when it, resolved against the request URI, has this client's own scheme, host and port, no query or fragment, and the path `{address}definition/query/{name}/{version}`, compared segment by segment after unescaping, with the name as requested and exactly one nonempty segment after it. Anything else, or no `Location`, leaves both `null` (the `Value` itself is never null); the raw `Location` is still there for the caller to judge.
+
+## Item tags
+
+The experimental ITS-REST item-tag routes tag a COMPOSITION or an EHR_STATUS. They are JSON only, in either `Format`: the client sends `Accept: application/json` and a JSON body whatever `OpenEhrClientOptions` says. The server answers 501 when its storage has no item tags.
+
+```csharp
+await client.SetCompositionTagsAsync(ehrId, versionedObjectUid,
+    [new OpenEhrItemTagUpdate("follow-up", value: "check BP", targetPath: "/content[1]/name/value")]);
+
+OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>> tags = await client.GetCompositionTagsAsync(ehrId, versionedObjectUid);
+await client.DeleteCompositionTagsAsync(ehrId, versionedObjectUid, "follow-up");
+```
+
+| Call | Request |
+| --- | --- |
+| `Get{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId)` | `GET ehr/{ehr_id}/{composition\|ehr_status}/{uid_based_id}/tags`: the target's tags, or an empty list. |
+| `Set{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId, tags, returnPreference?)` | `PUT` the same route with a JSON array of `{"key","value"?,"target_path"?}`. It replaces the target's whole list; an empty `tags` clears it. 204 by default (`Prefer: return=minimal`); with `OpenEhrReturn.Representation` the server answers 200 with the stored tags, in `OpenEhrWriteResponse.Representation`. |
+| `Delete{Composition,EhrStatus}TagsAsync(ehrId, uidBasedId, key)` | `DELETE .../tags/{key}`: removes every tag with exactly that key, whatever its `target_path`, and answers 204. A key the target does not have is a 404. |
+| `ListEhrTagsAsync(ehrId, key?, value?, targetPath?)` | `GET ehr/{ehr_id}/tags[?tag_key=&tag_value=&tag_target_path=]`: the EHR's tags across targets. The filters are exact matches and combine; a null filter is not sent. |
+
+- `uidBasedId` is a versioned object uid or a version uid, and the two address separate tag lists. A tag set on the versioned object is not on a version.
+- The server defines no `If-Match` or commit headers for tags, so the client sends none.
+- An `OpenEhrItemTag` has `Key`, `Value` and `TargetPath` (null when absent or `null`), and `Target` and `OwnerId`, which are `OpenEhrObjectReference` values (`Id`, `IdType`, `Type`, `Namespace`): `Target.IdType` is `HIER_OBJECT_ID` for a versioned object and `OBJECT_VERSION_ID` for a version, and `OwnerId` is the EHR. `key`, `target` and `owner_id`, and every member of a reference, are required: a body missing one, or not an array, makes the whole response `UnreadableBody`. A tag list is read only from a JSON media type.
+- A `OpenEhrItemTagUpdate` is the spec's `UPDATE_ITEM_TAG`: `Key`, and an optional `Value` and `TargetPath` that are left out of the body when null, because the server refuses a `null`. The server owns the key and value rules, including the limit of 100 tags per target, duplicate keys and `target_path` syntax; the client checks only that every string is valid Unicode (an unpaired surrogate would otherwise be sent as U+FFFD, a different tag) and that `Key` is not null. The text is not quoted in the exception.
+- `OpenEhrReturn.Identifier` is refused with `ArgumentException` before anything is sent: the server defines no identifier for tags and falls back to 204, so the preference would promise something the response cannot hold.
+- A 204 is the only success of `Delete...` and of a minimal `Set...`. A 200 with a body to a `Set...` is read as the stored tags whatever the preference, as with other writes; an unlisted 2xx is `UnexpectedStatus`.
+- The `ehrId`, `uidBasedId` and `key` are each one escaped path segment: empty, `.` and `..` are refused before anything is sent. The server cannot address, with `DELETE`, a key that contains `/` or a literal `%2F` (routing keeps an encoded slash encoded, so it answers 400): the client sends such a key as given and the server decides. Use `Set...` with the remaining tags to remove it.
+
+## Template administration
+
+`ReplaceTemplateAsync(templateId, templateXml)` and `DeleteTemplateAsync(templateId)` are Ignixa extensions, not openEHR ITS-REST routes, for managing the templates of one tenant:
+
+| Call | Request |
+| --- | --- |
+| `ReplaceTemplateAsync(templateId, templateXml)` | `PUT {root}/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}`, body the OPT as `application/xml`, `Accept: application/json`. The OPT must be valid and name `templateId`; the server answers 200 with the template's `OpenEhrTemplateMetadata`. Identical XML is a no-op; replacing a template that stored compositions use, or that FHIR Connect needs, is a 409. |
+| `DeleteTemplateAsync(templateId)` | The same route with `DELETE`: no body. 200 with the deleted template's metadata; EHRs and compositions are not deleted. A template that stored compositions use is a 409. |
+
+- **These are tenant-admin operations.** The server requires the `OpenEhrAdmin` policy as well as access to the tenant, and 401 and 403 are `Rejected` exceptions. The client only sends the caller's token, as for every call; it decides nothing about authorization.
+- The routes sit beside the openEHR base, under the tenant, so they need an address from `OpenEhrServiceAddress.ForTenant`, which builds the route from the same server root and tenant id. The server maps them tenant-qualified only, even in single-tenant mode, so a client made with `SingleTenant` throws `InvalidOperationException` before anything is sent.
+- `ReplaceTemplateAsync` checks the template as `UploadTemplateAsync` does: one well-formed XML document without a DTD, else `ArgumentException` without quoting it, before anything is sent. It is sent as UTF-8 bytes whatever the XML declaration says, whatever the `Format`.
+- Both read the response as JSON only, and a body with a missing field, or any other media type, is `UnreadableBody`. A 200 is the only success; a 204, a 201 or any other 2xx is `UnexpectedStatus`. The error statuses the server uses (400, 404, 406, 409, 413, 415, 501) are `Rejected` with the server's message.
+- The template id is one escaped path segment: empty, `.` and `..` are refused before anything is sent. The server's length and character rules are left to it.
 
 ## Errors
 

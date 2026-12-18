@@ -18,6 +18,9 @@ internal static class RestJson
     public static JsonElement Array(JsonElement element, string what)
         => element.ValueKind == JsonValueKind.Array ? element : throw new JsonException($"Expected {what} to be a JSON array.");
 
+    public static JsonElement Property(JsonElement obj, string name)
+        => obj.TryGetProperty(name, out JsonElement value) ? value : throw new JsonException($"Required property '{name}' is missing.");
+
     public static string RequiredString(JsonElement obj, string name)
         => OptionalString(obj, name) ?? throw new JsonException($"Required property '{name}' is missing.");
 

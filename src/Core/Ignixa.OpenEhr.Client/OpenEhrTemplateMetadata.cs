@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Ignixa.OpenEhr.Client;
 
-/// <summary>One entry of the ADL 1.4 template list.</summary>
+/// <summary>One ADL 1.4 template: an entry of the template list, or what a tenant-admin replace or delete answers with.</summary>
 public sealed class OpenEhrTemplateMetadata
 {
     private OpenEhrTemplateMetadata(JsonElement obj)
@@ -28,6 +28,12 @@ public sealed class OpenEhrTemplateMetadata
 
     /// <summary>The ISO 8601 timestamp exactly as the server sent it.</summary>
     public string CreatedTimestamp { get; }
+
+    internal static OpenEhrTemplateMetadata Parse(byte[] utf8Json)
+    {
+        using JsonDocument document = JsonDocument.Parse(utf8Json);
+        return new OpenEhrTemplateMetadata(RestJson.Object(document.RootElement, "a template entry"));
+    }
 
     internal static IReadOnlyList<OpenEhrTemplateMetadata> ParseList(byte[] utf8Json)
     {

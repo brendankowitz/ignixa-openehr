@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
 /// A typed client for the openEHR REST API 1.1: system options, ADL 1.4 templates, EHR, EHR_STATUS, compositions,
-/// contributions, ad-hoc AQL and stored queries.
+/// contributions, item tags, ad-hoc AQL and stored queries.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -84,16 +84,9 @@ public sealed class OpenEhrClient(
     /// </summary>
     public Task<OpenEhrWriteResponse<string>> UploadTemplateAsync(string templateXml, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(templateXml);
-
-        // Checked before anything is sent; the parser's message is not kept because it quotes the template.
-        if (!XmlText.IsWellFormedDocument(templateXml))
-        {
-            throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
-        }
-
+        ByteArrayContent content = TemplateContent(templateXml);
         HttpRequestMessage request = WriteRequest(HttpMethod.Post, "definition/template/adl1.4", returnPreference, returnPreference == OpenEhrReturn.Representation ? Xml : Json);
-        request.Content = Content(Encoding.UTF8.GetBytes(templateXml), Xml);
+        request.Content = content;
         return SendAsync(request, Created, ReadTemplateWrite, cancellationToken);
     }
 
@@ -109,6 +102,42 @@ public sealed class OpenEhrClient(
             (metadata, body, contentType) => new OpenEhrResponse<string>(metadata, XmlText.Read(body, contentType)),
             cancellationToken);
 
+    /// <summary>
+    /// <c>PUT /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}</c>: replaces an existing template with
+    /// <paramref name="templateXml"/>, sent as <c>application/xml</c>. The server answers 200 with the template's metadata; the
+    /// OPT must be valid and name <paramref name="templateId"/>, and replacing a template that stored compositions use is a 409
+    /// unless the XML is identical.
+    /// </summary>
+    /// <remarks>
+    /// A tenant-admin operation: the server asks for the admin role as well as tenant access, and the client sends only the
+    /// caller's token. The route is tenant-qualified, so the client needs an address made with
+    /// <see cref="OpenEhrServiceAddress.ForTenant"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="templateId"/> is empty, <c>.</c> or <c>..</c>, or <paramref name="templateXml"/> is not one well-formed
+    /// XML document without a DTD. Nothing is sent.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<OpenEhrTemplateMetadata>> ReplaceTemplateAsync(string templateId, string templateXml, CancellationToken cancellationToken = default)
+    {
+        string segment = Segment(templateId, nameof(templateId));
+        ByteArrayContent content = TemplateContent(templateXml);
+        HttpRequestMessage request = TemplateAdminRequest(HttpMethod.Put, segment);
+        request.Content = content;
+        return ReadAsync(request, Ok, OpenEhrTemplateMetadata.Parse, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>DELETE /tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}</c>: deletes a template and answers 200 with its
+    /// metadata. EHRs, compositions and their histories are not deleted; a template that stored compositions use is a 409.
+    /// </summary>
+    /// <remarks>See <see cref="ReplaceTemplateAsync"/> for the tenant-admin and address requirements.</remarks>
+    /// <exception cref="ArgumentException"><paramref name="templateId"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    /// <exception cref="InvalidOperationException">The address was made with <see cref="OpenEhrServiceAddress.SingleTenant"/>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse<OpenEhrTemplateMetadata>> DeleteTemplateAsync(string templateId, CancellationToken cancellationToken = default)
+        => ReadAsync(TemplateAdminRequest(HttpMethod.Delete, Segment(templateId, nameof(templateId))), Ok, OpenEhrTemplateMetadata.Parse, cancellationToken);
+
+    /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
     /// <summary><c>POST /ehr</c>: creates an EHR, with the server's default EHR_STATUS when <paramref name="ehrStatus"/> is null.</summary>
     /// <exception cref="OpenEhrXmlException">
     /// With <see cref="OpenEhrContentFormat.Xml"/>, <paramref name="ehrStatus"/> cannot be written as canonical XML, for example
@@ -367,6 +396,126 @@ public sealed class OpenEhrClient(
         return ReadAsync(Request(HttpMethod.Get, request.ToPath() + request.ToQueryString(), Json), Ok, OpenEhrResultSet.Parse, cancellationToken);
     }
 
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/tags[?tag_key=&amp;tag_value=&amp;tag_target_path=]</c>: the EHR's item tags across every target. The filters
+    /// are exact matches and combine; one that is null is not sent.
+    /// </summary>
+    /// <remarks>
+    /// Item tags are JSON only, in either <see cref="OpenEhrContentFormat"/>. The server answers 501 when its storage has no item tags.
+    /// </remarks>
+    public Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> ListEhrTagsAsync(string ehrId, string? key = null, string? value = null, string? targetPath = null, CancellationToken cancellationToken = default)
+        => ReadAsync(Request(HttpMethod.Get, EhrPath(ehrId) + "/tags" + TagFilters(key, value, targetPath), Json), Ok, OpenEhrItemTag.ParseList, cancellationToken);
+
+    /// <summary>
+    /// <c>GET /ehr/{ehr_id}/composition/{uid_based_id}/tags</c>: the tags on a composition. A versioned object uid and a version
+    /// uid address separate lists; a composition with no tags has an empty one.
+    /// </summary>
+    public Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> GetCompositionTagsAsync(string ehrId, string uidBasedId, CancellationToken cancellationToken = default)
+        => GetTagsAsync("composition", ehrId, uidBasedId, cancellationToken);
+
+    /// <summary>
+    /// <c>PUT /ehr/{ehr_id}/composition/{uid_based_id}/tags</c>: replaces the whole list of tags on a composition; an empty
+    /// <paramref name="tags"/> clears it. No <c>If-Match</c> is sent: the server defines none for tags. The server answers 204, or
+    /// with <see cref="OpenEhrReturn.Representation"/> 200 with the stored tags as <see cref="OpenEhrWriteResponse{T}.Representation"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tags"/> holds a null element or a string that is not valid Unicode, or <paramref name="returnPreference"/> is
+    /// <see cref="OpenEhrReturn.Identifier"/>, which the server does not define for tags. Nothing is sent.
+    /// </exception>
+    public Task<OpenEhrWriteResponse<IReadOnlyList<OpenEhrItemTag>>> SetCompositionTagsAsync(string ehrId, string uidBasedId, IReadOnlyList<OpenEhrItemTagUpdate> tags, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+        => SetTagsAsync("composition", ehrId, uidBasedId, tags, returnPreference, cancellationToken);
+
+    /// <summary>
+    /// <c>DELETE /ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}</c>: removes every tag with exactly this key from the composition,
+    /// whatever its target path, and answers 204. The server answers 404 when there is none, and refuses with 400 a key that holds
+    /// a <c>/</c> or a literal <c>%2F</c>, which a path segment cannot carry; <see cref="SetCompositionTagsAsync"/> can still remove those.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse> DeleteCompositionTagsAsync(string ehrId, string uidBasedId, string key, CancellationToken cancellationToken = default)
+        => DeleteTagsAsync("composition", ehrId, uidBasedId, key, cancellationToken);
+
+    /// <summary><c>GET /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags</c>: the tags on an EHR_STATUS; see <see cref="GetCompositionTagsAsync"/>.</summary>
+    public Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> GetEhrStatusTagsAsync(string ehrId, string uidBasedId, CancellationToken cancellationToken = default)
+        => GetTagsAsync("ehr_status", ehrId, uidBasedId, cancellationToken);
+
+    /// <summary><c>PUT /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags</c>: replaces the whole list of tags on an EHR_STATUS; see <see cref="SetCompositionTagsAsync"/>.</summary>
+    /// <exception cref="ArgumentException">See <see cref="SetCompositionTagsAsync"/>.</exception>
+    public Task<OpenEhrWriteResponse<IReadOnlyList<OpenEhrItemTag>>> SetEhrStatusTagsAsync(string ehrId, string uidBasedId, IReadOnlyList<OpenEhrItemTagUpdate> tags, OpenEhrReturn returnPreference = OpenEhrReturn.Minimal, CancellationToken cancellationToken = default)
+        => SetTagsAsync("ehr_status", ehrId, uidBasedId, tags, returnPreference, cancellationToken);
+
+    /// <summary><c>DELETE /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}</c>: removes every tag with exactly this key from the EHR_STATUS; see <see cref="DeleteCompositionTagsAsync"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is empty, <c>.</c> or <c>..</c>. Nothing is sent.</exception>
+    public Task<OpenEhrResponse> DeleteEhrStatusTagsAsync(string ehrId, string uidBasedId, string key, CancellationToken cancellationToken = default)
+        => DeleteTagsAsync("ehr_status", ehrId, uidBasedId, key, cancellationToken);
+
+    private Task<OpenEhrResponse<IReadOnlyList<OpenEhrItemTag>>> GetTagsAsync(string target, string ehrId, string uidBasedId, CancellationToken cancellationToken)
+        => ReadAsync(Request(HttpMethod.Get, TagsPath(target, ehrId, uidBasedId), Json), Ok, OpenEhrItemTag.ParseList, cancellationToken);
+
+    // The Accept is JSON in either format: the tag routes have no XML form. It is only checked for return=representation.
+    private Task<OpenEhrWriteResponse<IReadOnlyList<OpenEhrItemTag>>> SetTagsAsync(string target, string ehrId, string uidBasedId, IReadOnlyList<OpenEhrItemTagUpdate> tags, OpenEhrReturn returnPreference, CancellationToken cancellationToken)
+    {
+        string path = TagsPath(target, ehrId, uidBasedId);
+        ArgumentNullException.ThrowIfNull(tags);
+        if (tags.Contains(null!))
+        {
+            throw new ArgumentException("The tags cannot hold a null element.", nameof(tags));
+        }
+
+        if (returnPreference == OpenEhrReturn.Identifier)
+        {
+            throw new ArgumentException("The server defines no identifier for item tags; use Minimal or Representation.", nameof(returnPreference));
+        }
+
+        ByteArrayContent content = JsonContent(writer =>
+        {
+            writer.WriteStartArray();
+            foreach (OpenEhrItemTagUpdate tag in tags)
+            {
+                tag.WriteTo(writer);
+            }
+
+            writer.WriteEndArray();
+        });
+        HttpRequestMessage request = WriteRequest(HttpMethod.Put, path, returnPreference, Json);
+        request.Content = content;
+        return SendAsync(request, OkOrNoContent, ReadTagsWrite, cancellationToken);
+    }
+
+    private Task<OpenEhrResponse> DeleteTagsAsync(string target, string ehrId, string uidBasedId, string key, CancellationToken cancellationToken)
+        => SendAsync(
+            Request(HttpMethod.Delete, TagsPath(target, ehrId, uidBasedId) + "/" + Segment(key, nameof(key)), Json),
+            NoContent,
+            (metadata, _, _) => metadata,
+            cancellationToken);
+
+    private static string TagsPath(string target, string ehrId, string uidBasedId)
+        => EhrPath(ehrId) + "/" + target + "/" + Segment(uidBasedId, nameof(uidBasedId)) + "/tags";
+
+    private static string TagFilters(string? key, string? value, string? targetPath)
+    {
+        List<string> filters = [];
+        if (key is not null)
+        {
+            filters.Add("tag_key=" + Uri.EscapeDataString(key));
+        }
+
+        if (value is not null)
+        {
+            filters.Add("tag_value=" + Uri.EscapeDataString(value));
+        }
+
+        if (targetPath is not null)
+        {
+            filters.Add("tag_target_path=" + Uri.EscapeDataString(targetPath));
+        }
+
+        return filters.Count == 0 ? string.Empty : "?" + string.Join('&', filters);
+    }
+
+    // A tag write answers 204, or 200 with the stored tags under return=representation.
+    private static OpenEhrWriteResponse<IReadOnlyList<OpenEhrItemTag>> ReadTagsWrite(OpenEhrResponse metadata, byte[] body, MediaTypeHeaderValue? contentType)
+        => new(metadata, body.Length == 0 ? null : ResponseBody.ReadJson(body, contentType, OpenEhrItemTag.ParseList), null);
+
     private static void EhrIdHeader(HttpRequestMessage request, string? ehrId)
     {
         if (ehrId is not null)
@@ -426,6 +575,18 @@ public sealed class OpenEhrClient(
         var content = new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
         return content;
+    }
+
+    // Checked before anything is sent; the parser's message is not kept because it quotes the template.
+    private static ByteArrayContent TemplateContent(string templateXml)
+    {
+        ArgumentNullException.ThrowIfNull(templateXml);
+        if (!XmlText.IsWellFormedDocument(templateXml))
+        {
+            throw new ArgumentException("The template is not a well-formed XML document without a DTD.", nameof(templateXml));
+        }
+
+        return Content(Encoding.UTF8.GetBytes(templateXml), Xml);
     }
 
     // Template uploads answer with nothing, {"template_id": "..."} or the stored template as XML.
@@ -493,10 +654,21 @@ public sealed class OpenEhrClient(
         => SendAsync(request, expected, (metadata, body, contentType) => new OpenEhrResponse<T>(metadata, ResponseBody.ReadJson(body, contentType, parse)), cancellationToken);
 
     private HttpRequestMessage Request(HttpMethod method, string relativePathAndQuery, string accept)
+        => Request(method, _address.BaseUri, relativePathAndQuery, accept);
+
+    // The tenant-admin routes sit beside the openEHR base, so they have their own.
+    private HttpRequestMessage TemplateAdminRequest(HttpMethod method, string escapedTemplateId)
+        => Request(
+            method,
+            _address.TemplateAdminBaseUri ?? throw new InvalidOperationException("Template replace and delete are tenant-qualified admin operations: create the address with OpenEhrServiceAddress.ForTenant."),
+            escapedTemplateId,
+            Json);
+
+    private static HttpRequestMessage Request(HttpMethod method, Uri baseUri, string relativePathAndQuery, string accept)
     {
         // The base URI is absolute and ends in '/', and every relative part is escaped, so concatenation is exact;
         // HttpClient.BaseAddress is never consulted. Accept is one of this class's constants, sent exactly as written.
-        var request = new HttpRequestMessage(method, new Uri(_address.BaseUri.AbsoluteUri + relativePathAndQuery));
+        var request = new HttpRequestMessage(method, new Uri(baseUri.AbsoluteUri + relativePathAndQuery));
         request.Headers.TryAddWithoutValidation("Accept", accept);
         return request;
     }
