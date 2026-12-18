@@ -389,14 +389,21 @@ Server store may implement the capability:
 - the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
   `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
 - the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
-  the FOLDER create under the per-EHR serialisation the commit already takes, a key violation (or a check under the
-  same lock) answering `CommitResult.DirectoryAlreadyExists` with nothing applied, ahead of the object-uid uniqueness
-  (`VersionedObjectAlreadyExists`), so a create reusing the directory's uid answers it too; `GetDirectoryUidAsync` reads it; a
+  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
+  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
+  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
+  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
+  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
+  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
+  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
+  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
+  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
+  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
   logical delete leaves it; a physical delete must remove it with the directory's versions and contributions in one
   transaction, and a physical delete of the EHR must remove the EHR's row in the same transaction (else an EHR created
   again with the same id inherits a dangling link);
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin the serialisation.
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
 
 <a id="template-lifecycle"></a>
 
