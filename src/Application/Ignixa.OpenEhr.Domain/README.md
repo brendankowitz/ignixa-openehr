@@ -112,8 +112,11 @@ every other EHR's data.
   `IsSourceTombstonedAsync` and `IsSourceVersionTombstonedAsync` match it for every version of the source.
 
 Pending and Failed receipts are neither candidates nor owners, and leave no version digest. A source ingested without a
-version id has no receipt (every receipt key names a version) and so no association: its provenance on the contribution stands for both, no version digest arises from it,
-and only the resource rule applies, as a Patient through a subject link. So, exactly: no resource digest is written while, at
+version id has no receipt (every receipt key names a version) and so no association: its provenance on the contribution
+stands for both, no version digest arises from it, and only the resource rule applies, through that ordinary
+versionless provenance (a candidate and an owner as above) as well as, for a Patient, through a subject link. A
+re-ingest of it, with or without a version id, is refused once the purge that removes its last owner writes the
+resource digest, and allowed while another owner survives. So, exactly: no resource digest is written while, at
 purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link of the source survives the purge; and
 none is ever removed, so an owner created later does not lift it. Surviving data without such an owner does not hold its
 source back: when one contribution under one receipt created two compositions and one is purged, the receipt goes with

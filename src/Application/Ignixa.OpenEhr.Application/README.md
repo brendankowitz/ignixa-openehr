@@ -510,8 +510,11 @@ No clinical content, no raw source identifier.
 
 Pending and Failed receipts are neither candidates nor owners and leave no version digest; a source ingested without a
 version id has no receipt, so only the resource rule applies to it: the store keeps its key with the committed
-contribution (`ContributionWrite.IngestedSource`, the *versionless provenance*), so a purge of that data finds it and a
-later re-ingest, with or without a version id, is refused. The guarantees, exactly: no resource digest is written
+contribution (`ContributionWrite.IngestedSource`, the *versionless provenance*), which makes the source a candidate of
+a purge that removes or trims that contribution and an owner while it survives. A re-ingest, with or without a version
+id, is refused once the purge that removes the source's last owner writes its resource digest; while another owner
+survives (another composition's provenance, a committed receipt, an association), no digest is written and a
+re-ingest is allowed. The guarantees, exactly: no resource digest is written
 while, at purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link
 of the source survives the purge, so erasing one EHR never stops ingestion of a source another EHR still
 holds through one of them. Surviving data without such an owner does not hold its source back: when one contribution
