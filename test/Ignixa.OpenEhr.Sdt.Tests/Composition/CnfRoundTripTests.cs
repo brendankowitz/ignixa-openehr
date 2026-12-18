@@ -16,47 +16,19 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Compositions;
 /// </summary>
 public partial class CnfRoundTripTests(ITestOutputHelper output)
 {
-    /// <summary>The 31 candidates, each paired with its OPT by template id (duplicate ids: the plain, not the variant, OPT).</summary>
+    /// <summary>
+    /// The 31 candidates of the committed manifest (<see cref="CnfManifest"/>), each with its OPT by template id
+    /// (duplicate ids: the primary, the first declaring OPT in path order; the variants are round-tripped separately).
+    /// </summary>
     public static readonly (string Composition, string Opt)[] Manifest =
-    [
-        ("compositions/CANONICAL_JSON/cardinality_of_section__full.json", "validation/cardinality_of_section.opt"),
-        ("compositions/CANONICAL_JSON/clinical_content_validation__full.json", "validation/clinical_content_validation.opt"),
-        ("compositions/CANONICAL_JSON/composition_evaluation_test__full.json", "validation/composition_evaluation_test.opt"),
-        ("compositions/CANONICAL_JSON/nested.en.v1__full.json", "nested/nested.opt"),
-        ("compositions/CANONICAL_JSON/nested.en.v1__full_without_links.json", "nested/nested.opt"),
-        ("compositions/CANONICAL_JSON/persistent_minimal.en.v1__full.json", "minimal_persistent/persistent_minimal.opt"),
-        ("compositions/CANONICAL_JSON/persistent_minimal.en.v1__full_without_links.json", "minimal_persistent/persistent_minimal.opt"),
-        ("compositions/valid/minimal_evaluation_1.composition.json", "minimal/minimal_evaluation.opt"),
-        ("data_load/minimal_action2_1.composition.json", "minimal/minimal_action_2.opt"),
-        ("data_load/minimal_action2_2.composition.json", "minimal/minimal_action_2.opt"),
-        ("data_load/minimal_action2_3.composition.json", "minimal/minimal_action_2.opt"),
-        ("query/all_types.composition.json", "all_types/Test_all_types.opt"),
-        ("query/all_types_v2.composition.json", "all_types/Test_all_types_v2.opt"),
-        ("query/minimal_action2_1.composition.json", "minimal/minimal_action_2.opt"),
-        ("query/minimal_action2_2.composition.json", "minimal/minimal_action_2.opt"),
-        ("query/minimal_action2_3.composition.json", "minimal/minimal_action_2.opt"),
-        ("query/minimal_admin_1.composition.json", "minimal/minimal_admin.opt"),
-        ("query/minimal_admin_2.composition.json", "minimal/minimal_admin.opt"),
-        ("query/minimal_admin_3.composition.json", "minimal/minimal_admin.opt"),
-        ("query/minimal_evaluation_1.composition.json", "minimal/minimal_evaluation.opt"),
-        ("query/minimal_evaluation_2.composition.json", "minimal/minimal_evaluation.opt"),
-        ("query/minimal_evaluation_3.composition.json", "minimal/minimal_evaluation.opt"),
-        ("query/minimal_evaluation_4.composition.json", "minimal/minimal_evaluation.opt"),
-        ("query/minimal_instruction_1.composition.json", "minimal/minimal_instruction.opt"),
-        ("query/minimal_instruction_2.composition.json", "minimal/minimal_instruction.opt"),
-        ("query/minimal_instruction_3.composition.json", "minimal/minimal_instruction.opt"),
-        ("query/minimal_instruction_4.composition.json", "minimal/minimal_instruction.opt"),
-        ("query/minimal_observation_1.composition.json", "minimal/minimal_observation.opt"),
-        ("query/minimal_observation_2.composition.json", "minimal/minimal_observation.opt"),
-        ("query/minimal_observation_3.composition.json", "minimal/minimal_observation.opt"),
-        ("query/minimal_observation_4.composition.json", "minimal/minimal_observation.opt"),
-    ];
+        [.. CnfManifest.Load().Candidates.Select(candidate => (CnfManifest.OutputName(candidate.Source), candidate.Opt))];
 
     /// <summary>The expected outcome per fixture and shape: <c>ok raw=N</c> (canonical equality with N fragments) or the exact refusal.</summary>
     public static TheoryData<string, string, string> Outcomes => new()
     {
         { "compositions/CANONICAL_JSON/cardinality_of_section__full.json", "ok raw=14", "ok raw=14" },
-        // The fixture's fourth entry has no legal template route (pinned in TemplateValidatorTests as a fixture defect, m1-12b).
+        // The fourth entry follows entries the template orders after it, and the root that owns the list is never a fragment;
+        // the sixth to eighth have node ids no template route has (fixture defects). See cnf-manifest.json and CnfManifestTests.
         { "compositions/CANONICAL_JSON/clinical_content_validation__full.json", "write unrepresentable /content[3]", "write unrepresentable /content[3]" },
         { "compositions/CANONICAL_JSON/composition_evaluation_test__full.json", "ok raw=40", "ok raw=40" },
         { "compositions/CANONICAL_JSON/nested.en.v1__full.json", "ok raw=5", "ok raw=5" },
