@@ -379,37 +379,32 @@ public sealed class ContributionXmlInputTests
             .ShouldBe("a]]>b\rc&<\"]]\t'\"&<\U00010000\nd");
     }
 
-    // A body in another encoding is read in that encoding, and each RM value staged as UTF-8, no longer than the body (and
-    // the re-rooted namespace declarations): one whose characters take more bytes in UTF-8 than the body has is refused.
+    // A body in another encoding XML readers support is read in that encoding, each RM value staged as UTF-8, and a value
+    // whose characters take more bytes in UTF-8 than the body has is read as it is: Latin-1's 'é' is two bytes in UTF-8
+    // for one, UTF-16's '中' three for two.
     [Theory]
-    [InlineData(10, HttpStatusCode.Created)]
-    [InlineData(100_000, HttpStatusCode.BadRequest)]
-    public async Task GivenALatin1Body_WhenPostedAsXml_ThenItIsReadUnlessAValueOutgrowsTheBodyInUtf8(int characters, HttpStatusCode status)
+    [InlineData("ISO-8859-1", '\u00E9')]
+    [InlineData("UTF-16", '\u4E2D')]
+    public async Task GivenABodyInAnEncodingThatGrowsInUtf8_WhenPostedAsXml_ThenItsValuesAreReadAsTheyAre(string encodingName, char character)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
         string ehrId = await ArrangeEhrAsync(client);
-        string description = new('\u00E9', characters);
+        Encoding encoding = Encoding.GetEncoding(encodingName);
+        string description = new(character, 100_000);
         string body = Contributions.Body(
             [Contributions.Create(Compositions.Evaluation)], Contributions.Audit("249", "Dr. Envelope", "the envelope", systemId: null));
-        string xml = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>"
+        string xml = $"<?xml version=\"1.0\" encoding=\"{encodingName}\"?>"
             + Contributions.Xml(body).Replace("the envelope", description, StringComparison.Ordinal);
-        using var content = new ByteArrayContent(Encoding.Latin1.GetBytes(xml));
+        using var content = new ByteArrayContent([.. encoding.GetPreamble(), .. encoding.GetBytes(xml)]);
         content.Headers.ContentType = new MediaTypeHeaderValue(Xml);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{Base}/ehr/{ehrId}/contribution") { Content = content };
         request.Headers.Add("Prefer", "return=representation");
 
         using HttpResponseMessage response = await client.SendAsync(request);
 
-        if (status == HttpStatusCode.BadRequest)
-        {
-            await ShouldBeInvalidAsync(response, NotCanonical);
-            _requests.OfType<CommitContributionCommand>().ShouldBeEmpty();
-            return;
-        }
-
         string created = await response.Content.ReadAsStringAsync();
-        response.StatusCode.ShouldBe(status, created);
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, created);
         using JsonDocument contribution = JsonDocument.Parse(created);
         contribution.RootElement.GetProperty("audit").GetProperty("description").GetProperty("value").GetString().ShouldBe(description);
     }

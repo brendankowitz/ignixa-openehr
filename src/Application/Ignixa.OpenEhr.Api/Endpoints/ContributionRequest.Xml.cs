@@ -65,11 +65,10 @@ internal sealed partial class ContributionRequest
     /// The first pass checks that it is well-formed XML within the RM reader's budgets (<see cref="OpenEhrXmlReaderOptions.Default"/>
     /// totals, and per element its depth and attribute count, mirrored here) and counts the root's <c>versions</c>, stopping
     /// at the first past the bound, which is then the answer (<c>versions has more than N items.</c>) whatever follows; the
-    /// second reads the envelope and the RM values in it, each staged in turn as a UTF-8 document no longer than the body
-    /// plus its root's namespace declarations (a body in another encoding can take more bytes in UTF-8). Any XML that is
-    /// not a canonical envelope, any RM value that <see cref="OpenEhrXml"/> refuses and an RM value past that length are
-    /// one fixed message that neither quotes nor locates the input. Otherwise the first problem in document order is the
-    /// answer.
+    /// second reads the envelope and the RM values in it, each staged in turn as a UTF-8 document no longer than twice the
+    /// body plus its root's namespace declarations. Any XML that is not a canonical envelope, any RM value that
+    /// <see cref="OpenEhrXml"/> refuses and an RM value past that length are one fixed message that neither quotes nor
+    /// locates the input. Otherwise the first problem in document order is the answer.
     /// </para>
     /// </remarks>
     public static OpenEhrResult<ContributionRequest> ParseXml(byte[] body, int maxVersions)
@@ -449,12 +448,13 @@ internal sealed partial class ContributionRequest
         // each xsi:type as the name it resolves to where the body declares its prefix (see TypeName); XML attributes in no
         // namespace, text and CDATA as the characters they hold. Nothing is written longer than the body writes it: markup
         // without prefixes, in-tag whitespace or namespace declarations; an escape only where the body must have a reference
-        // at least as long; an xsi:type no longer than its shortest QName; CDATA as it is. So for a UTF-8 body the document
-        // is no longer than the element's bytes plus the root's declarations, the cap; a body in another encoding can take
-        // more bytes in UTF-8, and a value past the cap is refused.
+        // at least as long; an xsi:type no longer than its shortest QName; CDATA as it is. So the document has no more
+        // characters than the element, and none takes more than twice the bytes in UTF-8 that it takes in an encoding the
+        // reader supports (UTF-8, UTF-16, UTF-32, ASCII, ISO-8859-1): the cap is twice the body's bytes plus the root's
+        // declarations, a ceiling the document only grows towards as it is written.
         private MemoryStream Value()
         {
-            Utf8Staging xml = new(bodyLength + (long)_rootDeclarations.Length);
+            Utf8Staging xml = new((2L * bodyLength) + _rootDeclarations.Length);
             int depth = reader.Depth;
             bool empty = StartElement(xml, isRoot: true);
             reader.Read();
@@ -658,8 +658,9 @@ internal sealed partial class ContributionRequest
         }
     }
 
-    // A re-rooted RM value in UTF-8, refused as not canonical once past its cap. The document grows to no more than the cap,
-    // so a value holds at most the cap (one and a half while it last grows) plus a buffer of 4 Ki characters and its bytes.
+    // A re-rooted RM value in UTF-8, refused as not canonical once past its cap. The document grows with what is written,
+    // doubling to no more than the cap, so a value holds less than twice the cap while it last grows (the old array and the
+    // new) plus a buffer of 4 Ki characters and its bytes.
     private sealed class Utf8Staging(long cap)
     {
         private const int BufferLength = 4096;

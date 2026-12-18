@@ -551,10 +551,12 @@ every element in that namespace, each attribute an element of its name, one `ver
   error below. The second pass reads the envelope and decodes its RM values, one at a time. Each value is staged as a
   UTF-8 document of its own: the envelope's namespace and XML Schema's declared once on its root, element names without
   prefixes, text and XML attribute values escaped only where the body must have used a reference at least as long, and
-  CDATA as it is. It is capped at the body's length plus those declarations, and the RM reader's document budget is the
-  staged length, so decoding a value holds at most about that cap (about one and a half times it while the staging buffer
-  last grows) beyond the buffered body. A UTF-8 or ASCII body never reaches the cap. A body in another declared encoding
-  whose value takes more bytes in UTF-8 than the body has (e.g. ISO-8859-1 text that is mostly accented) is refused.
+  CDATA as it is. It holds no more characters than the value has in the body, and no character takes more than twice its
+  bytes in UTF-8 in an encoding the reader supports (UTF-8, UTF-16, UTF-32, ASCII, ISO-8859-1), so the staging is capped
+  at twice the body's bytes plus those declarations, a ceiling no such body reaches. The staging buffer grows with what is
+  written (doubling, never past the cap), so a value about the body's size in UTF-8 takes about that much, and less than
+  twice the cap while the buffer last grows. The RM reader's document budget is the staged length, and its other
+  budgets refuse a value as before.
   An `xsi:type` must be a QName: an NCName, or two joined by one colon.
 - Anything that is not a canonical XML envelope is 400 with the fixed item
   `The request body is not canonical XML for a CONTRIBUTION.`, which neither quotes nor locates the input. This covers
