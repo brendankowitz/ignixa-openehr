@@ -156,7 +156,59 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         (await stores.Ingestion.GetReceiptAsync(Tenant1, whole, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, shared, CancellationToken.None)).ShouldBeNull();
         (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldBe(kept);
+
+        // The erased sources are tombstoned although no association named them; the untouched one is not.
+        purged.Tombstone.SourceKeys.Count.ShouldBe(2);
+        IPhysicalDelete purge = Purge(stores);
+        (await purge.IsSourceTombstonedAsync(Tenant1, whole.Resource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceTombstonedAsync(Tenant1, shared.Resource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceTombstonedAsync(Tenant1, untouched.Resource, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenASourceWhoseCommittedReceiptSurvivesInAnotherEhr_WhenItsLaterDataIsPurged_ThenTheSourceIsNotTombstoned()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds first = await CreateEhrAsync(stores, Tenant1);
+        EhrIds second = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        Guid firstComposition = Guid.NewGuid(), secondComposition = Guid.NewGuid();
+        SourceVersionKey version1 = TestWrites.SourceVersion("obs-1", "1");
+        SourceVersionKey version2 = TestWrites.SourceVersion("obs-1", "2");
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(first.EhrId, firstComposition, TestRm.At(1)), TestWrites.Ingestion(version1, first.EhrId, firstComposition));
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(second.EhrId, secondComposition, TestRm.At(2)), TestWrites.Ingestion(version2, second.EhrId, secondComposition));
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(second.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
+
         purged.Tombstone.SourceKeys.ShouldBeEmpty();
+        (await Purge(stores).IsSourceTombstonedAsync(Tenant1, version1.Resource, CancellationToken.None)).ShouldBeFalse();
+
+        // Once the first EHR, its last owner, is purged too, the source is tombstoned.
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(first.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone.SourceKeys.Count.ShouldBe(1);
+        (await Purge(stores).IsSourceTombstonedAsync(Tenant1, version1.Resource, CancellationToken.None)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GivenASourceWhoseAssociationPointsAtASurvivingComposition_WhenItsReceiptsContributionIsTrimmed_ThenTheSourceIsNotTombstoned()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        Guid target = Guid.NewGuid(), surviving = Guid.NewGuid();
+        SourceVersionKey source = TestWrites.SourceVersion("obs-1", "1");
+        await CommitAsync(
+            stores,
+            Tenant1,
+            TestWrites.Contribution(
+                ehr.EhrId,
+                TestRm.At(1),
+                [TestWrites.CreateCompositionVersion(target, TestRm.At(1)), TestWrites.CreateCompositionVersion(surviving, TestRm.At(1))]),
+            TestWrites.Ingestion(source, ehr.EhrId, surviving));
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, target))).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Counts.Receipts.ShouldBe(1);
+        purged.Tombstone.SourceKeys.ShouldBeEmpty();
+        (await stores.Ingestion.GetAssociationAsync(Tenant1, source.Resource, CancellationToken.None)).ShouldNotBeNull();
+        (await Purge(stores).IsSourceTombstonedAsync(Tenant1, source.Resource, CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]

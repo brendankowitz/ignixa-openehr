@@ -92,8 +92,11 @@ COMPOSITION version naming a template; and any data the store derives per versio
 table), in the same transaction. The EHR stays. An EHR purge removes every versioned object of the EHR (compositions,
 EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the directory link, the subject link
 (both directions) and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, and
-every other EHR's data. The tombstone keeps the digests of the source resources whose associations were removed, and for
-an EHR purge the EHR's FHIR Patient (`FhirPatientSource`) when its subject link is one.
+every other EHR's data. The tombstone keeps the digests of the source resources the purge erases: those whose associations or
+committed receipts it removes (associated or not) and, for an EHR purge, the EHR's FHIR Patient (`FhirPatientSource`)
+when its subject link is one. A source that keeps a surviving owner (an association or a committed receipt the purge does
+not remove: of another EHR, or of a surviving composition) is not erased and gets no digest, so an erasure never blocks
+ingestion for the data that survives; the purge that removes its last owner tombstones it.
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,

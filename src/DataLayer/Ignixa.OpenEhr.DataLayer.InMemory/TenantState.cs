@@ -647,7 +647,7 @@ internal sealed class TenantState
                 return new PurgeResult.LimitExceeded(plan.Counts);
             }
 
-            SourceKeyDigest[] digests = [.. SourceKeysOf(target, objects, sources).Select(key => digester.Digest(tenantId, key))];
+            SourceKeyDigest[] digests = [.. ErasedSources(target, objects, plan).Select(key => digester.Digest(tenantId, key))];
             var tombstone = new PurgeTombstone(
                 tenantId, target, PurgeTombstone.DeletionTimeOf(timeProvider.GetUtcNow()), audit, digests);
             ApplyPurge(target, plan, tombstone);
@@ -772,20 +772,40 @@ internal sealed class TenantState
         return new PurgePlan(objects, removed, trimmed, tagTargets, receipts, [.. sources], templateReferences, counts);
     }
 
-    // The source resources the tombstone keeps digests of: those associated into the target and, for an EHR, the FHIR
-    // Patient of every subject link its EHR_STATUS versions named.
-    private static IEnumerable<SourceResourceKey> SourceKeysOf(
-        PurgeTarget target, StoredVersionedObject[] objects, HashSet<SourceResourceKey> sources)
+    // The source resources the purge erases, whose digests its tombstone keeps: those whose associations it removes, those
+    // whose committed receipts it removes, and, for an EHR, the FHIR Patients of its subject links. A source that keeps a
+    // surviving owner (an association or a committed receipt the purge does not remove) is not erased: its digest would
+    // make ingestion refuse the source for the data that survives.
+    private IEnumerable<SourceResourceKey> ErasedSources(PurgeTarget target, StoredVersionedObject[] objects, PurgePlan plan)
     {
-        IEnumerable<SourceResourceKey> patients = target.IsEhr
+        HashSet<SourceResourceKey> removedAssociations = [.. plan.Associations];
+        HashSet<SourceVersionKey> removedReceipts = [.. plan.Receipts];
+        HashSet<SourceResourceKey> survivingOwners =
+        [
+            .. _associations.Keys.Where(key => !removedAssociations.Contains(key)),
+            .. _receipts.Values
+                .Where(receipt => receipt.State == ReceiptState.Committed && !removedReceipts.Contains(receipt.Key))
+                .Select(receipt => receipt.Key.Resource),
+        ];
+        IEnumerable<SourceResourceKey> committed = plan.Receipts
+            .Where(key => _receipts[key].State == ReceiptState.Committed)
+            .Select(key => key.Resource);
+        return plan.Associations
+            .Concat(committed)
+            .Concat(PatientSources(target, objects))
+            .Distinct()
+            .Where(key => !survivingOwners.Contains(key));
+    }
+
+    // For an EHR, the FHIR Patient of every subject link its EHR_STATUS versions named.
+    private static IEnumerable<SourceResourceKey> PatientSources(PurgeTarget target, StoredVersionedObject[] objects) =>
+        target.IsEhr
             ? objects
                 .Where(stored => stored.Kind == VersionedObjectKind.EhrStatus)
                 .SelectMany(stored => stored.Versions)
                 .Select(version => version.SubjectLink?.FhirPatientSource)
                 .OfType<SourceResourceKey>()
             : [];
-        return sources.Concat(patients).Distinct();
-    }
 
     // Nothing below can fail: the plan, the digests and the tombstone were produced before, and the reference counts it
     // lowers are those of versions it found stored.
