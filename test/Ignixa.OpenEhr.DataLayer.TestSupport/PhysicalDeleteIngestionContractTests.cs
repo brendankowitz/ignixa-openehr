@@ -366,6 +366,35 @@ public abstract partial class PhysicalDeleteContractTests
     }
 
     [Fact]
+    public async Task GivenASourceErasedUnderOneKeyAndAnotherRetainedKeyMissing_WhenItIsCheckedOrIngested_ThenEveryCheckFailsClosedEvenThoughItMatches()
+    {
+        // The source's digest is under the first key, which is still retained; the second key, under which another purge
+        // made its digests, is gone. A match under the first must not hide the missing second.
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        SourceVersionKey erased = TestWrites.SourceVersion("obs-1", "1");
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, first, TestRm.At(1)), TestWrites.Ingestion(erased, ehr.EhrId, first));
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, second, TestRm.At(2)), TestWrites.Ingestion(TestWrites.SourceVersion("obs-2", "1"), ehr.EhrId, second));
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, first))).ShouldBeOfType<PurgeResult.Purged>();
+        _keys.Rotate(TestPurgeKeyProvider.SecondKey);
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, second))).ShouldBeOfType<PurgeResult.Purged>();
+        _keys.Forget(TestPurgeKeyProvider.SecondKey.KeyId);
+        IPhysicalDelete purge = Purge(stores);
+        var again = Guid.NewGuid();
+        ContributionWrite write = TestWrites.CreateComposition(ehr.EhrId, again, TestRm.At(3));
+
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => purge.IsSourceTombstonedAsync(Tenant1, erased.Resource, CancellationToken.None));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => purge.IsSourceVersionTombstonedAsync(Tenant1, erased, CancellationToken.None));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write, TestWrites.Ingestion(erased, ehr.EhrId, again), CancellationToken.None));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(
+            () => stores.UnitOfWork.CommitAsync(Tenant1, write with { IngestedSource = erased.Resource }, null, CancellationToken.None));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => stores.Ingestion.RecordFailureAsync(Tenant1, erased, "refused", 3, CancellationToken.None));
+        await AssertNothingIngestedAsync(stores, ehr.EhrId, write, again, erased);
+    }
+
+    [Fact]
     public async Task GivenNoPurgeKeyAndNoTombstone_WhenSourcesAreIngested_ThenEveryIngestionWorksWithoutNeedingAKey()
     {
         _keys.Forget(TestPurgeKeyProvider.FirstKey.KeyId);

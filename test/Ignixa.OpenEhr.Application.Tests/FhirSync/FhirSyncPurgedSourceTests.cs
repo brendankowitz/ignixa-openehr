@@ -24,7 +24,13 @@ public sealed class FhirSyncPurgedSourceTests : IAsyncLifetime, IDisposable
     private static readonly PurgeAudit Audit = new("admin-7", PurgeReason.GdprErasure);
     private static readonly SubjectKey PatientOne = new(Base, "p1");
 
-    private readonly FhirSyncRunHarness _harness = new(new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey));
+    private readonly TestPurgeKeyProvider _keys = new(TestPurgeKeyProvider.FirstKey);
+    private readonly FhirSyncRunHarness _harness;
+
+    public FhirSyncPurgedSourceTests()
+    {
+        _harness = new FhirSyncRunHarness(_keys);
+    }
 
     public Task InitializeAsync() => _harness.BootstrapAsync();
 
@@ -112,6 +118,25 @@ public sealed class FhirSyncPurgedSourceTests : IAsyncLifetime, IDisposable
 
         (await _harness.Committer(ingestion: ingestion)
             .IsSupersededAsync(Tenant, new SourceVersionKey(Resource("bp-a"), "2"), Updated.AddMinutes(1), CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GivenASourceErasedUnderARetainedKeyWhileAnotherRetainedKeyIsMissing_WhenRun_ThenTheRunFailsClosedAndTheCheckpointStays()
+    {
+        CommitFhirView committed = await _harness.CommitAsync(Observation("bp-a", "1"));
+        await PurgeAsync(PurgeTarget.Composition(committed.EhrId, Guid.Parse(committed.VersionUid.ObjectIdPart)));
+        _keys.Rotate(TestPurgeKeyProvider.SecondKey);
+        CommitFhirView other = await _harness.CommitAsync(Observation("bp-z", "1"));
+        await PurgeAsync(PurgeTarget.Composition(other.EhrId, Guid.Parse(other.VersionUid.ObjectIdPart)));
+        _keys.Forget(TestPurgeKeyProvider.SecondKey.KeyId);
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-a", "2"))]);
+        _harness.ServePatient("p1");
+        DateTimeOffset? before = await _harness.Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None);
+
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => _harness.RunAsync());
+
+        (await _harness.Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None)).ShouldBe(before);
+        (await ReceiptAsync("bp-a", "2")).ShouldBeNull();
     }
 
     private static SourceResourceKey Resource(string id) => new(Base, "Observation", id);

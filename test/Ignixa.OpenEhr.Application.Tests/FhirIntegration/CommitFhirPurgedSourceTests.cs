@@ -33,7 +33,8 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
     private static readonly SourceResourceKey ResourceKey = new(SourceBaseUrl, "Observation", LogicalId);
     private static readonly PurgeAudit Audit = new("admin-7", PurgeReason.GdprErasure);
 
-    private readonly FhirIntegrationHarness _harness = new(purgeKeys: new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey));
+    private readonly TestPurgeKeyProvider _keys = new(TestPurgeKeyProvider.FirstKey);
+    private readonly FhirIntegrationHarness _harness;
     private readonly RecordingUnitOfWork _unitOfWork;
     private readonly InterleavingIngestionStore _ingestion;
     private readonly InterleavingSubjectLinkStore _subjectLinks;
@@ -41,6 +42,7 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
 
     public CommitFhirPurgedSourceTests()
     {
+        _harness = new FhirIntegrationHarness(purgeKeys: _keys);
         _unitOfWork = new RecordingUnitOfWork(_harness.Store);
         _ingestion = new InterleavingIngestionStore(_harness.Store);
         _subjectLinks = new InterleavingSubjectLinkStore(_harness.Store);
@@ -120,6 +122,23 @@ public sealed class CommitFhirPurgedSourceTests : IAsyncLifetime, IDisposable
 
         versionless.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
         versioned.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists(SourcePurged));
+        (await _harness.Store.GetReceiptAsync(Tenant, Receipt("2"), CancellationToken.None)).ShouldBeNull();
+        (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenASourceErasedUnderARetainedKeyWhileAnotherRetainedKeyIsMissing_WhenItIsCommittedAgain_ThenTheCommitFailsClosedWithNothingWritten()
+    {
+        // A server error (the Api answers 500), not the 409 a match under the first key alone would give.
+        CommitFhirView committed = (await HandleAsync(Body())).Value;
+        await PurgeCompositionAsync(committed.EhrId, ObjectUid(committed));
+        _keys.Rotate(TestPurgeKeyProvider.SecondKey);
+        CommitFhirView other = (await HandleAsync(Utf8(BloodPressureObservationWith("bp-other", "1", "Patient/" + Patient)))).Value;
+        await PurgeCompositionAsync(other.EhrId, ObjectUid(other));
+        _keys.Forget(TestPurgeKeyProvider.SecondKey.KeyId);
+
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(() => HandleAsync(Body()));
+
         (await _harness.Store.GetReceiptAsync(Tenant, Receipt("2"), CancellationToken.None)).ShouldBeNull();
         (await _harness.Store.GetAssociationAsync(Tenant, ResourceKey, CancellationToken.None)).ShouldBeNull();
     }

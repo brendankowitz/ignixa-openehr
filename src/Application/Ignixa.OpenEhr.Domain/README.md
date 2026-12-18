@@ -144,7 +144,8 @@ programmer-error checks made before any precondition and before every preconditi
 contribution without those markers (the REST API's) is never checked. `RecordFailureAsync` throws `SourcePurgedException`
 for an erased source version, recording nothing. Each check is an index lookup (one HMAC per digest kind per kept key id);
 with no digest kept it needs no key, and a kept key id the provider no longer has throws `PurgeKeyUnavailableException`,
-nothing applied.
+nothing applied, even when the source matches under another kept key id (every kept key id is digested before any
+answer, by the lookups too).
 
 Contract suite: `PhysicalDeleteContractTests` (the closure, the tombstone, idempotence, reserved ids, the refusals, tenant
 isolation, the ingestion enforcement (`PhysicalDeleteIngestionContractTests.cs`), and the races of a purge with a stale

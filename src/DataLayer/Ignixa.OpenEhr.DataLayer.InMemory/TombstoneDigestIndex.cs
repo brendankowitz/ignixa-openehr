@@ -35,21 +35,14 @@ internal sealed class TombstoneDigestIndex
     /// <summary>
     /// Gets a value indicating whether, under some key id the index holds, one of the HMACs <paramref name="hmacsUnder"/>
     /// makes for that key id is stored. With nothing stored it is false and <paramref name="hmacsUnder"/> is never called
-    /// (no key is needed); an exception it throws (a key id the provider no longer has) propagates.
+    /// (no key is needed). Otherwise it is called for every key id the index holds before anything is answered, so an
+    /// exception it throws for any of them (a key id the provider no longer has) propagates even when another key id
+    /// matches: a missing retained key always fails closed, never only when the lookup happens to reach it.
     /// </summary>
     public bool Matches(Func<string, IReadOnlyList<string>> hmacsUnder)
     {
-        foreach ((string keyId, TombstoneHmacSet hmacs) in _byKeyId)
-        {
-            foreach (string hmac in hmacsUnder(keyId))
-            {
-                if (hmacs.Contains(hmac))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        (TombstoneHmacSet Stored, IReadOnlyList<string> Probes)[] lookups =
+            [.. _byKeyId.Select(entry => (entry.Value, hmacsUnder(entry.Key)))];
+        return lookups.Any(lookup => lookup.Probes.Any(lookup.Stored.Contains));
     }
 }

@@ -548,7 +548,8 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 - **Keys.** With no tombstone digest in the tenant no key is needed, so a tenant that never purged ingests exactly as
   before, keys configured or not. With digests kept, each check makes one HMAC per digest kind per kept key id (index
   lookups, never a scan); a kept key id the provider no longer has throws `PurgeKeyUnavailableException` for every checked
-  write of the tenant (fail closed: the store cannot tell an erased source apart without it), nothing applied: `$commit`
+  write of the tenant (fail closed: the store cannot tell an erased source apart without it), even one whose source
+  matches under another kept key id (every kept key id is digested before any answer), nothing applied: `$commit`
   answers 500 and the sync run ends with the exception at that entry, its checkpoint unchanged.
 - **Purges under a running ingestion.** The FHIR committer plans again (within its attempts) when a purge removed an EHR,
   composition, association or receipt it read, so the replan meets the store's answer rather than an exception; see

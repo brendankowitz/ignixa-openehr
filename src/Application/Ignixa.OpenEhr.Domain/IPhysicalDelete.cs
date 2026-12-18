@@ -112,7 +112,8 @@ namespace Ignixa.OpenEhr.Domain;
 /// records nothing for an erased source version and throws <see cref="SourcePurgedException"/>. Each check is a lookup in
 /// the store's digest index (one HMAC per digest kind per kept key id), never a scan; with no tombstone kept in the tenant
 /// it needs no key, and with one kept under a key id the provider no longer has it throws
-/// <see cref="PurgeKeyUnavailableException"/> (fail closed), changing nothing.
+/// <see cref="PurgeKeyUnavailableException"/> (fail closed), changing nothing, even when the source matches under another
+/// key id: every kept key id is digested before any answer.
 /// </para>
 /// </remarks>
 public interface IPhysicalDelete : IOpenEhrUnitOfWork
@@ -158,7 +159,7 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
     /// <exception cref="PurgeKeyUnavailableException">
-    /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed.
+    /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed, whatever another key id matches.
     /// </exception>
     Task<bool> IsSourceTombstonedAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken);
 
@@ -172,7 +173,7 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
     /// <exception cref="PurgeKeyUnavailableException">
-    /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed.
+    /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed, whatever another key id matches.
     /// </exception>
     Task<bool> IsSourceVersionTombstonedAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken);
 }
