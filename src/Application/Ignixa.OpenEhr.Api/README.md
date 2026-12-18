@@ -493,8 +493,11 @@ representation"; the EHR, EHR_STATUS, COMPOSITION and CONTRIBUTION pages at spec
   update's representation), VERSIONED_EHR_STATUS, VERSIONED_COMPOSITION, REVISION_HISTORY, the ORIGINAL_VERSIONs, and the
   CONTRIBUTION (read, and a commit's representation). `Accept` selects the representation: without one, JSON;
   otherwise the media type with the highest `q`, then the one a more specific range matched (so `application/xml, */*`
-  is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. An `Accept` that allows neither (`text/xml`, the web
-  template media types, `application/*;q=0`) is 406 `The requested media type is not supported; this resource
+  is XML, while `application/xml;q=0.5, */*` is JSON), then JSON. A range with a malformed or repeated `q` is ignored
+  entirely; valid alternatives still apply. A weight is an unquoted RFC 9110 qvalue between 0 and 1, with at most
+  three fractional digits. A valid specific `q=0` still excludes its media type even if a wildcard allows it.
+  An `Accept` with no valid range allowing either type (`text/xml`, `application/*;q=0`, or just malformed weights)
+  is 406 `The requested media type is not supported; this resource
   produces application/json, application/xml.` JSON is `application/json; charset=utf-8` from `OpenEhrJson`; XML is
   `application/xml; charset=utf-8` from `OpenEhrXml` (UTF-8 with a declaration, no indentation, in the namespace
   `Api:CanonicalXmlNamespace` names; `V2` by default). `ETag`, `Last-Modified`, `Location` and `Preference-Applied` are

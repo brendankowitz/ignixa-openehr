@@ -191,6 +191,7 @@ public sealed class CanonicalXmlRepresentationTests
     [InlineData("application/xml;q=0.5, application/json", Json)]
     [InlineData("application/xml, */*", Xml)]
     [InlineData("application/xml, */*;q=0.1", Xml)]
+    [InlineData("application/xml;q=bogus, */*", Json)]
     [InlineData("application/xml;q=0.5, */*", Json)]
     [InlineData("application/xml;q=0, */*", Json)]
     [InlineData("application/json;q=0, */*", Xml)]
@@ -215,6 +216,9 @@ public sealed class CanonicalXmlRepresentationTests
     [Theory]
     [InlineData("text/plain")]
     [InlineData("application/json;q=0, application/xml;q=0")]
+    [InlineData("application/json;q=bogus")]
+    [InlineData("application/json;q=0.8;q=0.7, application/xml;q=1.001")]
+    [InlineData("application/xml;q=\"1\"")]
     [InlineData("application/*;q=0, text/*")]
     [InlineData("text/xml")]
     [InlineData(OpenEhrMediaTypes.WebTemplate)]
@@ -229,6 +233,7 @@ public sealed class CanonicalXmlRepresentationTests
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/ehr_status", null, Header("Accept", accept));
 
         (await response.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(NotAcceptable);
+        response.Headers.Vary.ShouldBe(["Accept"]);
     }
 
     [Fact]
