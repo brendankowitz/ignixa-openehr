@@ -10,7 +10,7 @@ using Ignixa.OpenEhr.Rm;
 namespace Ignixa.OpenEhr.DataLayer.TestSupport;
 
 /// <summary>
-/// Builders for the RM objects the storage tests commit: EHR_STATUS, COMPOSITION, audits and version uids. Every
+/// Builders for the RM objects the storage tests commit: EHR_STATUS, COMPOSITION, FOLDER, audits and version uids. Every
 /// <see cref="Composition"/> conforms to the operational template <see cref="TemplateOptXml"/> (<see cref="TemplateId"/>).
 /// </summary>
 public static class OpenEhrTestRm

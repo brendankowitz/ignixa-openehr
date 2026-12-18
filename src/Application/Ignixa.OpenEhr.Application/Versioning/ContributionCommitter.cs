@@ -32,9 +32,10 @@ internal sealed class ContributionCommitter
     /// </summary>
     public const string TemplateChangedMessage = "The composition's template changed while it was being committed; retry the request.";
 
-    private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
+    /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for <see cref="CommitResult.DirectoryAlreadyExists"/>.</summary>
+    public const string DirectoryAlreadyExistsMessage = "The EHR already has a directory.";
 
-    private const string AlreadyDeletedMessage = "The composition is already deleted.";
+    private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
 
     private const string LastVersionMessage = "The preceding version is the last version a versioned object can have; no version can follow it.";
 
@@ -87,7 +88,8 @@ internal sealed class ContributionCommitter
 
     /// <summary>
     /// Commits one planned version as a contribution whose audit is the version's own (a direct write without COMPOSITION
-    /// content: an EHR_STATUS update or a composition delete; a template-checked write goes through
+    /// content: an EHR_STATUS update, a composition delete, or a directory create, update or delete; a template-checked
+    /// write goes through
     /// <see cref="AttemptAsync"/>). <paramref name="systemId"/> is the tenant's, read once for the command.
     /// </summary>
     public async Task<OpenEhrResult<VersionView>> CommitVersionAsync(
@@ -205,15 +207,16 @@ internal sealed class ContributionCommitter
         IReadOnlyList<VersionPlan> plans,
         CancellationToken cancellationToken)
     {
+        ThrowIfFolderPlansCannotCommit(plans);
         OpenEhrResult<EhrRecord> ehr = await _reader.GetEhrAsync(tenantId, ehrId, cancellationToken);
         if (!ehr.IsSuccess)
         {
             return ehr.Problem;
         }
 
-        // is_modifiable governs everything in the EHR but its EHR_STATUS.
-        bool writesCompositions = plans.Any(p => p.Kind == VersionedObjectKind.Composition);
-        if (writesCompositions && !await IsModifiableAsync(tenantId, ehr.Value, cancellationToken))
+        // is_modifiable governs everything in the EHR but its EHR_STATUS, the directory included.
+        bool writesContent = plans.Any(p => p.Kind is VersionedObjectKind.Composition or VersionedObjectKind.Folder);
+        if (writesContent && !await IsModifiableAsync(tenantId, ehr.Value, cancellationToken))
         {
             return new OpenEhrProblem.NotModifiable(ehrId);
         }
@@ -253,6 +256,28 @@ internal sealed class ContributionCommitter
             ToAuditDetails(contributionAudit, stamp),
             stamp.Time,
             writes);
+    }
+
+    // Programmer errors, checked before anything is read: the directory handlers refuse a storage without the directory
+    // capability (501) and an EHR without a directory (404) before they commit, so a FOLDER plan reaches here only for a
+    // unit of work that can store it, and a FOLDER update or delete only with the directory it targets (a null target
+    // would otherwise be read as the EHR's EHR_STATUS).
+    private void ThrowIfFolderPlansCannotCommit(IReadOnlyList<VersionPlan> plans)
+    {
+        if (!plans.Any(plan => plan.Kind == VersionedObjectKind.Folder))
+        {
+            return;
+        }
+
+        if (_unitOfWork is not IFolderStore)
+        {
+            throw new InvalidOperationException("A FOLDER version was planned for a unit of work that does not store directories.");
+        }
+
+        if (plans.Any(plan => plan is { Kind: VersionedObjectKind.Folder, TargetUid: null } && plan.Operation != VersionOperation.Create))
+        {
+            throw new InvalidOperationException("A FOLDER update or delete was planned without the directory it targets.");
+        }
     }
 
     // A new EHR's first contribution: its EHR_STATUS version 1 and, for an ingestion, the composition it is created with.
@@ -302,12 +327,13 @@ internal sealed class ContributionCommitter
         CommitResult.Committed committed => committed.Contribution,
         CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
         CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
-        // Only a composition can be deleted; the handler's own check normally answers this first (see GetPrecedingAsync).
-        CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeletedMessage]),
+        // The handler's own check normally answers this first (see GetPrecedingAsync); CommitAsync names a deleted directory.
+        CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeleted(VersionedObjectKind.Composition)]),
         CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
         CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
         CommitResult.EhrNotFound missing => new OpenEhrProblem.EhrNotFound(missing.EhrId),
         CommitResult.EhrNotModifiable locked => new OpenEhrProblem.NotModifiable(locked.EhrId),
+        CommitResult.DirectoryAlreadyExists => new OpenEhrProblem.AlreadyExists(DirectoryAlreadyExistsMessage),
         CommitResult.EhrAlreadyExists => new OpenEhrProblem.AlreadyExists("The EHR id is already used in the tenant."),
         // The subject identifies a patient, so the message does not name it.
         CommitResult.SubjectAlreadyLinked => new OpenEhrProblem.AlreadyExists("The EHR_STATUS subject already has an EHR."),
@@ -320,12 +346,18 @@ internal sealed class ContributionCommitter
         _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
     };
 
+    // A stored deletion found by the store's atomic repeat of the checks: named by the kind of the version that met it.
     private async Task<OpenEhrResult<ContributionRecord>> CommitAsync(
         TenantId tenantId, ContributionWrite contribution, CancellationToken cancellationToken)
     {
         CommitResult result = await _unitOfWork.CommitAsync(tenantId, contribution, null, cancellationToken);
-        return Map(result);
+        return result is CommitResult.AlreadyDeleted deleted
+            ? new OpenEhrProblem.Invalid(
+                [AlreadyDeleted(contribution.Versions.First(v => v.VersionedObjectUid == deleted.VersionedObjectUid).Kind)])
+            : Map(result);
     }
+
+    private static string AlreadyDeleted(VersionedObjectKind kind) => $"The {VersionedObjectReader.Describe(kind)} is already deleted.";
 
     private async Task<bool> IsModifiableAsync(TenantId tenantId, EhrRecord ehr, CancellationToken cancellationToken)
     {
@@ -388,7 +420,7 @@ internal sealed class ContributionCommitter
 
         if (plan.Operation == VersionOperation.Delete && latest.IsDeleted)
         {
-            return new OpenEhrProblem.Invalid([AlreadyDeletedMessage]);
+            return new OpenEhrProblem.Invalid([AlreadyDeleted(plan.Kind)]);
         }
 
         // The preceding version is the latest, and the last trunk version an OBJECT_VERSION_ID can number: no version can

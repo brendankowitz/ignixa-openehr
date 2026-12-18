@@ -31,6 +31,7 @@ public sealed class GetItemTagsHandler(IEhrStore ehrs, IVersionedObjectStore ver
         }
 
         ArgumentNullException.ThrowIfNull(request.UidBasedId);
+        ItemTagRules.ThrowIfNotTaggable(request.Kind);
 
         OpenEhrResult<UidBasedTarget> uid = UidBasedTarget.Parse(request.UidBasedId);
         if (!uid.IsSuccess)

@@ -3,11 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Medino;
@@ -37,8 +39,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(35);
-        HandlerInterfaces().Count.ShouldBe(35);
+        requests.Length.ShouldBe(39);
+        HandlerInterfaces().Count.ShouldBe(39);
     }
 
     [Theory]
@@ -301,6 +303,40 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve<AqlGuardrails>().ShouldBeSameAs(container.Resolve<AqlGuardrails>());
+    }
+
+    [Fact]
+    public async Task GivenModules_WhenTheResolvedDirectoryHandlersRun_ThenTheDefaultBoundsAreSharedAndTheInMemoryStoreKeepsTheDirectory()
+    {
+        using IContainer container = BuildContainer();
+        var tenant = new TenantId(1);
+        DirectoryGuardrailOptions bounds = container.Resolve<DirectoryGuardrailOptions>();
+        EhrView ehr = (await container.Resolve<IRequestHandler<CreateEhrCommand, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new CreateEhrCommand(tenant, null, AuditInput.Empty), CancellationToken.None)).Value;
+
+        OpenEhrResult<VersionView> created = await container.Resolve<IRequestHandler<CreateDirectoryCommand, OpenEhrResult<VersionView>>>()
+            .HandleAsync(new CreateDirectoryCommand(tenant, ehr.EhrId, DataLayer.TestSupport.OpenEhrTestRm.Folder(), AuditInput.Empty), CancellationToken.None);
+        OpenEhrResult<DirectoryView> read = await container.Resolve<IRequestHandler<GetDirectoryQuery, OpenEhrResult<DirectoryView>>>()
+            .HandleAsync(new GetDirectoryQuery(tenant, ehr.EhrId, null, null, "episodes"), CancellationToken.None);
+
+        bounds.ShouldBeSameAs(container.Resolve<DirectoryGuardrailOptions>());
+        (bounds.MaxDepth, bounds.MaxItemsPerFolder, bounds.MaxFolders).ShouldBe((32, 1000, 1000));
+        read.Value.Version.Uid.Value.ShouldBe(created.Value.Uid.Value);
+        read.Value.Folder!.Name!.Value.ShouldBe("episodes");
+    }
+
+    [Fact]
+    public async Task GivenTheHostsOwnDirectoryBounds_WhenADirectoryOverThemIsCreated_ThenTheHostsBoundsApply()
+    {
+        using IContainer container = BuilderWith(new DirectoryGuardrailOptions { MaxFolders = 1 }).Build();
+        var tenant = new TenantId(1);
+        EhrView ehr = (await container.Resolve<IRequestHandler<CreateEhrCommand, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new CreateEhrCommand(tenant, null, AuditInput.Empty), CancellationToken.None)).Value;
+
+        OpenEhrResult<VersionView> created = await container.Resolve<IRequestHandler<CreateDirectoryCommand, OpenEhrResult<VersionView>>>()
+            .HandleAsync(new CreateDirectoryCommand(tenant, ehr.EhrId, DataLayer.TestSupport.OpenEhrTestRm.Folder(), AuditInput.Empty), CancellationToken.None);
+
+        created.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe(["/: The directory holds more than 1 folders."]);
     }
 
     // Registers the host's own options instance (of any options type the module registers only if the host did not).

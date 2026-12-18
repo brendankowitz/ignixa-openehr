@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Queries;
@@ -29,7 +30,7 @@ namespace Ignixa.OpenEhr.Application;
 /// The <see cref="AqlGuardrails"/> snapshot of the <see cref="AqlGuardrailOptions"/> (registered with defaults, all off,
 /// unless the host registered its own) is resolved when the container is built
 /// too, so a default <c>fetch</c> above the maximum fails <c>Build()</c> (with its <see cref="InvalidOperationException"/>).
-/// <see cref="TemplateUploadOptions"/> are registered with their defaults the same way.
+/// <see cref="TemplateUploadOptions"/> and <see cref="DirectoryGuardrailOptions"/> are registered with their defaults the same way.
 /// Likewise the selected <see cref="FhirIntegrationSettings"/> is resolved when the container is built, so malformed
 /// FHIR integration options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>, listing every
 /// failure, inside Autofac's exception). It also registers one empty <see cref="FhirConnectEngineRegistry"/>, which
@@ -73,6 +74,9 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<TemplateUploadOptions>()
             .SingleInstance()
             .IfNotRegistered(typeof(TemplateUploadOptions));
+        builder.RegisterType<DirectoryGuardrailOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(DirectoryGuardrailOptions));
         builder.RegisterInstance(TimeProvider.System)
             .As<TimeProvider>()
             .IfNotRegistered(typeof(TimeProvider));

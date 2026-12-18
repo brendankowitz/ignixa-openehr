@@ -40,6 +40,19 @@ internal static class ItemTagRules
     public static IItemTagStore? PortOf(IVersionedObjectStore versionedObjects) => versionedObjects as IItemTagStore;
 
     /// <summary>
+    /// Refuses a request kind the tag API does not tag: the routes name a composition or the EHR_STATUS, so any other kind
+    /// (a FOLDER included, the directory having no tag route) is a caller's programmer error.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="kind"/> is neither a composition nor an EHR_STATUS.</exception>
+    public static void ThrowIfNotTaggable(VersionedObjectKind kind)
+    {
+        if (kind is not (VersionedObjectKind.Composition or VersionedObjectKind.EhrStatus))
+        {
+            throw new ArgumentException("Only a composition or an EHR_STATUS is tagged.", nameof(kind));
+        }
+    }
+
+    /// <summary>
     /// Gets the stored target a <c>uid_based_id</c> names: the versioned object, or the version (its object id rebuilt in the
     /// canonical lower-case form the store keeps), or null when it names nothing the server can store (see
     /// <see cref="UidBasedTarget"/>, and a branch version, which is never stored).

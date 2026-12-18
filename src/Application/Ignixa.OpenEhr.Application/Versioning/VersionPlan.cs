@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -113,6 +114,51 @@ internal sealed record VersionPlan(
     }
 
     /// <summary>
+    /// Plans the create of an EHR's directory: <paramref name="folder"/> within <paramref name="rules"/>' bounds (checked
+    /// on the caller's object before it is copied), then the RM rules and the directory rules on the plan's copy, every
+    /// failure a content error. The server assigns the uid, as for a COMPOSITION create.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> NewFolder(Folder folder, AuditInput audit, DirectoryRules rules)
+    {
+        List<string> contentErrors = [];
+        Folder? data = ValidatedFolderCopy(folder, VersionOperation.Create, rules, contentErrors);
+        return Combine(null, [], contentErrors, VersionOperation.Create, audit, a => new VersionPlan(
+            VersionOperation.Create, VersionedObjectKind.Folder, null, null, data, a, KindFromRoute: true)).ToResult();
+    }
+
+    /// <summary>
+    /// Plans an update of the EHR's directory <paramref name="directoryUid"/> (null when the EHR has none, or does not
+    /// exist: the caller answers that once the request is valid, and never commits such a plan). The content's uid is
+    /// checked against the directory as a COMPOSITION's is against its object, and the content as for <see cref="NewFolder"/>.
+    /// A preceding version of another object is not an error here: the committer finds it stale.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> FolderUpdate(
+        Guid? directoryUid, ObjectVersionId precedingVersionUid, Folder folder, AuditInput audit, DirectoryRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        List<string> errors = [];
+        List<string> contentErrors = [];
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
+        AddError(errors, CheckDeclaredUid(folder, directoryUid));
+        Folder? data = ValidatedFolderCopy(folder, VersionOperation.Update, rules, contentErrors);
+        return Combine(directoryUid, errors, contentErrors, VersionOperation.Update, audit, a => new VersionPlan(
+            VersionOperation.Update, VersionedObjectKind.Folder, directoryUid, preceding, data, a, KindFromRoute: true)).ToResult();
+    }
+
+    /// <summary>
+    /// Plans the deletion of the EHR's directory <paramref name="directoryUid"/> (null as for <see cref="FolderUpdate"/>).
+    /// Unlike a composition delete, the target is the directory, not the object the preceding version names, so a
+    /// preceding version of another object is stale rather than not found.
+    /// </summary>
+    public static OpenEhrResult<VersionPlan> FolderDelete(Guid? directoryUid, ObjectVersionId precedingVersionUid, AuditInput audit)
+    {
+        List<string> errors = [];
+        PrecedingVersion? preceding = ReadPreceding(precedingVersionUid, errors, out _);
+        return Combine(directoryUid, errors, [], VersionOperation.Delete, audit, a => new VersionPlan(
+            VersionOperation.Delete, VersionedObjectKind.Folder, directoryUid, preceding, null, a, KindFromRoute: true)).ToResult();
+    }
+
+    /// <summary>
     /// Plans an update of the EHR's own EHR_STATUS through its route. <paramref name="statusUid"/> is the EHR's status
     /// (null when the EHR was not found): the declared uid is checked against it here, with the other request errors,
     /// so a uid that does not name the status is invalid input even when the content is also unprocessable.
@@ -191,7 +237,12 @@ internal sealed record VersionPlan(
             HierObjectId => HierObjectId.TryParse(uid.Value, out HierObjectId? hierId) && hierId.Extension is null ? hierId.Root : null,
             _ => null,
         };
-        string type = data is EhrStatus ? "EHR_STATUS" : "COMPOSITION";
+        string type = data switch
+        {
+            EhrStatus => "EHR_STATUS",
+            Folder => "FOLDER",
+            _ => "COMPOSITION",
+        };
         return UuidText.TryParse(objectId, out Guid named) && (target is null || named == target)
             ? null
             : $"{type}.uid does not name the versioned object being updated.";
@@ -266,6 +317,37 @@ internal sealed record VersionPlan(
 
         EhrStatusRules.Check(status, contentErrors);
         return ValidatedCopy(status, operation, contentErrors);
+    }
+
+    /// <summary>
+    /// The one path every directory write's content is validated through. The bounds are checked on the caller's object
+    /// first, before the copy serialises it, so an oversized or cyclic FOLDER is refused after a bounded walk; then the copy
+    /// is RM-validated, and only a copy the RM accepts is checked against the directory rules, so no rule is reported twice.
+    /// The errors are capped (<see cref="DirectoryRules.Capped"/>), since a FOLDER within the bounds can still hold a great
+    /// many items.
+    /// </summary>
+    private static Folder? ValidatedFolderCopy(Folder folder, VersionOperation operation, DirectoryRules rules, List<string> contentErrors)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(rules);
+        if (rules.CheckBounds(folder) is { } exceeded)
+        {
+            contentErrors.Add(exceeded);
+            return null;
+        }
+
+        List<string> found = [];
+        if (ValidatedCopy(folder, operation, found) is { } copy)
+        {
+            DirectoryRules.CheckStructure(copy, found);
+            if (found.Count == 0)
+            {
+                return copy;
+            }
+        }
+
+        contentErrors.AddRange(DirectoryRules.Capped(found));
+        return null;
     }
 
     // Omit the attribute, not the uid instance: a nested reference to that same instance must still be serialized.
