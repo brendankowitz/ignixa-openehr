@@ -1157,7 +1157,12 @@ parses client XML answers the client's errors itself (template upload: the Appli
   the contribution uid for a contribution commit, the new version uid otherwise (EHR_STATUS update, composition create
   and update).
 - A malformed `ehr_id`, versioned object uid, version uid or `contribution_uid` is 400, also on reads whose spec lists
-  only 200 and 404: it is a malformed request URL, which the spec's 400 covers.
+  only 200 and 404: it is a malformed request URL, which the spec's 400 covers. The one exception is the four versioned
+  EHR_STATUS reads, `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../versioned_ehr_status/revision_history`,
+  `.../versioned_ehr_status/version` and `.../versioned_ehr_status/version/{version_uid}`: their spec responses have
+  no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR is an EHR that was not found, 404 (conformance exception
+  NE-008). Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
+  among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
 - The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
   request headers are ignored. `/directory` is not mapped.
 - `POST /ehr/{ehr_id}/contribution`: a version's `signature` and non-empty `attestations` are refused (400) rather
