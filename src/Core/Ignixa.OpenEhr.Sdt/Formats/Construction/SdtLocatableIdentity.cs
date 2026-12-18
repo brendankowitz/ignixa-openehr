@@ -53,6 +53,20 @@ internal static class SdtLocatableIdentity
     }
 
     /// <summary>
+    /// True when explicit archetype details <paramref name="actual"/> keep the identity of a route whose derived details are
+    /// <paramref name="derived"/> (design section 6): the same archetype id; on the composition the template's id; below, a
+    /// declared template id agrees with the use site's, or, where the use site declares none, is the enclosing template's
+    /// (or absent). A route that derives none (not an archetype root) admits none. The RM version is free.
+    /// </summary>
+    public static bool KeepsIdentity(OperationalTemplate template, Archetyped actual, Archetyped? derived, bool isRoot)
+    {
+        string? templateId = actual.TemplateId?.Value;
+        return derived is not null
+            && actual.ArchetypeId?.Value == derived.ArchetypeId?.Value
+            && (isRoot ? templateId == template.TemplateId : templateId is null || templateId == (derived.TemplateId?.Value ?? template.TemplateId));
+    }
+
+    /// <summary>
     /// The name of a retained web template node's instance (design section 6: a selected listed or coded name, else the
     /// scoped term): the node's name in <paramref name="language"/>, else in the template's default language, coded
     /// <c>local</c> when a coded name constraint listed it. <see langword="null"/> when the node has no name, which the

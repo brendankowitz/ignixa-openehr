@@ -23,8 +23,10 @@ namespace Ignixa.OpenEhr.Sdt.Formats.Emission;
 /// identically on read (node id, derived name and archetype details, a reference-free entry subject), or carried by a
 /// typed fragment. Planning is post-order: when an object holds anything its fields cannot carry, everything it emitted
 /// is discarded and the nearest addressable owner (a retained non-root occurrence; never an element's value slot for
-/// the element itself, never the composition) is written as one fragment instead; where no owner can be, the write is
-/// refused <c>unrepresentable</c> at the innermost failing RM path. Output order is template order, then occurrence
+/// the element itself, never the composition) is written as one fragment instead, provided the fragment stays on the
+/// template's routes as reading requires (<see cref="SdtFragmentRoutes"/>); off the routes, or where no owner can be,
+/// the write is refused <c>unrepresentable</c> at the innermost failing RM path. Archetype details that change a node's
+/// identity are refused <c>template-mismatch</c>, never carried. Output order is template order, then occurrence
 /// index, then descriptor order. Call-local and not thread-safe.
 /// </summary>
 internal sealed class SdtEmitter
@@ -42,6 +44,8 @@ internal sealed class SdtEmitter
     private readonly string _language;
     private readonly List<SdtEmittedField> _fields = [];
     private readonly Dictionary<WebTemplateNode, Dictionary<WebTemplateNode, int>> _positions = new(ReferenceEqualityComparer.Instance);
+    private readonly SdtRouteMatch _match;
+    private readonly SdtFragmentRoutes _routes;
     private SdtRmPathNode? _failure;
 
     private SdtEmitter(WebTemplate template, string language, SdtLedger ledger)
@@ -51,6 +55,8 @@ internal sealed class SdtEmitter
         _ledger = ledger;
         _language = language;
         _scope = new SdtValueScope(ledger, language);
+        _match = new SdtRouteMatch(template, language, ledger);
+        _routes = new SdtFragmentRoutes(_match, _source, ledger);
     }
 
     /// <summary>Gets a value indicating whether the composer is written as <c>ctx/composer_self: true</c>.</summary>
@@ -163,23 +169,22 @@ internal sealed class SdtEmitter
         Archetyped? details = SdtLocatableIdentity.Details(_source, step);
         if (!Same(locatable.ArchetypeDetails, details))
         {
-            if (details is null || locatable.ArchetypeDetails is not { } actual || !KeepsIdentity(actual, details, step is null))
+            if (locatable.ArchetypeDetails is not { } actual)
             {
+                // Absent where the route derives details: only a fragment keeps the absence.
                 return Fail(_fields.Count, path.Then(ArchetypeDetails));
+            }
+
+            if (!SdtLocatableIdentity.KeepsIdentity(_source, actual, details, step is null))
+            {
+                // No field or fragment may change a node's identity (design section 6); reading refuses it in either.
+                throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal: null, path.Then(ArchetypeDetails).ToString());
             }
 
             Add(at.Then(ArchetypeDetails, true), "raw", SdtValueToken.Raw(actual));
         }
 
         return true;
-    }
-
-    /// <summary>The inverse of the read check of explicit archetype details (see <c>SdtMaterializer.CheckDetails</c>).</summary>
-    private bool KeepsIdentity(Archetyped actual, Archetyped derived, bool isRoot)
-    {
-        string? templateId = actual.TemplateId?.Value;
-        return actual.ArchetypeId?.Value == derived.ArchetypeId?.Value
-            && (isRoot ? templateId == _source.TemplateId : templateId is null || templateId == (derived.TemplateId?.Value ?? _source.TemplateId));
     }
 
     /// <summary>
@@ -220,10 +225,10 @@ internal sealed class SdtEmitter
                 // A primitive (an action archetype id string) has no registered type; only a value route can take it.
                 RmTypeRegistry.TryGetByClrType(element.GetType(), out RmTypeInfo? elementInfo);
 
-                (WebTemplateNode Node, int Step)[] fitting = [.. candidates.Where(route => Fits(route.Node.Route[route.Step], element, elementInfo))];
+                (WebTemplateNode Node, int Step)[] fitting = [.. candidates.Where(route => _match.Fits(route.Node.Route[route.Step], element, elementInfo))];
                 (WebTemplateNode Node, int Step)[] occurrences = [.. fitting.Where(route => route.Step == SdtRmPath.ObjectStep(route.Node))];
                 int key;
-                if (occurrences.Length == fitting.Length && Choose(occurrences, element, elementInfo) is { } node)
+                if (occurrences.Length == fitting.Length && _match.Choose(occurrences, element, elementInfo) is { } node)
                 {
                     key = Position(retained, node);
                     matches.Add(new Match(node, element, attribute, elementPath));
@@ -231,7 +236,7 @@ internal sealed class SdtEmitter
                 else if (occurrences.Length == 0 && fitting.Length > 0 && elementInfo is not null)
                 {
                     WebTemplateRouteStep step = fitting[0].Node.Route[fitting[0].Step];
-                    if (fitting.Any(route => !SameStep(route.Node.Route[route.Step], step)) || !levels.Add(step.UseSite ?? (object)step))
+                    if (fitting.Any(route => !SdtRouteMatch.SameStep(route.Node.Route[route.Step], step)) || !levels.Add(step.UseSite ?? (object)step))
                     {
                         return Fail(_fields.Count, elementPath);
                     }
@@ -364,10 +369,13 @@ internal sealed class SdtEmitter
                 return _fields.Count > mark || Presence(value, at) || Fail(mark, match.Path);
             }
 
-            // The smallest addressable fragment: this occurrence, as one complete object.
+            // The smallest addressable fragment: this occurrence, as one complete object, which must stay on the
+            // template's routes as reading requires; an ancestor's fragment would hold the same members, so off the
+            // routes the write is refused.
             SdtValueSlot? slot = SdtValueSlot.Of(match.Attribute, node.RmType);
             if (slot?.Logical is { } logical && SdtLogicalTypes.Conforms(value, logical, _ledger))
             {
+                _routes.Check(value, node, node.Route[SdtRmPath.ObjectStep(node)], match.Path, SdtIssueCodes.Unrepresentable, SdtIssueCodes.UnrepresentableMessage, ordinal: null);
                 _failure = null;
                 Add(at, "raw", SdtValueToken.Raw(value));
                 return true;
@@ -509,60 +517,6 @@ internal sealed class SdtEmitter
 
         return true;
     }
-
-    /// <summary>
-    /// True when <paramref name="element"/> can be the object a route step reaches: its node id is the step's predicate
-    /// (for a LOCATABLE) and it conforms to the step's RM type, its logical members included.
-    /// </summary>
-    private bool Fits(WebTemplateRouteStep step, object element, RmTypeInfo? info)
-    {
-        if (step.Predicate is { } predicate && (element is not Locatable locatable || locatable.ArchetypeNodeId != predicate))
-        {
-            return false;
-        }
-
-        if (info is null)
-        {
-            // A primitive fits only a step that is not a registered RM type (a STRING value).
-            return step.RmType is not { } primitive || !RmTypeRegistry.TryGet(primitive, out _);
-        }
-
-        return step.RmType is not { } type || (RmTypeRegistry.TryGet(type, out RmTypeInfo? declared) ? info.Conforms(declared.RmGenericName) && SdtLogicalTypes.Conforms(element, declared, _ledger) : info.Conforms(type));
-    }
-
-    /// <summary>
-    /// Chooses the node of an element several child nodes fit: the value choice of exactly its type, else the one whose
-    /// derived name is the element's name (same-id siblings told apart by name).
-    /// </summary>
-    private WebTemplateNode? Choose((WebTemplateNode Node, int Step)[] candidates, object element, RmTypeInfo? info)
-    {
-        if (candidates.Length == 1)
-        {
-            return candidates[0].Node;
-        }
-
-        if (candidates.Length == 0)
-        {
-            return null;
-        }
-
-        (WebTemplateNode Node, int Step)[] exact = [.. candidates.Where(route => route.Node.Route[route.Step].RmType == info?.RmName)];
-        if (exact.Length == 1)
-        {
-            return exact[0].Node;
-        }
-
-        if (element is Locatable { Name.Value: { } name })
-        {
-            (WebTemplateNode Node, int Step)[] named = [.. candidates.Where(route => SdtLocatableIdentity.NodeName(_template, route.Node, _language)?.Value == name)];
-            return named.Length == 1 ? named[0].Node : null;
-        }
-
-        return null;
-    }
-
-    private static bool SameStep(WebTemplateRouteStep left, WebTemplateRouteStep right) =>
-        ReferenceEquals(left, right) || (left.UseSite is not null && ReferenceEquals(left.UseSite, right.UseSite));
 
     private int Position(WebTemplateNode retained, WebTemplateNode node)
     {

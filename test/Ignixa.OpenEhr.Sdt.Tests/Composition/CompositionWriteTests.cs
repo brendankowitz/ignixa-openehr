@@ -84,19 +84,6 @@ public class CompositionWriteTests
         WriteRefusal(Observation, composition).ShouldBe(Issue("cycle", "Cyclic RM graph."));
     }
 
-    [Fact]
-    public void GivenAnElementTheTemplateDoesNotDefine_WhenWritten_ThenTheSmallestAddressableOwnerIsAFragment()
-    {
-        Rm.Composition composition = ObservationComposition;
-        Tree(composition).Items!.Add(new Element { ArchetypeNodeId = "at9999", Name = new DvText { Value = "Extra" }, Value = new DvText { Value = "x" } });
-
-        string flat = WriteFlat(Observation, composition);
-
-        Keys(flat).ShouldContain($"{Root}/minimal:0|raw");
-        Keys(flat).ShouldNotContain($"{Root}/minimal:0/text");
-        Canonical(ReadFlat(Observation, flat).Accepted()).ShouldBe(Canonical(composition));
-    }
-
     [Theory]
     [InlineData("name", false)]
     [InlineData("name", true)]

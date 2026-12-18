@@ -42,6 +42,7 @@ internal sealed class SdtMaterializer
     private readonly WebTemplate _template;
     private readonly OperationalTemplate _source;
     private readonly Dictionary<WebTemplateNode, bool> _discriminated = new(ReferenceEqualityComparer.Instance);
+    private readonly SdtFragmentRoutes _routes;
 
     private SdtMaterializer(SdtStagedDocument document, SdtContextPlan plan, SdtLedger ledger)
     {
@@ -51,6 +52,7 @@ internal sealed class SdtMaterializer
         _template = document.Template;
         _source = document.Template.Source!;
         _scope = new SdtValueScope(ledger, plan.Language) { References = plan.References, Terminology = plan.Terminology };
+        _routes = new SdtFragmentRoutes(new SdtRouteMatch(_template, plan.Language, ledger), _source, ledger);
     }
 
     /// <summary>
@@ -146,22 +148,26 @@ internal sealed class SdtMaterializer
 
     /// <summary>
     /// Reads a whole structural object from its canonical fragment: complete, so it takes no defaults, but it must keep
-    /// the node's identity (its node id and, for one of several same-id siblings told apart by name, that name).
+    /// the identity of the node and of every archetype root inside it and stay on the template's routes
+    /// (<see cref="SdtFragmentRoutes"/>), and one of several same-id siblings told apart by name must keep that name.
     /// </summary>
     private object Fragment(SdtStagedObject staged, RmAttributeInfo attribute, WebTemplateNode retained, string path, int enclosing)
     {
         SdtValueSlot slot = SdtValueSlot.Of(attribute, staged.RmType)
             ?? throw SdtRefusals.Refuse(SdtIssueCodes.WrongType, SdtIssueCodes.WrongTypeMessage, MaxOrdinal(staged), path);
         object value = SdtValueCodec.Read(SdtValueInput.FromStaged(staged, path, enclosing, _ledger), slot, _scope);
-        if (value is Locatable locatable)
+        if (staged.Role != SdtStagedObjectRole.Occurrence || staged.Step is null)
         {
-            bool identical = locatable.ArchetypeNodeId == SdtLocatableIdentity.NodeId(_source, staged.Step)
-                && (staged.Role != SdtStagedObjectRole.Occurrence || !IsDiscriminated(staged.Node!, retained)
-                    || locatable.Name?.Value == SdtLocatableIdentity.NodeName(_template, staged.Node!, _plan.Language)?.Value);
-            if (!identical)
-            {
-                throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged), path);
-            }
+            // Fields address occurrences only; a collapsed level has no key a fragment could be written at.
+            throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged), path);
+        }
+
+        WebTemplateNode node = staged.Node!;
+        _routes.Check(value, node, staged.Step, SdtRmPathNode.Under(path), SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged));
+        if (value is Locatable locatable && IsDiscriminated(node, retained)
+            && locatable.Name?.Value != SdtLocatableIdentity.NodeName(_template, node, _plan.Language)?.Value)
+        {
+            throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, MaxOrdinal(staged), path);
         }
 
         return value;
@@ -205,19 +211,10 @@ internal sealed class SdtMaterializer
         locatable.Name = derived ?? throw SdtRefusals.Refuse(SdtIssueCodes.MissingRequired, SdtIssueCodes.MissingRequiredMessage, ordinal: null, Append(path, NameAttribute, null));
     }
 
-    /// <summary>
-    /// Checks explicit archetype details against the route (design section 6): the same archetype; on the composition the
-    /// template's id; below, a declared nested template id agrees with the use site's, or, where the use site declares
-    /// none, it is the enclosing template's id (or absent). The RM version is the source's and is preserved.
-    /// </summary>
+    /// <summary>Refuses explicit archetype details that do not keep the route's identity (<see cref="SdtLocatableIdentity.KeepsIdentity"/>).</summary>
     private void CheckDetails(Archetyped explicitDetails, Archetyped? derived, bool isRoot, string path, int? ordinal)
     {
-        string? templateId = explicitDetails.TemplateId?.Value;
-        bool sameArchetype = derived is not null && explicitDetails.ArchetypeId?.Value == derived.ArchetypeId?.Value;
-        bool sameTemplate = isRoot
-            ? templateId == _source.TemplateId
-            : templateId is null || templateId == (derived?.TemplateId?.Value ?? _source.TemplateId);
-        if (!sameArchetype || !sameTemplate)
+        if (!SdtLocatableIdentity.KeepsIdentity(_source, explicitDetails, derived, isRoot))
         {
             throw SdtRefusals.Refuse(SdtIssueCodes.TemplateMismatch, SdtIssueCodes.TemplateMismatchMessage, ordinal, path);
         }

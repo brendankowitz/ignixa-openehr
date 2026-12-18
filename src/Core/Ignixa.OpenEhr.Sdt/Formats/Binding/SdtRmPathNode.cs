@@ -17,39 +17,45 @@ internal sealed class SdtRmPathNode
     private readonly SdtRmPathNode? _parent;
     private readonly string? _attribute;
     private readonly int? _index;
+    private readonly string? _prefix;
     private readonly int _depth;
 
-    private SdtRmPathNode(SdtRmPathNode? parent, string? attribute, int? index)
+    private SdtRmPathNode(SdtRmPathNode? parent, string? attribute, int? index, string? prefix)
     {
         _parent = parent;
         _attribute = attribute;
         _index = index;
+        _prefix = prefix;
         _depth = parent is null ? 0 : parent._depth + 1;
     }
 
     /// <summary>Gets the path of the composition, <c>/</c>.</summary>
-    public static SdtRmPathNode Root { get; } = new(null, null, null);
+    public static SdtRmPathNode Root { get; } = new(null, null, null, null);
+
+    /// <summary>Returns a path that starts at the already rendered path <paramref name="rendered"/> (<c>/</c> for the composition).</summary>
+    public static SdtRmPathNode Under(string rendered) => new(null, null, null, rendered);
 
     /// <summary>Returns this path followed by <c>/attribute</c> and, for a list position, <c>[index]</c>.</summary>
-    public SdtRmPathNode Then(string attribute, int? index = null) => new(this, attribute, index);
+    public SdtRmPathNode Then(string attribute, int? index = null) => new(this, attribute, index, prefix: null);
 
     /// <summary>Renders the path, <c>/</c> for the root; linear in its depth.</summary>
     public override string ToString()
     {
-        if (_parent is null)
-        {
-            return SdtIssueCodes.RootPath;
-        }
-
+        SdtRmPathNode start = this;
         var chain = new SdtRmPathNode[_depth];
-        SdtRmPathNode current = this;
         for (int position = _depth - 1; position >= 0; position--)
         {
-            chain[position] = current;
-            current = current._parent!;
+            chain[position] = start;
+            start = start._parent!;
         }
 
-        var builder = new StringBuilder();
+        string prefix = start._prefix ?? SdtIssueCodes.RootPath;
+        if (chain.Length == 0)
+        {
+            return prefix;
+        }
+
+        var builder = new StringBuilder(prefix == SdtIssueCodes.RootPath ? string.Empty : prefix);
         foreach (SdtRmPathNode node in chain)
         {
             if (builder.Length > SdtIssue.MaxPathLength)
