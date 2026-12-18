@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -149,6 +150,106 @@ public sealed class DirectoryEndpointsTests
         using JsonDocument json = await alias.ReadJsonAsync();
         json.RootElement.GetProperty("name").GetProperty("value").GetString().ShouldBe("updated");
         alias.ETagUid().ShouldBe(updated.ETagUid());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenOnlyXmlIsAcceptable_WhenADirectoryWriteRequestsAnIdentifier_Then406BeforeDispatch(bool update)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests));
+        using HttpClient client = factory.CreateClient();
+        string uri = await NewDirectoryUriAsync(client);
+        using HttpResponseMessage? existing = update ? await client.SendJsonAsync(HttpMethod.Post, uri, Root) : null;
+        if (existing is not null)
+        {
+            existing.StatusCode.ShouldBe(HttpStatusCode.Created);
+        }
+
+        requests.Clear();
+        (string Name, string Value)[] headers = [Header("Accept", "application/xml"), Header("Prefer", "return=identifier")];
+        using HttpResponseMessage refused = existing is null
+            ? await client.SendJsonAsync(HttpMethod.Post, uri, Tree, headers)
+            : await client.SendJsonAsync(HttpMethod.Put, uri, Tree, [.. headers, Match(existing)]);
+
+        (await refused.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
+            "The requested media type is not supported; with this Prefer, this resource produces application/json.");
+        requests.ShouldBeEmpty();
+
+        using HttpResponseMessage read = await client.GetAsync(uri);
+        if (existing is null)
+        {
+            (await read.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no directory.");
+        }
+        else
+        {
+            read.StatusCode.ShouldBe(HttpStatusCode.OK);
+            read.ETagUid().ShouldBe(existing.ETagUid());
+            using JsonDocument folder = await read.ReadJsonAsync();
+            folder.RootElement.GetProperty("name").GetProperty("value").GetString().ShouldBe("root");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, HttpStatusCode.Created)]
+    [InlineData(true, HttpStatusCode.NoContent)]
+    public async Task GivenAFolderXmlCannotCarry_WhenWritingAndReadingIt_ThenFallbackReflectsTheCommittedVersion(
+        bool update, HttpStatusCode minimal)
+    {
+        // JSON can encode U+0000 in the folder name; XML 1.0 cannot.
+        const string folderJson = """{"_type":"FOLDER","archetype_node_id":"at0000","name":{"_type":"DV_TEXT","value":"directory\u0000name"}}""";
+        var clock = new ManualClock(new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithContainer(clock.Register);
+        using HttpClient client = factory.CreateClient();
+        string uri = await NewDirectoryUriAsync(client);
+        using HttpResponseMessage? existing = update ? await client.SendJsonAsync(HttpMethod.Post, uri, Root) : null;
+        if (existing is not null)
+        {
+            existing.StatusCode.ShouldBe(HttpStatusCode.Created);
+        }
+
+        clock.Now = clock.Now.AddHours(1);
+        (string Name, string Value)[] headers = [Header("Accept", "application/xml"), Header("Prefer", "return=representation")];
+        using HttpResponseMessage written = existing is null
+            ? await client.SendJsonAsync(HttpMethod.Post, uri, folderJson, headers)
+            : await client.SendJsonAsync(HttpMethod.Put, uri, folderJson, [.. headers, Match(existing)]);
+
+        written.StatusCode.ShouldBe(minimal, await written.Content.ReadAsStringAsync());
+        (await written.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+        written.Headers.Contains("Preference-Applied").ShouldBeFalse();
+        written.Headers.Vary.ShouldBe(["Accept"]);
+        string uid = written.ETagUid();
+        if (existing is not null)
+        {
+            uid.ShouldNotBe(existing.ETagUid());
+        }
+
+        string exactUri = written.Headers.Location.ShouldNotBeNull().OriginalString;
+        exactUri.ShouldBe($"{uri}/{uid}");
+        written.Content.Headers.LastModified.ShouldBe(clock.Now);
+
+        using HttpResponseMessage xml = await client.SendJsonAsync(HttpMethod.Get, exactUri, null, Header("Accept", "application/xml"));
+        (await xml.ShouldBeOpenEhrErrorAsync(406)).ShouldBe(
+            "The requested media type is not supported; this resource has content canonical XML cannot carry, so it is produced as application/json only.");
+        xml.Headers.Vary.ShouldBe(["Accept"]);
+        xml.Headers.ETag.ShouldBeNull();
+        xml.Content.Headers.LastModified.ShouldBeNull();
+        xml.Headers.Location.ShouldBeNull();
+
+        using HttpResponseMessage json = await client.SendJsonAsync(
+            HttpMethod.Get, uri, null, Header("Accept", "application/xml, application/json;q=0.5"));
+        json.StatusCode.ShouldBe(HttpStatusCode.OK);
+        json.Content.Headers.ContentType.ShouldNotBeNull().MediaType.ShouldBe("application/json");
+        json.Headers.Vary.ShouldBe(["Accept"]);
+        json.ETagUid().ShouldBe(uid);
+        json.Content.Headers.LastModified.ShouldBe(clock.Now);
+        json.Headers.Location.ShouldBeNull();
+        using JsonDocument folder = await json.ReadJsonAsync();
+        folder.RootElement.GetProperty("_type").GetString().ShouldBe("FOLDER");
+        folder.RootElement.GetProperty("name").GetProperty("value").GetString().ShouldBe("directory\0name");
+        folder.RootElement.GetProperty("uid").GetProperty("value").GetString().ShouldBe(uid);
     }
 
     [Fact]
