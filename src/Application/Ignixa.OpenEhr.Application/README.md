@@ -1473,8 +1473,13 @@ Entries are handled oldest first.
   (`SourcePurgedException`). Nothing is written or recorded (no receipt names the erased source), and it is terminal:
   never retried, it holds no checkpoint (the window advances past it as for any other terminal outcome) and defers no
   newer version of the resource, each of which meets the store's check in its turn. The job does not look the digests
-  up itself: an erased entry is converted (and its Patient read) as any other before the store refuses it. A deletion
-  of an erased resource finds no association and is **skipped**, as for any resource without one.
+  up itself: an erased entry is converted (and its Patient read) as any other before the store refuses it. **Purged**
+  counts the store's refusals only, so the outcomes that come first take precedence: an erased version a newer version
+  supersedes (a committed newer version in the window, or the stored composition's newer source version; **Order**
+  above) is **skipped** before it reaches the store, nothing written or recorded and the checkpoint as for any skipped
+  entry; a version whose receipt is committed is **replayed**. Nothing erased comes back either way: every write still
+  meets the store's check. A deletion of an erased resource finds no association and is **skipped**, as for any
+  resource without one.
 - An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
   resource, or another resource or version of this source) **fails** before anything else is decided for it and before
   anything is converted, read or written, and **touches no receipt**: its key names a version of this source it may not
@@ -1736,7 +1741,7 @@ alerts once per version that failed for good (a version read again after that is
 on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
 counts versions left for a later run behind an older version of the same resource that is still to be retried.
 `purged` counts entries the store refused because a physical delete erased their source or Patient (nothing recorded;
-it is not a failure). The Web host's run log line lists the counts field by field and does not include `Purged` yet: the
+it is not a failure); an erased version skipped as superseded before reaching the store counts `skipped`. The Web host's run log line lists the counts field by field and does not include `Purged` yet: the
 metric and the run view carry it.
 
 `fhir_sync.fidelity` counts each `committed` and `updated` entry once more, by the fidelity of the conversion it was

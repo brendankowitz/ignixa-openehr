@@ -149,7 +149,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// the committer answers with <see cref="ContributionCommitter.SourcePurgedMessage"/>) or, when it fails before any commit,
 /// at its failure record (<see cref="SourcePurgedException"/>), and counts <see cref="FhirSyncItemOutcome.Purged"/>:
 /// nothing is written or recorded (no receipt names the erased source), it is never retried, it holds no checkpoint and
-/// defers no newer version, each of which meets the store's check in its turn.
+/// defers no newer version, each of which meets the store's check in its turn. It counts the store's refusals only: an
+/// erased version a newer version supersedes is <see cref="FhirSyncItemOutcome.Skipped"/> (supersession comes first, and
+/// it reaches no store), and the write-time check still stands for every write.
 /// </para>
 /// <para>
 /// Failures. An entry that fails (not admitted, refused by the committer, a Patient the source does not have, a Patient

@@ -9,6 +9,7 @@ using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Purge;
+using Ignixa.OpenEhr.Domain.Storage;
 using static Ignixa.OpenEhr.Application.Tests.FhirSync.FhirSyncRunHarness;
 
 namespace Ignixa.OpenEhr.Application.Tests.FhirSync;
@@ -137,6 +138,31 @@ public sealed class FhirSyncPurgedSourceTests : IAsyncLifetime, IDisposable
 
         (await _harness.Store.GetCheckpointAsync(Tenant, Base, CancellationToken.None)).ShouldBe(before);
         (await ReceiptAsync("bp-a", "2")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAnErasedOlderVersionAndASurvivingNewerOneInTheWindow_WhenRun_ThenTheOlderIsSkippedAsSupersededNotPurgedAndNothingIsWritten()
+    {
+        // Version 1 went with its composition; version 2, committed into another composition the association moved to,
+        // survives. Supersession comes first, so version 1 never reaches the store: Purged counts store refusals only.
+        CommitFhirView committed = await _harness.CommitAsync(Observation("bp-a", "1"));
+        var newer = Guid.NewGuid();
+        (await _harness.Store.CommitAsync(
+            Tenant,
+            OpenEhrTestWrites.CreateComposition(committed.EhrId, newer, _harness.Time.GetUtcNow()),
+            new IngestionWrite(new SourceVersionKey(Resource("bp-a"), "2"), new SourceAssociation(Resource("bp-a"), committed.EhrId, newer), checkpoint: null),
+            CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+        await PurgeAsync(PurgeTarget.Composition(committed.EhrId, Guid.Parse(committed.VersionUid.ObjectIdPart)));
+        await _harness.ServeHistoryAsync([Upsert(Observation("bp-a", "1")), Upsert(Observation("bp-a", "2", minutes: 1))]);
+        _harness.ServePatient("p1");
+
+        FhirSyncRunView view = (await _harness.RunAsync()).Value;
+
+        view.Counts.ShouldBe(FhirSyncCounts.None with { Replayed = 1, Skipped = 1 });
+        view.CheckpointAdvanced.ShouldBeTrue();
+        (await ReceiptAsync("bp-a", "1")).ShouldBeNull();
+        (await _harness.Store.GetVersionsAsync(Tenant, committed.EhrId, newer, CancellationToken.None)).Count.ShouldBe(1);
+        (await _harness.Store.GetAssociationAsync(Tenant, Resource("bp-a"), CancellationToken.None)).ShouldNotBeNull().VersionedObjectUid.ShouldBe(newer);
     }
 
     private static SourceResourceKey Resource(string id) => new(Base, "Observation", id);
