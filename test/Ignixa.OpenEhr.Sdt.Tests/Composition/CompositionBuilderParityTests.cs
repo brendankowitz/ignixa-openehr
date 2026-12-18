@@ -18,13 +18,14 @@ namespace Ignixa.OpenEhr.Sdt.Tests.Compositions;
 /// <summary>
 /// The parity gate of decision 1a (design section 11, option A): Sdt restates the LOCATABLE identity rules
 /// (archetype_node_id, ARCHETYPED, names) and the null flavour set instead of calling Paths. For every template of the
-/// corpus (every CNF <c>valid_templates</c> OPT, Blood Pressure and the KDS lab report) a deterministic instance is built
+/// corpus (every CNF <c>valid_templates</c> OPT, Blood Pressure and the KDS lab report) deterministic instances are built
 /// through Paths' public <see cref="CompositionBuilder"/>: every locatable node the web template exposes is bound and
-/// every element gets the null flavour <c>271</c>; mandatory values the builder reports missing are then supplied, and
-/// a node the builder cannot express is skipped (and listed). Sdt writes the instance as FLAT and reads it back. Sdt must
-/// derive every identity itself, so the FLAT holds no <c>_name</c>, no archetype details and no fragment of a structure,
-/// and every locatable of the read graph has the builder's node id, archetype details and name, and every element its
-/// null flavour code.
+/// every element gets one of the four null flavours in turn; mandatory values the builder reports missing are then
+/// supplied, an alternative the template admits only one at a time gets an instance of its own, and a node the builder
+/// cannot express in any instance is skipped against a pinned list. Sdt writes each instance as FLAT and reads it back.
+/// Sdt must derive every identity itself, so the FLAT holds no <c>_name</c>, no archetype details and no fragment of a
+/// structure, and every locatable of the read graph has the builder's node id, archetype details and name, every
+/// element its whole null flavour, and every attribute is present on both sides or on neither.
 /// </summary>
 public partial class CompositionBuilderParityTests(ITestOutputHelper output)
 {
@@ -68,55 +69,116 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
             "The node has no unambiguous name. Use a name/value predicate to select an admitted name when the template lists multiple names.",
     };
 
+    /// <summary>The openEHR null flavours, given to the elements in turn so that every code is written and compared.</summary>
+    private static readonly (string Code, string Display)[] NullFlavours = [("253", "unknown"), ("271", "no information"), ("272", "masked"), ("273", "not applicable")];
+
+    /// <summary>
+    /// Every request the builder builds in no instance, per template (none for a template not listed), with the builder
+    /// issue that stops it: only what it does build is compared. Two alternatives the builder cannot tell apart by RM type
+    /// (KDS specimen adequacy); a single-occurrence item two template nodes share (imaging specimen preparation); every
+    /// node of an action whose transition the template leaves unconstrained; and a structure no constraint lets the
+    /// builder create: vital signs' 24-hour average blood pressure event, whose template constrains only its width and
+    /// math function, and clinical_content_validation's entries, whose mandatory data and description the template
+    /// constrains by node id only. The web template retains nothing below those structures either, so Sdt has no field
+    /// route into them and a fragment would carry, not derive, their identity.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> Skips = new(StringComparer.Ordinal)
+    {
+        ["cnf/valid_templates/all_types/ehrn_vital_signs.v2.opt"] =
+        [
+            "/content[openEHR-EHR-SECTION.vital_signs.v1]/items[openEHR-EHR-OBSERVATION.blood_pressure.v2]/data[at0001]/events[at1042] (Mandatory attribute 'data' of INTERVAL_EVENT<ITEM_STRUCTURE> is missing.)",
+        ],
+        ["cnf/valid_templates/cache/case.opt"] =
+        [
+            "/content[openEHR-EHR-OBSERVATION.imaging_exam_result.v0]/protocol[at0025]/items[openEHR-EHR-CLUSTER.specimen_preparation.v0]/items[at0086]/items[at0084] (The requested occurrence would exceed the allowed count for 'items'.)",
+        ],
+        ["cnf/valid_templates/cache/case2.opt"] =
+        [
+            "/content[openEHR-EHR-OBSERVATION.imaging_exam_result.v0]/protocol[at0025]/items[openEHR-EHR-CLUSTER.specimen_preparation.v0]/items[at0086]/items[at0084] (The requested occurrence would exceed the allowed count for 'items'.)",
+        ],
+        ["cnf/valid_templates/minimal/minimal_action_2_with_proportion_is_integral.opt"] =
+        [
+            "/content[openEHR-EHR-ACTION.minimal_2.v1]/description[at0001]/items[at0002] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+            "/content[openEHR-EHR-ACTION.minimal_2.v1] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+        ],
+        ["cnf/valid_templates/minimal/minimal_action_2.es.opt"] =
+        [
+            "/content[openEHR-EHR-ACTION.minimal_2.v1]/description[at0001]/items[at0002] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+            "/content[openEHR-EHR-ACTION.minimal_2.v1] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+        ],
+        ["cnf/valid_templates/minimal/minimal_action_2.opt"] =
+        [
+            "/content[openEHR-EHR-ACTION.minimal_2.v1]/description[at0001]/items[at0002] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+            "/content[openEHR-EHR-ACTION.minimal_2.v1] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+        ],
+        ["cnf/valid_templates/validation/clinical_content_validation.opt"] =
+        [
+            "/content[openEHR-EHR-INSTRUCTION.valiadation_instruction_test.v0]/activities[at0001] (Mandatory attribute 'description' of ACTIVITY is missing.)",
+            "/content[openEHR-EHR-ACTION.validation_action_test.v0] (Mandatory attribute 'ism_transition' of ACTION is missing.)",
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v1] (Mandatory attribute 'data' of EVALUATION is missing.)",
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v0] (Mandatory attribute 'data' of EVALUATION is missing.)",
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v2] (Mandatory attribute 'data' of EVALUATION is missing.)",
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3] (Mandatory attribute 'data' of EVALUATION is missing.)",
+            "/content[openEHR-EHR-EVALUATION.validation_evaliation_test.v3]/data[at0001]/rows[at0004] (Mandatory attribute 'items' of CLUSTER is missing.)",
+            "/content[openEHR-EHR-OBSERVATION.validation_observation_test.v0] (Mandatory attribute 'data' of OBSERVATION is missing.)",
+        ],
+        ["openfhir/KDS_Laborbericht.opt"] =
+        [
+            "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing'] (Supply a concrete RM type hint selecting exactly one of these template alternatives: ELEMENT, ELEMENT.)",
+            "/content[openEHR-EHR-OBSERVATION.laboratory_test_result.v1]/data[at0001]/events[at0002]/data[at0003]/items[openEHR-EHR-CLUSTER.specimen.v1]/items[at0041,'Adequacy for testing'] (Supply a concrete RM type hint selecting exactly one of these template alternatives: ELEMENT, ELEMENT.)",
+        ],
+    };
+
     [Theory]
     [MemberData(nameof(Corpus))]
     public void GivenAnInstanceBuiltByTheCompositionBuilder_WhenWrittenAndReadBySdt_ThenEveryLocatableHasTheSameIdentity(string opt)
     {
         OperationalTemplate source = OptFixtures.Load(opt);
         WebTemplate template = Template(opt);
-        (Rm.Composition? built, List<string> skipped, string? limit) = Build(source, template);
+        (List<Rm.Composition> instances, List<string> skipped, string? limit) = Build(source, template);
         if (BuilderLimits.TryGetValue(opt, out string? documented))
         {
             limit.ShouldBe(documented);
         }
 
-        if (built is null)
-        {
-            output.WriteLine($"{opt}: the builder builds nothing ({limit})");
-            return;
-        }
-
-        output.WriteLine($"{opt}: {Locatables(built)} locatables, {skipped.Count} skipped");
+        output.WriteLine($"{opt}: {instances.Count} instances, {instances.Sum(Locatables)} locatables, {skipped.Count} skipped");
         foreach (string skip in skipped)
         {
             output.WriteLine("  skipped " + skip);
         }
 
-        string flat = WriteFlat(template, built);
-        if (opt.Contains("clinical_content", StringComparison.Ordinal)) { output.WriteLine(OpenEhrJson.Serialize(built)); output.WriteLine(flat); }
-        string[] keys = CompositionWriteTests.Keys(flat);
-        keys.Where(key => key.Contains("_archetype_details", StringComparison.Ordinal)).ShouldBeEmpty("Sdt must derive archetype details");
-        // A name is written only to mark an occurrence present that has no other field (an empty section), never beside one.
-        keys.Where(key => key.Contains("/_name", StringComparison.Ordinal)
-                && keys.Any(other => other != key && other.StartsWith(key[..key.IndexOf("/_name", StringComparison.Ordinal)] + "/", StringComparison.Ordinal) && !other.Contains("/_name", StringComparison.Ordinal)))
-            .ShouldBeEmpty("Sdt must derive names");
-        keys.Where(key => key.EndsWith("|raw", StringComparison.Ordinal)).ShouldBeEmpty("Sdt must not need a fragment for a built instance");
-        Rm.Composition read = ReadFlat(template, flat).Accepted();
+        skipped.ShouldBe(Skips.GetValueOrDefault(opt) ?? []);
+        foreach (Rm.Composition built in instances)
+        {
+            string flat = WriteFlat(template, built);
+            string[] keys = CompositionWriteTests.Keys(flat);
+            keys.Where(key => key.Contains("_archetype_details", StringComparison.Ordinal)).ShouldBeEmpty("Sdt must derive archetype details");
 
-        var differences = new List<string>();
-        Compare(built, read, "/", differences);
-        differences.ShouldBeEmpty();
+            // A name is written only to mark an occurrence present that has no other field (an empty section), never beside one.
+            keys.Where(key => key.Contains("/_name", StringComparison.Ordinal)
+                    && keys.Any(other => other != key && other.StartsWith(key[..key.IndexOf("/_name", StringComparison.Ordinal)] + "/", StringComparison.Ordinal) && !other.Contains("/_name", StringComparison.Ordinal)))
+                .ShouldBeEmpty("Sdt must derive names");
+            keys.Where(key => key.EndsWith("|raw", StringComparison.Ordinal)).ShouldBeEmpty("Sdt must not need a fragment for a built instance");
+            Rm.Composition read = ReadFlat(template, flat).Accepted();
+
+            var differences = new List<string>();
+            Compare(built, read, "/", differences);
+            differences.ShouldBeEmpty();
+        }
+
         if (limit is null)
         {
-            Locatables(built).ShouldBeGreaterThan(1);
+            instances.Sum(Locatables).ShouldBeGreaterThan(1);
         }
     }
 
     /// <summary>
-    /// Builds the instance, or fails listing the builder's issues. Each locatable node is bound and each element gets the
-    /// null flavour; missing mandatory values are supplied in rounds; a request the builder refuses is skipped.
+    /// Builds the instances: one with every request the builder accepts together, then one for each alternative the
+    /// template admits only one at a time (a request refused because it would exceed an allowed count), with the requests
+    /// below it. Each locatable node is bound and each element gets a null flavour; missing mandatory values are supplied
+    /// in rounds. Returns the requests no instance builds, with the builder's reason.
     /// </summary>
-    private static (Rm.Composition? Composition, List<string> Skipped, string? Limit) Build(OperationalTemplate source, WebTemplate template)
+    private static (List<Rm.Composition> Instances, List<string> Skipped, string? Limit) Build(OperationalTemplate source, WebTemplate template)
     {
         var context = new ConstructionContext(
             new PartyIdentified { Name = "Parity" },
@@ -145,7 +207,8 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
             {
                 // An element-value node is the element and its value: its path may name the value.
                 string element = node.AqlPath.EndsWith("/value", StringComparison.Ordinal) ? node.AqlPath[..^"/value".Length] : node.AqlPath;
-                elements.Add(new Request(element, "null_flavour", new DvCodedText { Value = "no information", DefiningCode = Phrase("openehr", "271") }));
+                (string code, string display) = NullFlavours[elements.Count % NullFlavours.Length];
+                elements.Add(new Request(element, "null_flavour", new DvCodedText { Value = display, DefiningCode = Phrase("openehr", code) }));
             }
             else if (node.Kind == WebTemplateNodeKind.Archetyped && RmTypeRegistry.TryGet(node.RmType, out RmTypeInfo? info) && info.Conforms("LOCATABLE"))
             {
@@ -154,32 +217,66 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
         }
 
         List<Request> candidates = [.. elements, .. locatables];
-
-        var accepted = new List<Request>();
-        var skipped = new List<string>();
-        BuildResult all = Finalize(source, context, candidates, out List<Request> filled);
-        if (all.Composition is { } whole)
+        (Rm.Composition? first, List<Request> built, List<(Request Request, string Reason)> refused, string? issue) = BuildOne(source, context, candidates);
+        if (first is null)
         {
-            return (whole, skipped, null);
+            return ([], [], issue);
         }
 
+        var instances = new List<Rm.Composition> { first };
+        var covered = new HashSet<Request>(built, ReferenceEqualityComparer.Instance);
+        foreach ((Request request, string reason) in refused)
+        {
+            if (covered.Contains(request) || !reason.Contains("would exceed the allowed count", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            List<Request> own = [request, .. candidates.Where(candidate => !covered.Contains(candidate) && candidate.Path.StartsWith(request.Path + "/", StringComparison.Ordinal))];
+            (Rm.Composition? alone, List<Request> builtAlone, _, _) = BuildOne(source, context, own);
+            if (alone is not null && builtAlone.Contains(request, ReferenceEqualityComparer.Instance))
+            {
+                instances.Add(alone);
+                covered.UnionWith(builtAlone);
+            }
+        }
+
+        List<string> skipped = [.. refused.Where(entry => !covered.Contains(entry.Request)).Select(entry => $"{entry.Request.Path} ({entry.Reason})")];
+        return (instances, skipped, Limit(skipped));
+    }
+
+    /// <summary>
+    /// Builds one instance from <paramref name="candidates"/>: all together, else each added in turn when the builder
+    /// accepts it with the requests accepted so far. Returns the instance (or the issue that left none), the candidates
+    /// it holds and those refused with the builder's first issue.
+    /// </summary>
+    private static (Rm.Composition? Composition, List<Request> Built, List<(Request Request, string Reason)> Refused, string? Issue) BuildOne(
+        OperationalTemplate source, ConstructionContext context, List<Request> candidates)
+    {
+        if (Finalize(source, context, candidates, out _).Composition is { } whole)
+        {
+            return (whole, candidates, [], null);
+        }
+
+        var accepted = new List<Request>();
+        var built = new List<Request>();
+        var refused = new List<(Request Request, string Reason)>();
         foreach (Request candidate in candidates)
         {
-            List<Request> trial = [.. accepted, candidate];
-            BuildResult result = Finalize(source, context, trial, out List<Request> withFills);
+            BuildResult result = Finalize(source, context, [.. accepted, candidate], out List<Request> withFills);
             if (result.Composition is not null)
             {
                 accepted = withFills;
+                built.Add(candidate);
             }
             else
             {
-                skipped.Add($"{candidate.Path} ({result.Issues.FirstOrDefault()?.Message})");
+                refused.Add((candidate, result.Issues.FirstOrDefault()?.Message ?? string.Empty));
             }
         }
 
         BuildResult final = Finalize(source, context, accepted, out _);
-        string? limit = final.Composition is null ? final.Issues[0].Message : Limit(skipped);
-        return (final.Composition, skipped, limit);
+        return (final.Composition, built, refused, final.Composition is null ? final.Issues[0].Message : null);
     }
 
     /// <summary>The builder issue that stopped every entry candidate, when no entry could be built at all.</summary>
@@ -265,19 +362,21 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// A placeholder write for a mandatory attribute: a value of its registered type; <see langword="null"/> for a
-    /// structure, which the element writes below it create.
+    /// A placeholder write for a mandatory attribute: a value of its registered type (an interval event's facets: one
+    /// hour, the mean); <see langword="null"/> for a structure, which the element writes below it create.
     /// </summary>
     private static (string Relative, object Value)? Dummy(string owner, string attribute)
     {
         string? type = RmTypeRegistry.TryGet(owner, out RmTypeInfo? info) ? info.FindAttribute(attribute)?.RmTypeName : null;
-        object? value = type switch
+        object? value = (attribute, type) switch
         {
-            "DV_DATE_TIME" => new DvDateTime { Value = Time },
-            "DV_TEXT" => new DvText { Value = "parity" },
-            "DV_CODED_TEXT" => new DvCodedText { Value = "parity", DefiningCode = Phrase("local", "at9999") },
-            "DV_PARSABLE" => new DvParsable { Value = "P1D", Formalism = "timing" },
-            "String" => "/.*/",
+            ("math_function", _) => new DvCodedText { Value = "mean", DefiningCode = Phrase("openehr", "146") },
+            (_, "DV_DURATION") => new DvDuration { Value = "PT1H" },
+            (_, "DV_DATE_TIME") => new DvDateTime { Value = Time },
+            (_, "DV_TEXT") => new DvText { Value = "parity" },
+            (_, "DV_CODED_TEXT") => new DvCodedText { Value = "parity", DefiningCode = Phrase("local", "at9999") },
+            (_, "DV_PARSABLE") => new DvParsable { Value = "P1D", Formalism = "timing" },
+            (_, "String") => "/.*/",
             _ => null,
         };
         return value is null ? null : (attribute, value);
@@ -289,7 +388,11 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
         return listed is { Value: "431" } ? new DvCodedText { Value = "persistent", DefiningCode = Phrase("openehr", "431") } : new DvCodedText { Value = "event", DefiningCode = Phrase("openehr", "433") };
     }
 
-    /// <summary>Compares the identity of every locatable and the null flavour of every element, walking both graphs in step.</summary>
+    /// <summary>
+    /// Compares the identity of every locatable and the whole null flavour of every element, walking both graphs in step
+    /// through locatables, event contexts and ISM transitions; every registered attribute must be present on both sides
+    /// or on neither (an empty list counting as absent).
+    /// </summary>
     private static void Compare(object built, object read, string path, List<string> differences)
     {
         if (built.GetType() != read.GetType())
@@ -307,7 +410,7 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
 
         if (built is Element element && read is Element readElement)
         {
-            Same(element.NullFlavour?.DefiningCode?.CodeString, readElement.NullFlavour?.DefiningCode?.CodeString, path + " null_flavour", differences);
+            Same(Json(element.NullFlavour), Json(readElement.NullFlavour), path + " null_flavour", differences);
         }
 
         RmTypeInfo info = RmTypeRegistry.TryGetByClrType(built.GetType(), out RmTypeInfo? registered) ? registered : throw new InvalidOperationException();
@@ -315,7 +418,11 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
         {
             object? left = attribute.Get(built);
             object? right = attribute.Get(read);
-            if (left is IList leftList && right is IList rightList)
+            if (IsPresent(left) != IsPresent(right))
+            {
+                differences.Add($"{path}{attribute.Name}: builder {(IsPresent(left) ? "present" : "absent")}, sdt {(IsPresent(right) ? "present" : "absent")}");
+            }
+            else if (left is IList leftList && right is IList rightList)
             {
                 if (leftList.Count != rightList.Count)
                 {
@@ -331,16 +438,14 @@ public partial class CompositionBuilderParityTests(ITestOutputHelper output)
                     }
                 }
             }
-            else if (left is Locatable or EventContext or IsmTransition && right is not null)
+            else if (left is Locatable or EventContext or IsmTransition)
             {
-                Compare(left!, right, $"{path}{attribute.Name}/", differences);
-            }
-            else if ((left is Locatable) != (right is Locatable))
-            {
-                differences.Add($"{path}{attribute.Name}: presence differs");
+                Compare(left, right!, $"{path}{attribute.Name}/", differences);
             }
         }
     }
+
+    private static bool IsPresent(object? member) => member is not null and not ICollection { Count: 0 };
 
     private static int Locatables(object root)
     {
