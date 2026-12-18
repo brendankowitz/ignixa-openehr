@@ -122,6 +122,11 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
     {
         if (state.Index.Child(state.Node, segment.Name, state.Ordinal) is { } child)
         {
+            if (IsEventOffset(state.Node, child))
+            {
+                throw state.Refuse(SdtIssueCodes.UnknownKey, SdtIssueCodes.UnknownKeyMessage, SdtIssueKind.Segment, segment.Span);
+            }
+
             return Enter(state, child, segment);
         }
 
@@ -404,6 +409,16 @@ internal sealed class SdtBindingVisitor : IFlatKeyExpressionVisitor<SdtBindingSt
 
     private static bool IsArchetypeRoot(SdtBoundOccurrence? occurrence) =>
         occurrence is null || occurrence.Node.Route.ElementAtOrDefault(SdtRmPath.ObjectStep(occurrence.Node))?.UseSite is Templates.CArchetypeRoot;
+
+    /// <summary>
+    /// True when <paramref name="child"/> is the node the template generates for an event's <c>offset</c> constraint: the
+    /// offset is a function of the event's time and its history's origin, not an RM attribute, so it takes no field (its
+    /// minimum only derives a missing event time, design section 5).
+    /// </summary>
+    private static bool IsEventOffset(WebTemplateNode parent, WebTemplateNode child) =>
+        child.Route is [.., var owner, { Attribute: "offset" }]
+            ? owner.RmType is { } type && RmTypeRegistry.TryGet(type, out RmTypeInfo? info) && info.Conforms("EVENT")
+            : child.Route is [{ Attribute: "offset" }] && Conforms(parent, "EVENT");
 
     private static bool Conforms(WebTemplateNode node, string rmType) => RmTypeRegistry.TryGet(node.RmType, out RmTypeInfo? info) && info.Conforms(rmType);
 

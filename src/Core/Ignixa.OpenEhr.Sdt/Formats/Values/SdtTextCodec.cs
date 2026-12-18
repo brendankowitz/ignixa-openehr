@@ -72,8 +72,13 @@ internal static class SdtTextCodec
         string? display = SdtScalars.String(input, Value, scope);
         if (terminology is null || display is null)
         {
-            bool derivable = SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out string? label);
-            terminology ??= derivable ? derived : throw input.Unresolved();
+            bool derivable = SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out string? label, out bool assumed);
+            if (terminology is null)
+            {
+                terminology = derivable ? derived : throw input.Unresolved();
+                WarnAssumed(assumed, input, scope);
+            }
+
             display ??= derivable && terminology == derived && label is not null ? label : throw input.Unresolved();
         }
 
@@ -87,9 +92,26 @@ internal static class SdtTextCodec
     {
         input.Expect(CodePhraseShape);
         string code = SdtScalars.String(input, Code, scope) ?? throw input.Missing();
-        string terminology = SdtScalars.String(input, Terminology, scope)
-            ?? (SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out _) ? derived : throw input.Unresolved());
+        string? terminology = SdtScalars.String(input, Terminology, scope);
+        if (terminology is null)
+        {
+            terminology = SdtTerms.TryCoded(slot.Node, code, scope, out string derived, out _, out bool assumed) ? derived : throw input.Unresolved();
+            WarnAssumed(assumed, input, scope);
+        }
+
         return Phrase(terminology, code, SdtScalars.String(input, PreferredTerm, scope));
+    }
+
+    /// <summary>
+    /// Reports <c>assumed-terminology</c> for a terminology derived from a template list that names none (so <c>local</c>
+    /// was assumed), as context resolution does for the defaults it applies from such a list.
+    /// </summary>
+    private static void WarnAssumed(bool assumed, SdtValueInput input, SdtValueScope scope)
+    {
+        if (assumed)
+        {
+            scope.Warn(SdtIssueCodes.AssumedTerminology, SdtIssueCodes.AssumedTerminologyMessage, input.Path, input.Ordinal < 0 ? null : input.Ordinal);
+        }
     }
 
     /// <summary>Reads a term mapping; its match (a Character, which has no absent value) and its target are required.</summary>

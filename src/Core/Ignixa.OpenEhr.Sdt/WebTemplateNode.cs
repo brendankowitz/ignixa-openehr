@@ -116,6 +116,12 @@ public sealed class WebTemplateNode
     internal WebTemplateNodeKind Kind { get; init; }
 
     /// <summary>
+    /// The local at-code of the node's name when a coded name constraint lists it (an instance is then named with a
+    /// <c>DV_CODED_TEXT</c>, <c>local::code</c>), else <see langword="null"/>. Not part of the JSON.
+    /// </summary>
+    internal string? NameCode { get; init; }
+
+    /// <summary>
     /// The value alternatives a node represents, in template order, each with its own RM type and use-site/effective
     /// constraint: one for an element with a single value, several for a node that merges alternatives (coded text and
     /// text, or an <c>ism_transition</c> part united over the transitions that constrain it). Empty for nodes that come

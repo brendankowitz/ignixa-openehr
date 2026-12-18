@@ -162,7 +162,7 @@ internal sealed class WebTemplateNames(WebTemplateGenerationContext context, Web
                     continue;
                 }
 
-                var name = Default(context.Localize(node.Archetype, entry, namePath), entry, namePath);
+                var name = Default(context.Localize(node.Archetype, entry, namePath), entry, namePath) with { Code = entry };
                 if (seen.Add(name.Text))
                 {
                     names.Add(name);

@@ -24,9 +24,13 @@ internal static class SdtTerms
     /// code input. Only local and openEHR lists derive anything; an external code's terminology and display are never
     /// inferred. The label is <see langword="null"/> when the template has none in the scope's language.
     /// </summary>
-    public static bool TryCoded(WebTemplateNode? node, string code, SdtValueScope scope, out string terminology, out string? label)
+    /// <remarks>
+    /// <paramref name="assumed"/> is true when the list names no terminology, so <c>local</c> is assumed: a caller that
+    /// applies the derived terminology reports <c>assumed-terminology</c>, as context resolution does for its defaults.
+    /// </remarks>
+    public static bool TryCoded(WebTemplateNode? node, string code, SdtValueScope scope, out string terminology, out string? label, out bool assumed)
     {
-        (terminology, label) = (string.Empty, null);
+        (terminology, label, assumed) = (string.Empty, null, false);
         if (ListedInput(node, CodeSuffix) is not { } input)
         {
             return false;
@@ -38,7 +42,7 @@ internal static class SdtTerms
             return false;
         }
 
-        (terminology, label) = (listed, Label(item, scope));
+        (terminology, label, assumed) = (listed, Label(item, scope), input.Terminology is null);
         return true;
     }
 
