@@ -29,6 +29,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | Template (ADL 1.4) | `POST /definition/template/adl1.4` (OPT XML) | Implemented |
 | Template (ADL 1.4) | `GET /definition/template/adl1.4` (list) | Implemented |
 | Template (ADL 1.4) | `GET /definition/template/adl1.4/{template_id}` (OPT XML) | Implemented |
+| Stored query definition | `GET /definition/query[/{pattern}]`, `GET /definition/query/{name}/{version}`, `PUT /definition/query/{name}[/{version}]` | Implemented; independent of the AQL execution switch |
 | EHR | `POST /ehr` | Implemented |
 | EHR | `PUT /ehr/{ehr_id}` (create with a given id) | Implemented |
 | EHR | `GET /ehr/{ehr_id}` | Implemented |
@@ -45,6 +46,7 @@ This is the v0.1 CORE endpoint set from ADR 2612, decision 5. Paths are relative
 | CONTRIBUTION | `POST /ehr/{ehr_id}/contribution` | Implemented |
 | CONTRIBUTION | `GET /ehr/{ehr_id}/contribution/{contribution_uid}` | Implemented |
 | Query | `GET /query/aql` and `POST /query/aql` (ad-hoc AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
+| Query | `GET /query/{name}[/{version}]` and `POST /query/{name}[/{version}]` (stored AQL) | Implemented; off by default (see [AQL queries](#aql-queries)) |
 
 Deferred beyond v0.1: FLAT and STRUCTURED formats, web templates, DIRECTORY, tags, openEHR REST admin endpoints and the
 demographic API.

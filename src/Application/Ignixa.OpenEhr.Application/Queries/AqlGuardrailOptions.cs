@@ -7,8 +7,8 @@ namespace Ignixa.OpenEhr.Application.Queries;
 /// <summary>
 /// The AQL guardrails, applied to every executed query, ad-hoc or stored (<see cref="AqlGuardrails"/>, a snapshot taken
 /// when the container is built). Each limit is off (null) by default and validated when it is set. The module registers
-/// one instance unless the host registered its own; the host does not bind it from configuration yet (the Web owner binds
-/// it later), so until then every limit keeps its default.
+/// one instance unless the host registered its own; the Web host binds its instance from
+/// <c>OpenEhr:Application:AqlGuardrails</c>, leaving absent limits at their defaults.
 /// </summary>
 public sealed class AqlGuardrailOptions
 {
