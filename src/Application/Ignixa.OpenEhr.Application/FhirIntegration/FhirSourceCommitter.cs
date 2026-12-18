@@ -121,7 +121,9 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// <see cref="OpenEhrProblem.EhrNotFound"/> or <see cref="OpenEhrProblem.NotFound"/>), plans again from the receipt read,
 /// within <see cref="MaxAttempts"/> (an association naming another EHR than the subject's is read again first, and only one
 /// that still stands as read is refused as another EHR's: one a purge removed or a writer replaced is planned again); a
-/// replay whose receipt went with the purge goes on as for a source without one; and a
+/// replay whose receipt went with the purge goes on as for a source without one (the receipt is read again after the
+/// version it would return, so a contribution trimmed to one surviving composition is never replayed under the receipt
+/// that went with the trim); and a
 /// composition purged right after its commit is answered by the replan when the commit recorded a receipt (the source is
 /// then erased, as a rule) and as <see cref="OpenEhrProblem.NotFound"/> with a fixed message when it did not, since
 /// committing it again would re-create the erased data. None of these throws.
@@ -976,6 +978,17 @@ internal sealed class FhirSourceCommitter(
             return new OpenEhrProblem.AlreadyExists(NotReplayable);
         }
 
+        // The receipt, the contribution and the version were read separately, so a purge in between can have trimmed the
+        // contribution to a version the receipt never named alone (it held two compositions, one purged), removing the
+        // receipt with the trim. A purge removes every committed receipt whose contribution it touches, and no receipt is
+        // ever recorded again for an existing contribution uid, so the same receipt committed to the same contribution
+        // now means the contribution read is the one it committed; otherwise the candidate is discarded and the caller
+        // goes on as for a source without a receipt, where the store refuses an erased version.
+        if (!await IsCommittedToAsync(source.TenantId, receipt, contributionUid, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         if (!FhirSourceFeederAudit.IsForSubject(composition, source.Subject))
         {
             return new OpenEhrProblem.Unprocessable([OtherPatient]);
@@ -1014,6 +1027,10 @@ internal sealed class FhirSourceCommitter(
 
     private async Task<bool> IsCommittedAsync(TenantId tenantId, SourceVersionKey receipt, CancellationToken cancellationToken) =>
         await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed };
+
+    private async Task<bool> IsCommittedToAsync(TenantId tenantId, SourceVersionKey receipt, Guid contributionUid, CancellationToken cancellationToken) =>
+        await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false)
+            is { State: ReceiptState.Committed, ContributionUid: { } committed } && committed == contributionUid;
 
     // The composition is the persisted version read back, so the response carries what is stored. The version is one this
     // commit made, a create or an update, so it has content; null when a physical delete removed it right after the commit.
