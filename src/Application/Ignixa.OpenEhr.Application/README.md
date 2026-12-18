@@ -806,8 +806,8 @@ single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over 
 host registered its own. Selection on the wire is by media type only (`application/openehr.wt.flat+json`,
 `application/openehr.wt.structured+json` in `Content-Type` and `Accept`); ITS-REST 1.1.0 defines no `format` parameter, and
 EHRbase's `format=` exists only on its ECIS URL and is not supported. A simplified composition names its template in the
-`openEHR-TEMPLATE_ID` header. Both belong to the Api owner (M1-10b); the composition and contribution requests that use
-the formats follow in a later slice, with their full request and outcome tables.
+`openEHR-TEMPLATE_ID` header. Both are handled by the API layer, whose work on them is still pending; the composition and
+contribution requests that use the formats follow in a later slice, with their full request and outcome tables.
 
 > **Operator terminology interop dependency.** The server bundles no openEHR terminology (the terminology is CC BY-SA 3.0,
 > and the package must not carry its share-alike terms). A text-only `|mode` of a participation, which EHRbase writes
