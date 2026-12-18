@@ -418,7 +418,9 @@ EHR_STATUS body on an EHR create still gets the default status). See [Problem ma
 - **Route identifiers.** `ehr_id`, a versioned object uid (`PUT` composition, `versioned_composition`) and a
   `contribution_uid` must be a UUID in its canonical hyphenated form with nothing around it: 8-4-4-4-12 ASCII
   hexadecimal digits (either case) and nothing else, so no braces, no `0x` prefix or sign within a group, and no
-  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. A version uid
+  surrounding whitespace (`%20` before or after it is refused too); else 400, naming the parameter. On the four
+  `versioned_ehr_status` GETs, a malformed `ehr_id` instead returns 404 (see [Deviations](#deviations-from-the-specification)).
+  A version uid
   (`ehr_status/{version_uid}`, `version/{version_uid}`, `DELETE`) must be an OBJECT_VERSION_ID (else 400).
   `uid_based_id` on the composition read is passed on as text for the Application to read as either form, but first
   the same strict rule applies: no surrounding whitespace, and a value without `::` (a versioned object uid) must be a
@@ -1166,8 +1168,8 @@ parses client XML answers the client's errors itself (template upload: the Appli
   only 200 and 404: it is a malformed request URL, which the spec's 400 covers. The one exception is the four versioned
   EHR_STATUS reads, `GET /ehr/{ehr_id}/versioned_ehr_status`, `.../versioned_ehr_status/revision_history`,
   `.../versioned_ehr_status/version` and `.../versioned_ehr_status/version/{version_uid}`: their spec responses have
-  no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR is an EHR that was not found, 404 (conformance exception
-  NE-008). Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
+  no 400 for `ehr_id`, so an `ehr_id` that cannot name an EHR returns 404, addressing the behavior recorded as NE-008.
+  Every other route, the EHR_STATUS ones (`.../ehr_status`, update included) and the versioned COMPOSITION reads
   among them, answers 400 for it. A malformed `version_uid` on these reads is still 400.
 - The `openehr-item-tag` and `openehr-version-item-tag` headers and the `/tags` routes are not supported; the item-tag
   request headers are ignored. `/directory` is not mapped.
