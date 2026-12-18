@@ -10,6 +10,7 @@ using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Purge;
 using Ignixa.OpenEhr.Paths;
 using Ignixa.OpenEhr.Rm;
 
@@ -55,8 +56,16 @@ public sealed class FhirIntegrationHarness : IDisposable
     /// Whether the configured bootstrap path is a link to <see cref="Root"/> (a junction on Windows, which needs no
     /// privilege; a symbolic link elsewhere) rather than <see cref="Root"/> itself.
     /// </param>
+    /// <param name="purgeKeys">
+    /// The purge keys of the store's source-key digester, so its data can be physically deleted; null for a store without
+    /// purge keys.
+    /// </param>
     public FhirIntegrationHarness(
-        bool withBootstrapPath = true, string language = "en", IReadOnlyList<string>? carriedSecurityLabels = null, bool bootstrapPathIsLink = false)
+        bool withBootstrapPath = true,
+        string language = "en",
+        IReadOnlyList<string>? carriedSecurityLabels = null,
+        bool bootstrapPathIsLink = false,
+        IPurgeKeyProvider? purgeKeys = null)
     {
         Root = Path.Combine(Path.GetTempPath(), "ignixa-openehr-p22-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
@@ -83,7 +92,7 @@ public sealed class FhirIntegrationHarness : IDisposable
 
         options.Tenants.Add(tenant);
         Settings = new FhirIntegrationSettings(options);
-        Store = new InMemoryOpenEhrStore();
+        Store = purgeKeys is null ? new InMemoryOpenEhrStore() : new InMemoryOpenEhrStore(new HmacSourceKeyDigester(purgeKeys), TimeProvider.System);
         Time = new ManualTimeProvider(new DateTimeOffset(2026, 12, 15, 4, 5, 6, 789, TimeSpan.Zero));
         var applicationOptions = new OpenEhrApplicationOptions();
         Upload = new UploadTemplateHandler(Store, Store, Time, new TemplateCatalog(Store, applicationOptions), applicationOptions, new TemplateUploadOptions());

@@ -33,10 +33,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// FOLDER content is read back as a <c>FOLDER</c> (the kind decides the type, as for the other kinds).
 /// </para>
 /// <para>
-/// A later physical delete of an EHR's directory (not implemented yet) must remove its versions, contributions and the
-/// link in the same lock or transaction, so the EHR can then have a new directory. A physical delete of the EHR itself
-/// must likewise remove that EHR's link in the same lock or transaction: otherwise an EHR created again with the same id
-/// would inherit a link to a directory that no longer exists.
+/// A physical delete of an EHR's directory alone is not offered. A physical delete of the EHR itself
+/// (<see cref="IPhysicalDelete"/>) removes the directory's versions and that EHR's link in the same lock or transaction:
+/// otherwise the link would outlive the directory it names.
 /// </para>
 /// </remarks>
 public interface IFolderStore : IVersionedObjectStore, IOpenEhrUnitOfWork

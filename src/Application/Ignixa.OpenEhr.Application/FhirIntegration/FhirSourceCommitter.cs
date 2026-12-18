@@ -109,6 +109,26 @@ namespace Ignixa.OpenEhr.Application.FhirIntegration;
 /// a version newer than the version it deleted is applied after it.
 /// </para>
 /// <para>
+/// Physical delete (<see cref="IPhysicalDelete"/>): a store that keeps tombstones refuses a source a purge erased, or a
+/// new EHR for an erased Patient (<see cref="CommitResult.SourcePurged"/>), answered as
+/// <see cref="OpenEhrProblem.AlreadyExists"/> with <see cref="ContributionCommitter.SourcePurgedMessage"/>, which names no
+/// source; nothing is written and nothing is planned again. A deletion whose commit meets it answers it too, whatever it
+/// pinned. A source without a version id gets no receipt but states its resource key
+/// (<see cref="ContributionWrite.IngestedSource"/>), so the store checks it as well. A purge can also remove what an
+/// attempt read before its commit: an EHR (with its subject link), a composition (with the associations naming it) or a
+/// receipt (with its contribution). An attempt that finds one gone, by its own reads or by a typed refusal (the store's
+/// <see cref="CommitResult.EhrNotFound"/> or <see cref="CommitResult.VersionedObjectNotFound"/>, or the planning's
+/// <see cref="OpenEhrProblem.EhrNotFound"/> or <see cref="OpenEhrProblem.NotFound"/>), plans again from the receipt read,
+/// within <see cref="MaxAttempts"/> (an association naming another EHR than the subject's is read again first, and only one
+/// that still stands as read is refused as another EHR's: one a purge removed or a writer replaced is planned again); a
+/// replay whose receipt went with the purge goes on as for a source without one (the receipt is read again after the
+/// version it would return, so a contribution trimmed to one surviving composition is never replayed under the receipt
+/// that went with the trim); and a
+/// composition purged right after its commit is answered by the replan when the commit recorded a receipt (the source is
+/// then erased, as a rule) and as <see cref="OpenEhrProblem.NotFound"/> with a fixed message when it did not, since
+/// committing it again would re-create the erased data. None of these throws.
+/// </para>
+/// <para>
 /// Storage: the concurrency guarantees above hold only when the store enforces both preconditions
 /// (<see cref="ContributionWrite.ExpectedSubject"/> with <see cref="ContributionWrite.ExpectedSubjectLink"/>, and
 /// <see cref="IngestionWrite.ExpectedAssociation"/>). When the unit of work the commit goes through does not declare
@@ -164,6 +184,7 @@ internal sealed class FhirSourceCommitter(
     private const string NotReplayable = "The committed FHIR resource version cannot be replayed.";
     private const string DeletedEhrRelinked = "The EHR associated with the deleted FHIR resource is not linked to the Patient its composition was committed for.";
     private const string DeletionOvertaken = "The composition associated with the deleted FHIR resource got a newer version after the deletion was planned.";
+    private const string PurgedAfterCommit = "The committed composition was physically deleted before it could be read back.";
 
     private readonly FhirSourceConverter _converter = new(settings, transformer, timeProvider);
     private readonly ISubjectLinkStore _subjectLinks = subjectLinks ?? throw new ArgumentNullException(nameof(subjectLinks));
@@ -172,7 +193,6 @@ internal sealed class FhirSourceCommitter(
     private readonly IVersionedObjectStore _versionedObjects = versionedObjects ?? throw new ArgumentNullException(nameof(versionedObjects));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
-    private readonly VersionedObjectReader _reader = new(ehrs, versionedObjects);
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
     private readonly TemplateCatalog _templates = templates ?? throw new ArgumentNullException(nameof(templates));
     private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
@@ -297,6 +317,7 @@ internal sealed class FhirSourceCommitter(
             _systemIds.GetSystemId(tenantId),
             new SubjectKey(sourceBaseUrl, patient.LogicalId),
             ReceiptKey(sourceBaseUrl, root),
+            ResourceKey(sourceBaseUrl, root),
             lastUpdated is { } instant ? new FhirSourceVersion(root.VersionId!, instant) : null,
             composition,
             conversion);
@@ -334,7 +355,11 @@ internal sealed class FhirSourceCommitter(
             return false;
         }
 
-        VersionRecord latest = await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false);
+        if (await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false) is not { } latest)
+        {
+            return false;
+        }
+
         var entry = new FhirSourceVersion(version.VersionId, lastUpdated);
         return await OrderAsync(tenantId, latest, version.Resource, entry, cancellationToken).ConfigureAwait(false) == StoredOrder.Superseded;
     }
@@ -427,12 +452,16 @@ internal sealed class FhirSourceCommitter(
     private async Task<OpenEhrResult<FhirSourceDeletion>> SettleAsync(
         TenantId tenantId, OpenEhrResult<FhirSourceDeletion> answer, DeletionPin? pinned, bool linkMismatched, CancellationToken cancellationToken)
     {
-        if (answer.IsSuccess || pinned is null || IsStandingRefusal(answer.Problem))
+        // An erased source is terminal whatever the pin: no later run plans it again.
+        if (answer.IsSuccess || pinned is null || IsStandingRefusal(answer.Problem)
+            || answer.Problem is OpenEhrProblem.AlreadyExists { Message: ContributionCommitter.SourcePurgedMessage })
         {
             return answer;
         }
 
-        return !linkMismatched && await IsLinkedToPatientAsync(tenantId, pinned.EhrId, pinned.Patient, cancellationToken).ConfigureAwait(false)
+        // An EHR physically deleted since the pin (null) cannot have been relinked to anyone, and nothing of it is left to
+        // plan against.
+        return !linkMismatched && await IsLinkedToPatientAsync(tenantId, pinned.EhrId, pinned.Patient, cancellationToken).ConfigureAwait(false) != false
             ? answer
             : new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]);
     }
@@ -480,9 +509,14 @@ internal sealed class FhirSourceCommitter(
     }
 
     private static SourceVersionKey? ReceiptKey(string sourceBaseUrl, FhirSourceRoot root) =>
-        root is { LogicalId.Length: > 0, VersionId.Length: > 0 }
-            ? new SourceVersionKey(new SourceResourceKey(sourceBaseUrl, root.ResourceType, root.LogicalId), root.VersionId)
+        ResourceKey(sourceBaseUrl, root) is { } resource && root.VersionId is { Length: > 0 } versionId
+            ? new SourceVersionKey(resource, versionId)
             : null;
+
+    // The source resource whatever its version id: a source without one gets no receipt, but is still checked against the
+    // tombstones by this key (ContributionWrite.IngestedSource).
+    private static SourceResourceKey? ResourceKey(string sourceBaseUrl, FhirSourceRoot root) =>
+        root is { LogicalId.Length: > 0 } ? new SourceResourceKey(sourceBaseUrl, root.ResourceType, root.LogicalId) : null;
 
     private static VersionPlan NewEhrStatus(SubjectKey subject)
     {
@@ -521,6 +555,11 @@ internal sealed class FhirSourceCommitter(
         if (association is not null && source.Ordered is { } entry)
         {
             latest = await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
+            if (latest is null)
+            {
+                return (false, null);
+            }
+
             StoredOrder order = await OrderAsync(source.TenantId, latest, source.Receipt!.Resource, entry, cancellationToken).ConfigureAwait(false);
             if (order == StoredOrder.Superseded)
             {
@@ -534,19 +573,37 @@ internal sealed class FhirSourceCommitter(
         }
 
         Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
-        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+        if (linkedEhr is { } found)
         {
-            return (true, new OpenEhrProblem.Unprocessable([NotPatientLink]));
+            switch (await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+            {
+                case null:
+                    return (false, null);
+                case false:
+                    return (true, new OpenEhrProblem.Unprocessable([NotPatientLink]));
+            }
         }
 
         if (association is not null && association.EhrId != linkedEhr)
         {
+            // A genuine mismatch only when the association still stands as read: one a purge removed (or a writer
+            // replaced) since the read is stale, and the next attempt reads what is there now.
+            SourceAssociation? current = await _ingestion.GetAssociationAsync(source.TenantId, association.Key, cancellationToken).ConfigureAwait(false);
+            if (current != association)
+            {
+                return (false, null);
+            }
+
             return (true, new OpenEhrProblem.Unprocessable([OtherEhr]));
         }
 
         if (association is not null && latest is null)
         {
             latest = await GetLatestAsync(source.TenantId, association, cancellationToken).ConfigureAwait(false);
+            if (latest is null)
+            {
+                return (false, null);
+            }
         }
 
         OpenEhrResult<VersionPlan> planned = association is null
@@ -581,12 +638,14 @@ internal sealed class FhirSourceCommitter(
                 plan,
                 write,
                 check.Revisions,
+                write is null ? source.Resource : null,
                 cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
         {
-            // The committer's own read of the associated composition found a version committed since this attempt's read.
-            if (attempted.Problem is OpenEhrProblem.VersionConflict)
+            // The committer's own reads found a version of the associated composition committed since this attempt's read,
+            // or the EHR or the composition physically deleted since (the replan reads the purge's outcome).
+            if (attempted.Problem is OpenEhrProblem.VersionConflict or OpenEhrProblem.EhrNotFound or OpenEhrProblem.NotFound)
             {
                 return (false, null);
             }
@@ -598,17 +657,34 @@ internal sealed class FhirSourceCommitter(
         {
             case CommitResult.Committed:
                 VersionWrite committed = attempted.Value.Writes.Single(w => w.Kind == VersionedObjectKind.Composition);
+                if (await ReadCompositionAsync(source.TenantId, ehrId, committed.Uid, cancellationToken).ConfigureAwait(false) is not { } stored)
+                {
+                    // Physically deleted right after the commit. With a receipt the replan answers what the purge left
+                    // (the source erased, as a rule); without one, committing again would re-create the erased data.
+                    if (write is not null)
+                    {
+                        return (false, null);
+                    }
+
+                    return (true, new OpenEhrProblem.NotFound(PurgedAfterCommit));
+                }
+
                 return (true, View(
                     source,
                     ehrId,
                     committed.Uid,
-                    await ReadCompositionAsync(source.TenantId, ehrId, committed.Uid, cancellationToken).ConfigureAwait(false),
+                    stored,
                     association is null ? CommitFhirOutcome.Created : CommitFhirOutcome.Updated,
                     receiptRecorded: write is not null));
             case CommitResult.ReceiptAlreadyCommitted:
-                return (true, await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false)
-                    ?? throw new InvalidOperationException("The store reported the receipt committed, but reading it found no committed receipt."));
+                // Null when a physical delete removed the receipt since the store reported it: the replan reads that.
+                return await ReplayAsync(source, source.Receipt!, cancellationToken).ConfigureAwait(false) is { } replay
+                    ? (true, replay)
+                    : (false, null);
             case CommitResult.AssociationConflict or CommitResult.SubjectAlreadyLinked or CommitResult.SubjectLinkMismatch or CommitResult.VersionConflict:
+                return (false, null);
+            case CommitResult.EhrNotFound or CommitResult.VersionedObjectNotFound:
+                // The EHR or the associated composition was physically deleted since this attempt's reads.
                 return (false, null);
             case CommitResult.TemplateChanged changed:
                 // The template was replaced or deleted after this attempt's check: the replan reads it from the store and
@@ -620,13 +696,11 @@ internal sealed class FhirSourceCommitter(
         }
     }
 
-    // An association names a composition of its EHR, which is never removed; its latest version (even a deletion) is the
-    // one an update or a deletion follows.
-    private async Task<VersionRecord> GetLatestAsync(TenantId tenantId, SourceAssociation association, CancellationToken cancellationToken) =>
-        await _versionedObjects
-            .GetLatestVersionAsync(tenantId, association.EhrId, association.VersionedObjectUid, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A source association names a versioned object its EHR does not have.");
+    // An association names a composition of its EHR; its latest version (even a deletion) is the one an update or a
+    // deletion follows. Null when a physical delete removed the composition after the association was read (the purge
+    // removes the associations naming it with it), so the caller plans again and reads what the purge left.
+    private Task<VersionRecord?> GetLatestAsync(TenantId tenantId, SourceAssociation association, CancellationToken cancellationToken) =>
+        _versionedObjects.GetLatestVersionAsync(tenantId, association.EhrId, association.VersionedObjectUid, cancellationToken);
 
     // Orders entry, a version of resource, against what the associated composition stores: its latest version's
     // FEEDER_AUDIT; when the latest version is a deletion the sync job made (JobDeletionAsync), the deletion's own source
@@ -710,7 +784,12 @@ internal sealed class FhirSourceCommitter(
             return (FhirSourceDeletion.NoAssociation, pinned, false);
         }
 
-        VersionRecord latest = await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false);
+        VersionRecord? latest = await GetLatestAsync(tenantId, association, cancellationToken).ConfigureAwait(false);
+        if (latest is null)
+        {
+            return (null, pinned, false);
+        }
+
         if (latest.IsDeleted)
         {
             return (FhirSourceDeletion.AlreadyDeleted, pinned, false);
@@ -749,10 +828,18 @@ internal sealed class FhirSourceCommitter(
         // precondition. An EHR relinked to anyone else, seen on any attempt, is refused rather than adopted. On a retry
         // the pin check above has already held the audit's Patient and the composition version to the first attempt's.
         if (latest.Data is not Composition composition
-            || FhirSourceFeederAudit.SubjectOf(composition, receipt.Resource.SourceEndpoint) is not { } subject
-            || !await IsLinkedToPatientAsync(tenantId, association.EhrId, subject, cancellationToken).ConfigureAwait(false))
+            || FhirSourceFeederAudit.SubjectOf(composition, receipt.Resource.SourceEndpoint) is not { } subject)
         {
             return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned, false);
+        }
+
+        switch (await IsLinkedToPatientAsync(tenantId, association.EhrId, subject, cancellationToken).ConfigureAwait(false))
+        {
+            case null:
+                // The EHR was physically deleted since the association was read: the next attempt reads what is left.
+                return (null, pinned, false);
+            case false:
+                return (new OpenEhrProblem.Unprocessable([DeletedEhrRelinked]), pinned, false);
         }
 
         DeletionPin pin = pinned ?? new DeletionPin(association.EhrId, subject, latest.Uid);
@@ -766,13 +853,14 @@ internal sealed class FhirSourceCommitter(
         var write = new IngestionWrite(receipt, association, checkpoint: null) { ExpectedAssociation = new AssociationPrecondition(association) };
         OpenEhrResult<ContributionAttempt> attempted = await _committer
             .CommitIngestionAsync(
-                tenantId, systemId, association.EhrId, FhirSubjectReference.PatientLink(subject), newEhrStatus: null, plan, write, expectedTemplates: null, cancellationToken)
+                tenantId, systemId, association.EhrId, FhirSubjectReference.PatientLink(subject), newEhrStatus: null, plan, write, expectedTemplates: null, ingestedSource: null, cancellationToken)
             .ConfigureAwait(false);
         if (!attempted.IsSuccess)
         {
             // The committer's own read of the composition found a version committed since this attempt's read: a newer
-            // version (NotLatest), or a deletion (Invalid, already deleted), which the next attempt reads.
-            if (attempted.Problem is OpenEhrProblem.NotLatest or OpenEhrProblem.Invalid)
+            // version (NotLatest), or a deletion (Invalid, already deleted); or the EHR or the composition physically
+            // deleted since (EhrNotFound, NotFound). The next attempt reads it.
+            if (attempted.Problem is OpenEhrProblem.NotLatest or OpenEhrProblem.Invalid or OpenEhrProblem.EhrNotFound or OpenEhrProblem.NotFound)
             {
                 return (null, pin, false);
             }
@@ -788,7 +876,8 @@ internal sealed class FhirSourceCommitter(
                 return (FhirSourceDeletion.Replayed, pin, false);
             case CommitResult.SubjectLinkMismatch:
                 return (null, pin, true);
-            case CommitResult.AssociationConflict or CommitResult.NotLatest or CommitResult.AlreadyDeleted:
+            case CommitResult.AssociationConflict or CommitResult.NotLatest or CommitResult.AlreadyDeleted
+                or CommitResult.EhrNotFound or CommitResult.VersionedObjectNotFound:
                 return (null, pin, false);
             case var other:
                 return (ContributionCommitter.Map(other).Problem, pin, false);
@@ -815,14 +904,14 @@ internal sealed class FhirSourceCommitter(
 
     // Whether the EHR ehrId is linked to exactly the FHIR Patient link of patient: a FHIR Patient link
     // (FhirSubjectReference.IsPatientLink: scheme and party type) whose key is patient's (namespace and id), as $commit
-    // requires of the EHR it commits to.
-    private async Task<bool> IsLinkedToPatientAsync(TenantId tenantId, Guid ehrId, SubjectKey patient, CancellationToken cancellationToken)
+    // requires of the EHR it commits to; null when the EHR was physically deleted since the caller read its id.
+    private async Task<bool?> IsLinkedToPatientAsync(TenantId tenantId, Guid ehrId, SubjectKey patient, CancellationToken cancellationToken)
     {
-        // An association names an EHR of the tenant, and EHRs are never removed.
-        EhrRecord ehr = await _ehrs.GetAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A source association names an EHR the store does not have.");
-        VersionRecord status = await _reader.GetLatestStatusAsync(tenantId, ehr, cancellationToken).ConfigureAwait(false);
-        var ehrStatus = (EhrStatus)status.Data!;
+        if (await CurrentStatusAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false) is not { } ehrStatus)
+        {
+            return null;
+        }
+
         return FhirSubjectReference.IsPatientLink(ehrStatus.Subject)
             && SubjectKey.TryFromEhrStatus(ehrStatus, out SubjectKey? linked)
             && linked == patient;
@@ -844,27 +933,61 @@ internal sealed class FhirSourceCommitter(
         }
 
         Guid? linkedEhr = await _subjectLinks.FindEhrIdAsync(source.TenantId, source.Subject, cancellationToken).ConfigureAwait(false);
-        if (linkedEhr is { } found && !await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+        if (linkedEhr is { } found)
         {
-            return new OpenEhrProblem.Unprocessable([NotPatientLink]);
+            switch (await IsPatientLinkAsync(source.TenantId, found, cancellationToken).ConfigureAwait(false))
+            {
+                case null:
+                    // Physically deleted since the link was read: the Patient has no EHR now.
+                    linkedEhr = null;
+                    break;
+                case false:
+                    return new OpenEhrProblem.Unprocessable([NotPatientLink]);
+            }
         }
 
+        // From here on, what is missing may be what a physical delete removed since the receipt was read, which removes
+        // the receipt with its contribution: then there is nothing to replay (null), and the caller goes on as for a
+        // source without a receipt; otherwise the answer stands.
         ContributionRecord? contribution = linkedEhr is { } ehrId
             ? await _contributions.GetAsync(source.TenantId, ehrId, contributionUid, cancellationToken).ConfigureAwait(false)
             : null;
         if (contribution is null)
         {
+            if (!await IsCommittedAsync(source.TenantId, receipt, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
             return new OpenEhrProblem.Unprocessable([OtherPatient]);
         }
 
         // $commit's own receipts hold exactly one COMPOSITION version with content; a receipt another writer recorded with a
         // contribution shaped otherwise (more or fewer compositions, or a deletion) names no version to replay, so it is a
-        // fixed conflict rather than a guess at one of them.
+        // fixed conflict rather than a guess at one of them. A purge that removed the composition trims its version from a
+        // contribution it shared with the EHR's creation, so the shape is read again against the receipt too.
         if (contribution.Versions.Where(v => v.Kind == VersionedObjectKind.Composition).ToList() is not [{ Uid: var version }]
             || await _versionedObjects.GetVersionAsync(source.TenantId, contribution.EhrId, version, cancellationToken).ConfigureAwait(false)
                 is not { Data: Composition composition })
         {
+            if (!await IsCommittedAsync(source.TenantId, receipt, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
             return new OpenEhrProblem.AlreadyExists(NotReplayable);
+        }
+
+        // The receipt, the contribution and the version were read separately, so a purge in between can have trimmed
+        // the contribution to a version the receipt never named alone (it held two compositions, one purged), removing
+        // the receipt with the trim. A purge removes every committed receipt whose contribution it touches, and a
+        // receipt a purge removed can never be recorded again (the purge digests its source version and the store
+        // refuses it, see IPhysicalDelete), so the same receipt still committed to the same contribution means no purge
+        // touched that contribution since it was read; otherwise the candidate is discarded and the caller goes on as
+        // for a source without a receipt, where the store refuses an erased version.
+        if (!await IsCommittedToAsync(source.TenantId, receipt, contributionUid, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
         }
 
         if (!FhirSourceFeederAudit.IsForSubject(composition, source.Subject))
@@ -879,25 +1002,47 @@ internal sealed class FhirSourceCommitter(
     // subject is also a FHIR Patient link (FhirSubjectReference.IsPatientLink). The store's subject precondition compares
     // the key alone too, so an EHR_STATUS update that keeps the key but changes the scheme or type between this read and
     // the commit is not caught (C-DOMAIN@1 has no precondition for it).
-    private async Task<bool> IsPatientLinkAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken)
+    // Null when the EHR was physically deleted since its id was read.
+    private async Task<bool?> IsPatientLinkAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken) =>
+        await CurrentStatusAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false) is { } status
+            ? FhirSubjectReference.IsPatientLink(status.Subject)
+            : null;
+
+    // The latest EHR_STATUS of the EHR ehrId, or null when the EHR is gone: a subject link or an association names an EHR
+    // of the tenant, but a physical delete may remove the EHR (with its links, associations and status) after the caller
+    // read its id. Every EHR has a status, so a status that is not one is an inconsistent store and throws.
+    private async Task<EhrStatus?> CurrentStatusAsync(TenantId tenantId, Guid ehrId, CancellationToken cancellationToken)
     {
-        // A subject link names an EHR of the tenant, and EHRs are never removed.
-        EhrRecord ehr = await _ehrs.GetAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A subject link names an EHR the store does not have.");
-        VersionRecord status = await _reader.GetLatestStatusAsync(tenantId, ehr, cancellationToken).ConfigureAwait(false);
-        return FhirSubjectReference.IsPatientLink(((EhrStatus)status.Data!).Subject);
+        if (await _ehrs.GetAsync(tenantId, ehrId, cancellationToken).ConfigureAwait(false) is not { } ehr)
+        {
+            return null;
+        }
+
+        VersionRecord? status = await _versionedObjects
+            .GetLatestVersionAsync(tenantId, ehrId, ehr.EhrStatusUid, cancellationToken)
+            .ConfigureAwait(false);
+        return status is null
+            ? null
+            : status.Data as EhrStatus ?? throw new InvalidOperationException("An EHR's latest EHR_STATUS version has no EHR_STATUS content.");
     }
 
+    private async Task<bool> IsCommittedAsync(TenantId tenantId, SourceVersionKey receipt, CancellationToken cancellationToken) =>
+        await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false) is { State: ReceiptState.Committed };
+
+    private async Task<bool> IsCommittedToAsync(TenantId tenantId, SourceVersionKey receipt, Guid contributionUid, CancellationToken cancellationToken) =>
+        await _ingestion.GetReceiptAsync(tenantId, receipt, cancellationToken).ConfigureAwait(false)
+            is { State: ReceiptState.Committed, ContributionUid: { } committed } && committed == contributionUid;
+
     // The composition is the persisted version read back, so the response carries what is stored. The version is one this
-    // commit made, a create or an update, so it always has content.
-    private async Task<Composition> ReadCompositionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId version, CancellationToken cancellationToken)
+    // commit made, a create or an update, so it has content; null when a physical delete removed it right after the commit.
+    private async Task<Composition?> ReadCompositionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId version, CancellationToken cancellationToken)
     {
-        VersionRecord persisted = await _versionedObjects
+        VersionRecord? persisted = await _versionedObjects
             .GetVersionAsync(tenantId, ehrId, version, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new InvalidOperationException("A committed composition version is not in its EHR.");
-        return persisted.Data as Composition
-            ?? throw new InvalidOperationException("A committed composition version has no composition content.");
+            .ConfigureAwait(false);
+        return persisted is null
+            ? null
+            : persisted.Data as Composition ?? throw new InvalidOperationException("A committed composition version has no composition content.");
     }
 
     private static CommitFhirView View(
@@ -912,12 +1057,16 @@ internal sealed class FhirSourceCommitter(
             source.Conversion.Result.Issues,
             receiptRecorded ? [] : [NotIdempotent]);
 
-    /// <summary>What every attempt of one source commits; <see cref="Ordered"/> is the version an ordered commit applies.</summary>
+    /// <summary>
+    /// What every attempt of one source commits; <see cref="Resource"/> is the source resource when the root has a logical
+    /// id (with or without a <see cref="Receipt"/>), and <see cref="Ordered"/> the version an ordered commit applies.
+    /// </summary>
     private sealed record CommitSource(
         TenantId TenantId,
         string SystemId,
         SubjectKey Subject,
         SourceVersionKey? Receipt,
+        SourceResourceKey? Resource,
         FhirSourceVersion? Ordered,
         Composition Composition,
         FhirConversion Conversion);
