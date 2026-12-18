@@ -487,20 +487,34 @@ references; the EHR stays. For an EHR, every
 versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
 subject link and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, every
 other EHR. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary
-409 (`EhrAlreadyExists`, `VersionedObjectAlreadyExists`), and a commit planned before the purge fails rather than
-resurrecting data.
+409 (`EhrAlreadyExists`, `VersionedObjectAlreadyExists`), and a commit planned against the target before the purge fails
+after it rather than recreating the purged EHR or objects; a later commit that creates new objects (new uids) in an EHR
+that survives is new data and is not stopped by the purge.
 
 **Tombstone (the M1 audit record).** ADR 2613's M1 acceptance ("physical delete is shown to remove the data and to write
 an audit record") is met by the tombstone until M3's FHIR AuditEvent (C-AUDIT@1): the tenant, the target, the time (UTC,
-milliseconds), the actor and the reason, and the HMAC digests of the source resources the purge erased: those whose
-associations or committed receipts it removed, plus, for an EHR, the FHIR Patient of its current subject link and of each
-earlier link in its EHR_STATUS history that no other EHR links now (a Patient another EHR now links is left alone).
-A source that still has a surviving owner (an association or committed receipt of another EHR or of a surviving
-composition, or, for a Patient, a surviving EHR subject link to it) is not tombstoned, so erasing one EHR never stops ingestion for another; the purge that removes its last
-owner tombstones it. Besides, every committed receipt the purge removes leaves a version digest of its source version,`nwhatever survives, so an erased version is recognised even while its source keeps other data`n(``IsSourceVersionTombstonedAsync`` checks both kinds); a source ingested without a version id has no receipt, so only the`nresource rule applies to it. No clinical content, no raw source identifier. `IPhysicalDelete.IsSourceTombstonedAsync` tells whether a source resource (any version) was purged, so FHIR
-ingestion can refuse a re-ingest visibly; that refusal in the ingestion paths is a separate change, and until it lands a
-re-ingest of a purged source that creates new objects is not refused.
+milliseconds), the actor and the reason, and HMAC digests of two kinds, under the one purge key the store snapshots first.
+No clinical content, no raw source identifier.
 
+- A *version digest* of every committed receipt the purge removes (the source version it committed), always, whatever
+  else survives.
+- A *resource digest* of each candidate source (the source of an association or committed receipt the purge removes,
+  and, for an EHR purge, the FHIR Patient of every subject link in its EHR_STATUS history), written only when the purge
+  removes its last owner. Owners, judged when the purge runs: an association of the source the purge does not remove; a
+  committed receipt of the source (any version, any EHR) the purge does not remove; and, for a Patient-typed source
+  however it became a candidate, an EHR subject link with its subject key (endpoint as namespace, logical id as id) the
+  purge does not remove.
+
+Pending and Failed receipts are neither candidates nor owners and leave no version digest; a source ingested without a
+version id has no receipt, so only the resource rule applies to it (as a Patient through a subject link). The guarantees,
+exactly: a resource digest is never written while its source keeps an owner at purge time, so it never refuses a source
+whose data survives (erasing one EHR never stops ingestion of a source another EHR still holds); a version digest
+refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; data written
+without a receipt or association (through the openEHR API) leaves no digest. `IPhysicalDelete.IsSourceVersionTombstonedAsync`
+matches either kind for a source version and is the check FHIR ingestion makes (`IsSourceTombstonedAsync` matches the
+resource digest alone). That check in the ingestion paths is a separate change; until it lands, nothing refuses a
+re-ingest, and a re-ingest of an erased source that creates new objects (new uids) is not prevented (the reserved ids
+stop only the purged EHR id and object uids from being created again).
 **Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
 of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
 tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,
@@ -529,8 +543,10 @@ answers 501 for it. Before it may:
 - delete, in that transaction, every row class of the closure, including the node index rows the commit derives per
   COMPOSITION version and any later derived per-version table (the AQL path-index side table): a derived row never
   outlives its version; the directory link row and both subject link directions go with the EHR;
-- keep the tombstones (tenant, target kind, EHR id, composition uid, time, actor, reason) and their digests (tenant, key
-  id, HMAC, indexed for the lookup by tenant, key id and HMAC), and the reserved ids (tenant, EHR id or versioned object
+- keep the tombstones (tenant, target kind, EHR id, composition uid, time, actor, reason) and their digests of both kinds
+  (tenant, key id, HMAC, kind; indexed for the lookup by tenant, key id and HMAC, so a lookup costs one indexed seek per
+  digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
+  transaction for the purge's candidate sources only, and the reserved ids (tenant, EHR id or versioned object
   uid) that `CommitAsync`'s existence checks consult, answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
 - take the application's `ISourceKeyDigester` and a clock on construction, digest in the process (no secret reaches SQL),
   and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);

@@ -72,7 +72,7 @@ reads nothing), so it keeps its behaviour. ADR 2613 Goals M1.4 and decision 3.
 | `IPhysicalDelete.PurgeAsync(tenant, target, audit, maxRows)` | Removes the target with its closure (below) and writes its tombstone, all or nothing, under one tenant lock or serialisable transaction. Outcomes in order: `AlreadyPurged` (a tombstone covers the target; for a composition, also its EHR's tombstone when that purge removed it), `EhrNotFound`, `CompositionNotFound` (no COMPOSITION with the uid in that EHR), `PendingReceipt`, `LimitExceeded` (the rows, `PurgeCounts.Rows`, exceed `maxRows`), `Purged`; every outcome but `Purged` changed nothing. |
 | `IPhysicalDelete.GetTombstoneAsync` | The tombstone that covers a target, as `AlreadyPurged` names it, or null. Admin-only: no request exposes it in M1. |
 | `IPhysicalDelete.IsSourceVersionTombstonedAsync` | Additive: whether the tenant keeps the version digest of that source version (it was erased) or the resource digest of its source (the whole source was erased), under every kept key id. The check FHIR ingestion makes before a commit; it refuses when either matches. Keyless and false with no digest kept; a withdrawn kept key id throws (fail closed). |
-| `IPhysicalDelete.IsSourceTombstonedAsync` | Whether a tombstone of the tenant holds the digest of a source resource (any version), matched under the key id of every digest kept, so a key rotation never lets a purged source back in; a lookup costs one HMAC and one indexed membership test per key id the tenant's digests name, whatever their number. With no digest kept it answers false without a key; a kept digest whose key the provider no longer has throws `PurgeKeyUnavailableException` (fail closed). FHIR ingestion uses it to refuse a re-ingest visibly. |
+| `IPhysicalDelete.IsSourceTombstonedAsync` | Whether a tombstone of the tenant holds the resource digest of a source resource (its last owner was purged; see "Tombstone digests"; any version), matched under the key id of every digest kept, so a key rotation never lets a purged source back in; a lookup costs one HMAC and one indexed membership test per key id the tenant's digests name, whatever their number. With no digest kept it answers false without a key; a kept digest whose key the provider no longer has throws `PurgeKeyUnavailableException` (fail closed). FHIR ingestion checks `IsSourceVersionTombstonedAsync`, which includes this digest. |
 | `PurgeTarget(EhrId, CompositionUid?)` | The EHR (`CompositionUid` null) or one composition of it. |
 | `PurgeAudit(ActorId, Reason)` | The actor (not blank, at most 256 UTF-16 code units, no control character, no unpaired surrogate; `IsValidActorId`) and a `PurgeReason` (`GdprErasure` = 1, `AdministrativeCorrection` = 2). |
 | `PurgeTombstone(TenantId, Target, DeletedAt, Audit, SourceKeys)` | The M1 audit record of the delete: no clinical content, no raw source identifier. `DeletedAt` is UTC, whole milliseconds (`DeletionTimeOf`); `SourceKeys` (resource digests) and `SourceVersionKeys` (version digests) immutable, distinct, ordered copies; equal when every part is. |
@@ -93,21 +93,38 @@ COMPOSITION version naming a template; and any data the store derives per versio
 table), in the same transaction. The EHR stays. An EHR purge removes every versioned object of the EHR (compositions,
 EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the directory link, the subject link
 (both directions) and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, and
-every other EHR's data. The tombstone keeps the digests of the source resources the purge erases: those whose associations or
-committed receipts it removes (associated or not) and, for an EHR purge, the EHR's FHIR Patients (`FhirPatientSource`):
-its current subject link when it is one, and each earlier one of its EHR_STATUS history that no other EHR links now by
-that subject key (another EHR's live link is never tombstoned), decided under the same lock. A source that keeps a surviving owner (an association or a committed receipt the purge does
-not remove: of another EHR, or of a surviving composition; or, for a Patient however it became a candidate, an EHR's subject
-link with its subject key that the purge does not remove) is not erased and gets no digest, so an erasure never blocks
-ingestion for the data that survives; the purge that removes its last owner tombstones it.
+every other EHR's data.
+
+**Tombstone digests.** All made under the one key the purge snapshots first (`CurrentKeyId`), and of two kinds:
+
+- *Version digests*: one for every committed receipt the purge removes (the source version that receipt committed),
+  always, whatever else survives. `IsSourceVersionTombstonedAsync` matches it for that version only.
+- *Resource digests*: for each candidate source resource (the source of an association the purge removes, the source of
+  a committed receipt it removes, and, for an EHR purge, the FHIR Patient (`FhirPatientSource`) of every subject link its
+  EHR_STATUS versions name), written only when the purge removes the candidate's last owner. Its owners, judged under
+  the purge's lock after the removal it plans, are: an association of that source the purge does not remove; a committed
+  receipt of that source the purge does not remove (any version, in any EHR); and, for a Patient-typed source however it
+  became a candidate, an EHR subject link with that subject key (namespace = endpoint, id = logical id, whatever the
+  scheme) the purge does not remove (any EHR's for a composition purge, another EHR's for an EHR purge).
+  `IsSourceTombstonedAsync` and `IsSourceVersionTombstonedAsync` match it for every version of the source.
+
+Pending and Failed receipts are neither candidates nor owners, and leave no version digest. A source ingested without a
+version id has no receipt (every receipt key names a version) and so no association: no version digest arises from it,
+and only the resource rule applies, as a Patient through a subject link. So, exactly: a resource digest is never written
+while the source keeps an owner at purge time, and never removed; a version digest refuses only that version, never the
+source's surviving versions (their receipts still replay) or a new version; data with no receipt or association
+(written through the openEHR API) leaves no digest at all.
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,
 or one pointing elsewhere, never blocks; neither does a Failed receipt (it is removed with the target).
 
 **Reserved ids.** A purged EHR id and the uid of every versioned object a purge removed are never created again in the
-tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`, so a commit planned before the purge never
-resurrects the target. Contribution uids are not reserved (a replay of one fails on its EHR or objects).
+tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`. A commit planned against the target before
+the purge and applied after it therefore fails (`EhrNotFound`, `VersionedObjectNotFound`, or the two above) and never
+recreates the purged EHR or objects; it does not stop a later commit that creates new objects, with new uids, in an EHR
+that survives (new data, which ingestion's digest checks govern). Contribution uids are not reserved (a replay of one
+fails on its EHR or objects).
 
 Contract suite: `PhysicalDeleteContractTests` (the closure, the tombstone, idempotence, reserved ids, the refusals, tenant
 isolation, and the races of a purge with a stale commit, another purge, a re-create, an item tag write and a directory

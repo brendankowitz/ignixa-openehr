@@ -43,22 +43,25 @@ namespace Ignixa.OpenEhr.Domain;
 /// templates and template protections, stored queries, and every other EHR's data.
 /// </para>
 /// <para>
-/// <b>Tombstone.</b> The tombstone holds the tenant, the target, the time, the actor and the reason, and the digests
-/// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceResourceKey)"/>) of the source resources the purge erases: those
-/// whose associations it removes, those whose committed receipts it removes (associated or not), and, for an EHR purge,
-/// the FHIR Patients of its subject links (<see cref="SubjectLinkIdentity.FhirPatientSource"/>): the current link, and
-/// each earlier link its EHR_STATUS history names that no other EHR links now by that subject key (one that does is the
-/// other EHR's live link), decided under the same lock. A source that keeps a
-/// surviving owner after the purge (an association or a committed receipt the purge does not remove, in another EHR or
-/// for a surviving composition; or, for a Patient however it became a candidate, an EHR subject link with its subject key
-/// that the purge does not remove) is not erased and gets no digest, so the erasure never blocks ingestion for the data
-/// that survives; the last purge that removes its last owner tombstones it. Besides these resource digests, the
-/// tombstone keeps a version digest (<see cref="ISourceKeyDigester.Digest(TenantId, SourceVersionKey, string)"/>) of every
-/// committed receipt the purge removes, whatever survives, so an erased source version is recognised even while its
-/// source keeps an owner (<see cref="IsSourceVersionTombstonedAsync"/>). A source ingested without a version id has no
-/// receipt (every receipt key names a version), so only the resource rule applies to it. No clinical content and no raw
-/// source identifier.
-/// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
+/// <b>Tombstone.</b> The tombstone holds the tenant, the target, the time, the actor and the reason, and two kinds of
+/// digest, no clinical content and no raw source identifier. A <em>version digest</em>
+/// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceVersionKey, string)"/>) of every committed receipt the purge
+/// removes, always, whatever else survives. A <em>resource digest</em>
+/// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceResourceKey, string)"/>) of each candidate source resource (the
+/// source of an association the purge removes, the source of a committed receipt it removes, and, for an EHR purge, the
+/// FHIR Patient of every subject link its EHR_STATUS versions name, <see cref="SubjectLinkIdentity.FhirPatientSource"/>),
+/// written only when the purge removes the candidate's last owner. Its owners, judged under the purge's lock against the
+/// removal it plans: an association of that source the purge does not remove; a committed receipt of that source (any
+/// version, any EHR) the purge does not remove; and, for a Patient-typed source however it became a candidate, an EHR
+/// subject link with that subject key (namespace = endpoint, id = logical id, whatever the scheme) the purge does not
+/// remove (any EHR's for a composition purge, another EHR's for an EHR purge). Pending and Failed receipts are neither
+/// candidates nor owners and leave no version digest. A source ingested without a version id has no receipt (every
+/// receipt key names a version) and so no association: only the resource rule applies to it, as a Patient through a
+/// subject link. Exactly then: a resource digest is never written while its source keeps an owner at purge time (and is
+/// never removed), so it never refuses a source whose data survives; a version digest refuses that version only, never
+/// the source's surviving versions (their receipts still replay) nor a new version; data that has no receipt or
+/// association leaves no digest. <see cref="IsSourceVersionTombstonedAsync"/> matches either kind,
+/// <see cref="IsSourceTombstonedAsync"/> the resource digest only./// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
 /// target is looked at, as the one key all the purge's digests are made with (<see cref="ISourceKeyDigester.CurrentKeyId"/>),
 /// and throws <see cref="PurgeKeyUnavailableException"/> without one, or when that key is withdrawn before the digests
 /// are made; nothing changes either way.
@@ -68,7 +71,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// can never be created again in the tenant: <see cref="IOpenEhrUnitOfWork.CommitAsync"/> answers
 /// <see cref="CommitResult.EhrAlreadyExists"/> and <see cref="CommitResult.VersionedObjectAlreadyExists"/> for them, as for
 /// a taken id. A commit planned against the target before the purge and applied after it therefore fails
-/// (<see cref="CommitResult.EhrNotFound"/>, <see cref="CommitResult.VersionedObjectNotFound"/>) and never resurrects it.
+/// (<see cref="CommitResult.EhrNotFound"/>, <see cref="CommitResult.VersionedObjectNotFound"/>, or the two above) and never
+/// recreates the purged EHR or objects. It does not stop a later commit that creates new objects, with new uids, in an EHR
+/// that survives: that is new data, and for FHIR ingestion the digest checks govern it.
 /// </para>
 /// </remarks>
 public interface IPhysicalDelete : IOpenEhrUnitOfWork
@@ -107,7 +112,7 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     Task<PurgeTombstone?> GetTombstoneAsync(TenantId tenantId, PurgeTarget target, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gets a value indicating whether a tombstone of the tenant holds the digest of <paramref name="key"/> (any version of
+    /// Gets a value indicating whether a tombstone of the tenant holds the resource digest of <paramref name="key"/> (any version of
     /// the source resource), matched under the key id of every digest the tenant keeps, so a key rotation never lets a
     /// purged source back in. With no tombstone digest in the tenant it answers false without needing a key.
     /// </summary>
