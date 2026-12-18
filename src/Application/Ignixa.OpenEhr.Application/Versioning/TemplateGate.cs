@@ -74,7 +74,8 @@ internal sealed partial class TemplateGate
     private const string FindingsLimit =
         "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
 
-    private const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
+    /// <summary>The fixed finding of a command that names more distinct template ids than one command looks up.</summary>
+    internal const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
 
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.

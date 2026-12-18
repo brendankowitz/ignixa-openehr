@@ -1,0 +1,125 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.Sdt;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt;
+
+namespace Ignixa.OpenEhr.Application.Compositions;
+
+/// <summary>
+/// The commit of one composition from a simplified-format body, shared by the create and the update: the body is parsed
+/// once, and every attempt of the <see cref="TemplateCheckedCommit"/> decodes it with the web template of the template
+/// that attempt pinned, plans the composition (copy, uid checks, RM validation), has the template check validate it
+/// against the same pinned template, renders the requested representation from the plan's copy with the uid the commit
+/// assigns, and only then commits. The tenant's system id and one instant of the clock, the codecs' clock for every
+/// attempt (not the commit's stamp), are read once for the command. A representation is answered only with a committed
+/// version, so a conversion failure is never reported after a commit. Holds no state beyond its dependencies.
+/// </summary>
+internal sealed class FormattedCompositionCommit(
+    IEhrStore ehrs,
+    IVersionedObjectStore versionedObjects,
+    IOpenEhrUnitOfWork unitOfWork,
+    ISystemIdProvider systemIds,
+    OpenEhrApplicationOptions options,
+    TimeProvider timeProvider,
+    TemplateCatalog templates,
+    ITenantCodeMembershipRegistry codeMemberships,
+    IFlatFormat flat,
+    IStructuredFormat structured,
+    SdtFormatOptionsFactory sdtOptions)
+{
+    private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly IFlatFormat _flat = flat ?? throw new ArgumentNullException(nameof(flat));
+    private readonly IStructuredFormat _structured = structured ?? throw new ArgumentNullException(nameof(structured));
+    private readonly SdtFormatOptionsFactory _sdtOptions = sdtOptions ?? throw new ArgumentNullException(nameof(sdtOptions));
+    private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
+    private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
+
+    /// <summary>
+    /// Commits the composition <paramref name="body"/> decodes, planned by <paramref name="plan"/> (a create or an
+    /// update of a composition), to the EHR <paramref name="ehrId"/>, answering with the committed version in
+    /// <paramref name="output"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public async Task<OpenEhrResult<FormattedCompositionView>> CommitAsync(
+        TenantId tenantId,
+        Guid ehrId,
+        SdtBody body,
+        CompositionOutput output,
+        Func<Composition, OpenEhrResult<VersionPlan>> plan,
+        CancellationToken cancellationToken)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+        string systemId = _systemIds.GetSystemId(tenantId);
+        SdtFormatOptions codecOptions = _sdtOptions.Create(_timeProvider.GetUtcNow(), payloadCount: 1);
+        OpenEhrResult<ParsedSdtBody> parsed = ParsedSdtBody.Parse(body);
+        if (!parsed.IsSuccess)
+        {
+            return parsed.Problem;
+        }
+
+        using ParsedSdtBody input = parsed.Value;
+
+        // The current attempt's work, replaced by each attempt: a retry discards the plans, the web template, the
+        // rendered document and the warnings of the attempt the store refused.
+        SdtAttempt? attempt = null;
+        WebTemplate? webTemplate = null;
+        CompositionDocument? document = null;
+        OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
+            tenantId,
+            systemId,
+            async pins =>
+            {
+                (attempt, webTemplate, document) = (null, null, null);
+                var current = new SdtAttempt(pins, _flat, _structured, codecOptions);
+                OpenEhrResult<(Composition Composition, WebTemplate WebTemplate)> decoded = await current.DecodeAsync(input, cancellationToken);
+                if (!decoded.IsSuccess)
+                {
+                    return decoded.Problem;
+                }
+
+                OpenEhrResult<VersionPlan> planned = plan(decoded.Value.Composition);
+                if (!planned.IsSuccess)
+                {
+                    return planned.Problem;
+                }
+
+                (attempt, webTemplate) = (current, decoded.Value.WebTemplate);
+                return new OpenEhrResult<IReadOnlyList<VersionPlan>>([planned.Value]);
+            },
+            label: null,
+            beforeCommit: null,
+            async (plans, revisions) =>
+            {
+                // The template check has given the plan's copy the uid the commit assigns, so the representation is of
+                // the composition as it will be stored.
+                if (output is not CompositionOutput.None)
+                {
+                    OpenEhrResult<CompositionDocument> rendered = attempt!.Render((Composition)plans[0].Data!, webTemplate!, output, cancellationToken);
+                    if (!rendered.IsSuccess)
+                    {
+                        return rendered.Problem;
+                    }
+
+                    document = rendered.Value;
+                }
+
+                return await _committer.AttemptAsync(
+                    tenantId, systemId, ehrId, null, plans[0].Audit.Audit, plans, revisions, cancellationToken);
+            },
+            afterRefusedCommit: null,
+            cancellationToken);
+        return committed.Map(c => new FormattedCompositionView(VersionView.From(c.Writes[0], c.Record.Uid), document, attempt!.Warnings));
+    }
+}

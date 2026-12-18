@@ -1,0 +1,140 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Collections.Immutable;
+using System.Runtime.InteropServices;
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt;
+using Ignixa.OpenEhr.Serialization;
+
+namespace Ignixa.OpenEhr.Application.Sdt;
+
+/// <summary>
+/// The simplified-format work of one attempt of a command: it decodes each body with the web template of the template
+/// the attempt pinned (<see cref="TemplatePins"/>) and renders the committed copies with the same web template and
+/// options. A web template is generated once per tenant, template id and revision the attempt uses, and cached by the
+/// attempt alone: nothing generated outlives the attempt, and no other request shares it. The read warnings are kept for
+/// the attempt's answer. Owned by one attempt and used by it alone, one call at a time; not thread-safe.
+/// </summary>
+/// <remarks>
+/// The codecs are synchronous and take no token: cancellation is checked between them, so a canceled request is never
+/// answered with what a codec produced, nor with a problem its cancellation caused.
+/// </remarks>
+internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructuredFormat structured, SdtFormatOptions options)
+{
+    private readonly TemplatePins _pins = pins ?? throw new ArgumentNullException(nameof(pins));
+    private readonly IFlatFormat _flat = flat ?? throw new ArgumentNullException(nameof(flat));
+    private readonly IStructuredFormat _structured = structured ?? throw new ArgumentNullException(nameof(structured));
+    private readonly SdtFormatOptions _options = options ?? throw new ArgumentNullException(nameof(options));
+    private readonly Dictionary<(TenantId TenantId, string TemplateId, TemplateRevision Revision), WebTemplate> _webTemplates = [];
+    private readonly List<SdtIssue> _warnings = [];
+
+    /// <summary>Gets the warnings of the attempt's successful reads, counted by code.</summary>
+    public ImmutableArray<SdtWarningCount> Warnings => SdtWarningCount.Of(_warnings);
+
+    /// <summary>
+    /// Decodes <paramref name="body"/> with the web template of the template its id names, as the attempt pins it: the
+    /// composition (a fresh graph, before any server uid) and the web template it was read with, or the body's problem
+    /// (see <see cref="SdtRefusals"/>): <see cref="SdtRefusals.UnknownTemplate"/> when the tenant has no such template,
+    /// <see cref="GetWebTemplateHandler.NotExpressible"/> when it has no web template, both
+    /// <see cref="OpenEhrProblem.Unprocessable"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">The stored template does not parse: a server fault.</exception>
+    public async Task<OpenEhrResult<(Composition Composition, WebTemplate WebTemplate)>> DecodeAsync(
+        ParsedSdtBody body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        (bool withinLimit, CatalogTemplate? template) = await _pins.GetAsync(body.Body.TemplateId, cancellationToken);
+        if (!withinLimit)
+        {
+            return new OpenEhrProblem.Unprocessable([TemplateGate.TemplatesLimit]);
+        }
+
+        if (template is null)
+        {
+            return new OpenEhrProblem.Unprocessable([SdtRefusals.UnknownTemplate]);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        WebTemplate webTemplate;
+        try
+        {
+            webTemplate = WebTemplateOf(body.Body.TemplateId, template);
+        }
+        catch (WebTemplateGenerationException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new OpenEhrProblem.Unprocessable([GetWebTemplateHandler.NotExpressible]);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        SdtReadResult read = body.Body.Shape == SdtShape.Flat
+            ? _flat.Read(body.Root, webTemplate, _options)
+            : _structured.Read(body.Root, webTemplate, _options);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!read.IsSuccess)
+        {
+            return SdtRefusals.Of(read.Issues[0]);
+        }
+
+        _warnings.AddRange(read.Issues);
+        return (read.Composition, webTemplate);
+    }
+
+    /// <summary>
+    /// Renders <paramref name="composition"/>, a committed copy with its server-assigned uid, in <paramref name="output"/>,
+    /// with <paramref name="webTemplate"/> (the one it was decoded with) for FLAT and STRUCTURED. A composition the format
+    /// cannot write, or canonical XML cannot carry, is <see cref="OpenEhrProblem.NotAcceptable"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="output"/> is <see cref="CompositionOutput.None"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public OpenEhrResult<CompositionDocument> Render(
+        Composition composition, WebTemplate webTemplate, CompositionOutput output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(composition);
+        ArgumentNullException.ThrowIfNull(webTemplate);
+        ArgumentNullException.ThrowIfNull(output);
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] content;
+        try
+        {
+            content = output switch
+            {
+                CompositionOutput.CanonicalJson => OpenEhrJson.SerializeToUtf8Bytes(composition),
+                CompositionOutput.CanonicalXml xml => OpenEhrXml.SerializeToUtf8Bytes(composition, xml.Namespace),
+
+                // The written value is the codec's own, bounded by MaxOutputBytes: its UTF-8 is sent as written.
+                CompositionOutput.Flat => JsonMarshal.GetRawUtf8Value(_flat.Write(composition, webTemplate, _options)).ToArray(),
+                CompositionOutput.Structured => JsonMarshal.GetRawUtf8Value(_structured.Write(composition, webTemplate, _options)).ToArray(),
+                _ => throw new ArgumentOutOfRangeException(nameof(output), "There is no representation to render."),
+            };
+        }
+        catch (Exception ex) when (ex is SdtWriteException or OpenEhrXmlException or OpenEhrJsonException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new CompositionDocument(output.MediaType!, content);
+    }
+
+    private WebTemplate WebTemplateOf(string templateId, CatalogTemplate template)
+    {
+        var key = (_pins.TenantId, templateId, template.Revision);
+        if (!_webTemplates.TryGetValue(key, out WebTemplate? webTemplate))
+        {
+            webTemplate = WebTemplateGenerator.Generate(template.Template);
+            _webTemplates.Add(key, webTemplate);
+        }
+
+        return webTemplate;
+    }
+}

@@ -1,0 +1,410 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+using System.Text;
+using System.Text.Json;
+using Ignixa.OpenEhr.Application.Compositions;
+using Ignixa.OpenEhr.Application.Ehrs;
+using Ignixa.OpenEhr.Application.Sdt;
+using Ignixa.OpenEhr.Application.Tests.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
+using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt;
+using Ignixa.OpenEhr.Serialization;
+using static Ignixa.OpenEhr.Application.Tests.Compositions.FormattedCompositionFixture;
+
+namespace Ignixa.OpenEhr.Application.Tests.Compositions;
+
+/// <summary>
+/// <see cref="CreateFormattedCompositionCommand"/>: a FLAT or STRUCTURED body is decoded against the web template of the
+/// template the request names, committed as canonical RM like any composition, and the requested representation is
+/// rendered from the committed copy, with its server-assigned uid, before the commit. Refusals are fixed sentences with an
+/// allowlisted code, never the body's keys, values or the template id.
+/// </summary>
+public sealed class CreateFormattedCompositionHandlerTests
+{
+    private const string FlatMediaType = "application/openehr.wt.flat+json";
+    private const string StructuredMediaType = "application/openehr.wt.structured+json";
+
+    private readonly FormattedCompositionFixture _fixture = new();
+
+    [Fact]
+    public async Task GivenAFlatBody_WhenCreatedWithCanonicalJsonOutput_ThenVersionOneIsCommittedAndTheDocumentIsTheStoredComposition()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.CanonicalJson())).Value;
+
+        view.Version.Uid.TrunkVersion.ShouldBe(1);
+        Composition stored = await ReadStoredAsync(ehr, view.Version);
+        stored.Uid.ShouldNotBeNull().Value.ShouldBe(view.Version.Uid.Value);
+        stored.Name.ShouldNotBeNull().Value.ShouldBe("Test composition");
+        stored.ArchetypeDetails!.TemplateId!.Value.ShouldBe(SdtTemplateId);
+        stored.Context.ShouldNotBeNull().StartTime.ShouldNotBeNull().Value.ShouldBe(StartTime);
+        CompositionDocument document = view.Document.ShouldNotBeNull();
+        document.MediaType.ShouldBe("application/json");
+        Encoding.UTF8.GetString(document.Content.Span).ShouldBe(OpenEhrJson.Serialize(stored));
+        view.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAFlatBody_WhenCreatedWithFlatOutput_ThenTheDocumentIsTheCommittedCompositionInFlatWithItsUid()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat())).Value;
+
+        CompositionDocument document = view.Document.ShouldNotBeNull();
+        document.MediaType.ShouldBe(FlatMediaType);
+        using JsonDocument flat = JsonDocument.Parse(document.Content);
+        flat.RootElement.GetProperty($"{SdtTemplateId}/_uid").GetString().ShouldBe(view.Version.Uid.Value);
+        flat.RootElement.GetProperty($"{SdtTemplateId}/_name").GetString().ShouldBe("Test composition");
+        flat.RootElement.GetProperty($"{SdtTemplateId}/context/start_time").GetString().ShouldBe(StartTime);
+    }
+
+    [Fact]
+    public async Task GivenAStructuredBody_WhenCreatedWithStructuredOutput_ThenTheDocumentIsTheCommittedCompositionInStructured()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, StructuredBody("Structured"), new CompositionOutput.Structured())).Value;
+
+        (await ReadStoredAsync(ehr, view.Version)).Name.ShouldNotBeNull().Value.ShouldBe("Structured");
+        CompositionDocument document = view.Document.ShouldNotBeNull();
+        document.MediaType.ShouldBe(StructuredMediaType);
+        using JsonDocument structured = JsonDocument.Parse(document.Content);
+        JsonElement root = structured.RootElement.GetProperty(SdtTemplateId);
+        root.GetProperty("_uid")[0].GetString().ShouldBe(view.Version.Uid.Value);
+        root.GetProperty("_name")[0].GetString().ShouldBe("Structured");
+    }
+
+    [Fact]
+    public async Task GivenAStructuredBody_WhenCreatedWithFlatOutput_ThenInputAndOutputShapesAreIndependent()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, StructuredBody(), new CompositionOutput.Flat())).Value;
+
+        view.Document.ShouldNotBeNull().MediaType.ShouldBe(FlatMediaType);
+        using JsonDocument flat = JsonDocument.Parse(view.Document.Content);
+        flat.RootElement.GetProperty($"{SdtTemplateId}/_uid").GetString().ShouldBe(view.Version.Uid.Value);
+    }
+
+    [Theory]
+    [InlineData(OpenEhrXmlNamespace.V1)]
+    [InlineData(OpenEhrXmlNamespace.V2)]
+    public async Task GivenAFlatBody_WhenCreatedWithCanonicalXmlOutput_ThenTheDocumentIsTheStoredCompositionInThatNamespace(OpenEhrXmlNamespace ns)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.CanonicalXml(ns))).Value;
+
+        CompositionDocument document = view.Document.ShouldNotBeNull();
+        document.MediaType.ShouldBe("application/xml");
+        document.Content.ToArray().ShouldBe(OpenEhrXml.SerializeToUtf8Bytes(await ReadStoredAsync(ehr, view.Version), ns));
+    }
+
+    [Fact]
+    public async Task GivenNoOutput_WhenCreated_ThenThereIsNoDocument()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.None())).Value;
+
+        view.Document.ShouldBeNull();
+        view.Version.Data.ShouldBeOfType<Composition>().Uid!.Value.ShouldBe(view.Version.Uid.Value);
+    }
+
+    [Fact]
+    public async Task GivenABodyCompletedFromTheContext_WhenCreated_ThenTheCodecClockIsOneReadOfTheInjectedClockAndTheWarningIsCounted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        var clock = new SteppingTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero), TimeSpan.FromMinutes(1));
+        CreateFormattedCompositionHandler handler = _fixture.CreateHandler(time: clock);
+
+        FormattedCompositionView view = (await handler.HandleAsync(
+            Command(ehr, FlatBody(MinimalFlatFields()), new CompositionOutput.None()), CancellationToken.None)).Value;
+
+        Composition stored = await ReadStoredAsync(ehr, view.Version);
+        stored.Category.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("433");
+        EventContext context = stored.Context.ShouldNotBeNull();
+        context.Setting.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("238");
+        DateTimeOffset.Parse(context.StartTime.ShouldNotBeNull().Value.ShouldNotBeNull(), System.Globalization.CultureInfo.InvariantCulture)
+            .ShouldBe(clock.First);
+        view.Version.TimeCommitted.ShouldBeGreaterThan(clock.First);
+        view.Warnings.ShouldBe([new SdtWarningCount("defaulted-time", 1)]);
+    }
+
+    [Fact]
+    public async Task GivenAnUnknownKey_WhenCreated_ThenInvalidWithAFixedSentenceThatQuotesNoKeyOrValueAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        Dictionary<string, string> fields = FlatFields();
+        fields[$"{SdtTemplateId}/secret_key_text"] = "secret value text";
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(fields), new CompositionOutput.Flat());
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldEndWith("(unknown-key)");
+        ShouldNotEcho(error, "secret_key_text", "secret value text", SdtTemplateId);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Theory]
+    [InlineData("{\"ctx/language\":\"en\",\"ctx/language\":\"de\"}", "(duplicate-field)")]
+    [InlineData("{\"secret_root/secret_key\":\"x\"}", "(unknown-root)")]
+    [InlineData("[\"secret\"]", "(invalid-shape)")]
+    [InlineData("{\"ctx/secret_context\":\"x\"}", "(unknown-context)")]
+    public async Task GivenABodyTheFormatRefusesAsMalformed_WhenCreated_ThenInvalidWithItsCode(string json, string code)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, RawFlatBody(json), new CompositionOutput.None());
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem();
+        error.ShouldEndWith(code);
+        ShouldNotEcho(error, "secret", "\"de\"");
+    }
+
+    [Theory]
+    [InlineData("{\"ctx/language\":")]
+    [InlineData("")]
+    [InlineData("{\"secret\":1} trailing")]
+    public async Task GivenABodyThatIsNotWellFormedJson_WhenCreated_ThenInvalidWithAFixedSentence(string json)
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, RawFlatBody(json), new CompositionOutput.None());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
+    }
+
+    [Fact]
+    public async Task GivenABodyNestedDeeperThanTheLimit_WhenCreated_ThenInvalidBeforeAnyTemplateIsRead()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string json = string.Concat(Enumerable.Repeat("[", 129)) + string.Concat(Enumerable.Repeat("]", 129));
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, RawFlatBody(json, "no_such_template.en.v1"), new CompositionOutput.None());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Invalid([SdtRefusals.MalformedBody]), new InvalidComparer());
+    }
+
+    [Fact]
+    public async Task GivenABodyNestedExactlyToTheLimit_WhenCreated_ThenItIsParsedAndTheFormatJudgesIt()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        string json = string.Concat(Enumerable.Repeat("[", 128)) + string.Concat(Enumerable.Repeat("]", 128));
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, RawFlatBody(json), new CompositionOutput.None());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldHaveSingleItem().ShouldEndWith("(invalid-shape)");
+    }
+
+    [Fact]
+    public async Task GivenAValueTheTemplateRefuses_WhenCreated_ThenUnprocessableWithItsCodeAndNoValue()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        Dictionary<string, string> fields = FlatFields();
+        fields[$"{SdtTemplateId}/context/start_time"] = "secret not a time";
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(fields), new CompositionOutput.None());
+
+        string error = result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem();
+        error.ShouldEndWith("(invalid-value)");
+        ShouldNotEcho(error, "secret", "start_time");
+    }
+
+    [Fact]
+    public async Task GivenATemplateIdTheTenantDoesNotHave_WhenCreated_ThenUnprocessableWithoutTheId()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(
+            ehr, FlatBody(FlatFields(), "secret_template.en.v1"), new CompositionOutput.None());
+
+        result.Problem.ShouldBe(new OpenEhrProblem.Unprocessable([SdtRefusals.UnknownTemplate]), new UnprocessableComparer());
+        ShouldNotEcho(SdtRefusals.UnknownTemplate, "secret_template");
+    }
+
+    [Fact]
+    public async Task GivenACompositionItsTemplateRefuses_WhenCreated_ThenTheTemplateCheckFindingIsUnprocessable()
+    {
+        // The decoded composition has no uid, but this revision of the template prohibits the uid the commit assigns.
+        string breaking = OptText.TestTemplate(
+            SdtTemplateId,
+            $"<attributes xsi:type=\"C_SINGLE_ATTRIBUTE\"><rm_attribute_name>uid</rm_attribute_name><existence>{OptText.Interval(0, 0)}</existence></attributes>");
+        EhrView ehr = await _fixture.ProvisionAsync(breaking);
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat());
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem().ShouldEndWith("(existence)");
+    }
+
+    [Fact]
+    public async Task GivenACompositionTheRequestedFormatCannotWrite_WhenCreated_ThenNotAcceptableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+        var refusing = new RefusingWriteFlatFormat();
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler(flat: refusing).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable));
+        refusing.Writes.ShouldBe(1);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenACompositionCanonicalXmlCannotCarry_WhenCreatedWithXmlOutput_ThenNotAcceptableAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        Dictionary<string, string> fields = FlatFields();
+        fields[$"{SdtTemplateId}/composer|name"] = "Composer \u0001";
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<FormattedCompositionView> result = await CreateAsync(ehr, FlatBody(fields), new CompositionOutput.CanonicalXml(OpenEhrXmlNamespace.V2));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable));
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenAnEhrThatDoesNotExist_WhenCreated_ThenEhrNotFound()
+    {
+        _ = await _fixture.ProvisionAsync(OptXml);
+
+        OpenEhrResult<FormattedCompositionView> result = await _fixture.CreateHandler().HandleAsync(
+            new CreateFormattedCompositionCommand(Tenant, Guid.NewGuid(), FlatBody(FlatFields()), AuditInput.Empty, new CompositionOutput.None()),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.EhrNotFound>();
+    }
+
+    [Fact]
+    public async Task GivenTheCallersBytesChangedAfterTheCommandWasBuilt_WhenCreated_ThenTheBodyAsGivenIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(FlatFields("Original"));
+        var body = new SdtBody(SdtTemplateId, SdtShape.Flat, utf8);
+        Array.Clear(utf8);
+
+        FormattedCompositionView view = (await CreateAsync(ehr, body, new CompositionOutput.None())).Value;
+
+        (await ReadStoredAsync(ehr, view.Version)).Name.ShouldNotBeNull().Value.ShouldBe("Original");
+    }
+
+    [Fact]
+    public async Task GivenACanceledToken_WhenCreated_ThenCanceledAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _fixture.CreateHandler().HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.Flat()), new CancellationToken(canceled: true)));
+
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenTheRequestCanceledDuringTheDecode_WhenCreated_ThenCanceledBeforeTheCommit()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        int commits = _fixture.App.UnitOfWork.Commits.Count;
+        using var cancellation = new CancellationTokenSource();
+        var canceling = new CancelingReadFlatFormat(cancellation);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => _fixture.CreateHandler(flat: canceling).HandleAsync(
+            Command(ehr, FlatBody(FlatFields()), new CompositionOutput.None()), cancellation.Token));
+
+        canceling.Reads.ShouldBe(1);
+        _fixture.App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    private static void ShouldNotEcho(string text, params string[] submitted)
+    {
+        foreach (string value in submitted)
+        {
+            text.ShouldNotContain(value, Case.Insensitive);
+        }
+    }
+
+    private static CreateFormattedCompositionCommand Command(EhrView ehr, SdtBody body, CompositionOutput output) =>
+        new(Tenant, ehr.EhrId, body, AuditInput.Empty, output);
+
+    private Task<OpenEhrResult<FormattedCompositionView>> CreateAsync(EhrView ehr, SdtBody body, CompositionOutput output) =>
+        _fixture.CreateHandler().HandleAsync(Command(ehr, body, output), CancellationToken.None);
+
+    private async Task<Composition> ReadStoredAsync(EhrView ehr, VersionView version)
+    {
+        VersionRecord stored = (await _fixture.App.Store.GetVersionAsync(Tenant, ehr.EhrId, version.Uid, CancellationToken.None)).ShouldNotBeNull();
+        return stored.Data.ShouldBeOfType<Composition>();
+    }
+
+    private sealed class InvalidComparer : IEqualityComparer<OpenEhrProblem>
+    {
+        public bool Equals(OpenEhrProblem? x, OpenEhrProblem? y) =>
+            x is OpenEhrProblem.Invalid a && y is OpenEhrProblem.Invalid b && a.Errors.SequenceEqual(b.Errors);
+
+        public int GetHashCode(OpenEhrProblem obj) => 0;
+    }
+
+    private sealed class UnprocessableComparer : IEqualityComparer<OpenEhrProblem>
+    {
+        public bool Equals(OpenEhrProblem? x, OpenEhrProblem? y) =>
+            x is OpenEhrProblem.Unprocessable a && y is OpenEhrProblem.Unprocessable b && a.Errors.SequenceEqual(b.Errors);
+
+        public int GetHashCode(OpenEhrProblem obj) => 0;
+    }
+
+    /// <summary>A clock whose every read is one step later than the one before.</summary>
+    private sealed class SteppingTimeProvider(DateTimeOffset first, TimeSpan step) : TimeProvider
+    {
+        private int _reads;
+
+        public DateTimeOffset First { get; } = first;
+
+        public override DateTimeOffset GetUtcNow() => First + (step * _reads++);
+    }
+
+    /// <summary>Reads FLAT, but refuses every write as unrepresentable.</summary>
+    private sealed class RefusingWriteFlatFormat : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public int Writes { get; private set; }
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Read(input, webTemplate, options);
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            Writes++;
+            throw new SdtWriteException(new SdtIssue("/", "unrepresentable", "No lossless field representation.", SdtIssueSeverity.Error));
+        }
+    }
+
+    /// <summary>Reads FLAT, then cancels the request, as a client abandoning it while the codec runs.</summary>
+    private sealed class CancelingReadFlatFormat(CancellationTokenSource cancellation) : IFlatFormat
+    {
+        private readonly FlatFormat _inner = new();
+
+        public int Reads { get; private set; }
+
+        public SdtReadResult Read(JsonElement input, WebTemplate webTemplate, SdtFormatOptions? options = null)
+        {
+            Reads++;
+            SdtReadResult read = _inner.Read(input, webTemplate, options);
+            cancellation.Cancel();
+            return read;
+        }
+
+        public JsonElement Write(Composition composition, WebTemplate webTemplate, SdtFormatOptions? options = null) =>
+            _inner.Write(composition, webTemplate, options);
+    }
+}
