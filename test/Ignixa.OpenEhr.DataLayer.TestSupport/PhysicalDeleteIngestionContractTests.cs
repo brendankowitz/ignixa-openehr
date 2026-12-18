@@ -278,6 +278,48 @@ public abstract partial class PhysicalDeleteContractTests
     }
 
     [Fact]
+    public async Task GivenUnsettledReceiptsTheEhrPurgeCouldNotAttribute_WhenTheirVersionsAreRetriedForTheErasedPatient_ThenEachRefusalRemovesItsOwnReceiptOnly()
+    {
+        // The sync job failed two versions of sources never committed (no association, no receipt committed), so the purge
+        // of the Patient's EHR cannot attribute them and keeps them. A retry is refused for the erased Patient, and the
+        // refusal removes the retried version's own receipt, nothing else.
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        (EhrIds erased, _) = await CreatePatientEhrAsync(stores, Tenant1);
+        SourceVersionKey pending = TestWrites.SourceVersion("obs-p", "1");
+        SourceVersionKey failed = TestWrites.SourceVersion("obs-f", "1");
+        SourceVersionKey untouched = TestWrites.SourceVersion("obs-u", "1");
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, pending, "refused", 3, CancellationToken.None)).State.ShouldBe(ReceiptState.Pending);
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, failed, "refused", 1, CancellationToken.None)).State.ShouldBe(ReceiptState.Failed);
+        (await stores.Ingestion.RecordFailureAsync(Tenant1, untouched, "refused", 3, CancellationToken.None)).State.ShouldBe(ReceiptState.Pending);
+        (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(erased.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Counts.Receipts.ShouldBe(0);
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, pending, CancellationToken.None)).ShouldNotBeNull();
+
+        foreach (SourceVersionKey retried in (SourceVersionKey[])[pending, failed])
+        {
+            ContributionWrite write = PatientEhr(Guid.NewGuid(), Guid.NewGuid());
+
+            (await stores.UnitOfWork.CommitAsync(Tenant1, write, TestWrites.Ingestion(retried, checkpoint: Checkpoint), CancellationToken.None))
+                .ShouldBe(new CommitResult.SourcePurged(PatientSource));
+
+            (await stores.Ingestion.GetReceiptAsync(Tenant1, retried, CancellationToken.None)).ShouldBeNull();
+            (await stores.Ehrs.GetAsync(Tenant1, write.EhrId, CancellationToken.None)).ShouldBeNull();
+            (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
+        }
+
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, untouched, CancellationToken.None)).ShouldNotBeNull().State.ShouldBe(ReceiptState.Pending);
+        (await stores.Ingestion.GetCheckpointAsync(Tenant1, TestWrites.SourceEndpoint, CancellationToken.None)).ShouldBeNull();
+
+        // A version committed elsewhere keeps its committed receipt when a retry of it is refused for the erased Patient.
+        EhrIds other = await CreateEhrAsync(stores, Tenant1, SubjectB);
+        var composition = Guid.NewGuid();
+        SourceVersionKey committed = TestWrites.SourceVersion("obs-c", "1");
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(other.EhrId, composition, TestRm.At(1)), TestWrites.Ingestion(committed, other.EhrId, composition));
+        (await stores.UnitOfWork.CommitAsync(Tenant1, PatientEhr(Guid.NewGuid(), Guid.NewGuid()), TestWrites.Ingestion(committed), CancellationToken.None))
+            .ShouldBe(new CommitResult.SourcePurged(PatientSource));
+        (await stores.Ingestion.GetReceiptAsync(Tenant1, committed, CancellationToken.None)).ShouldNotBeNull().State.ShouldBe(ReceiptState.Committed);
+    }
+
+    [Fact]
     public async Task GivenAnErasedSourceAndAnErasedPatient_WhenANewEhrIngestsTheSource_ThenTheReceiptsSourceIsTheOneNamed()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();

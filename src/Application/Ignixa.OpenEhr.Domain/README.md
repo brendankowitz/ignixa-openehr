@@ -82,7 +82,7 @@ reads nothing), so it keeps its behaviour. ADR 2613 Goals M1.4 and decision 3.
 | `ISourceKeyDigester` / `HmacSourceKeyDigester` | The one digest definition: HMAC-SHA256 with the tenant's `PurgeKey` over the parts `ignixa-openehr/purge-source-key/v1`, the tenant number (invariant decimal), the source endpoint, the resource type and the logical id, each written as its UTF-16 code unit count (32-bit little-endian) then its UTF-16 code units (little-endian, unpaired surrogates kept as they are): injective and total, so any key a store accepts digests, nothing throws and no two texts collapse; the version is excluded. The encoding is part of the cross-store contract (a store digests with `HmacSourceKeyDigester` itself, never a re-implementation); it replaced a strict UTF-8 encoding before any tombstone was stored on main, so none needs migrating. `CurrentKeyId` (the current key's id, or null: the snapshot a purge takes first, whatever its target, and makes every digest with), `Digest` (a resource digest under the current key or a named retained key; a version digest, over `ignixa-openehr/purge-source-version/v1` and the version id too, under a named key, never equal to a resource digest), `Matches` (under the digest's own key id). A missing key is `PurgeKeyUnavailableException`; a purge without a current key throws it before its target is looked at. |
 | `IPurgeKeyProvider` / `PurgeKey` / `NoPurgeKeys` | The host-owned key source: each tenant's current key and its retained keys by id. `PurgeKey` holds at least 32 bytes, copied, never printed. `NoPurgeKeys` (no key for any tenant) is the default, so a purge fails closed until the host supplies keys. |
 | `SubjectLinkIdentity.FhirPatientSource` | A FHIR Patient link (scheme `fhir`, party type `PERSON`) as the source key ingestion uses for that Patient: the namespace as endpoint, `Patient`, the id value. |
-| `CommitResult.SourcePurged(Key)` | Additive (a new case of the closed hierarchy; only an `IPhysicalDelete` store answers it): the commit ingests a source a physical delete erased, nothing applied. `Key` is the source refused (the receipt's resource, the ingested source, or the Patient). |
+| `CommitResult.SourcePurged(Key)` | Additive (a new case of the closed hierarchy; only an `IPhysicalDelete` store answers it): the commit ingests a source a physical delete erased, nothing applied but the removal of the refused version's own Pending or Failed receipt. `Key` is the source refused (the receipt's resource, the ingested source, or the Patient). |
 | `ContributionWrite.IngestedSource` | Additive, optional: the FHIR source a contribution without an `IngestionWrite` ingests (a source without a version id gets no receipt), so an `IPhysicalDelete` store checks its resource digest and keeps it with the committed contribution as the source's provenance (a purge candidate and owner, below); any other store ignores it. `ContributionRecord` does not carry it. |
 | `SourcePurgedException` | Additive: what `IIngestionStore.RecordFailureAsync` of an `IPhysicalDelete` store throws for an erased source version, recording nothing. Fixed message, no source named. |
 
@@ -130,7 +130,11 @@ Patient its EHR_STATUS history names even when it has no receipt or association)
 
 **Pending.** "Pending" in C-DOMAIN@3 is a receipt in the Pending state for that target: attributed through its source
 resource's association (the EHR, or the composition for a composition purge). A receipt whose source has no association,
-or one pointing elsewhere, never blocks (it is removed with the purge all the same when the purge erases its source at resource scope); neither does a Failed receipt (it is removed with the target).
+or one pointing elsewhere, never blocks; neither does a Failed receipt. A Pending or Failed receipt is removed by the
+purge only when its source is associated into the target or the purge erases its source at resource scope; any other is
+kept, unattributable (an erased Patient's never-committed resources the sync job failed), and goes when its next
+ingestion attempt is refused (below). Until then its raw key remains, and a Failed one stays listed by
+`ListFailedFhirReceiptsQuery`: a known M1 limit.
 
 **Reserved ids.** A purged EHR id and the uid of every versioned object a purge removed are never created again in the
 tenant: a commit answers `EhrAlreadyExists` / `VersionedObjectAlreadyExists`. A commit planned against the target before
@@ -147,7 +151,9 @@ source's resource digest, is kept; when `IngestedSource` has a kept resource dig
 names a FHIR Patient link (`FhirPatientSource`) whose resource digest is kept. Checked in that order, after the
 programmer-error checks made before any precondition and before every precondition, so the refusal is terminal. A
 contribution without those markers (the REST API's) is never checked. `RecordFailureAsync` throws `SourcePurgedException`
-for an erased source version, recording nothing. Each check is an index lookup (one HMAC per digest kind per kept key id);
+for an erased source version, recording nothing. Either refusal also removes the refused version's own Pending or
+Failed receipt, if one exists (never a committed one, never another version's), in the same atomic step, so a refused
+entry never stays Pending and no raw-key receipt remains for it. Each check is an index lookup (one HMAC per digest kind per kept key id);
 with no digest kept it needs no key, and a kept key id the provider no longer has throws `PurgeKeyUnavailableException`,
 nothing applied, even when the source matches under another kept key id (every kept key id is digested before any
 answer, by the lookups too).

@@ -27,7 +27,8 @@ public interface IIngestionStore
     /// A store that implements <see cref="IPhysicalDelete"/> records nothing for a source version a physical delete erased
     /// (its version digest or its source's resource digest is kept, as <see cref="IPhysicalDelete.IsSourceVersionTombstonedAsync"/>
     /// answers), checked under the same lock or transaction as the write: it throws <see cref="Purge.SourcePurgedException"/>,
-    /// so no receipt brings the erased key back. That check needs no purge key while the tenant keeps no tombstone, and
+    /// so no receipt brings the erased key back, and removes that version's own Pending or Failed receipt if one exists
+    /// (never a committed one), in the same step. That check needs no purge key while the tenant keeps no tombstone, and
     /// throws <see cref="Purge.PurgeKeyUnavailableException"/> when a kept digest's key id has no key. A store without the
     /// capability keeps no tombstones and never throws either.
     /// </remarks>

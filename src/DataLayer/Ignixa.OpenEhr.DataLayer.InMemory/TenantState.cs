@@ -98,10 +98,16 @@ internal sealed class TenantState
             StoredContribution stored = StoredContribution.From(contribution, versions);
             ValidateExpectedTemplates(contribution, versions);
 
-            // IPhysicalDelete: an erased FHIR source is refused before every precondition, so the refusal is terminal.
+            // IPhysicalDelete: an erased FHIR source is refused before every precondition, so the refusal is terminal; the
+            // refused version's own unsettled receipt goes with the refusal, so it neither stays pending nor keeps its key.
             CommitResult? purged = CheckPurgedSource(tenantId, contribution, ingestion, versions, digester);
             if (purged is not null)
             {
+                if (ingestion is not null)
+                {
+                    ForgetUnsettledReceipt(ingestion.Receipt);
+                }
+
                 return purged;
             }
 
@@ -551,13 +557,17 @@ internal sealed class TenantState
         }
     }
 
-    // A failure of an erased source version is never recorded (IPhysicalDelete): no receipt brings its raw key back.
+    // A failure of an erased source version is never recorded (IPhysicalDelete): no receipt brings its raw key back. The
+    // version's own unsettled receipt is removed with the refusal; here that is defensive, since the purge that wrote the
+    // matching digest already removed every unsettled receipt it could leave (an erased version had a committed receipt,
+    // and an erased source's unsettled receipts go with the purge).
     public SourceReceipt RecordFailure(TenantId tenantId, SourceVersionKey key, string errorMessage, int maxAttempts, ISourceKeyDigester digester)
     {
         lock (_gate)
         {
             if (MatchesVersion(tenantId, key, digester))
             {
+                ForgetUnsettledReceipt(key);
                 throw new SourcePurgedException();
             }
 
@@ -1132,6 +1142,16 @@ internal sealed class TenantState
             && MatchesResource(tenantId, patient, digester)
                 ? new CommitResult.SourcePurged(patient)
                 : null;
+    }
+
+    // Removes the Pending or Failed receipt of a version the store refused as erased, if there is one; a committed receipt
+    // is data, kept until a purge removes it.
+    private void ForgetUnsettledReceipt(SourceVersionKey key)
+    {
+        if (_receipts.TryGetValue(key, out SourceReceipt? receipt) && receipt.State != ReceiptState.Committed)
+        {
+            _receipts.Remove(key);
+        }
     }
 
     // The key is digested once per key id among the kept digests, so a digest kept from before a key rotation still

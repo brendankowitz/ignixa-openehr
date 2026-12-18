@@ -466,7 +466,10 @@ propagates (500).
 is refused until that receipt settles.' A receipt is attributed to a target through its source resource's association
 (the association points into the EHR, or at the composition for a composition purge). A receipt whose source has no
 association, or one pointing elsewhere, never blocks, and the tenant is never blocked as a whole. A Failed receipt does
-not block; it is removed with the target.
+not block. A Pending or Failed receipt is removed by the purge only when its source is associated into the target, or
+when the purge erases its source at resource scope; any other one is kept (the purge cannot attribute it), such as the
+sync job's failures for an erased Patient's resources that were never committed. Such a receipt goes when its next
+ingestion attempt is refused (`SourcePurged` removes the refused version's own unsettled receipt).
 
 **Bound (`PhysicalDeleteOptions`).** `MaxRowsPerPurge` (default 10000, a positive integer validated when set, read per
 request) bounds the rows one synchronous purge removes, as `PurgeCounts.Rows` counts them: every row of the closure, one
@@ -535,10 +538,10 @@ Nothing in the application checks the digests beforehand; the store's answer is 
 
 | Write | Refused when | Store answer | `$commit` | FHIR sync job |
 |---|---|---|---|---|
-| Commit with an ingestion write (receipt) | the receipt's version digest or its source's resource digest is kept | `CommitResult.SourcePurged`, nothing applied (no version, contribution, receipt, association or checkpoint) | 409, `The FHIR source was physically deleted from this server and is not ingested again.` | `Purged` |
+| Commit with an ingestion write (receipt) | the receipt's version digest or its source's resource digest is kept | `CommitResult.SourcePurged`, nothing applied (no version, contribution, receipt, association or checkpoint); the refused version's own Pending or Failed receipt, if any, is removed in the same step (for this row and the new-EHR row below) | 409, `The FHIR source was physically deleted from this server and is not ingested again.` | `Purged` |
 | Commit of a source without a version id (no receipt; `ContributionWrite.IngestedSource`) | its resource digest is kept | `SourcePurged` | 409, same text | (the job always has a version id) |
 | Commit creating a new EHR for a FHIR writer (an ingestion write, an `IngestedSource` or a stated `ExpectedSubjectLink`) | the FHIR Patient its EHR_STATUS links has a kept resource digest | `SourcePurged` | 409, same text | `Purged` |
-| `IIngestionStore.RecordFailureAsync` | the version's version digest or its source's resource digest is kept | throws `SourcePurgedException`, nothing recorded | (not called) | `Purged` |
+| `IIngestionStore.RecordFailureAsync` | the version's version digest or its source's resource digest is kept | throws `SourcePurgedException`, nothing recorded; the version's own Pending or Failed receipt, if any, is removed | (not called) | `Purged` |
 
 - **Precedence.** The check runs after the commit's programmer-error checks (which throw) and before every precondition,
   receipt first, then the ingested source, then the Patient: an erased source answers `SourcePurged` whatever else (its
@@ -555,6 +558,11 @@ Nothing in the application checks the digests beforehand; the store's answer is 
   write of the tenant (fail closed: the store cannot tell an erased source apart without it), even one whose source
   matches under another kept key id (every kept key id is digested before any answer), nothing applied: `$commit`
   answers 500 and the sync run ends with the exception at that entry, its checkpoint unchanged.
+- **Known M1 limit: unattributable failures.** A purge removes a Pending or Failed receipt only when its source is
+  associated into the target or erased at resource scope. The raw keys of failures the purge cannot attribute (an
+  erased Patient's resources the sync job failed and never committed) remain until that version is attempted again and
+  refused, and are listed by `ListFailedFhirReceiptsQuery` (when `Failed`) until then. A `Failed` receipt is not retried
+  by the job, so its key stays until a later `$commit` or sync entry of that very version is refused.
 - **Purges under a running ingestion.** The FHIR committer plans again (within its attempts) when a purge removed an EHR,
   composition, association or receipt it read, so the replan meets the store's answer rather than an exception; see
   `$commit` below.
@@ -1740,7 +1748,8 @@ README, [Metrics](../Ignixa.OpenEhr.Api/README.md#metrics)). A run the host skip
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
-stays `Pending` (it will be retried), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
+stays `Pending` (a later run attempts it again; when the store then refuses it as erased, it counts `purged` and the
+receipt is removed), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
 reads it); `poison` counts the attempt that makes a receipt `Failed`, once per source version, so alerting on `poison`
 alerts once per version that failed for good (a version read again after that is `skipped`). Failed attempts recorded
 on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`

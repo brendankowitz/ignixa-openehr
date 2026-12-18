@@ -111,7 +111,10 @@ namespace Ignixa.OpenEhr.Domain;
 /// a contribution uid in use, a receipt already committed, an association conflict) the commit would have met: the
 /// refusal is terminal, a retry cannot change it.
 /// A contribution with none of those markers (the REST API's) is never checked. <see cref="IIngestionStore.RecordFailureAsync"/>
-/// records nothing for an erased source version and throws <see cref="SourcePurgedException"/>. Each check is a lookup in
+/// records nothing for an erased source version and throws <see cref="SourcePurgedException"/>. Either refusal also
+/// removes, in the same atomic step, the refused version's own Pending or Failed receipt if one exists (the ingestion
+/// write's receipt key; never a committed receipt, never another version's), so a refused version never stays Pending
+/// and no raw-key receipt remains for it; receipts the purge could not attribute go this way when they are retried. Each check is a lookup in
 /// the store's digest index (one HMAC per digest kind per kept key id), never a scan; with no tombstone kept in the tenant
 /// it needs no key, and with one kept under a key id the provider no longer has it throws
 /// <see cref="PurgeKeyUnavailableException"/> (fail closed), changing nothing, even when the source matches under another
