@@ -64,11 +64,11 @@ internal sealed class TenantState
 
     // Physical delete (IPhysicalDelete). The tombstone of each purged EHR, by EHR id; every versioned object uid a purge
     // removed, with its EHR, its kind and the tombstone of the purge that removed it; both are reserved ids, never created
-    // again. And the HMAC of every source key digest a tombstone keeps, indexed by the key id it was made with, so a lookup
-    // costs one HMAC and one set lookup per retained key id. Tombstones are never removed, so these only grow.
+    // again. And every digest a tombstone keeps, indexed by the key id it was made with (TombstoneDigestIndex), so a lookup
+    // costs a fixed number of HMACs and set lookups per retained key id. Tombstones are never removed, so these only grow.
     private readonly Dictionary<Guid, PurgeTombstone> _purgedEhrs = [];
     private readonly Dictionary<Guid, (Guid EhrId, VersionedObjectKind Kind, PurgeTombstone Tombstone)> _purgedObjects = [];
-    private readonly Dictionary<string, HashSet<string>> _tombstonedSources = new(StringComparer.Ordinal);
+    private readonly TombstoneDigestIndex _tombstoneDigests = new();
 
     public CommitResult Commit(ContributionWrite contribution, IngestionWrite? ingestion)
     {
@@ -681,15 +681,7 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            foreach ((string keyId, HashSet<string> hmacs) in _tombstonedSources)
-            {
-                if (hmacs.Contains(digester.Digest(tenantId, key, keyId).Hmac))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return _tombstoneDigests.Matches(keyId => [digester.Digest(tenantId, key, keyId).Hmac]);
         }
     }
 
@@ -699,16 +691,17 @@ internal sealed class TenantState
     {
         lock (_gate)
         {
-            foreach ((string keyId, HashSet<string> hmacs) in _tombstonedSources)
-            {
-                if (hmacs.Contains(digester.Digest(tenantId, key, keyId).Hmac)
-                    || hmacs.Contains(digester.Digest(tenantId, key.Resource, keyId).Hmac))
-                {
-                    return true;
-                }
-            }
+            return _tombstoneDigests.Matches(
+                keyId => [digester.Digest(tenantId, key, keyId).Hmac, digester.Digest(tenantId, key.Resource, keyId).Hmac]);
+        }
+    }
 
-            return false;
+    // How often a lookup walked the stored digests (for tests: never).
+    public int TombstoneDigestEnumerations()
+    {
+        lock (_gate)
+        {
+            return _tombstoneDigests.Enumerations;
         }
     }
 
@@ -921,13 +914,7 @@ internal sealed class TenantState
 
         foreach (SourceKeyDigest digest in tombstone.SourceKeys.Concat(tombstone.SourceVersionKeys))
         {
-            if (!_tombstonedSources.TryGetValue(digest.KeyId, out HashSet<string>? hmacs))
-            {
-                hmacs = new HashSet<string>(StringComparer.Ordinal);
-                _tombstonedSources.Add(digest.KeyId, hmacs);
-            }
-
-            hmacs.Add(digest.Hmac);
+            _tombstoneDigests.Add(digest);
         }
         if (target.IsEhr)
         {

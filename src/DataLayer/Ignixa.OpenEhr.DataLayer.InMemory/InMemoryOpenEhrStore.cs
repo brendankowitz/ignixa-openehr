@@ -465,6 +465,16 @@ public sealed class InMemoryOpenEhrStore :
             cancellationToken);
 
     /// <summary>
+    /// Returns how often a tombstone lookup of <paramref name="tenantId"/> walked the stored digests. For tests: a lookup
+    /// probes by membership only, so this stays zero however many digests are kept.
+    /// </summary>
+    internal int TombstoneDigestEnumerations(TenantId tenantId)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        return (_tenants.GetValueOrDefault(tenantId) ?? NoData).TombstoneDigestEnumerations();
+    }
+
+    /// <summary>
     /// Returns every target of <paramref name="tenantId"/> that holds tags, whether or not the target still exists. For
     /// tests: the ports read tags only through existing targets, and a physical delete must leave no tag behind.
     /// </summary>

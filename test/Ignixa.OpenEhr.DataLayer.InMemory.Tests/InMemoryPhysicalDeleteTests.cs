@@ -75,6 +75,35 @@ public sealed class InMemoryPhysicalDeleteTests
         (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-0").Resource, CancellationToken.None)).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task GivenManyTombstoneDigests_WhenSourcesAndVersionsAreChecked_ThenNoLookupEnumeratesTheStoredDigests()
+    {
+        var keys = new TestPurgeKeyProvider(TestPurgeKeyProvider.FirstKey);
+        var store = new InMemoryOpenEhrStore(new HmacSourceKeyDigester(keys), TimeProvider.System);
+        Guid ehrId = Guid.NewGuid();
+        await CommitAsync(store, OpenEhrTestWrites.NewEhr(ehrId, Guid.NewGuid(), null, OpenEhrTestRm.At(0)));
+        for (int i = 0; i < 20; i++)
+        {
+            var composition = Guid.NewGuid();
+            await CommitAsyncWithSource(store, ehrId, composition, OpenEhrTestWrites.SourceVersion($"obs-{i}", "1"));
+            if (i == 10)
+            {
+                keys.Rotate(TestPurgeKeyProvider.SecondKey);
+            }
+
+            (await store.PurgeAsync(Tenant, PurgeTarget.Composition(ehrId, composition), Audit, 100, CancellationToken.None))
+                .ShouldBeOfType<PurgeResult.Purged>();
+        }
+
+        (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-99").Resource, CancellationToken.None)).ShouldBeFalse();
+        (await store.IsSourceTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-3").Resource, CancellationToken.None)).ShouldBeTrue();
+        (await store.IsSourceVersionTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-99"), CancellationToken.None)).ShouldBeFalse();
+        (await store.IsSourceVersionTombstonedAsync(Tenant, OpenEhrTestWrites.SourceVersion("obs-15"), CancellationToken.None)).ShouldBeTrue();
+
+        // A lookup probes each key id's set by membership; it never walks the digests stored in it.
+        store.TombstoneDigestEnumerations(Tenant).ShouldBe(0);
+    }
+
     private static async Task CommitAsyncWithSource(InMemoryOpenEhrStore store, Guid ehrId, Guid composition, SourceVersionKey source) =>
         (await store.CommitAsync(
             Tenant,
