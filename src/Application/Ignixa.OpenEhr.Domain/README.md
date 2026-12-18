@@ -93,8 +93,9 @@ table), in the same transaction. The EHR stays. An EHR purge removes every versi
 EHR_STATUS, FOLDER) with the same dependent rows, every contribution of the EHR, the directory link, the subject link
 (both directions) and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, and
 every other EHR's data. The tombstone keeps the digests of the source resources the purge erases: those whose associations or
-committed receipts it removes (associated or not) and, for an EHR purge, the EHR's FHIR Patient (`FhirPatientSource`)
-when its subject link is one. A source that keeps a surviving owner (an association or a committed receipt the purge does
+committed receipts it removes (associated or not) and, for an EHR purge, the EHR's FHIR Patients (`FhirPatientSource`):
+its current subject link when it is one, and each earlier one of its EHR_STATUS history that no other EHR links now by
+that subject key (another EHR's live link is never tombstoned), decided under the same lock. A source that keeps a surviving owner (an association or a committed receipt the purge does
 not remove: of another EHR, or of a surviving composition) is not erased and gets no digest, so an erasure never blocks
 ingestion for the data that survives; the purge that removes its last owner tombstones it.
 

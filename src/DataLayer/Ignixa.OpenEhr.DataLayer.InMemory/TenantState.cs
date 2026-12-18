@@ -797,13 +797,18 @@ internal sealed class TenantState
             .Where(key => !survivingOwners.Contains(key));
     }
 
-    // For an EHR, the FHIR Patient of every subject link its EHR_STATUS versions named.
-    private static IEnumerable<SourceResourceKey> PatientSources(PurgeTarget target, StoredVersionedObject[] objects) =>
+    // For an EHR, the FHIR Patients of its subject links: the current one (which no other EHR can hold, links being unique)
+    // and every earlier one its EHR_STATUS versions named that no other EHR links now (by subject key, decided under this
+    // lock). A Patient another EHR links now is that EHR's live link, so erasing this EHR must not tombstone it.
+    private IEnumerable<SourceResourceKey> PatientSources(PurgeTarget target, StoredVersionedObject[] objects) =>
         target.IsEhr
             ? objects
                 .Where(stored => stored.Kind == VersionedObjectKind.EhrStatus)
                 .SelectMany(stored => stored.Versions)
-                .Select(version => version.SubjectLink?.FhirPatientSource)
+                .Select(version => version.SubjectLink)
+                .OfType<SubjectLinkIdentity>()
+                .Where(link => !(_ehrBySubject.TryGetValue(link.Key, out Guid linked) && linked != target.EhrId))
+                .Select(link => link.FhirPatientSource)
                 .OfType<SourceResourceKey>()
             : [];
 

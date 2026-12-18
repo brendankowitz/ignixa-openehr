@@ -487,7 +487,8 @@ resurrecting data.
 **Tombstone (the M1 audit record).** ADR 2613's M1 acceptance ("physical delete is shown to remove the data and to write
 an audit record") is met by the tombstone until M3's FHIR AuditEvent (C-AUDIT@1): the tenant, the target, the time (UTC,
 milliseconds), the actor and the reason, and the HMAC digests of the source resources the purge erased: those whose
-associations or committed receipts it removed, plus, for an EHR whose subject link is a FHIR Patient link, that Patient.
+associations or committed receipts it removed, plus, for an EHR, the FHIR Patient of its current subject link and of each
+earlier link in its EHR_STATUS history that no other EHR links now (a Patient another EHR now links is left alone).
 A source that still has a surviving owner (an association or committed receipt of another EHR or of a surviving
 composition) is not tombstoned, so erasing one EHR never stops ingestion for another; the purge that removes its last
 owner tombstones it. No clinical content, no raw source identifier. `IPhysicalDelete.IsSourceTombstonedAsync` tells whether a source resource (any version) was purged, so FHIR

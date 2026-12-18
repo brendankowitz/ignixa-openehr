@@ -42,6 +42,8 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     private static readonly PurgeAudit Audit = new("admin-7", PurgeReason.GdprErasure);
     private static readonly SubjectKey Patient = new(TestWrites.SourceEndpoint, PatientId);
     private static readonly SourceResourceKey PatientSource = new(TestWrites.SourceEndpoint, "Patient", PatientId);
+    private static readonly SubjectKey OtherPatient = new(TestWrites.SourceEndpoint, "patient-43");
+    private static readonly SourceResourceKey OtherPatientSource = new(TestWrites.SourceEndpoint, "Patient", "patient-43");
 
     private readonly TestPurgeKeyProvider _keys = new(TestPurgeKeyProvider.FirstKey);
 
@@ -349,6 +351,37 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         await CommitAsync(stores, Tenant1, PatientEhr(Guid.NewGuid(), Guid.NewGuid()));
     }
 
+    [Fact]
+    public async Task GivenAnEhrRelinkedFromOnePatientToAnotherWhoseFirstPatientAnotherEhrNowLinks_WhenItIsPurged_ThenOnlyItsCurrentPatientIsTombstoned()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        (EhrIds relinked, _) = await CreatePatientEhrAsync(stores, Tenant1);
+        await CommitAsync(stores, Tenant1, RelinkToPatient(relinked, OtherPatient));
+        await CommitAsync(stores, Tenant1, PatientEhr(Guid.NewGuid(), Guid.NewGuid()));
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(relinked.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Tombstone.SourceKeys.Count.ShouldBe(1);
+        IPhysicalDelete purge = Purge(stores);
+        (await purge.IsSourceTombstonedAsync(Tenant1, OtherPatientSource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceTombstonedAsync(Tenant1, PatientSource, CancellationToken.None)).ShouldBeFalse();
+        (await stores.Subjects.FindEhrIdAsync(Tenant1, Patient, CancellationToken.None)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task GivenAnEhrRelinkedFromAPatientNoOtherEhrLinks_WhenItIsPurged_ThenItsCurrentAndEarlierPatientsAreTombstoned()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        (EhrIds relinked, _) = await CreatePatientEhrAsync(stores, Tenant1);
+        await CommitAsync(stores, Tenant1, RelinkToPatient(relinked, OtherPatient));
+
+        PurgeResult.Purged purged = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(relinked.EhrId))).ShouldBeOfType<PurgeResult.Purged>();
+
+        purged.Tombstone.SourceKeys.Count.ShouldBe(2);
+        IPhysicalDelete purge = Purge(stores);
+        (await purge.IsSourceTombstonedAsync(Tenant1, OtherPatientSource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceTombstonedAsync(Tenant1, PatientSource, CancellationToken.None)).ShouldBeTrue();
+    }
     [Fact]
     public async Task GivenAPurgedEhr_WhenItsTombstoneIsRead_ThenItHoldsTheAuditAndDigestsButNoClinicalTextNorRawSourceIds()
     {
@@ -845,6 +878,15 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
             ],
             new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0)));
 
+    // Version 2 of the EHR_STATUS, linking the EHR to another FHIR Patient.
+    private static ContributionWrite RelinkToPatient(EhrIds ehr, SubjectKey patient) =>
+        TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(1),
+            [
+                TestWrites.UpdateEhrStatusVersion(
+                    ehr.StatusUid, 2, patient, TestRm.At(1), scheme: SubjectLinkIdentity.FhirPatientScheme, partyType: SubjectLinkIdentity.FhirPatientPartyType),
+            ]);
     private static async Task<(EhrIds Ehr, ContributionWrite Created)> CreatePatientEhrAsync(OpenEhrStoreSet stores, TenantId tenantId)
     {
         var ids = new EhrIds(Guid.NewGuid(), Guid.NewGuid());

@@ -46,7 +46,9 @@ namespace Ignixa.OpenEhr.Domain;
 /// <b>Tombstone.</b> The tombstone holds the tenant, the target, the time, the actor and the reason, and the digests
 /// (<see cref="ISourceKeyDigester.Digest(TenantId, SourceResourceKey)"/>) of the source resources the purge erases: those
 /// whose associations it removes, those whose committed receipts it removes (associated or not), and, for an EHR purge,
-/// the FHIR Patient of its subject link (<see cref="SubjectLinkIdentity.FhirPatientSource"/>). A source that keeps a
+/// the FHIR Patients of its subject links (<see cref="SubjectLinkIdentity.FhirPatientSource"/>): the current link, and
+/// each earlier link its EHR_STATUS history names that no other EHR links now by that subject key (one that does is the
+/// other EHR's live link), decided under the same lock. A source that keeps a
 /// surviving owner after the purge (an association or a committed receipt the purge does not remove, in another EHR or
 /// for a surviving composition) is not erased and gets no digest, so the erasure never blocks ingestion for the data
 /// that survives; the last purge that removes its last owner tombstones it. No clinical content and no raw source
