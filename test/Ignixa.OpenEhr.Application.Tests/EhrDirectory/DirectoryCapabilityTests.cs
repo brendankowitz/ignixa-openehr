@@ -87,6 +87,31 @@ public sealed class DirectoryCapabilityTests
     }
 
     [Fact]
+    public async Task GivenAFolderPlanForANewEhrOrAnIngestion_WhenCommitted_ThenTheCommitterThrowsAndTheUnitOfWorkIsNeverCalled()
+    {
+        // The new-EHR and ingestion paths take an EHR_STATUS and a COMPOSITION only. A unit of work that stores directories
+        // would otherwise take a FOLDER planned as either, bypassing the directory requests.
+        IFolderStore folderUnitOfWork = Substitute.For<IFolderStore>();
+        var committer = new ContributionCommitter(_ehrs, _versionedObjects, folderUnitOfWork, _app.Options, _app.Time);
+        VersionPlan folder = VersionPlan.NewFolder(
+            OpenEhrTestRm.Folder(), AuditInput.Empty, new DirectoryRules(new DirectoryGuardrailOptions())).Value;
+        VersionPlan status = VersionPlan.NewEhrStatus(OpenEhrTestRm.EhrStatus(), AuditInput.Empty).Value;
+        SubjectLinkIdentity link = OpenEhrTestRm.LinkOf(new SubjectKey("test-ns", "subject"));
+
+        (await Should.ThrowAsync<ArgumentException>(() => committer.CreateEhrAsync(
+            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), folder, CancellationToken.None))).ParamName.ShouldBe("statusPlan");
+        (await Should.ThrowAsync<ArgumentException>(() => committer.CommitIngestionAsync(
+            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, status, folder, null, null, CancellationToken.None)))
+            .ParamName.ShouldBe("composition");
+        (await Should.ThrowAsync<ArgumentException>(() => committer.CommitIngestionAsync(
+            Tenant, ApplicationHarness.SystemIdA, Guid.NewGuid(), link, null, folder, null, null, CancellationToken.None)))
+            .ParamName.ShouldBe("composition");
+
+        folderUnitOfWork.ReceivedCalls().ShouldBeEmpty();
+        _ehrs.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenAFolderUpdateWithoutItsDirectory_WhenCommitted_ThenTheCommitterThrowsRatherThanTargetTheEhrStatus()
     {
         EhrView ehr = await _app.CreateEhrAsync(Tenant);

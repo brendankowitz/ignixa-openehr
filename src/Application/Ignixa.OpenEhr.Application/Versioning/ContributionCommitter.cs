@@ -161,7 +161,10 @@ internal sealed class ContributionCommitter
     /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict,
     /// a subject link mismatch, a changed template or a stale version means; <see cref="Map"/> maps the rest.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="newEhrStatus"/> is given with a composition that is not a create.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="composition"/> is not a COMPOSITION plan, or <paramref name="newEhrStatus"/> is not an EHR_STATUS plan
+    /// or is given with a composition that is not a create.
+    /// </exception>
     public async Task<OpenEhrResult<ContributionAttempt>> CommitIngestionAsync(
         TenantId tenantId,
         string systemId,
@@ -175,6 +178,13 @@ internal sealed class ContributionCommitter
     {
         ArgumentNullException.ThrowIfNull(expectedLink);
         ArgumentNullException.ThrowIfNull(composition);
+
+        // An ingestion commits a COMPOSITION. On the existing-EHR path the central FOLDER guard lets a FOLDER through to a
+        // unit of work that stores directories, outside the directory requests; PlanNewEhr checks the new-EHR path.
+        if (newEhrStatus is null && composition.Kind != VersionedObjectKind.Composition)
+        {
+            throw new ArgumentException("An ingestion commits a composition only.", nameof(composition));
+        }
         OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
             ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], cancellationToken)
             : PlanNewEhr(systemId, ehrId, newEhrStatus, composition);
@@ -284,6 +294,18 @@ internal sealed class ContributionCommitter
     // One stamp for all of them, so the composition is committed at the EHR's creation time, never before it.
     private ContributionWrite PlanNewEhr(string systemId, Guid ehrId, VersionPlan statusPlan, VersionPlan? composition)
     {
+        // The kinds are this boundary's to enforce: a new EHR's contribution never passes the central FOLDER guard of
+        // PlanContributionAsync, so a FOLDER planned as either would otherwise reach a unit of work that stores directories.
+        if (statusPlan.Kind != VersionedObjectKind.EhrStatus)
+        {
+            throw new ArgumentException("A new EHR is created with an EHR_STATUS plan only.", nameof(statusPlan));
+        }
+
+        if (composition is { Kind: not VersionedObjectKind.Composition })
+        {
+            throw new ArgumentException("Only a composition is committed with a new EHR.", nameof(composition));
+        }
+
         if (composition is { Operation: not VersionOperation.Create })
         {
             throw new ArgumentException("A composition committed with a new EHR can only be a create.", nameof(composition));
