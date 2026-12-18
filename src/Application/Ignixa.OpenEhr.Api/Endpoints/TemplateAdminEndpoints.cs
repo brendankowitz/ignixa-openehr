@@ -40,8 +40,14 @@ internal static class TemplateAdminEndpoints
         TenantContext tenant,
         IMediator mediator,
         IOptions<OpenEhrApiOptions> options,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
+        if (DefinitionEndpoints.ValidateTemplateIdLength(templateId, applicationOptions) is { } idError)
+        {
+            return idError;
+        }
+
         (string? optXml, OpenEhrErrorResult? error) = await TemplateUploadContent.ReadAsync(
             context.Request, options.Value.MaxTemplateUploadBytes, cancellationToken);
         if (error is not null)
@@ -56,8 +62,10 @@ internal static class TemplateAdminEndpoints
         [FromRoute(Name = TemplateIdRouteKey)] string templateId,
         TenantContext tenant,
         IMediator mediator,
+        [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken) =>
-        ToResult(await mediator.SendAsync(new DeleteTemplateCommand(tenant.TenantId, templateId), cancellationToken));
+        DefinitionEndpoints.ValidateTemplateIdLength(templateId, applicationOptions)
+        ?? ToResult(await mediator.SendAsync(new DeleteTemplateCommand(tenant.TenantId, templateId), cancellationToken));
 
     private static IResult ToResult(OpenEhrResult<TemplateView> result) =>
         result.IsSuccess

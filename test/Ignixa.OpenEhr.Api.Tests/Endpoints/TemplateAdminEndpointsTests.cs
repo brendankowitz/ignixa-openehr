@@ -272,6 +272,26 @@ public sealed class TemplateAdminEndpointsTests
         (await stored.Content.ReadAsByteArrayAsync()).ShouldBe(Templates.Bytes(Evaluation));
     }
 
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("DELETE")]
+    public async Task GivenATemplateIdOverTheUtf8ByteLimit_WhenMutating_Then400WithoutDispatch(string method)
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithContainer(builder => RecordingMediator.Register(builder, requests))
+            .WithSetting("OpenEhr:Application:TemplateIdMaxUtf8Bytes", "3");
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await SendAsync(
+            client, method, Admin + "%C3%A9%C3%A9", method == "PUT" ? ChangedOpt() : null);
+
+        (string message, IReadOnlyList<string> errors) = await response.ShouldBeOpenEhrErrorWithItemsAsync(400);
+        message.ShouldBe("The request is not valid.");
+        errors.ShouldBe(["template_id exceeds 3 UTF-8 bytes."]);
+        AssertNoTemplateMutation(requests);
+    }
+
     private static byte[] ChangedOpt() => Encoding.UTF8.GetBytes(Templates.Text(Evaluation) + "\n");
 
     private static void AssertNoTemplateMutation(ConcurrentQueue<object> requests) =>

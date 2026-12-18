@@ -114,12 +114,9 @@ internal static class DefinitionEndpoints
         [FromServices] OpenEhrApplicationOptions applicationOptions,
         CancellationToken cancellationToken)
     {
-        int maxUtf8Bytes = applicationOptions.TemplateIdMaxUtf8Bytes;
-        if (Encoding.UTF8.GetByteCount(templateId) > maxUtf8Bytes)
+        if (ValidateTemplateIdLength(templateId, applicationOptions) is { } error)
         {
-            OpenEhrProblem.Invalid tooLong = new([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {maxUtf8Bytes} UTF-8 bytes.")]);
-
-            return OpenEhrProblemResults.ToResult(tooLong, OpenEhrProblemContext.None);
+            return error;
         }
 
         OpenEhrResult<TemplateDocument> result = await mediator.SendAsync(new GetTemplateQuery(tenant.TenantId, templateId), cancellationToken);
@@ -131,6 +128,16 @@ internal static class DefinitionEndpoints
         EncodedTemplate encoded = TemplateXmlEncoding.Encode(result.Value.OptXml);
 
         return new OpenEhrBytesResult(encoded.Bytes, encoded.ContentType, StatusCodes.Status200OK);
+    }
+
+    internal static IResult? ValidateTemplateIdLength(string templateId, OpenEhrApplicationOptions options)
+    {
+        int maxUtf8Bytes = options.TemplateIdMaxUtf8Bytes;
+        return Encoding.UTF8.GetByteCount(templateId) > maxUtf8Bytes
+            ? OpenEhrProblemResults.ToResult(
+                new OpenEhrProblem.Invalid([string.Create(CultureInfo.InvariantCulture, $"template_id exceeds {maxUtf8Bytes} UTF-8 bytes.")]),
+                OpenEhrProblemContext.None)
+            : null;
     }
 
     private static OpenEhrBytesResult Xml201(EncodedTemplate encoded) =>
