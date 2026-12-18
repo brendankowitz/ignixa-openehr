@@ -4,9 +4,10 @@
 --     ["OBSERVATION","<archetype id>",[<named node steps>],[<attribute tail>]] written by
 --     SqlNumericPathIndex.EncodePath. A path is identified only by exact binary equality of Path
 --     (with equal DATALENGTH, as BIN2 equality ignores trailing spaces); PathHash only narrows the
---     lookup and is not trusted, so IX_NumericPath_Hash is not unique. Each tenant's writers hold
---     the tenant's exclusive contribution applock and read the dictionary under UPDLOCK, HOLDLOCK,
---     so one exact path gets one row.
+--     lookup and is not trusted, so IX_NumericPath_Hash is not unique. One exact path gets one row
+--     because the writer refuses to run unless its transaction holds the tenant's exclusive
+--     transaction applock (SqlTenantWriteLock), so a tenant's dictionary has one writer at a time.
+--     The lookup takes no range locks: those would span index gaps shared with other tenants.
 --   * NumericFact is one JSON number in a stored live version: the OBSERVATION anchor Node, the
 --     nearest LOCATABLE Node owning the number, the path between them, and the exact decimal
 --     value. ExactValue is NULL when the number has no exact decimal(38, 18) value (exponent,
@@ -15,8 +16,14 @@
 --   * Facts are written with the version's Node rows in the contribution transaction; a logical
 --     deletion stores no data, so it has no facts, and a superseded version keeps its own.
 --     A physical deletion must delete a version's facts before its Nodes.
---   * No backfill: versions stored before this migration have Node rows but no facts, so the
---     query must not use the facts for them until they are backfilled.
+--   * ObjectVersion.NumericFactsComplete is 1 only for a version whose facts the writer stored,
+--     possibly none, in the same committed transaction as its Nodes. It defaults to 0, so versions
+--     stored before this migration, versions written without the node index (EHR_STATUS, deletions)
+--     and any other direct insert stay incomplete and observable rather than failing. The query
+--     must not use the facts while a latest live COMPOSITION version of the tenant is incomplete;
+--     IX_ObjectVersion_NumericFactsIncomplete finds those, and its key reaches VersionedObject's
+--     key for the Kind check. No backfill here: a later migration reconciles old versions' facts
+--     and marks them complete.
 --
 -- IX_ObjectVersion_LatestLive finds the latest live versions of a scope for the fact join.
 --
@@ -58,3 +65,12 @@ CREATE NONCLUSTERED INDEX IX_NumericFact_PathValue ON dbo.NumericFact (TenantId,
 
 CREATE NONCLUSTERED INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion (TenantId, EhrId, ObjectUid, TrunkVersion)
     WHERE IsLatest = 1 AND DataJson IS NOT NULL;
+
+ALTER TABLE dbo.ObjectVersion
+    ADD NumericFactsComplete bit NOT NULL CONSTRAINT DF_ObjectVersion_NumericFactsComplete DEFAULT (0);
+
+-- Deferred compilation: this batch is compiled before the column above exists.
+EXEC(N'
+    CREATE NONCLUSTERED INDEX IX_ObjectVersion_NumericFactsIncomplete ON dbo.ObjectVersion (TenantId, EhrId, ObjectUid, TrunkVersion)
+        WHERE IsLatest = 1 AND DataJson IS NOT NULL AND NumericFactsComplete = 0;
+');

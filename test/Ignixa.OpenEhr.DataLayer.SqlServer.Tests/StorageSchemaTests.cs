@@ -185,7 +185,8 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
                 N'|', i.filter_definition COLLATE DATABASE_DEFAULT)
             FROM sys.indexes AS i
             WHERE i.object_id IN (OBJECT_ID(N'dbo.NumericPath'), OBJECT_ID(N'dbo.NumericFact'))
-                OR (i.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND i.name = N'IX_ObjectVersion_LatestLive')
+                OR (i.object_id = OBJECT_ID(N'dbo.ObjectVersion')
+                    AND i.name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete'))
             ORDER BY 1;
             """);
 
@@ -196,7 +197,27 @@ public sealed class StorageSchemaTests(SqlServerTestDatabases databases) : IClas
             "NumericPath.IX_NumericPath_Hash|NONCLUSTERED|0|TenantId,PathHash|",
             "NumericPath.PK_NumericPath|CLUSTERED|1|TenantId,PathId|",
             "ObjectVersion.IX_ObjectVersion_LatestLive|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL)",
+            "ObjectVersion.IX_ObjectVersion_NumericFactsIncomplete|NONCLUSTERED|0|TenantId,EhrId,ObjectUid,TrunkVersion|([IsLatest]=(1) AND [DataJson] IS NOT NULL AND [NumericFactsComplete]=(0))",
         ]);
+    }
+
+    [SqlServerFact]
+    public async Task GivenDeployedSchema_WhenInspectingNumericFactCoverage_ThenItIsANotNullBitDefaultingToIncomplete()
+    {
+        string database = await DeployedDatabaseAsync();
+
+        IReadOnlyList<string> coverage = await TestSql.StringsAsync(
+            database,
+            """
+            SELECT CONCAT(
+                TYPE_NAME(c.user_type_id), N'|', CONVERT(int, c.is_nullable), N'|',
+                d.name COLLATE DATABASE_DEFAULT, N'|', d.definition COLLATE DATABASE_DEFAULT)
+            FROM sys.columns AS c
+            LEFT JOIN sys.default_constraints AS d ON d.object_id = c.default_object_id
+            WHERE c.object_id = OBJECT_ID(N'dbo.ObjectVersion') AND c.name = N'NumericFactsComplete';
+            """);
+
+        coverage.ShouldBe(["bit|0|DF_ObjectVersion_NumericFactsComplete|((0))"]);
     }
 
     [SqlServerFact]

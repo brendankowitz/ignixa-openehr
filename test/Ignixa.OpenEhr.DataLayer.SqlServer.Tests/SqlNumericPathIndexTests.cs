@@ -276,35 +276,144 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
         (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(0);
     }
 
+    [SqlServerTheory]
+    [InlineData(null)]
+    [InlineData("Shared")]
+    public async Task GivenNoExclusiveTenantWriteLock_WhenInserting_ThenItIsRefusedAndNothingIsKept(string? heldMode)
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string document = Composition(Observation(Event(Element(Quantity("1")))));
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            if (heldMode is not null)
+            {
+                await HoldApplockAsync(transaction, Tenant, heldMode);
+            }
+
+            SqlException refused = await Should.ThrowAsync<SqlException>(() => SqlCompositionNodeIndex.InsertAsync(
+                connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, document, CancellationToken.None));
+
+            refused.Number.ShouldBe(SqlTenantWriteLock.NotHeldError);
+            await transaction.RollbackAsync();
+        }
+
+        (await NodeCountAsync(version)).ShouldBe(0);
+        (await PathCountAsync(version.Database, TenantNumber)).ShouldBe(0);
+        (await IsCompleteAsync(version)).ShouldBeFalse();
+    }
+
     [SqlServerFact]
-    public async Task GivenUncommittedNewPathUnderRowVersioning_WhenAnotherTransactionAddsTheSamePath_ThenItWaitsInsteadOfDuplicatingIt()
+    public async Task GivenOnlyAnotherTenantsWriteLock_WhenInserting_ThenItIsRefused()
+    {
+        StoredVersion version = await StoredVersionAsync();
+        string document = Composition(Observation(Event(Element(Quantity("1")))));
+
+        await using var connection = new SqlConnection(version.Database);
+        await connection.OpenAsync();
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(transaction, new TenantId(OtherTenantNumber), CancellationToken.None);
+
+        SqlException refused = await Should.ThrowAsync<SqlException>(() => SqlCompositionNodeIndex.InsertAsync(
+            connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, document, CancellationToken.None));
+
+        refused.Number.ShouldBe(SqlTenantWriteLock.NotHeldError);
+    }
+
+    // Only the dictionary writer runs: a whole uncommitted contribution also holds its version rows, which other
+    // tenants' foreign key checks may scan regardless of the dictionary.
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenAnotherTenantsUncommittedNewPath_WhenThisTenantAddsTheSamePath_ThenItDoesNotWait(bool rowVersioning)
     {
         string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
-        await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        if (rowVersioning)
+        {
+            await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;");
+        }
+
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
-        var first = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
-        var second = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
-        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, first.EhrId, first.ObjectUid);
-        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, second.EhrId, second.ObjectUid);
-        string document = Composition(Observation(Event(Element(Quantity("1")))));
+        var held = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
+        var other = new StoredVersion(database, Guid.NewGuid(), Guid.NewGuid());
+        await StorageRows.InsertFirstVersionAsync(database, TenantNumber, held.EhrId, held.ObjectUid);
+        await StorageRows.InsertFirstVersionAsync(database, OtherTenantNumber, other.EhrId, other.ObjectUid);
+        string pathOnly = JsonSerializer.Serialize(new { facts = Array.Empty<object>(), paths = new[] { QuantityPath } });
 
         await using var holder = new SqlConnection(database);
         await holder.OpenAsync();
-        await using SqlTransaction held = (SqlTransaction)await holder.BeginTransactionAsync();
-        await SqlCompositionNodeIndex.InsertAsync(holder, held, Tenant, first.EhrId, first.ObjectUid, 1, document, CancellationToken.None);
+        await using SqlTransaction holding = (SqlTransaction)await holder.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(holding, Tenant, CancellationToken.None);
+        await SqlNumericPathIndex.InsertAsync(holder, holding, Tenant, held.EhrId, held.ObjectUid, 1, pathOnly, CancellationToken.None);
 
-        await using var waiter = new SqlConnection(database);
-        await waiter.OpenAsync();
-        await using (var timeout = new SqlCommand("SET LOCK_TIMEOUT 500;", waiter))
+        await using var writer = new SqlConnection(database);
+        await writer.OpenAsync();
+        await using (var timeout = new SqlCommand("SET LOCK_TIMEOUT 500;", writer))
         {
             await timeout.ExecuteNonQueryAsync();
         }
 
-        await using SqlTransaction waiting = (SqlTransaction)await waiter.BeginTransactionAsync();
-        SqlException blocked = await Should.ThrowAsync<SqlException>(() => SqlCompositionNodeIndex.InsertAsync(
-            waiter, waiting, Tenant, second.EhrId, second.ObjectUid, 1, document, CancellationToken.None));
+        var otherTenant = new TenantId(OtherTenantNumber);
+        await using (SqlTransaction writing = (SqlTransaction)await writer.BeginTransactionAsync())
+        {
+            await SqlTenantWriteLock.AcquireAsync(writing, otherTenant, CancellationToken.None);
+            await SqlNumericPathIndex.InsertAsync(writer, writing, otherTenant, other.EhrId, other.ObjectUid, 1, pathOnly, CancellationToken.None);
+            await writing.CommitAsync();
+        }
 
-        blocked.Number.ShouldBe(1222);
+        await holding.RollbackAsync();
+        (await PathCountAsync(database, OtherTenantNumber)).ShouldBe(1);
+        (await PathCountAsync(database, TenantNumber)).ShouldBe(0);
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionStoredWithoutTheNodeIndex_WhenReadingItsCoverage_ThenItIsIncomplete()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        (await IsCompleteAsync(version)).ShouldBeFalse();
+    }
+
+    [SqlServerFact]
+    public async Task GivenCompositionWithoutNumbers_WhenInserted_ThenItIsCompleteWithNoFacts()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, Composition());
+
+        (await FactsAsync(version)).ShouldBeEmpty();
+        (await IsCompleteAsync(version)).ShouldBeTrue();
+    }
+
+    [SqlServerFact]
+    public async Task GivenObservationWithANumber_WhenInserted_ThenItIsComplete()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await InsertCommittedAsync(version, Composition(Observation(Event(Element(Quantity("1"))))));
+
+        (await FactsAsync(version)).Count.ShouldBe(1);
+        (await IsCompleteAsync(version)).ShouldBeTrue();
+    }
+
+    [SqlServerFact]
+    public async Task GivenInsertRolledBack_WhenReadingItsCoverage_ThenItStaysIncomplete()
+    {
+        StoredVersion version = await StoredVersionAsync();
+
+        await using (var connection = new SqlConnection(version.Database))
+        {
+            await connection.OpenAsync();
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, CancellationToken.None);
+            await SqlCompositionNodeIndex.InsertAsync(
+                connection, transaction, Tenant, version.EhrId, version.ObjectUid, 1, Composition(), CancellationToken.None);
+            await transaction.RollbackAsync();
+        }
+
+        (await IsCompleteAsync(version)).ShouldBeFalse();
     }
 
     private static string Composition(params string[] observations) =>
@@ -326,13 +435,34 @@ public sealed class SqlNumericPathIndexTests(SqlServerTestDatabases databases) :
 
     private static async Task InsertCommittedAsync(StoredVersion version, string canonicalJson, TenantId? tenant = null)
     {
+        TenantId writer = tenant ?? Tenant;
         await using var connection = new SqlConnection(version.Database);
         await connection.OpenAsync();
         await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(transaction, writer, CancellationToken.None);
         await SqlCompositionNodeIndex.InsertAsync(
-            connection, transaction, tenant ?? Tenant, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
+            connection, transaction, writer, version.EhrId, version.ObjectUid, 1, canonicalJson, CancellationToken.None);
         await transaction.CommitAsync();
     }
+
+    private static async Task HoldApplockAsync(SqlTransaction transaction, TenantId tenant, string mode)
+    {
+        await using var command = new SqlCommand(
+            "EXEC sys.sp_getapplock @Resource = @lockResource, @LockMode = @mode, @LockOwner = N'Transaction';",
+            transaction.Connection,
+            transaction);
+        command.Parameters.Add(SqlTenantWriteLock.ResourceParameter(tenant));
+        command.Parameters.Add(new SqlParameter("@mode", mode));
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static Task<bool> IsCompleteAsync(StoredVersion version) =>
+        TestSql.ScalarAsync<bool>(
+            version.Database,
+            "SELECT NumericFactsComplete FROM dbo.ObjectVersion WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid AND TrunkVersion = 1;",
+            ("@tenantId", TenantNumber),
+            ("@ehrId", version.EhrId),
+            ("@objectUid", version.ObjectUid));
 
     private static Task<IReadOnlyList<FactRow>> FactsAsync(StoredVersion version) =>
         TestSql.QueryAsync(

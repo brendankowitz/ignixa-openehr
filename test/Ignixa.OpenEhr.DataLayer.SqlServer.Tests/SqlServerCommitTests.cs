@@ -191,6 +191,34 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenEhrStatusAndCompositionVersionsCommitted_WhenReadingNumericFactCoverage_ThenOnlyIndexedLiveCompositionVersionsAreComplete()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var ehrStatusUid = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, ehrStatusUid, null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+        await CommitAsync(
+            store, Tenant, TestWrites.Contribution(ehrId, TestRm.At(2), [WithQuantity(TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2)), 80)]));
+        await CommitAsync(store, Tenant, TestWrites.DeleteComposition(ehrId, compositionUid, 3, TestRm.At(3)));
+
+        IReadOnlyList<(bool IsComposition, int TrunkVersion, bool Complete)> coverage = await TestSql.QueryAsync(
+            database,
+            """
+            SELECT CONVERT(bit, CASE WHEN ObjectUid = @compositionUid THEN 1 ELSE 0 END), TrunkVersion, NumericFactsComplete
+            FROM dbo.ObjectVersion
+            WHERE TenantId = 1 AND ObjectUid IN (@ehrStatusUid, @compositionUid)
+            ORDER BY 1, TrunkVersion;
+            """,
+            reader => (reader.GetBoolean(0), reader.GetInt32(1), reader.GetBoolean(2)),
+            ("@ehrStatusUid", ehrStatusUid),
+            ("@compositionUid", compositionUid));
+
+        coverage.ShouldBe([(false, 1, false), (true, 1, true), (true, 2, true), (true, 3, false)]);
+    }
+
+    [SqlServerFact]
     public async Task GivenSourceDeletionWithAuditProvenance_WhenReloadingTheTombstone_ThenItsAuditAndReceiptNameTheSameDeletion()
     {
         const string Description = "FHIR source deletion Observation/obs-1/_history/2 lastUpdated 2026-01-01T00:00:02.1234567+00:00";

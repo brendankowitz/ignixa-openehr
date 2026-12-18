@@ -37,8 +37,14 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 /// </para>
 /// <para>
 /// Paths are identified by exact binary text equality; their SHA-256 only narrows the lookup and is not trusted.
-/// Callers hold the tenant's exclusive write lock, and the dictionary is read under <c>UPDLOCK, HOLDLOCK</c>, so
-/// concurrent writers of one path serialise instead of adding two rows for it, also under row versioning.
+/// Uniqueness of a tenant's paths rests on <see cref="SqlTenantWriteLock"/>: the batch refuses to run unless its
+/// transaction holds that tenant's lock exclusively, so a tenant's dictionary has one writer at a time and the
+/// lookup needs no range locks, which would span index gaps shared with other tenants.
+/// </para>
+/// <para>
+/// The same batch marks the version's <c>NumericFactsComplete</c>, also when it has no facts, so a version is
+/// complete exactly when its facts were written in a committed transaction. Versions written otherwise keep the
+/// default, incomplete.
 /// </para>
 /// </remarks>
 internal static class SqlNumericPathIndex
@@ -46,9 +52,13 @@ internal static class SqlNumericPathIndex
     /// <summary>The <c>_type</c> of an anchor.</summary>
     internal const string AnchorType = "OBSERVATION";
 
-    // One batch: resolve or add every path, then insert every fact. The paths of one version are distinct.
+    // One batch: check the lock, resolve or add every path, insert every fact, then mark the version complete. The
+    // paths of one version are distinct. The top-level arrays are read lax because SQL Server refuses 'strict' on an
+    // empty array (error 13611); FactSet.Serialize always writes both, and each element is still read strictly.
     private static readonly string InsertSql =
         $"""
+        {SqlTenantWriteLock.RequireHeldSql}
+
         DECLARE @paths TABLE (
             Ordinal  int           NOT NULL PRIMARY KEY,
             Path     nvarchar(max) COLLATE Latin1_General_100_BIN2 NOT NULL,
@@ -57,12 +67,12 @@ internal static class SqlNumericPathIndex
 
         INSERT INTO @paths (Ordinal, Path, PathHash)
         SELECT CONVERT(int, p.[key]), p.[value], HASHBYTES('SHA2_256', p.[value])
-        FROM OPENJSON(@facts, 'strict $.paths') AS p;
+        FROM OPENJSON(@facts, '$.paths') AS p;
 
         -- BIN2 equality ignores trailing spaces, so equal lengths are required too.
         UPDATE p SET PathId = d.PathId
         FROM @paths AS p
-        JOIN dbo.NumericPath AS d WITH (UPDLOCK, HOLDLOCK)
+        JOIN dbo.NumericPath AS d
             ON d.TenantId = @tenantId AND d.PathHash = p.PathHash AND d.Path = p.Path AND DATALENGTH(d.Path) = DATALENGTH(p.Path);
 
         INSERT INTO dbo.NumericPath (TenantId, Path, PathHash)
@@ -80,12 +90,15 @@ internal static class SqlNumericPathIndex
         INSERT INTO dbo.NumericFact (TenantId, EhrId, ObjectUid, TrunkVersion, AnchorOrdinal, LeafOrdinal, PathId, ExactValue)
         SELECT @tenantId, @ehrId, @objectUid, @trunkVersion, f.AnchorOrdinal, f.LeafOrdinal, p.PathId,
                CASE WHEN {AqlSqlCompiler.ExactNumberLexeme("f.Lexeme")} THEN CONVERT({AqlSqlCompiler.ExactNumberType}, f.Lexeme) END
-        FROM OPENJSON(@facts, 'strict $.facts') WITH (
+        FROM OPENJSON(@facts, '$.facts') WITH (
             PathOrdinal int 'strict $[0]',
             AnchorOrdinal int 'strict $[1]',
             LeafOrdinal int 'strict $[2]',
             Lexeme nvarchar(max) 'strict $[3]') AS f
         JOIN @paths AS p ON p.Ordinal = f.PathOrdinal;
+
+        UPDATE dbo.ObjectVersion SET NumericFactsComplete = 1
+        WHERE TenantId = @tenantId AND EhrId = @ehrId AND ObjectUid = @objectUid AND TrunkVersion = @trunkVersion;
         """;
 
     /// <summary>
@@ -107,8 +120,12 @@ internal static class SqlNumericPathIndex
     /// <summary>
     /// Inserts the facts serialised by <see cref="FactSet.Serialize"/> for the version
     /// <paramref name="objectUid"/>/<paramref name="trunkVersion"/>, whose <c>dbo.Node</c> rows must already exist in
-    /// <paramref name="transaction"/>.
+    /// <paramref name="transaction"/>, and marks the version's facts complete.
     /// </summary>
+    /// <exception cref="SqlException">
+    /// <paramref name="transaction"/> does not hold <paramref name="tenantId"/>'s exclusive write lock
+    /// (<see cref="SqlTenantWriteLock.NotHeldError"/>); nothing is written.
+    /// </exception>
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The statement is assembled once from constants and the fixed lexeme classifier of AqlSqlCompiler; every value is a bound parameter.")]
     public static async Task InsertAsync(
         SqlConnection connection,
@@ -121,6 +138,7 @@ internal static class SqlNumericPathIndex
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(InsertSql, connection, transaction);
+        command.Parameters.Add(SqlTenantWriteLock.ResourceParameter(tenantId));
         command.Parameters.Add(SqlParameters.Int("@tenantId", tenantId.Value));
         command.Parameters.Add(SqlParameters.UniqueIdentifier("@ehrId", ehrId));
         command.Parameters.Add(SqlParameters.UniqueIdentifier("@objectUid", objectUid));
@@ -176,30 +194,28 @@ internal static class SqlNumericPathIndex
     /// </summary>
     internal sealed class FactSet
     {
-        private readonly Dictionary<string, int> pathOrdinals = new(StringComparer.Ordinal);
-        private readonly List<string> paths = [];
-        private readonly List<(int Path, int Anchor, int Leaf, string Lexeme)> facts = [];
+        private readonly Dictionary<string, int> _pathOrdinals = new(StringComparer.Ordinal);
+        private readonly List<string> _paths = [];
+        private readonly List<(int Path, int Anchor, int Leaf, string Lexeme)> _facts = [];
 
         // A lower bound of the serialised size (one byte per character), so a set that cannot fit is refused while it
         // is collected rather than after it is held whole.
-        private long minimumBytes;
-
-        public bool IsEmpty => facts.Count == 0;
+        private long _minimumBytes;
 
         /// <exception cref="InvalidOperationException">The serialised facts would exceed <see cref="SqlCompositionNodeIndex.MaxPayloadBytes"/>.</exception>
         public void Add(string path, int anchorOrdinal, int leafOrdinal, string lexeme)
         {
-            if (!pathOrdinals.TryGetValue(path, out int pathOrdinal))
+            if (!_pathOrdinals.TryGetValue(path, out int pathOrdinal))
             {
-                pathOrdinal = paths.Count;
-                pathOrdinals.Add(path, pathOrdinal);
-                paths.Add(path);
-                minimumBytes += path.Length + 3;
+                pathOrdinal = _paths.Count;
+                _pathOrdinals.Add(path, pathOrdinal);
+                _paths.Add(path);
+                _minimumBytes += path.Length + 3;
             }
 
-            facts.Add((pathOrdinal, anchorOrdinal, leafOrdinal, lexeme));
-            minimumBytes += lexeme.Length + 8;
-            if (minimumBytes > SqlCompositionNodeIndex.MaxPayloadBytes)
+            _facts.Add((pathOrdinal, anchorOrdinal, leafOrdinal, lexeme));
+            _minimumBytes += lexeme.Length + 8;
+            if (_minimumBytes > SqlCompositionNodeIndex.MaxPayloadBytes)
             {
                 throw TooLarge();
             }
@@ -213,7 +229,7 @@ internal static class SqlNumericPathIndex
             {
                 writer.WriteStartObject();
                 writer.WriteStartArray("facts");
-                foreach ((int path, int anchor, int leaf, string lexeme) in facts)
+                foreach ((int path, int anchor, int leaf, string lexeme) in _facts)
                 {
                     writer.WriteStartArray();
                     writer.WriteNumberValue(path);
@@ -225,7 +241,7 @@ internal static class SqlNumericPathIndex
 
                 writer.WriteEndArray();
                 writer.WriteStartArray("paths");
-                foreach (string path in paths)
+                foreach (string path in _paths)
                 {
                     writer.WriteStringValue(path);
                     if (writer.BytesCommitted + writer.BytesPending > SqlCompositionNodeIndex.MaxPayloadBytes)
