@@ -392,7 +392,9 @@ key.Expression?.Accept(myVisitor, state);                                      /
 
 **Media types.** FLAT is `application/openehr.wt.flat+json` and STRUCTURED `application/openehr.wt.structured+json`
 (ITS-REST Simplified Formats). This package does no content negotiation and defines no constants for them: the API
-layer maps a media type (or EHRbase's `format=FLAT|STRUCTURED` query form) to one of the two formats.
+layer maps a media type to one of the two formats. Simplified formats are selected only by the `Content-Type` and `Accept`
+media types: ITS-REST 1.1.0 defines no `format` parameter, and EHRbase's `format=` exists only on its ECIS URL and is not
+supported.
 
 ### Contract
 
