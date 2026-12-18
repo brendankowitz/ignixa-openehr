@@ -104,6 +104,8 @@ public sealed class InMemoryPhysicalDeleteTests
             return inner.Digest(tenantId, key, keyId);
         }
 
+        public SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId) => inner.Digest(tenantId, key, keyId);
+
         public bool Matches(TenantId tenantId, SourceResourceKey key, SourceKeyDigest digest) => inner.Matches(tenantId, key, digest);
     }
 }

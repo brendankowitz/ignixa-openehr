@@ -38,6 +38,16 @@ public interface ISourceKeyDigester
     SourceKeyDigest Digest(TenantId tenantId, SourceResourceKey key, string keyId);
 
     /// <summary>
+    /// Digests one version of a source resource with the tenant's purge key <paramref name="keyId"/>: a version digest,
+    /// domain-separated from the resource digest of <see cref="Digest(TenantId, SourceResourceKey, string)"/> (another label
+    /// in the HMAC input), so the two kinds never match each other.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> or <paramref name="keyId"/> is null.</exception>
+    /// <exception cref="PurgeKeyUnavailableException">The tenant has no key with that id.</exception>
+    SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId);
+
+    /// <summary>
     /// Gets a value indicating whether <paramref name="digest"/> is the digest of <paramref name="key"/> in the tenant,
     /// made with the key the digest names (so a digest kept from before a key rotation still matches).
     /// </summary>

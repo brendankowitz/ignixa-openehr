@@ -453,6 +453,17 @@ public sealed class InMemoryOpenEhrStore :
             },
             cancellationToken);
 
+    /// <inheritdoc />
+    public Task<bool> IsSourceVersionTombstonedAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken) =>
+        Read(
+            tenantId,
+            state =>
+            {
+                ArgumentNullException.ThrowIfNull(key);
+                return state.IsSourceVersionTombstoned(tenantId, key, _digester);
+            },
+            cancellationToken);
+
     /// <summary>
     /// Returns every target of <paramref name="tenantId"/> that holds tags, whether or not the target still exists. For
     /// tests: the ports read tags only through existing targets, and a physical delete must leave no tag behind.

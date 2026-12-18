@@ -168,6 +168,46 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
     }
 
     [Fact]
+    public async Task GivenASourceWhoseLaterVersionMovedItsAssociation_WhenThatVersionsCompositionIsPurged_ThenOnlyThatVersionIsTombstonedAndTheEarlierReplays()
+    {
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        SourceVersionKey version1 = TestWrites.SourceVersion("obs-1", "1");
+        SourceVersionKey version2 = TestWrites.SourceVersion("obs-1", "2");
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, first, TestRm.At(1)), TestWrites.Ingestion(version1, ehr.EhrId, first));
+        await CommitAsync(stores, Tenant1, TestWrites.CreateComposition(ehr.EhrId, second, TestRm.At(2)), TestWrites.Ingestion(version2, ehr.EhrId, second));
+        IPhysicalDelete purge = Purge(stores);
+
+        PurgeTombstone tombstone = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, second)))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        // Version 1 still owns the source, so no resource digest; the erased version 2 is digested whatever survives.
+        tombstone.SourceKeys.ShouldBeEmpty();
+        tombstone.SourceVersionKeys.Count.ShouldBe(1);
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, version2, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, version1, CancellationToken.None)).ShouldBeFalse();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-1", "3"), CancellationToken.None)).ShouldBeFalse();
+        (await purge.IsSourceTombstonedAsync(Tenant1, version2.Resource, CancellationToken.None)).ShouldBeFalse();
+        (await stores.UnitOfWork.CommitAsync(
+            Tenant1,
+            TestWrites.UpdateComposition(ehr.EhrId, first, 2, TestRm.At(3)),
+            TestWrites.Ingestion(version1, ehr.EhrId, first),
+            CancellationToken.None)).ShouldBe(new CommitResult.ReceiptAlreadyCommitted(version1));
+
+        // Once the last owner is purged, the resource digest matches every version too.
+        PurgeTombstone last = (await PurgeAsync(stores, Tenant1, PurgeTarget.Composition(ehr.EhrId, first)))
+            .ShouldBeOfType<PurgeResult.Purged>().Tombstone;
+
+        last.SourceKeys.Count.ShouldBe(1);
+        last.SourceVersionKeys.Count.ShouldBe(1);
+        (await purge.IsSourceTombstonedAsync(Tenant1, version1.Resource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, version1, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-1", "3"), CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-2", "1"), CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenASourceWhoseCommittedReceiptSurvivesInAnotherEhr_WhenItsLaterDataIsPurged_ThenTheSourceIsNotTombstoned()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
@@ -645,6 +685,7 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         await Should.ThrowAsync<ArgumentOutOfRangeException>(() => purge.PurgeAsync(Tenant1, target, Audit, -1, CancellationToken.None));
         await Should.ThrowAsync<ArgumentNullException>(() => purge.GetTombstoneAsync(Tenant1, null!, CancellationToken.None));
         await Should.ThrowAsync<ArgumentNullException>(() => purge.IsSourceTombstonedAsync(Tenant1, null!, CancellationToken.None));
+        await Should.ThrowAsync<ArgumentNullException>(() => purge.IsSourceVersionTombstonedAsync(Tenant1, null!, CancellationToken.None));
 
         (await stores.Ehrs.GetAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldNotBeNull();
     }
@@ -681,6 +722,7 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         await CreateEhrAsync(stores, Tenant1);
 
         (await Purge(stores).IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion().Resource, CancellationToken.None)).ShouldBeFalse();
+        (await Purge(stores).IsSourceVersionTombstonedAsync(Tenant1, TestWrites.SourceVersion(), CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]
@@ -727,7 +769,8 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         PurgeTombstone tombstone = (await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId))).ShouldBeOfType<PurgeResult.Purged>().Tombstone;
 
         tombstone.SourceKeys.Count.ShouldBe(3);
-        tombstone.SourceKeys.Select(key => key.KeyId).Distinct().ShouldHaveSingleItem();
+        tombstone.SourceVersionKeys.Count.ShouldBe(3);
+        tombstone.SourceKeys.Concat(tombstone.SourceVersionKeys).Select(key => key.KeyId).Distinct().ShouldHaveSingleItem();
     }
     [Fact]
     public async Task GivenARotatedKey_WhenAPurgedSourceIsChecked_ThenItStaysTombstonedAndAForgottenKeyFailsClosed()
@@ -749,10 +792,13 @@ public abstract class PhysicalDeleteContractTests : OpenEhrStoreContractTestBase
         rotated.SourceKeys.ShouldHaveSingleItem().KeyId.ShouldBe(TestPurgeKeyProvider.SecondKey.KeyId);
         (await purge.IsSourceTombstonedAsync(Tenant1, first.Resource, CancellationToken.None)).ShouldBeTrue();
         (await purge.IsSourceTombstonedAsync(Tenant1, second.Resource, CancellationToken.None)).ShouldBeTrue();
+        (await purge.IsSourceVersionTombstonedAsync(Tenant1, first, CancellationToken.None)).ShouldBeTrue();
         (await purge.IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-3").Resource, CancellationToken.None)).ShouldBeFalse();
         _keys.Forget(TestPurgeKeyProvider.FirstKey.KeyId);
         await Should.ThrowAsync<PurgeKeyUnavailableException>(
             () => purge.IsSourceTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-3").Resource, CancellationToken.None));
+        await Should.ThrowAsync<PurgeKeyUnavailableException>(
+            () => purge.IsSourceVersionTombstonedAsync(Tenant1, TestWrites.SourceVersion("obs-3"), CancellationToken.None));
     }
 
     [Fact]

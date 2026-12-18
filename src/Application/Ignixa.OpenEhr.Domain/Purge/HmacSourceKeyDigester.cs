@@ -16,12 +16,15 @@ namespace Ignixa.OpenEhr.Domain.Purge;
 /// <see cref="PurgeKey"/>, over the parts <c>ignixa-openehr/purge-source-key/v1</c> (the domain separation tag), the
 /// tenant number in invariant decimal, the source endpoint, the resource type and the logical id, each written as its
 /// strict UTF-8 byte count (32-bit big-endian) followed by those bytes, so no two different keys share a message; the
-/// digest is 64 lower-case hexadecimal digits labelled with the key's id. The source version is not part of it. Stateless
+/// digest is 64 lower-case hexadecimal digits labelled with the key's id. The source version is not part of it. A version
+/// digest is the same construction over <c>ignixa-openehr/purge-source-version/v1</c>, the tenant, the endpoint, the
+/// resource type, the logical id and the version id, so it never equals a resource digest. Stateless
 /// apart from its <see cref="IPurgeKeyProvider"/>, so it is thread-safe when the provider is.
 /// </summary>
 public sealed class HmacSourceKeyDigester : ISourceKeyDigester
 {
     private const string DomainTag = "ignixa-openehr/purge-source-key/v1";
+    private const string VersionDomainTag = "ignixa-openehr/purge-source-version/v1";
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -61,16 +64,27 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
         TenantId.ThrowIfDefault(tenantId);
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(keyId);
-        PurgeKey retained = _keys.FindKey(tenantId, keyId)
-            ?? throw new PurgeKeyUnavailableException("The purge key a source key digest names is no longer available.");
+        return Compute(Retained(tenantId, keyId), tenantId, key);
+    }
 
-        // The provider is the host's: a key under another id would label a digest with the wrong key and never match.
-        if (!string.Equals(retained.KeyId, keyId, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("The purge key provider answered a key with another id than the one asked for.");
-        }
-
-        return Compute(retained, tenantId, key);
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">The provider answered a key with another id than the one asked for.</exception>
+    /// <exception cref="EncoderFallbackException">A part of <paramref name="key"/> has an unpaired surrogate, which no UTF-8 encodes.</exception>
+    public SourceKeyDigest Digest(TenantId tenantId, SourceVersionKey key, string keyId)
+    {
+        TenantId.ThrowIfDefault(tenantId);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(keyId);
+        PurgeKey retained = Retained(tenantId, keyId);
+        SourceResourceKey resource = key.Resource;
+        byte[] message = Message(
+            VersionDomainTag,
+            tenantId.Value.ToString(CultureInfo.InvariantCulture),
+            resource.SourceEndpoint,
+            resource.ResourceType,
+            resource.LogicalId,
+            key.VersionId);
+        return new SourceKeyDigest(retained.KeyId, Convert.ToHexStringLower(HMACSHA256.HashData(retained.Material, message)));
     }
 
     /// <inheritdoc />
@@ -82,6 +96,20 @@ public sealed class HmacSourceKeyDigester : ISourceKeyDigester
         SourceKeyDigest expected = Digest(tenantId, key, digest.KeyId);
         return CryptographicOperations.FixedTimeEquals(
             Encoding.ASCII.GetBytes(expected.Hmac), Encoding.ASCII.GetBytes(digest.Hmac));
+    }
+
+    private PurgeKey Retained(TenantId tenantId, string keyId)
+    {
+        PurgeKey retained = _keys.FindKey(tenantId, keyId)
+            ?? throw new PurgeKeyUnavailableException("The purge key a source key digest names is no longer available.");
+
+        // The provider is the host's: a key under another id would label a digest with the wrong key and never match.
+        if (!string.Equals(retained.KeyId, keyId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The purge key provider answered a key with another id than the one asked for.");
+        }
+
+        return retained;
     }
 
     private static SourceKeyDigest Compute(PurgeKey purgeKey, TenantId tenantId, SourceResourceKey key)

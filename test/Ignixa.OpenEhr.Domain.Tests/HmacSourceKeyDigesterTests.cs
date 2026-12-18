@@ -27,6 +27,41 @@ public sealed class HmacSourceKeyDigesterTests
     private static readonly SourceResourceKey Observation = new(Endpoint, "Observation", "obs-1");
 
     [Fact]
+    public void GivenAVersionKey_WhenItIsDigestedUnderAKeyId_ThenItIsTheKnownVersionVectorAndNeverTheResourceDigest()
+    {
+        var digester = new HmacSourceKeyDigester(new Keys(Key1));
+        var version1 = new SourceVersionKey(Observation, "1");
+
+        SourceKeyDigest digest = digester.Digest(Tenant1, version1, "k1");
+
+        digest.ShouldBe(new SourceKeyDigest("k1", "45e89da6e78f787aa5ddd397bb23f795baf2f5eec7edc9bd93974bf4848bc9a8"));
+        digester.Digest(Tenant1, new SourceVersionKey(Observation, "2"), "k1")
+            .ShouldBe(new SourceKeyDigest("k1", "65d2ecaee0c4234addda40f5d385d8bd95b8045d6fd4f3dfbfff1ddee25a9729"));
+        digest.ShouldNotBe(digester.Digest(Tenant1, Observation, "k1"));
+        digester.Digest(Tenant2, version1, "k1").ShouldNotBe(digest);
+    }
+
+    [Fact]
+    public void GivenAVersionKeyUnderAKeyNoLongerRetainedOrNullArguments_WhenDigested_ThenItThrows()
+    {
+        var digester = new HmacSourceKeyDigester(new Keys(Key2));
+        var version1 = new SourceVersionKey(Observation, "1");
+
+        Should.Throw<PurgeKeyUnavailableException>(() => digester.Digest(Tenant1, version1, "k1"));
+        Should.Throw<ArgumentException>(() => digester.Digest(default, version1, "k2"));
+        Should.Throw<ArgumentNullException>(() => digester.Digest(Tenant1, (SourceVersionKey)null!, "k2"));
+        Should.Throw<ArgumentNullException>(() => digester.Digest(Tenant1, version1, null!));
+    }
+
+    [Fact]
+    public void GivenAnotherKeyId_WhenAVersionKeyIsDigested_ThenItIsLabelledWithIt()
+    {
+        var digester = new HmacSourceKeyDigester(new Keys(Key2, Key1));
+
+        digester.Digest(Tenant1, new SourceVersionKey(Observation, "1"), "k2").KeyId.ShouldBe("k2");
+    }
+
+    [Fact]
     public void GivenTheCurrentKey_WhenASourceKeyIsDigested_ThenItIsTheKnownVectorUnderThatKeyId()
     {
         var digester = new HmacSourceKeyDigester(new Keys(Key1));

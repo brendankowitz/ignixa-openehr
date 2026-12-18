@@ -160,6 +160,20 @@ public sealed class PurgeValueTypesTests
     }
 
     [Fact]
+    public void GivenVersionDigests_WhenATombstoneIsBuilt_ThenTheyAreKeptApartDistinctOrderedAndCompared()
+    {
+        var plain = new PurgeTombstone(Tenant, PurgeTarget.Ehr(EhrId), Stamp, Audit, [DigestA]);
+        var withVersions = new PurgeTombstone(Tenant, PurgeTarget.Ehr(EhrId), Stamp, Audit, [DigestA], [DigestB, DigestA, DigestB]);
+
+        plain.SourceVersionKeys.ShouldBeEmpty();
+        withVersions.SourceKeys.ShouldBe([DigestA]);
+        withVersions.SourceVersionKeys.ShouldBe([DigestA, DigestB]);
+        withVersions.ShouldNotBe(plain);
+        withVersions.ShouldBe(new PurgeTombstone(Tenant, PurgeTarget.Ehr(EhrId), Stamp, Audit, [DigestA], [DigestA, DigestB]));
+        Should.Throw<ArgumentNullException>(() => new PurgeTombstone(Tenant, PurgeTarget.Ehr(EhrId), Stamp, Audit, [], [null!]));
+    }
+
+    [Fact]
     public void GivenTwoTombstonesWithEqualPartsAndKeysInAnotherOrder_WhenCompared_ThenTheyAreEqualWithOneHashCode()
     {
         var left = new PurgeTombstone(Tenant, PurgeTarget.Ehr(EhrId), Stamp, Audit, [DigestA, DigestB]);

@@ -51,8 +51,12 @@ namespace Ignixa.OpenEhr.Domain;
 /// other EHR's live link), decided under the same lock. A source that keeps a
 /// surviving owner after the purge (an association or a committed receipt the purge does not remove, in another EHR or
 /// for a surviving composition) is not erased and gets no digest, so the erasure never blocks ingestion for the data
-/// that survives; the last purge that removes its last owner tombstones it. No clinical content and no raw source
-/// identifier.
+/// that survives; the last purge that removes its last owner tombstones it. Besides these resource digests, the
+/// tombstone keeps a version digest (<see cref="ISourceKeyDigester.Digest(TenantId, SourceVersionKey, string)"/>) of every
+/// committed receipt the purge removes, whatever survives, so an erased source version is recognised even while its
+/// source keeps an owner (<see cref="IsSourceVersionTombstonedAsync"/>). A source ingested without a version id has no
+/// receipt (every receipt key names a version), so only the resource rule applies to it. No clinical content and no raw
+/// source identifier.
 /// Every purge needs the tenant's current purge key, whatever its target: the store takes its id first, before the
 /// target is looked at, as the one key all the purge's digests are made with (<see cref="ISourceKeyDigester.CurrentKeyId"/>),
 /// and throws <see cref="PurgeKeyUnavailableException"/> without one, or when that key is withdrawn before the digests
@@ -112,4 +116,17 @@ public interface IPhysicalDelete : IOpenEhrUnitOfWork
     /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed.
     /// </exception>
     Task<bool> IsSourceTombstonedAsync(TenantId tenantId, SourceResourceKey key, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets a value indicating whether a tombstone of the tenant holds the version digest of <paramref name="key"/> (that
+    /// version was erased) or the resource digest of its source resource (the whole source was erased), each matched under
+    /// the key id of every digest the tenant keeps. The check FHIR ingestion makes before committing a source version: it
+    /// refuses when either matches. With no tombstone digest in the tenant it answers false without needing a key.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is the default value.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="PurgeKeyUnavailableException">
+    /// The tenant keeps a digest under a key id the key provider no longer has: the check fails closed.
+    /// </exception>
+    Task<bool> IsSourceVersionTombstonedAsync(TenantId tenantId, SourceVersionKey key, CancellationToken cancellationToken);
 }

@@ -652,9 +652,16 @@ internal sealed class TenantState
                 return new PurgeResult.LimitExceeded(plan.Counts);
             }
 
+            // Every committed receipt the purge removes is an erased source version, digested whatever else survives.
             SourceKeyDigest[] digests = [.. ErasedSources(target, objects, plan).Select(key => digester.Digest(tenantId, key, keyId))];
+            SourceKeyDigest[] versionDigests =
+            [
+                .. plan.Receipts
+                    .Where(key => _receipts[key].State == ReceiptState.Committed)
+                    .Select(key => digester.Digest(tenantId, key, keyId)),
+            ];
             var tombstone = new PurgeTombstone(
-                tenantId, target, PurgeTombstone.DeletionTimeOf(timeProvider.GetUtcNow()), audit, digests);
+                tenantId, target, PurgeTombstone.DeletionTimeOf(timeProvider.GetUtcNow()), audit, digests, versionDigests);
             ApplyPurge(target, plan, tombstone);
             return new PurgeResult.Purged(tombstone, plan.Counts);
         }
@@ -677,6 +684,25 @@ internal sealed class TenantState
             foreach ((string keyId, HashSet<string> hmacs) in _tombstonedSources)
             {
                 if (hmacs.Contains(digester.Digest(tenantId, key, keyId).Hmac))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    // The version digest or the resource digest, each made once per key id among the kept digests (the two kinds share the
+    // per-key-id sets: their HMAC inputs are domain-separated, so neither can match the other).
+    public bool IsSourceVersionTombstoned(TenantId tenantId, SourceVersionKey key, ISourceKeyDigester digester)
+    {
+        lock (_gate)
+        {
+            foreach ((string keyId, HashSet<string> hmacs) in _tombstonedSources)
+            {
+                if (hmacs.Contains(digester.Digest(tenantId, key, keyId).Hmac)
+                    || hmacs.Contains(digester.Digest(tenantId, key.Resource, keyId).Hmac))
                 {
                     return true;
                 }
@@ -868,7 +894,7 @@ internal sealed class TenantState
             _associations.Remove(association);
         }
 
-        foreach (SourceKeyDigest digest in tombstone.SourceKeys)
+        foreach (SourceKeyDigest digest in tombstone.SourceKeys.Concat(tombstone.SourceVersionKeys))
         {
             if (!_tombstonedSources.TryGetValue(digest.KeyId, out HashSet<string>? hmacs))
             {

@@ -103,6 +103,7 @@ public abstract class PortGuardContractTests : OpenEhrStoreContractTestBase
                 none, PurgeTarget.Ehr(ehrId), new PurgeAudit("admin", PurgeReason.GdprErasure), 10, token);
             calls["PhysicalDelete.GetTombstoneAsync"] = () => purge.GetTombstoneAsync(none, PurgeTarget.Ehr(ehrId), token);
             calls["PhysicalDelete.IsSourceTombstonedAsync"] = () => purge.IsSourceTombstonedAsync(none, receipt.Resource, token);
+            calls["PhysicalDelete.IsSourceVersionTombstonedAsync"] = () => purge.IsSourceVersionTombstonedAsync(none, receipt, token);
         }
 
         foreach ((string name, Func<Task> call) in calls)

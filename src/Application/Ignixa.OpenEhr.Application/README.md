@@ -497,7 +497,7 @@ associations or committed receipts it removed, plus, for an EHR, the FHIR Patien
 earlier link in its EHR_STATUS history that no other EHR links now (a Patient another EHR now links is left alone).
 A source that still has a surviving owner (an association or committed receipt of another EHR or of a surviving
 composition) is not tombstoned, so erasing one EHR never stops ingestion for another; the purge that removes its last
-owner tombstones it. No clinical content, no raw source identifier. `IPhysicalDelete.IsSourceTombstonedAsync` tells whether a source resource (any version) was purged, so FHIR
+owner tombstones it. Besides, every committed receipt the purge removes leaves a version digest of its source version,`nwhatever survives, so an erased version is recognised even while its source keeps other data`n(``IsSourceVersionTombstonedAsync`` checks both kinds); a source ingested without a version id has no receipt, so only the`nresource rule applies to it. No clinical content, no raw source identifier. `IPhysicalDelete.IsSourceTombstonedAsync` tells whether a source resource (any version) was purged, so FHIR
 ingestion can refuse a re-ingest visibly; that refusal in the ingestion paths is a separate change, and until it lands a
 re-ingest of a purged source that creates new objects is not refused.
 
