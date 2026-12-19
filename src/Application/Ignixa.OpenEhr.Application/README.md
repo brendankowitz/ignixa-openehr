@@ -892,8 +892,8 @@ clock is one read of the injected `TimeProvider` for the command, not the commit
 | The format cannot write the composition, or canonical XML cannot carry it | `NotAcceptable` 406 `The composition cannot be represented in the requested format; nothing was committed.` |
 | Template changed meanwhile | as under [Revision precondition](#template-lifecycle): retried once; a body that now decodes to another composition (another SHA-256 of its canonical JSON, members in ordinal order, compared before planning) or a second race is 409 |
 
-No message repeats a key, value, the template id or a codec's text. The Api mapping of `NotAcceptable` and the routes are
-pending (m1-10b).
+No message repeats a key, value, the template id or a codec's text. The Api answers `NotAcceptable` 406 with its fixed
+negotiation sentence (`The requested media type is not supported.`); the routes are pending (m1-10b).
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
