@@ -17,7 +17,7 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
 /// Compiles a parsed AQL query into one SQL Server statement over <c>dbo.Ehr</c>, <c>dbo.VersionedObject</c>,
-/// <c>dbo.ObjectVersion</c> and <c>dbo.Node</c>.
+/// <c>dbo.ObjectVersion</c>, <c>dbo.Node</c> and, for a proven population count, numeric path facts.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -133,7 +133,13 @@ internal sealed partial class AqlSqlCompiler
     /// <exception cref="AqlNotSupportedException">The query is outside the supported subset.</exception>
     public static CompiledAqlQuery Compile(
         AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
-        SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
+        SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default) =>
+        Compile(query, arguments, tenantId, skip, take, jsonOnly: false, options, cancellationToken);
+
+    // Same-build JSON control for parity and benchmark runs, not a server option.
+    internal static CompiledAqlQuery Compile(
+        AqlQuery query, IReadOnlyDictionary<string, object?> arguments, int tenantId, long skip, long take,
+        bool jsonOnly, SqlServerAqlOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         AqlFeature[] unsupported = [.. query.Features.Where(feature => !Supports(feature)).Order()];
@@ -144,7 +150,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
-        CompiledAqlQuery compiled = new AqlSqlCompiler(query, arguments, cancellationToken).Build(tenantId, skip, take);
+        CompiledAqlQuery compiled = new AqlSqlCompiler(query, arguments, cancellationToken).Build(tenantId, skip, take, jsonOnly);
         cancellationToken.ThrowIfCancellationRequested();
         return compiled;
     }
@@ -175,7 +181,7 @@ internal sealed partial class AqlSqlCompiler
         _ => "<=",
     };
 
-    private CompiledAqlQuery Build(int tenantId, long skip, long take)
+    private CompiledAqlQuery Build(int tenantId, long skip, long take, bool jsonOnly)
     {
         _parameters.Add(SqlParameters.Int("@tenantId", tenantId));
         AqlClassExpression from = _query.From;
@@ -201,7 +207,7 @@ internal sealed partial class AqlSqlCompiler
             _where.Add(Condition(where));
         }
 
-        return Assemble(skip, take);
+        return Assemble(skip, take, jsonOnly ? null : NumericPopulation());
     }
 
     // ----- Containment ---------------------------------------------------------------------------------------
@@ -1403,7 +1409,7 @@ internal sealed partial class AqlSqlCompiler
 
     // ----- Projection, ordering and assembly -------------------------------------------------------------------
 
-    private CompiledAqlQuery Assemble(long skip, long take)
+    private CompiledAqlQuery Assemble(long skip, long take, NumericCount? numericCount)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         AqlColumn[] columns = [.. _query.Select.Columns];
@@ -1467,16 +1473,18 @@ internal sealed partial class AqlSqlCompiler
         }
 
         // Built last: resolving ORDER BY paths below can still add joins.
-        string FromClause() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {_status} ON {InScope(_status)} "
+        string QueryableEhrs() => $"dbo.Ehr AS {_ehr} INNER JOIN dbo.ObjectVersion AS {_status} ON {InScope(_status)} "
             + $"AND {_status}.EhrId = {_ehr}.EhrId AND {_status}.ObjectUid = {_ehr}.EhrStatusUid AND {_status}.IsLatest = 1 "
-            + $"AND JSON_VALUE({_status}.DataJson, '$.is_queryable') = 'true'"
-            + string.Concat(_joins.Select(j => " " + j));
+            + $"AND JSON_VALUE({_status}.DataJson, '$.is_queryable') = 'true'";
+
+        string FromClause() => QueryableEhrs() + string.Concat(_joins.Select(j => " " + j));
 
         if (aggregate)
         {
             string whereAggregate = string.Join(" AND ", _where);
-            return Finish(
+            CompiledAqlQuery json = Finish(
                 $"SELECT {string.Join(", ", select)} FROM {FromClause()} WHERE {whereAggregate}", resultColumns, projections, isAggregate: true);
+            return numericCount is null ? json : NumericStatement(numericCount, json, QueryableEhrs());
         }
 
         bool distinct = _query.Select.Distinct;

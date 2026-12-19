@@ -67,7 +67,7 @@ public sealed class TemplateValidationWorkLimitTests
         EhrView ehr = await app.CreateEhrAsync(Tenant);
         var store = new CountingTemplateStore(app.Store);
         var handler = new CommitContributionHandler(
-            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options), app.CodeMemberships);
+            app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time, new TemplateCatalog(store, app.Options), app.CodeMemberships, app.DirectoryGuardrails);
         Composition later = PersistentCategory(OpenEhrTestRm.Composition("Later"));
         later.ArchetypeDetails!.TemplateId = new TemplateId { Value = laterTemplateId };
         Composition untemplated = OpenEhrTestRm.Composition("Untemplated");
@@ -205,7 +205,7 @@ public sealed class TemplateValidationWorkLimitTests
         using var cancellation = new CancellationTokenSource();
         var handler = new CommitContributionHandler(
             app.Store, app.Store, app.Store, app.UnitOfWork, app.SystemIds, app.Options, app.Time,
-            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options), app.CodeMemberships);
+            new TemplateCatalog(new CancelingTemplateStore(app.Store, cancellation), app.Options), app.CodeMemberships, app.DirectoryGuardrails);
         int commits = app.UnitOfWork.Commits.Count;
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(

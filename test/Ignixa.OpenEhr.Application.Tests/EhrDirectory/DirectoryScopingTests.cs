@@ -4,22 +4,17 @@
 // -------------------------------------------------------------------------------------------------
 
 using Ignixa.OpenEhr.Application.Compositions;
-using Ignixa.OpenEhr.Application.Contributions;
-using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Tags;
 using Ignixa.OpenEhr.Application.Versioning;
-using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
-using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.EhrDirectory;
 
 /// <summary>
-/// The directory is reached only through the directory requests: the composition, EHR_STATUS and generic versioned-object
-/// reads scope by kind, so a directory's uid is not found there; a contribution refuses a VERSION&lt;FOLDER&gt; (the
-/// contribution path for FOLDER is not offered yet) and cannot delete or change the directory through a composition
-/// version; and the item tag requests tag compositions and EHR_STATUSes only.
+/// Outside the directory requests and contributions (<see cref="DirectoryContributionTests"/>), the directory is not
+/// reached: the composition, EHR_STATUS and generic versioned-object reads scope by kind, so a directory's uid is not
+/// found there; and the item tag requests tag compositions and EHR_STATUSes only.
 /// </summary>
 public sealed class DirectoryScopingTests
 {
@@ -63,72 +58,6 @@ public sealed class DirectoryScopingTests
     }
 
     [Fact]
-    public async Task GivenAContributionWithAFolderVersion_WhenCommitted_ThenItIsRefusedAsInvalidAndNothingIsCommitted()
-    {
-        (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();
-        EhrView other = await _directory.CreateEhrAsync();
-        int commitsBefore = App.UnitOfWork.Commits.Count;
-
-        OpenEhrResult<ContributionView> create = await CommitAsync(
-            other.EhrId, new ContributionVersionInput(OpenEhrTestRm.Folder(), null, ApplicationHarness.ChangeType(OpenEhrTerms.Creation)));
-        OpenEhrResult<ContributionView> update = await CommitAsync(
-            ehr.EhrId, new ContributionVersionInput(OpenEhrTestRm.Folder("changed"), directory.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Modification)));
-
-        create.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["versions[0]: data must be a COMPOSITION or an EHR_STATUS."]);
-        update.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["versions[0]: data must be a COMPOSITION or an EHR_STATUS."]);
-        App.UnitOfWork.Commits.Count.ShouldBe(commitsBefore);
-        (await _directory.GetAsync(other.EhrId)).Problem.ShouldBe(new OpenEhrProblem.NotFound("The EHR has no directory."));
-        (await _directory.GetAsync(ehr.EhrId)).Value.Version.Uid.Value.ShouldBe(directory.Uid.Value);
-    }
-
-    [Fact]
-    public async Task GivenAContributionDeleteCarryingAFolder_WhenCommitted_ThenItIsRefusedAndTheCompositionIsNotDeleted()
-    {
-        // A delete's content is otherwise ignored, so FOLDER data must be refused before the delete is planned, or the
-        // folder would be dropped and the composition the delete names deleted.
-        EhrView ehr = await _directory.CreateEhrAsync();
-        VersionView composition = await App.CreateCompositionAsync(Tenant, ehr.EhrId);
-        int commitsBefore = App.UnitOfWork.Commits.Count;
-
-        OpenEhrResult<ContributionView> withFolder = await CommitAsync(
-            ehr.EhrId, new ContributionVersionInput(OpenEhrTestRm.Folder(), composition.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Deleted)));
-
-        withFolder.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["versions[0]: data must be a COMPOSITION or an EHR_STATUS."]);
-        App.UnitOfWork.Commits.Count.ShouldBe(commitsBefore);
-        VersionView latest = (await App.GetComposition.HandleAsync(
-            new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None)).Value;
-        latest.Uid.Value.ShouldBe(composition.Uid.Value);
-        latest.IsDeleted.ShouldBeFalse();
-
-        // A data-less delete of the same version still deletes it.
-        OpenEhrResult<ContributionView> dataless = await CommitAsync(
-            ehr.EhrId, new ContributionVersionInput(null, composition.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Deleted)));
-        dataless.IsSuccess.ShouldBeTrue();
-        (await App.GetComposition.HandleAsync(
-            new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None)).Value.IsDeleted.ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task GivenAContributionVersionNamingTheDirectory_WhenItDeletesOrUpdatesItAsAComposition_ThenInvalidAndNothingIsCommitted()
-    {
-        (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();
-        int commitsBefore = App.UnitOfWork.Commits.Count;
-        const string KindsDiffer = "The version's content and its preceding version are of different kinds (composition, directory).";
-
-        OpenEhrResult<ContributionView> delete = await CommitAsync(
-            ehr.EhrId, new ContributionVersionInput(null, directory.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Deleted)));
-        OpenEhrResult<ContributionView> update = await CommitAsync(
-            ehr.EhrId, new ContributionVersionInput(OpenEhrTestRm.Composition(), directory.Uid, ApplicationHarness.ChangeType(OpenEhrTerms.Modification)));
-
-        delete.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([KindsDiffer]);
-        update.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([KindsDiffer]);
-        App.UnitOfWork.Commits.Count.ShouldBe(commitsBefore);
-        DirectoryView latest = (await _directory.GetAsync(ehr.EhrId)).Value;
-        latest.IsDeleted.ShouldBeFalse();
-        latest.Version.Uid.Value.ShouldBe(directory.Uid.Value);
-    }
-
-    [Fact]
     public async Task GivenTheFolderKind_WhenAnItemTagRequestIsHandled_ThenItThrowsAsAProgrammerError()
     {
         (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();
@@ -145,8 +74,4 @@ public sealed class DirectoryScopingTests
         await Should.ThrowAsync<ArgumentException>(() => new GetItemTagsHandler(App.Store, App.Store).HandleAsync(
             new GetItemTagsQuery(Tenant, ehr.EhrId, VersionedObjectKind.Folder, $"{uid}::ext"), CancellationToken.None));
     }
-
-    private Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
-        App.CommitContribution.HandleAsync(
-            new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
 }

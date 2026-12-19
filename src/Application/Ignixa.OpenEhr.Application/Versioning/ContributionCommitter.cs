@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
@@ -41,6 +42,12 @@ internal sealed class ContributionCommitter
     /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for <see cref="CommitResult.DirectoryAlreadyExists"/>.</summary>
     public const string DirectoryAlreadyExistsMessage = "The EHR already has a directory.";
 
+    /// <summary>
+    /// The error of the <see cref="OpenEhrProblem.Invalid"/> for a contribution with more than one FOLDER version: an EHR
+    /// has one directory, which one contribution changes at most once.
+    /// </summary>
+    public const string OneDirectoryChangeMessage = "versions: a contribution can change the EHR's directory only once.";
+
     private const string StaleMessage = "The preceding version is not the latest version of the versioned object.";
 
     private const string LastVersionMessage = "The preceding version is the last version a versioned object can have; no version can follow it.";
@@ -49,6 +56,7 @@ internal sealed class ContributionCommitter
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
     private readonly bool _statesTemplateRevisions;
+    private readonly bool _directorySupported;
     private readonly TimeProvider _timeProvider;
     private readonly string _defaultCommitterName;
 
@@ -69,6 +77,7 @@ internal sealed class ContributionCommitter
         _versionedObjects = versionedObjects;
         _unitOfWork = unitOfWork;
         _statesTemplateRevisions = unitOfWork is IEnforcesTemplateRevisions;
+        _directorySupported = DirectoryCapability.ForWrites(versionedObjects, unitOfWork) is not null;
         _timeProvider = timeProvider;
         _defaultCommitterName = options.DefaultCommitterName;
     }
@@ -247,25 +256,36 @@ internal sealed class ContributionCommitter
         }
 
         // Every version this contribution follows is read first, so the commit time can be placed after all of them, and
-        // after the EHR's creation (its first contribution), which bounds a version with no predecessor.
+        // after the EHR's creation (its first contribution), which bounds a version with no predecessor. Reading it also
+        // settles the kind of a delete without content (VersionKindSource.Preceding), so each plan is replaced by its
+        // resolved one.
+        List<VersionPlan> resolved = new(plans.Count);
         List<VersionRecord?> latests = new(plans.Count);
         foreach (VersionPlan plan in plans)
         {
-            OpenEhrResult<VersionRecord>? latest = plan.Operation == VersionOperation.Create
+            OpenEhrResult<(VersionPlan Plan, VersionRecord Latest)>? preceding = plan.Operation == VersionOperation.Create
                 ? null
                 : await GetPrecedingAsync(tenantId, ehr.Value, plan, cancellationToken);
-            if (latest is { IsSuccess: false })
+            if (preceding is { IsSuccess: false })
             {
-                return latest.Problem;
+                return preceding.Problem;
             }
 
-            latests.Add(latest?.Value);
+            resolved.Add(preceding?.Value.Plan ?? plan);
+            latests.Add(preceding?.Value.Latest);
+        }
+
+        // Planning refused a second FOLDER it could see; a delete whose kind only the store showed is refused here, before
+        // ContributionWrite's own guard would throw.
+        if (resolved.Count(plan => plan.Kind == VersionedObjectKind.Folder) > 1)
+        {
+            return new OpenEhrProblem.Invalid([OneDirectoryChangeMessage]);
         }
 
         DateTimeOffset? latestPreceding = latests.Max(l => l?.TimeCommitted);
         Stamp stamp = NewStamp(
             systemId, latestPreceding > ehr.Value.TimeCreated ? latestPreceding.Value : ehr.Value.TimeCreated);
-        List<VersionWrite> writes = [.. plans.Select((plan, i) => latests[i] is { } latest
+        List<VersionWrite> writes = [.. resolved.Select((plan, i) => latests[i] is { } latest
             ? NextVersion(plan, latest, stamp)
             : NewVersion(plan, stamp))];
 
@@ -283,10 +303,12 @@ internal sealed class ContributionCommitter
             writes);
     }
 
-    // Programmer errors, checked before anything is read: the directory handlers refuse a storage without the directory
-    // capability (501) and an EHR without a directory (404) before they commit, so a FOLDER plan reaches here only for a
-    // unit of work that can store it, and a FOLDER update or delete only with the directory it targets (a null target
-    // would otherwise be read as the EHR's EHR_STATUS).
+    // Programmer errors, checked before anything is read: the directory and contribution handlers refuse a storage
+    // without the directory capability (501) for a FOLDER their requests name, and the directory handlers an EHR without a
+    // directory (404), before they commit, so a FOLDER plan reaches here only for a unit of work that can store it, and a
+    // FOLDER update or delete only with the directory it targets (a null target would otherwise be read as the EHR's
+    // EHR_STATUS). A contribution delete whose kind only its stored preceding version shows is checked when it is read
+    // (GetPrecedingAsync).
     private void ThrowIfFolderPlansCannotCommit(IReadOnlyList<VersionPlan> plans)
     {
         if (!plans.Any(plan => plan.Kind == VersionedObjectKind.Folder))
@@ -294,7 +316,7 @@ internal sealed class ContributionCommitter
             return;
         }
 
-        if (_unitOfWork is not IFolderStore)
+        if (!_directorySupported)
         {
             throw new InvalidOperationException("A FOLDER version was planned for a unit of work that does not store directories.");
         }
@@ -366,7 +388,9 @@ internal sealed class ContributionCommitter
         CommitResult.Committed committed => committed.Contribution,
         CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
         CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
-        // The handler's own check normally answers this first (see GetPrecedingAsync); CommitAsync names a deleted directory.
+        // The handler's own check normally answers this first (see GetPrecedingAsync). Unreachable for a contribution's
+        // directory delete: GetPrecedingAsync answers it by kind, so only a composition reaches this arm; CommitAsync names
+        // the kind of a version it finds deleted.
         CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeleted(VersionedObjectKind.Composition)]),
         CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
         CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
@@ -420,14 +444,29 @@ internal sealed class ContributionCommitter
     // The preceding version is compared here as well as by the store: the new uid and commit time are built from the
     // latest version read here, so a write must only be built when the caller's preceding version is that latest one. A
     // concurrent commit after this read makes the caller's preceding version stale, which the store reports as a typed
-    // conflict; so the latest returned here is still the latest when the write applies.
-    private async Task<OpenEhrResult<VersionRecord>> GetPrecedingAsync(
+    // conflict; so the latest returned here is still the latest when the write applies. Returned with the plan as it is
+    // committed: a contribution delete without content (VersionKindSource.Preceding) deletes the directory when its
+    // preceding version is the directory's, and keeps its implied COMPOSITION otherwise (so an EHR_STATUS is a kind
+    // mismatch, as before), the store's atomic kind check still applying to the resolved kind.
+    private async Task<OpenEhrResult<(VersionPlan Plan, VersionRecord Latest)>> GetPrecedingAsync(
         TenantId tenantId, EhrRecord ehr, VersionPlan plan, CancellationToken cancellationToken)
     {
         Guid target = plan.TargetUid ?? ehr.EhrStatusUid;
-        string kind = VersionedObjectReader.Describe(plan.Kind);
         VersionRecord? latest = await _versionedObjects.GetLatestVersionAsync(tenantId, ehr.EhrId, target, cancellationToken);
-        if (latest is null || (latest.Kind != plan.Kind && plan.KindFromRoute))
+        if (latest is { Kind: VersionedObjectKind.Folder } && plan.KindSource == VersionKindSource.Preceding)
+        {
+            // Only reachable through a storage without the directory capability (as the handler's check judges it) that
+            // holds a directory: the handler could not see this FOLDER version, since its content did not name it.
+            if (!_directorySupported)
+            {
+                return new OpenEhrProblem.NotSupported(DirectoryCapability.NotSupported);
+            }
+
+            plan = plan with { Kind = VersionedObjectKind.Folder, KindSource = VersionKindSource.Content };
+        }
+
+        string kind = VersionedObjectReader.Describe(plan.Kind);
+        if (latest is null || (latest.Kind != plan.Kind && plan.KindSource == VersionKindSource.Route))
         {
             return new OpenEhrProblem.NotFound($"The EHR has no {kind} with this uid.");
         }
@@ -470,7 +509,7 @@ internal sealed class ContributionCommitter
             return new OpenEhrProblem.Invalid([LastVersionMessage]);
         }
 
-        return latest;
+        return (plan, latest);
     }
 
     // The uid is the plan's (VersionPlan.VersionUid), the one the template check validated the content with: the preceding

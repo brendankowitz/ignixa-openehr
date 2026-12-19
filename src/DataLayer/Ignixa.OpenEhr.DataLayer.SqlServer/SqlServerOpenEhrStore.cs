@@ -43,8 +43,6 @@ public sealed partial class SqlServerOpenEhrStore :
     ITemplateSummaryStore,
     IIngestionStore
 {
-    private const string TenantWriteLockPrefix = "Ignixa.OpenEhr.Tenant.";
-
     private readonly Func<TenantId, string> _connectionStringResolver;
 
     /// <summary>Creates a store that connects to the database the resolver names for each tenant.</summary>
@@ -93,33 +91,10 @@ public sealed partial class SqlServerOpenEhrStore :
         await using SqlConnection connection = await OpenConnectionAsync(tenantId, cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         await TransactionSession.EnableXactAbortAsync(transaction, connection.CommandTimeout, cancellationToken);
-        await AcquireTenantWriteLockAsync(transaction, tenantId, cancellationToken);
+        await SqlTenantWriteLock.AcquireAsync(transaction, tenantId, cancellationToken);
         T result = await work(transaction, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
-    }
-
-    private static async Task AcquireTenantWriteLockAsync(
-        SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken)
-    {
-        await using SqlCommand command = CreateCommand(
-            transaction,
-            tenantId,
-            """
-            DECLARE @result int;
-            EXEC @result = sys.sp_getapplock
-                @Resource = @resource, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = -1;
-            SELECT @result;
-            """,
-            new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = TenantWriteLockPrefix + tenantId.ToString() });
-
-        // 0 = granted, 1 = granted after waiting; negative values are timeout, cancel or deadlock.
-        int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
-        if (status < 0)
-        {
-            throw new InvalidOperationException(
-                $"Could not acquire the write lock of tenant {tenantId} (sp_getapplock returned {status}).");
-        }
     }
 
     /// <summary>Runs a tenant-scoped query and maps its first row, or returns the default when it has none.</summary>

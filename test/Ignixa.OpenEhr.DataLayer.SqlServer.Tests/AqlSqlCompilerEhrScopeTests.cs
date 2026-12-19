@@ -198,13 +198,15 @@ public sealed partial class AqlSqlCompilerEhrScopeTests
 
     private const string SerialHint = " OPTION (MAXDOP 1)";
 
+    // Compare the same lowering on both sides: the population-only fact plan has no scoped counterpart.
     private static CompiledAqlQuery Compile(string aql, object ehrId) =>
         AqlSqlCompiler.Compile(
             Parse(aql),
             new Dictionary<string, object?> { ["ehrId"] = ehrId, ["uid"] = "8d5d0f3a-1c2b-4e5f-9a8b-7c6d5e4f3a2b::test-system::1" },
             tenantId: 1,
             skip: 0,
-            take: 100);
+            take: 100,
+            jsonOnly: true);
 
     private static string EhrParameter(CompiledAqlQuery compiled)
     {

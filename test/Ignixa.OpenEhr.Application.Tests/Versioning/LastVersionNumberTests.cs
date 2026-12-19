@@ -193,7 +193,8 @@ public sealed class LastVersionNumberTests
             _app.Options,
             _app.Time,
             _app.Templates,
-            _app.CodeMemberships);
+            _app.CodeMemberships,
+            _app.DirectoryGuardrails);
         int commits = _app.UnitOfWork.Commits.Count;
 
         OpenEhrResult<ContributionView> result = await CommitUpdateAsync(handler, ehr.EhrId, last, WithoutTemplateId());
