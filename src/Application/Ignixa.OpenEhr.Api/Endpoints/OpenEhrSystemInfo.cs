@@ -3,23 +3,44 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Text.Json.Serialization;
+using Ignixa.OpenEhr.Api.ContentNegotiation;
 
 namespace Ignixa.OpenEhr.Api.Endpoints;
 
 /// <summary>The system information document returned by <c>OPTIONS /</c> (ITS-REST "Capability / system information").</summary>
 public sealed record OpenEhrSystemInfo
 {
-    // The route groups MapOpenEhrApi maps, and nothing else: a path must not be advertised unless it is mapped.
-    private static readonly OpenEhrSystemInfo WithoutQuery = new(["/definition", "/ehr"]);
-    private static readonly OpenEhrSystemInfo WithQuery = new(["/definition", "/ehr", "/query"]);
+    private static readonly ImmutableArray<string> ResourceRoutes =
+    [
+        "/definition/template/adl1.4",
+        "/definition/template/adl1.4/{template_id}",
+        "/definition/query/{pattern?}",
+        "/definition/query/{name}/{version?}",
+        "/definition/query/{name}/{version}",
+        "/ehr/{ehr_id}/directory",
+        "/ehr/{ehr_id}/directory/{version_uid}",
+        "/ehr/{ehr_id}/tags",
+        "/ehr/{ehr_id}/composition/{uid_based_id}/tags",
+        "/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+        "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+        "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+        "/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}",
+        "/tenant/{tenantId}/admin/ehr/{ehr_id}",
+        "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}",
+        "/tenant/{tenantId}/admin/fhir-connect/$reload",
+        "/tenant/{tenantId}/admin/fhir-sync/failed-receipts",
+    ];
 
-    private readonly string[] _endpoints;
+    private static readonly OpenEhrSystemInfo WithoutQuery = new(["/definition", "/ehr", "/admin", .. ResourceRoutes]);
+    private static readonly OpenEhrSystemInfo WithQuery =
+        new(["/definition", "/ehr", "/query", "/admin", .. ResourceRoutes, "/query/aql", "/query/{name}/{version?}"]);
 
-    private OpenEhrSystemInfo(string[] endpoints)
+    private OpenEhrSystemInfo(ImmutableArray<string> endpoints)
     {
-        _endpoints = endpoints;
+        Endpoints = endpoints;
     }
 
     /// <summary>
@@ -48,9 +69,13 @@ public sealed record OpenEhrSystemInfo
     [JsonPropertyName("conformance_profile")]
     public string ConformanceProfile => "CORE";
 
-    /// <summary>Gets the endpoint groups implemented.</summary>
+    /// <summary>Gets the API groups and selected mapped route templates.</summary>
     [JsonPropertyName("endpoints")]
-    public IReadOnlyList<string> Endpoints => _endpoints;
+    public IReadOnlyList<string> Endpoints { get; }
+
+    /// <summary>Gets the canonical resource media types, an Ignixa extension to the system statement.</summary>
+    [JsonPropertyName("media_types")]
+    public IReadOnlyList<string> MediaTypes { get; } = ImmutableArray.Create(OpenEhrMediaTypes.Json, OpenEhrMediaTypes.Xml);
 
     private static string ReadSolutionVersion()
     {
