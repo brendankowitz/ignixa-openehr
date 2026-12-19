@@ -19,8 +19,8 @@ namespace Ignixa.OpenEhr.Sdt.Examples;
 /// a reason for its level to occur; an object generated under several names counts once. Then, from the occurrence down
 /// through every present level, each attribute the template (existence, cardinality) or
 /// the RM (mandatory, its own cardinality) requires gets members in template order until it has enough: a child is
-/// repeated up to its maximum, or a collapsed level is made present with its own minima, else its first feasible
-/// descendant. A child that failed
+/// repeated up to its maximum, or a collapsed level is made present with its own minima, else a member of an attribute
+/// it requires, else (it requiring nothing) its first feasible descendant. A child that failed
 /// as such a filler is excluded and the plan is made again; a requirement no remaining member meets is refused. A
 /// present level with a mandatory attribute nothing can supply, or an archetype slot that must occur, is refused
 /// (<c>unsupported-branch</c>). Every step is charged. Call-local.
@@ -250,7 +250,11 @@ internal sealed class ExampleOccurrence
         return false;
     }
 
-    /// <summary>Makes <paramref name="level"/> present with its own minima, else its first feasible member, depth first; false when it cannot be.</summary>
+    /// <summary>
+    /// Makes <paramref name="level"/> present with its own minima; else with one member of its first attribute short of
+    /// what it requires, and the rest of its requirements are met when it is satisfied; else, when it requires nothing,
+    /// with its first feasible member, depth first, since a present level needs a field. False when it cannot be.
+    /// </summary>
     private bool Fill(Level level)
     {
         _ledger.ChargeWork(1);
@@ -263,6 +267,21 @@ internal sealed class ExampleOccurrence
         if (Enter(level))
         {
             return true;
+        }
+
+        // A required attribute is met first: an optional descendant listed before it is never entered for the level's sake.
+        foreach (Slot slot in level.Slots)
+        {
+            if (Have(slot) < Need(level, slot))
+            {
+                if (Add(slot))
+                {
+                    return true;
+                }
+
+                level.IsPresent = false;
+                return false;
+            }
         }
 
         foreach (Slot slot in level.Slots)

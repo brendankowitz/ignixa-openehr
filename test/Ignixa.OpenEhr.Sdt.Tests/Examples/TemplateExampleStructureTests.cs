@@ -217,6 +217,34 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenARequiredHistoryWhoseOptionalSummaryPrecedesItsRequiredEvents_WhenGenerated_ThenTheEventMakesItPresentAndTheSummaryIsOmitted()
+    {
+        // The history collapses into the observation, which the RM requires; its summary tree also collapses, is optional
+        // and listed first, and requires an element with no example. The events attribute is required, so an event alone
+        // makes the history present: the summary is not entered for it.
+        string events = Multiple("events", Complex(
+            "POINT_EVENT",
+            "at0002",
+            Single("data", Complex("ITEM_TREE", "at0003", Multiple("items", Item("at0004", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
+            lower: 0,
+            upper: null), lower: 1).Replace(Interval("existence", 0, 1), Interval("existence", 1, 1), StringComparison.Ordinal);
+        string summary = Single("summary", Complex("ITEM_TREE", "at0005", Multiple("items", Item("at0006", UnitlessQuantity())), lower: 0), 0, 1);
+        string observation = Required(Root(
+            "OBSERVATION",
+            "openEHR-EHR-OBSERVATION.sdt_example.v1",
+            Single("data", Complex("HISTORY", "at0001", summary + events, lower: 1), 1, 1),
+            Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "Event") + Term("at0003", "Tree") + Term("at0004", "Detail")
+            + Term("at0005", "Summary") + Term("at0006", "Unknowable")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(observation)).Example();
+
+        History<ItemStructure> history = ((Observation)example.Content!.ShouldHaveSingleItem()).Data!;
+        history.Summary.ShouldBeNull();
+        Event<ItemStructure> point = history.Events!.ShouldHaveSingleItem();
+        ((ItemTree)point.Data!).Items!.Cast<Element>().Select(element => element.Name!.Value).ShouldBe(["Detail"]);
+    }
+
+    [Fact]
     public void GivenATemplateWithoutItsSource_WhenGenerated_ThenUnsupportedTemplate()
     {
         var detached = new WebTemplate("t", "en", ["en"], Template(OptFixtures.MinimalObservation).Tree);

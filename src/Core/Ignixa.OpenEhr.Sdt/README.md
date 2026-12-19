@@ -686,7 +686,9 @@ the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOc
 * Then, from the occurrence down through every present level, each attribute the OPT (existence, cardinality) or the
   RM (mandatory, its own cardinality) requires gets members until it has enough: the first member in template order
   with room is repeated up to its maximum, then the next; a required collapsed level is made present with its own
-  minima, else its first feasible descendant. A required level is never left empty, since an empty level has no field
+  minima, else with a member of its first attribute it requires (an optional descendant listed before that attribute,
+  such as a history's summary before its required events, is never entered for it), else, when it requires nothing,
+  its first feasible descendant. A required level is never left empty, since an empty level has no field
   to be read from.
 * An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
   free text through `|other` that meets the text branch's own OPT constraint (see Text). A child chosen only to meet a
