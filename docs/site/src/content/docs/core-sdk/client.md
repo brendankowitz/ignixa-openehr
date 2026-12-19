@@ -156,6 +156,19 @@ OpenEhrWriteResponse<Folder> updated = await client.UpdateDirectoryAsync(ehrId, 
 The `path` is sent verbatim as one escaped `path` query value and the server owns its grammar and limits; a null or empty
 path selects the root. A stale `If-Match` is a 412 whose `OpenEhrApiException.ETag` is the latest version.
 
+### Directory by contribution
+
+A contribution can also create, update or delete the directory, alone or with compositions. A version whose data is a
+FOLDER creates it (change type 249, no preceding version) or updates it (250, 251 or 252, with the directory's latest
+version uid as the preceding version; after a deletion this restores it). A delete (523) may carry the FOLDER or no data:
+`OpenEhrUpdateVersion.Delete(precedingVersionUid, lifecycleState, commitAudit)` builds one without data, and the
+preceding version's stored kind then decides whether the directory or a composition is deleted. A contribution may hold
+at most one FOLDER version: a second is an `ArgumentException` for `versions`, thrown by the `OpenEhrNewContribution`
+constructor before anything is sent, with the server's own text. A delete without data that turns out to target the
+directory can only be recognized by the server, which still answers 400 for a second directory change. The server
+answers 501 when its storage has no directory support, and 409 when a FOLDER creation meets an EHR that already has a
+directory, even a deleted one. The commit body stays JSON.
+
 ## Physical delete (admin)
 
 `PurgeEhrAsync(ehrId, reason?)` and `PurgeCompositionAsync(ehrId, versionedObjectUid, reason?)` call the Ignixa

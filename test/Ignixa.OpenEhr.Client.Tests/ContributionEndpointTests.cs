@@ -40,6 +40,13 @@ public sealed class ContributionEndpointTests
 
     private const string CodedXml = "<terminology_id><value>openehr</value></terminology_id>";
 
+    private const string Deleted =
+        """{"_type":"DV_CODED_TEXT","value":"deleted","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"523"}}""";
+
+    private const string CompositionVersion =
+        """{"lifecycle_state":""" + Complete + ""","data":""" + Fixtures.CompositionJson
+        + ""","commit_audit":{"_type":"UPDATE_AUDIT","change_type":""" + Creation + ""","committer":{"_type":"PARTY_SELF"}}}""";
+
     private const string ContributionXml =
         """<?xml version="1.0" encoding="utf-8"?><contribution xmlns="http://schemas.openehr.org/v1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CONTRIBUTION"><uid><value>0f9b1c6e-1d3a-4c55-9b2f-3a1f0c2d4e5f</value></uid><versions><id xsi:type="OBJECT_VERSION_ID"><value>8849182c-82ad-4088-a07f-48ead4180515::openEHRSys.example.com::1</value></id><namespace>local</namespace><type>VERSIONED_COMPOSITION</type></versions><audit><system_id>openEHRSys.example.com</system_id><time_committed><value>2024-01-15T10:30:00Z</value></time_committed><change_type><value>creation</value><defining_code>"""
         + CodedXml + """<code_string>249</code_string></defining_code></change_type><committer xsi:type="PARTY_SELF"/></audit></contribution>""";
@@ -145,6 +152,125 @@ public sealed class ContributionEndpointTests
 
         exception.ParamName.ShouldBe("value");
     }
+
+    [Fact]
+    public async Task GivenFolderCreateAndComposition_WhenCreateContribution_ThenBothVersionsAreWrittenInOrder()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        var contribution = new OpenEhrNewContribution(
+            [
+                new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())),
+                new OpenEhrUpdateVersion(Fixtures.Composition(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())),
+            ],
+            new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf()));
+
+        await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution);
+
+        handler.SingleRequest.Body.ShouldBe(SingleVersionJson(FolderVersion(Creation, precedingVersionUid: null) + "," + CompositionVersion));
+    }
+
+    [Fact]
+    public async Task GivenFolderUpdate_WhenCreateContribution_ThenWritesPrecedingVersionAndFolder()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        var version = new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("modification", "251"), new PartySelf()))
+        {
+            PrecedingVersionUid = Fixtures.DirectoryVersionUid,
+        };
+
+        await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, SingleVersion(version));
+
+        handler.SingleRequest.Body.ShouldBe(SingleVersionJson(FolderVersion(Modification, Fixtures.DirectoryVersionUid)));
+    }
+
+    [Fact]
+    public async Task GivenDeleteCarryingFolder_WhenCreateContribution_ThenWritesTheFolderAsData()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        var version = new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf()))
+        {
+            PrecedingVersionUid = Fixtures.DirectoryVersionUid,
+        };
+
+        await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, SingleVersion(version));
+
+        handler.SingleRequest.Body.ShouldBe(SingleVersionJson(
+            """{"preceding_version_uid":{"_type":"OBJECT_VERSION_ID","value":"5a1ef2b4-0d5c-4b8e-9a54-3d6f0b7a9c21::openEHRSys.example.com::1"},"lifecycle_state":"""
+            + Deleted + ""","data":""" + Fixtures.FolderJson + ""","commit_audit":{"_type":"UPDATE_AUDIT","change_type":""" + Deleted + ""","committer":{"_type":"PARTY_SELF"}}}"""));
+    }
+
+    [Fact]
+    public async Task GivenDeleteWithoutData_WhenCreateContribution_ThenWritesNoDataProperty()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        OpenEhrUpdateVersion version = OpenEhrUpdateVersion.Delete(
+            Fixtures.DirectoryVersionUid, Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf()));
+
+        await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, SingleVersion(version));
+
+        version.Data.ShouldBeNull();
+        handler.SingleRequest.Body.ShouldBe(SingleVersionJson(
+            """{"preceding_version_uid":{"_type":"OBJECT_VERSION_ID","value":"5a1ef2b4-0d5c-4b8e-9a54-3d6f0b7a9c21::openEHRSys.example.com::1"},"lifecycle_state":"""
+            + Deleted + ""","commit_audit":{"_type":"UPDATE_AUDIT","change_type":""" + Deleted + ""","committer":{"_type":"PARTY_SELF"}}}"""));
+    }
+
+    [Fact]
+    public void GivenTwoFolderVersions_WhenCreatingNewContribution_ThenRefusesSoNothingCanBeSent()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(() => new OpenEhrNewContribution(
+            [
+                new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())),
+                new OpenEhrUpdateVersion(Fixtures.Composition(), Coded("complete", "532"), new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())),
+                new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf()))
+                {
+                    PrecedingVersionUid = Fixtures.DirectoryVersionUid,
+                },
+            ],
+            new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf())));
+
+        exception.ParamName.ShouldBe("versions");
+        exception.Message.ShouldStartWith("versions: a contribution can change the EHR's directory only once.");
+    }
+
+    [Fact]
+    public async Task GivenOneFolderAndADeleteWithoutData_WhenCreateContribution_ThenItIsSentAndTheServerDecides()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.BadRequest);
+        var audit = new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf());
+        var contribution = new OpenEhrNewContribution(
+            [
+                new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), audit),
+                OpenEhrUpdateVersion.Delete(Fixtures.CompositionVersionUid, Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf())),
+            ],
+            audit);
+
+        OpenEhrApiException exception = await Should.ThrowAsync<OpenEhrApiException>(
+            () => TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution));
+
+        exception.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        handler.SingleRequest.Method.ShouldBe("POST");
+    }
+
+    [Fact]
+    public void GivenMalformedPrecedingVersionUid_WhenCreatingDeleteWithoutData_ThenThrows()
+    {
+        ArgumentException exception = Should.Throw<ArgumentException>(
+            () => OpenEhrUpdateVersion.Delete("not-a-version", Coded("deleted", "523"), new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf())));
+
+        exception.ParamName.ShouldBe("precedingVersionUid");
+    }
+
+    private static string FolderVersion(string changeType, string? precedingVersionUid) =>
+        "{"
+        + (precedingVersionUid is null ? string.Empty : "\"preceding_version_uid\":{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"" + precedingVersionUid + "\"},")
+        + "\"lifecycle_state\":" + Complete + ",\"data\":" + Fixtures.FolderJson
+        + ",\"commit_audit\":{\"_type\":\"UPDATE_AUDIT\",\"change_type\":" + changeType + ",\"committer\":{\"_type\":\"PARTY_SELF\"}}}";
+
+    private static OpenEhrNewContribution SingleVersion(OpenEhrUpdateVersion version)
+        => new([version], new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf()));
+
+    private static string SingleVersionJson(string version) =>
+        """{"versions":[""" + version + """],"audit":{"_type":"UPDATE_AUDIT","change_type":""" + Creation + ""","committer":{"_type":"PARTY_SELF"}}}""";
 
     private static OpenEhrNewContribution NewContribution() => new(
         [

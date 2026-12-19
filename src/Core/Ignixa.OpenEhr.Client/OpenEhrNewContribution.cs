@@ -3,13 +3,21 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Client;
 
 /// <summary>A contribution to commit: one or more versions committed atomically under one audit.</summary>
 public sealed class OpenEhrNewContribution
 {
-    /// <exception cref="ArgumentException"><paramref name="versions"/> is empty or holds a null.</exception>
+    // Mirrors the server's text for the same refusal.
+    private const string OneDirectoryChangeMessage = "versions: a contribution can change the EHR's directory only once.";
+
+    /// <exception cref="ArgumentException">
+    /// <paramref name="versions"/> is empty, holds a null, or holds more than one version whose data is a FOLDER. A delete
+    /// without data that targets the directory cannot be told from one that targets a composition, so only the server
+    /// refuses a second directory change of that kind.
+    /// </exception>
     public OpenEhrNewContribution(IReadOnlyList<OpenEhrUpdateVersion> versions, OpenEhrUpdateAudit audit)
     {
         ArgumentNullException.ThrowIfNull(versions);
@@ -18,6 +26,11 @@ public sealed class OpenEhrNewContribution
         if (copy.Length == 0 || copy.Contains(null))
         {
             throw new ArgumentException("A contribution needs at least one version and no null versions.", nameof(versions));
+        }
+
+        if (copy.Count(version => version.Data is Folder) > 1)
+        {
+            throw new ArgumentException(OneDirectoryChangeMessage, nameof(versions));
         }
 
         Versions = copy;

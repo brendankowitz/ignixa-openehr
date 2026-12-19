@@ -121,6 +121,21 @@ await client.UpdateDirectoryAsync(ehrId, deleted.ETag!, root);     // restores i
 - A 200 `GetDirectoryAsync` or `GetDirectoryByVersionAsync` has the selected version's `ETag`, even for a subfolder. The other statuses the server uses are 400 (an invalid or repeated `path`), 404 (no EHR, directory, version or path), 409 (a second directory, or a non-modifiable EHR) and 501 (a store without directory support); they are `Rejected` with the server's message.
 - An unlisted 2xx (for example a 200 from a create or a delete) is `UnexpectedStatus`.
 
+### Directory by contribution
+
+`CreateContributionAsync` can create, update or delete the directory too, alone or together with compositions and an EHR_STATUS. The change type of each version's `commit_audit` decides the operation, as for any contribution:
+
+| Version | Change type | Directory change |
+| --- | --- | --- |
+| `new OpenEhrUpdateVersion(folder, lifecycle, audit)` with no `PrecedingVersionUid` | 249 creation | Creates the directory. |
+| `new OpenEhrUpdateVersion(folder, lifecycle, audit) { PrecedingVersionUid = latest }` | 250, 251 or 252 | The next version; with the deletion version's uid it restores a deleted directory. |
+| `OpenEhrUpdateVersion.Delete(latest, lifecycle, audit)` | 523 deleted | A logical delete with no `data`. The server takes the kind from the stored kind of the preceding version: a directory's version deletes the directory, a composition's deletes that composition. |
+| `new OpenEhrUpdateVersion(folder, lifecycle, audit) { PrecedingVersionUid = latest }` | 523 deleted | The same delete of the directory; the FOLDER's content is not kept but names the kind. |
+
+- **One FOLDER per contribution.** An `OpenEhrNewContribution` with a second version whose data is a `Folder` throws `ArgumentException` for `versions` from its constructor, with the server's text (`versions: a contribution can change the EHR's directory only once.`), so nothing is sent. Only versions that carry a FOLDER count: a delete without data whose target is the directory is known only to the server, which still answers 400 with the same text.
+- **Outcomes.** 501 when the server's storage has no directory support (also for a delete without data whose preceding version is a directory), 409 when a creation meets an EHR that already has a directory, even a deleted one, and 400 for a FOLDER that breaks a content rule, a preceding version of another kind (a FOLDER against a composition's version, or the reverse) or a directory that is already deleted. They are `Rejected` with the server's message.
+- The commit body stays JSON whatever the `Format`; only the representation the server returns follows it. Read the result with `GetDirectoryAsync`.
+
 ## Item tags
 
 The experimental ITS-REST item-tag routes tag a COMPOSITION or an EHR_STATUS. They are JSON only, in either `Format`: the client sends `Accept: application/json` and a JSON body whatever `OpenEhrClientOptions` says. The server answers 501 when its storage has no item tags.

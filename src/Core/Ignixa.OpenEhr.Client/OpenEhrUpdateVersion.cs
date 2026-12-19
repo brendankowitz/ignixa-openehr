@@ -10,29 +10,38 @@ namespace Ignixa.OpenEhr.Client;
 
 /// <summary>
 /// One version in a new contribution (<c>UPDATE_VERSION</c>). Omit <see cref="PrecedingVersionUid"/> to create a new
-/// versioned object; set it to the version being replaced to modify one.
+/// versioned object; set it to the version being replaced to modify one. A version that carries a FOLDER creates, updates
+/// or deletes the EHR's directory; <see cref="Delete"/> makes a delete that carries no data.
 /// </summary>
 public sealed class OpenEhrUpdateVersion
 {
+    private const string PrecedingVersionUidMessage = "The preceding version uid must be an OBJECT_VERSION_ID.";
+
     private readonly string? _precedingVersionUid;
 
     /// <exception cref="ArgumentException"><paramref name="data"/> is not a COMPOSITION, EHR_STATUS or FOLDER.</exception>
     public OpenEhrUpdateVersion(Locatable data, DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit)
+        : this(lifecycleState, commitAudit)
     {
         ArgumentNullException.ThrowIfNull(data);
-        ArgumentNullException.ThrowIfNull(lifecycleState);
-        ArgumentNullException.ThrowIfNull(commitAudit);
         if (data is not (Composition or EhrStatus or Folder))
         {
             throw new ArgumentException("Only a COMPOSITION, EHR_STATUS or FOLDER can be committed as a version.", nameof(data));
         }
 
         Data = data;
+    }
+
+    private OpenEhrUpdateVersion(DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleState);
+        ArgumentNullException.ThrowIfNull(commitAudit);
         LifecycleState = lifecycleState;
         CommitAudit = commitAudit;
     }
 
-    public Locatable Data { get; }
+    /// <summary>The COMPOSITION, EHR_STATUS or FOLDER the version commits; null for a delete made by <see cref="Delete"/>.</summary>
+    public Locatable? Data { get; }
 
     public DvCodedText LifecycleState { get; }
 
@@ -44,7 +53,24 @@ public sealed class OpenEhrUpdateVersion
         get => _precedingVersionUid;
         init => _precedingVersionUid = value is null || ObjectVersionId.TryParse(value, out _)
             ? value
-            : throw new ArgumentException("The preceding version uid must be an OBJECT_VERSION_ID.", nameof(value));
+            : throw new ArgumentException(PrecedingVersionUidMessage, nameof(value));
+    }
+
+    /// <summary>
+    /// A delete that carries no data (change type 523, lifecycle state 523 <c>deleted</c>). The server takes what is deleted,
+    /// a composition or the EHR's directory, from the stored kind of <paramref name="precedingVersionUid"/>, so whether
+    /// this counts as a directory change is known only to the server.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="precedingVersionUid"/> is not an <c>OBJECT_VERSION_ID</c>.</exception>
+    public static OpenEhrUpdateVersion Delete(string precedingVersionUid, DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit)
+    {
+        ArgumentNullException.ThrowIfNull(precedingVersionUid);
+        if (!ObjectVersionId.TryParse(precedingVersionUid, out _))
+        {
+            throw new ArgumentException(PrecedingVersionUidMessage, nameof(precedingVersionUid));
+        }
+
+        return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
     }
 
     internal void WriteTo(Utf8JsonWriter writer)
@@ -60,8 +86,12 @@ public sealed class OpenEhrUpdateVersion
 
         writer.WritePropertyName("lifecycle_state");
         OpenEhrJson.Serialize(writer, LifecycleState);
-        writer.WritePropertyName("data");
-        OpenEhrJson.Serialize(writer, Data);
+        if (Data is not null)
+        {
+            writer.WritePropertyName("data");
+            OpenEhrJson.Serialize(writer, Data);
+        }
+
         writer.WritePropertyName("commit_audit");
         CommitAudit.WriteTo(writer);
         writer.WriteEndObject();
