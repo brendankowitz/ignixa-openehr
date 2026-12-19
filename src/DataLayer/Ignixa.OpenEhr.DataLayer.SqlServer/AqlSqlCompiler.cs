@@ -198,7 +198,8 @@ internal sealed partial class AqlSqlCompiler
         AqlComparisonOperator.GreaterThan => ">",
         AqlComparisonOperator.GreaterThanOrEqual => ">=",
         AqlComparisonOperator.LessThan => "<",
-        _ => "<=",
+        AqlComparisonOperator.LessThanOrEqual => "<=",
+        _ => throw new AqlNotSupportedException("The comparison operator is not supported."),
     };
 
     private LoweringState Bind(LoweringState state)
