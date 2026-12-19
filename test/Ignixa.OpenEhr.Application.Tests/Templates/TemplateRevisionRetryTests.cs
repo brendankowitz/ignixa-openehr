@@ -257,7 +257,7 @@ public sealed class TemplateRevisionRetryTests
         var contributions = new CancelingSecondLookupContributionStore(_app.Store, cancellation);
         var recorded = new RecordingUnitOfWork(_app.Store);
         var handler = new CommitContributionHandler(
-            _app.Store, _app.Store, contributions, recorded, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+            _app.Store, _app.Store, contributions, recorded, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships, _app.DirectoryGuardrails);
 
         OpenEhrResult<ContributionView> result = await handler.HandleAsync(Contribution(ehr, contributionUid), cancellation.Token);
 
@@ -273,7 +273,7 @@ public sealed class TemplateRevisionRetryTests
         using var cancellation = new CancellationTokenSource();
         var contributions = new CancelingSecondLookupContributionStore(_app.Store, cancellation);
         var handler = new CommitContributionHandler(
-            _app.Store, _app.Store, contributions, ReplacingOnce(_app.UnitOfWork, Conforming), _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+            _app.Store, _app.Store, contributions, ReplacingOnce(_app.UnitOfWork, Conforming), _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships, _app.DirectoryGuardrails);
 
         await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(Contribution(ehr, Guid.NewGuid()), cancellation.Token));
 
@@ -340,7 +340,7 @@ public sealed class TemplateRevisionRetryTests
         new(_app.Store, _app.Store, unitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
 
     private CommitContributionHandler ContributionHandler(IOpenEhrUnitOfWork unitOfWork) =>
-        new(_app.Store, _app.Store, _app.Store, unitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships);
+        new(_app.Store, _app.Store, _app.Store, unitOfWork, _app.SystemIds, _app.Options, _app.Time, _app.Templates, _app.CodeMemberships, _app.DirectoryGuardrails);
 
     // Every contribution the handler submitted, and every versioned object it would have created, is absent.
     private async Task ShouldHaveStoredNothingAsync(RecordingUnitOfWork attempts)

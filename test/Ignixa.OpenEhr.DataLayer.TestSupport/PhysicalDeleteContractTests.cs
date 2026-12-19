@@ -417,6 +417,58 @@ public abstract partial class PhysicalDeleteContractTests : OpenEhrStoreContract
     }
 
     [Fact]
+    public async Task GivenAnEhrWhoseDirectoryMixedContributionsCreatedChangedAndDeleted_WhenItIsPurged_ThenTheyAreAllGoneAndTheUidsStayTaken()
+    {
+        // The directory is written as a contribution route writes it: created together with a composition, updated together
+        // with it, then logically deleted. FOLDER versions are never ingested, so the purge has no source to tombstone.
+        OpenEhrStoreSet stores = await CreatePurgeStoresAsync();
+        IFolderStore folders = stores.Folders.ShouldNotBeNull();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        Guid folder = Guid.NewGuid(), composition = Guid.NewGuid();
+        ContributionWrite created = TestWrites.Contribution(
+            ehr.EhrId, TestRm.At(1), [TestWrites.CreateFolderVersion(folder, TestRm.At(1)), TestWrites.CreateCompositionVersion(composition, TestRm.At(1))]);
+        ContributionWrite changed = TestWrites.Contribution(
+            ehr.EhrId,
+            TestRm.At(2),
+            [TestWrites.UpdateFolderVersion(folder, 2, TestRm.At(2), "changed"), TestWrites.UpdateCompositionVersion(composition, 2, TestRm.At(2))]);
+        ContributionWrite deleted = TestWrites.Contribution(ehr.EhrId, TestRm.At(3), [TestWrites.DeleteFolderVersion(folder, 3, TestRm.At(3))]);
+        foreach (ContributionWrite contribution in (ContributionWrite[])[created, changed, deleted])
+        {
+            await CommitAsync(stores, Tenant1, contribution);
+        }
+
+        (await folders.GetDirectoryUidAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldBe(folder);
+        EhrIds other = await CreateEhrAsync(stores, Tenant1);
+
+        PurgeResult result = await PurgeAsync(stores, Tenant1, PurgeTarget.Ehr(ehr.EhrId));
+
+        PurgeResult.Purged purged = result.ShouldBeOfType<PurgeResult.Purged>();
+        purged.Counts.ShouldBe(new PurgeCounts(
+            Versions: 6, VersionedObjects: 3, ContributionsRemoved: 4, ContributionsTrimmed: 0, ItemTags: 0, Receipts: 0, Associations: 0, Ehrs: 1, DirectoryLinks: 1, SubjectLinks: 0));
+        purged.Tombstone.SourceKeys.ShouldBeEmpty();
+        (await folders.GetDirectoryUidAsync(Tenant1, ehr.EhrId, CancellationToken.None)).ShouldBeNull();
+        foreach (Guid uid in (Guid[])[folder, composition])
+        {
+            (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, uid, CancellationToken.None)).ShouldBeNull();
+            (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, uid, CancellationToken.None)).ShouldBeEmpty();
+        }
+
+        foreach (ContributionWrite contribution in (ContributionWrite[])[created, changed, deleted])
+        {
+            (await stores.Contributions.ExistsAsync(Tenant1, contribution.Uid, CancellationToken.None)).ShouldBeFalse();
+        }
+
+        // The purged directory's uid stays taken: another EHR cannot create its directory, nor a composition, with it.
+        (await stores.UnitOfWork.CommitAsync(
+            Tenant1, TestWrites.CreateFolder(other.EhrId, folder, TestRm.At(10)), null, CancellationToken.None))
+            .ShouldBe(new CommitResult.VersionedObjectAlreadyExists(folder));
+        (await stores.UnitOfWork.CommitAsync(
+            Tenant1, TestWrites.CreateComposition(other.EhrId, folder, TestRm.At(10)), null, CancellationToken.None))
+            .ShouldBe(new CommitResult.VersionedObjectAlreadyExists(folder));
+        (await folders.GetDirectoryUidAsync(Tenant1, other.EhrId, CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task GivenAnEhrRelinkedFromOnePatientToAnotherWhoseFirstPatientAnotherEhrNowLinks_WhenItIsPurged_ThenOnlyItsCurrentPatientIsTombstoned()
     {
         OpenEhrStoreSet stores = await CreatePurgeStoresAsync();

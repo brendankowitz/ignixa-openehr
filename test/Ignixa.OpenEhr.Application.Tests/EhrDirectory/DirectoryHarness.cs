@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Application.Contributions;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -28,6 +29,8 @@ public sealed class DirectoryHarness
         Update = new UpdateDirectoryHandler(App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time, Guardrails);
         Delete = new DeleteDirectoryHandler(App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time);
         Get = new GetDirectoryHandler(App.Store, App.Store);
+        CommitContribution = new CommitContributionHandler(
+            App.Store, App.Store, App.Store, UnitOfWork, App.SystemIds, App.Options, App.Time, App.Templates, App.CodeMemberships, Guardrails);
     }
 
     public ApplicationHarness App { get; } = new();
@@ -45,6 +48,12 @@ public sealed class DirectoryHarness
     public DeleteDirectoryHandler Delete { get; }
 
     public GetDirectoryHandler Get { get; }
+
+    /// <summary>
+    /// Gets the contribution handler over the same directory-capable unit of work and bounds as the directory writes (the
+    /// harness's own contribution handler commits through a unit of work without the directory capability).
+    /// </summary>
+    public CommitContributionHandler CommitContribution { get; }
 
     /// <summary>Creates a FOLDER named <paramref name="name"/> with the given sub-folders.</summary>
     public static Folder Folder(string name, params Folder[] folders) =>
@@ -73,6 +82,10 @@ public sealed class DirectoryHarness
     public Task<OpenEhrResult<DirectoryView>> GetAsync(
         Guid ehrId, string? versionUid = null, DateTimeOffset? atTime = null, string? path = null) =>
         Get.HandleAsync(new GetDirectoryQuery(Tenant, ehrId, versionUid, atTime, path), CancellationToken.None);
+
+    /// <summary>Commits a contribution of <paramref name="versions"/> through <see cref="CommitContribution"/>.</summary>
+    public Task<OpenEhrResult<ContributionView>> CommitAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
+        CommitContribution.HandleAsync(new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
 
     /// <summary>Creates an EHR with a directory (version 1, one minute later) and returns both.</summary>
     public async Task<(EhrView Ehr, VersionView Directory)> CreateEhrWithDirectoryAsync(Folder? folder = null)
