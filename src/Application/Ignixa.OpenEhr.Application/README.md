@@ -435,7 +435,12 @@ Server store may implement the capability:
   logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
   directory's versions and contributions in the same transaction;
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
-  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
+  whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
+  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
+  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
+  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
+  transaction back).
 
 <a id="admin-physical-delete"></a>
 
