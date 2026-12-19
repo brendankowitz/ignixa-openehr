@@ -193,6 +193,30 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenARequiredObservationWhoseEventHasAMinimumOffset_WhenGenerated_ThenTheOriginIsTheClockAndTheEventTimeIsTheOriginPlusTheOffset()
+    {
+        string observation = Required(Root(
+            "OBSERVATION",
+            "openEHR-EHR-OBSERVATION.sdt_example.v1",
+            Single("data", Complex("HISTORY", "at0001", Multiple("events", Complex(
+                "POINT_EVENT",
+                "at0002",
+                Context.ContextTemplates.Offset("PT1H30M") + Single("data", Complex("ITEM_TREE", "at0003", Multiple("items", Element("at0004")), lower: 1), 1, 1),
+                lower: 0,
+                upper: null)), lower: 1), 1, 1),
+            Term("at0000", "Obs") + Term("at0001", "History") + Term("at0002", "Event") + Term("at0003", "Tree") + Term("at0004", "Value")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(observation)).Example();
+
+        History<ItemStructure> history = ((Observation)example.Content!.ShouldHaveSingleItem()).Data!;
+        Event<ItemStructure> point = history.Events!.ShouldHaveSingleItem();
+        history.Origin!.Value.ShouldBe("2026-12-19T02:43:17.5230000Z");
+        point.Time!.Value.ShouldBe("2026-12-19T04:13:17.5230000Z");
+        (DateTimeOffset.Parse(point.Time.Value!, System.Globalization.CultureInfo.InvariantCulture) - DateTimeOffset.Parse(history.Origin.Value!, System.Globalization.CultureInfo.InvariantCulture))
+            .ShouldBe(TimeSpan.FromMinutes(90));
+    }
+
+    [Fact]
     public void GivenATemplateWithoutItsSource_WhenGenerated_ThenUnsupportedTemplate()
     {
         var detached = new WebTemplate("t", "en", ["en"], Template(OptFixtures.MinimalObservation).Tree);
