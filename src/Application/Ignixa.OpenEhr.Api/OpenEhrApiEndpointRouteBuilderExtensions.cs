@@ -25,8 +25,9 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
     /// so otherwise its routes match nothing, like any unmapped route. The FHIR Connect operations
     /// (<see cref="OpenEhrRoutes.FhirConnectBase"/>), their admin operation (<see cref="OpenEhrRoutes.FhirConnectAdminBase"/>,
     /// also behind the admin policy) and the FHIR sync admin operation (<see cref="OpenEhrRoutes.FhirSyncAdminBase"/>, behind
-    /// the admin policy), as well as template admin operations (<see cref="OpenEhrRoutes.TemplateAdminBase"/>, behind
-    /// the admin policy), are mapped tenant-qualified only, with the same tenant scope.
+    /// the admin policy), as well as template admin (<see cref="OpenEhrRoutes.TemplateAdminBase"/>) and physical delete
+    /// (<see cref="OpenEhrRoutes.PurgeAdminBase"/>) operations behind the admin policy, are mapped tenant-qualified only,
+    /// with the same tenant scope.
     /// </summary>
     public static IEndpointRouteBuilder MapOpenEhrApi(this IEndpointRouteBuilder endpoints)
     {
@@ -45,6 +46,8 @@ public static class OpenEhrApiEndpointRouteBuilderExtensions
         endpoints.MapGroup(OpenEhrRoutes.FhirConnectAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirConnectAdminEndpoints();
         endpoints.MapGroup(OpenEhrRoutes.FhirSyncAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapFhirSyncAdminEndpoints();
         endpoints.MapGroup(OpenEhrRoutes.TemplateAdminBase).WithOpenEhrTenantScope(routeQualified: true).MapTemplateAdminEndpoints();
+        // Physical delete ignores request bodies and has no success representation to negotiate.
+        endpoints.MapGroup(OpenEhrRoutes.PurgeAdminBase).WithOpenEhrTenantAccess(routeQualified: true).MapPurgeEndpoints();
 
         return endpoints;
     }
