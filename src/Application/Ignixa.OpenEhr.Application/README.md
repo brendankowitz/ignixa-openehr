@@ -768,10 +768,10 @@ COMPOSITION that is valid under the new text, and nothing reaches the store to t
 catalog's bound, a restart, or a commit that instance validates against the old text, which the store refuses). One instance evicts its own entry on every
 replacement and deletion it handles; cross-instance invalidation is a recorded follow-up of the M3 HA work.
 
-**For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
+**For a SQL store.** The SQL Server store implements `ITemplateLifecycle` (subscribing to the
 DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
-`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
-store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
+`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); a store that implements
+neither keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
 stored text with the replacement's (ordinally, in the same transaction and under the same lock as the change) before the
 referenced check, answering `Unchanged` without writing. The referenced check needs the
 template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
@@ -914,7 +914,7 @@ differs stay stored. The reload releases its pending owner whatever happens next
 canceled or failed), after the engine's own protection step. The release removes only this reload's reservation: a
 template it added or reserved stays protected while the installed engine's owner (`fhir-connect`), another reload's
 pending owner or a stored composition still holds it, and the reload never touches the `fhir-connect` protection when it
-does not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+does not install. Without the lifecycle (a store that cannot change a stored template) each OPT the tenant
 does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
 policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
 one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
