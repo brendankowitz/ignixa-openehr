@@ -46,15 +46,23 @@ public sealed class SqlServerTestDatabases : IAsyncLifetime
         return ForDatabase(serverConnection, name);
     }
 
-    internal async Task<string> RestoreSeedAsync(AqlBenchmarkSeed seed, CancellationToken cancellationToken)
+    internal Task<string> RestoreSeedAsync(AqlBenchmarkSeed seed, CancellationToken cancellationToken) =>
+        RestoreAsync(name => seed.RestoreAsync(name, cancellationToken));
+
+    /// <summary>
+    /// Runs <paramref name="restore"/> to create a database with a fresh fixture-generated name. The name is
+    /// registered before the restore starts: a RESTORE that is interrupted leaves a RESTORING database and its
+    /// files behind, and disposal must still drop exactly that database.
+    /// </summary>
+    internal async Task<string> RestoreAsync(Func<string, Task> restore)
     {
         string name = NamePrefix + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
-        await seed.RestoreAsync(name, cancellationToken);
         lock (_gate)
         {
             _created.Add(name);
         }
 
+        await restore(name);
         return ForDatabase(SqlServerTestConnection.Required, name);
     }
 
@@ -99,13 +107,18 @@ public sealed class SqlServerTestDatabases : IAsyncLifetime
             SqlConnection.ClearPool(pooled);
         }
 
+        // Only an ONLINE database can be switched to SINGLE_USER to evict its sessions. A RESTORING (interrupted
+        // restore) or OFFLINE one cannot, and has no sessions to evict, so it is dropped as is.
         await ExecuteOnServerAsync(
             serverConnection,
             """
-            IF DB_ID(@name) IS NOT NULL
+            DECLARE @state nvarchar(60) = (SELECT state_desc FROM sys.databases WHERE name = @name);
+            IF @state IS NOT NULL
             BEGIN
                 DECLARE @sql nvarchar(max) =
-                    N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; '
+                    CASE WHEN @state = N'ONLINE'
+                        THEN N'ALTER DATABASE ' + QUOTENAME(@name) + N' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; '
+                        ELSE N'' END
                     + N'DROP DATABASE ' + QUOTENAME(@name) + N';';
                 EXEC sys.sp_executesql @sql;
             END

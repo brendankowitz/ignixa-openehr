@@ -123,6 +123,43 @@ public sealed class SqlServerAqlNumericPopulationTests(SqlServerTestDatabases da
         RowsOf(await ExecuteAsync(database, timeout.Token)).ShouldBe([[2L]]);
     }
 
+    // On Azure SQL Database, DB_ID() in a user database need not equal that database's database_id in sys.databases, so
+    // both RCSI probes find the current database by name (as SchemaDeployer does) and run without a database_id compare.
+    [SqlServerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenSnapshotSetting_WhenCounting_ThenTheCapabilityProbeFindsTheCurrentDatabaseByName(bool snapshot)
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateAsync(snapshot);
+        await NewEhrWithAsync(store, Tenant, Composition("probe", Reading(140)));
+        using var recorder = SqlCommandRecorder.Start(database);
+
+        RowsOf(await ExecuteAsync(database, CancellationToken.None)).ShouldBe([[1L]]);
+
+        string probe = recorder.Commands.Select(c => c.Text).First(t => t.Contains("sys.databases", StringComparison.Ordinal));
+        probe.ShouldBe(AqlSqlCompiler.SnapshotCapability);
+        probe.ShouldContain("db.name = DB_NAME()");
+        probe.ShouldNotContain("DB_ID");
+        probe.ShouldNotContain("database_id");
+        recorder.Commands.Any(c => c.Text.Contains("dbo.NumericFact", StringComparison.Ordinal)).ShouldBe(snapshot);
+    }
+
+    [SqlServerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenSnapshotSetting_WhenReadingRcsi_ThenTheDiagnosticFindsTheCurrentDatabaseByName(bool snapshot)
+    {
+        (string database, _) = await CreateAsync(snapshot);
+        using var recorder = SqlCommandRecorder.Start(database);
+
+        (await SqlServerAqlExecutor.ReadRcsiAsync(database, CancellationToken.None)).ShouldBe(snapshot);
+
+        string text = recorder.Commands.Single().Text;
+        text.ShouldContain("name = DB_NAME()");
+        text.ShouldNotContain("DB_ID");
+        text.ShouldNotContain("database_id");
+    }
+
     [SqlServerFact]
     public async Task GivenSnapshotReads_WhenFirstPathThenMarkerCommit_ThenReadersSeeOnlyCommittedVersions()
     {

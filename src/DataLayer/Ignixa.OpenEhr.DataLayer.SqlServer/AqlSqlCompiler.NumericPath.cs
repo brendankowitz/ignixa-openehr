@@ -10,11 +10,12 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 internal sealed partial class AqlSqlCompiler
 {
-    // Check the executing request, not a default assumed for a new (possibly pooled) connection.
+    // Check the executing request, not a default assumed for a new (possibly pooled) connection. The database is found
+    // by name: on Azure SQL Database, DB_ID() in a user database need not equal its database_id in sys.databases.
     internal const string SnapshotCapability =
         """
         SELECT 1 FROM sys.databases AS db
-        WHERE db.database_id = DB_ID() AND db.is_read_committed_snapshot_on = 1
+        WHERE db.name = DB_NAME() AND db.is_read_committed_snapshot_on = 1
           AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions AS session
                       WHERE session.session_id = @@SPID AND session.transaction_isolation_level = 2)
         """;
