@@ -77,21 +77,35 @@ public sealed class OpenEhrUpdateVersion
             throw new ArgumentException(PrecedingVersionUidMessage, nameof(precedingVersionUid));
         }
 
+        RequireDeleteCodes(lifecycleState, commitAudit, nameof(lifecycleState), nameof(commitAudit));
+        return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
+    }
+
+    // The RM objects are the caller's and stay mutable, so the codes are checked again when the version is written.
+    private static void RequireDeleteCodes(DvCodedText lifecycleState, OpenEhrUpdateAudit commitAudit, string lifecycleStateParam, string commitAuditParam)
+    {
         if (commitAudit.ChangeType.DefiningCode?.CodeString != DeletedCode)
         {
-            throw new ArgumentException("A delete's commit audit must have change type 523 (deleted).", nameof(commitAudit));
+            throw new ArgumentException("A delete's commit audit must have change type 523 (deleted).", commitAuditParam);
         }
 
         if (lifecycleState.DefiningCode?.CodeString != DeletedCode)
         {
-            throw new ArgumentException("A delete's lifecycle state must be 523 (deleted).", nameof(lifecycleState));
+            throw new ArgumentException("A delete's lifecycle state must be 523 (deleted).", lifecycleStateParam);
         }
-
-        return new OpenEhrUpdateVersion(lifecycleState, commitAudit) { PrecedingVersionUid = precedingVersionUid };
     }
 
+    /// <exception cref="ArgumentException">
+    /// This is a delete made by <see cref="Delete"/> whose change type or lifecycle state code was changed after it was made;
+    /// the parameter name is <c>contribution</c>.
+    /// </exception>
     internal void WriteTo(Utf8JsonWriter writer)
     {
+        if (Data is null)
+        {
+            RequireDeleteCodes(LifecycleState, CommitAudit, "contribution", "contribution");
+        }
+
         writer.WriteStartObject();
         if (PrecedingVersionUid is not null)
         {

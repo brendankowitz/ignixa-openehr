@@ -33,10 +33,11 @@ public sealed class OpenEhrNewContribution
             throw new ArgumentException(OneDirectoryChangeMessage, nameof(versions));
         }
 
-        Versions = copy;
+        Versions = Array.AsReadOnly(copy);
         Audit = audit;
     }
 
+    /// <summary>The checked versions: a read-only snapshot, so later changes to the list passed to the constructor do not reach it.</summary>
     public IReadOnlyList<OpenEhrUpdateVersion> Versions { get; }
 
     public OpenEhrUpdateAudit Audit { get; }

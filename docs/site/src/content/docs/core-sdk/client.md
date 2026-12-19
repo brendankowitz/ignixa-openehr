@@ -80,9 +80,10 @@ the other format is still read, and `OpenEhrResponse.MediaType` reports what was
 - A contribution's commit body stays JSON in either format.
 - Writes with `OpenEhrReturn.Identifier` or `Minimal` keep `Accept: application/json`, because an identifier answer is
   JSON.
-- XML 1.0 cannot hold every string JSON can. With `Xml`, an RM object that has a control character other than tab, line
-  feed or carriage return, U+FFFE, U+FFFF or an unpaired surrogate makes the write throw `OpenEhrXmlException` before
-  anything is sent.
+- XML 1.0 cannot hold every string JSON can. Both formats refuse an unpaired surrogate before anything is sent
+  (`OpenEhrJsonException` with `Json`, `OpenEhrXmlException` with `Xml`). Only `Xml` also refuses a control character
+  other than tab, line feed or carriage return, or U+FFFE or U+FFFF: the write throws `OpenEhrXmlException`, where JSON
+  sends it escaped.
 
 ## Stored queries
 
@@ -168,6 +169,11 @@ constructor before anything is sent, with the server's own text. A delete withou
 directory can only be recognized by the server, which still answers 400 for a second directory change. The server
 answers 501 when its storage has no directory support, and 409 when a FOLDER creation meets an EHR that already has a
 directory, even a deleted one. The commit body stays JSON.
+
+The change type and lifecycle state codes of a delete without data sit in RM objects the caller still owns, so they are
+checked again when the contribution is written: a code changed after `Delete` is an `ArgumentException` (parameter
+`contribution`) before anything is sent. `OpenEhrNewContribution.Versions` is a read-only snapshot of the versions
+checked by the constructor.
 
 ## Physical delete (admin)
 

@@ -292,6 +292,64 @@ public sealed class ContributionEndpointTests
         version.PrecedingVersionUid.ShouldBe(Fixtures.DirectoryVersionUid);
     }
 
+    [Fact]
+    public async Task GivenCallersArrayChangedAfterConstruction_WhenCreateContribution_ThenOnlyTheCheckedVersionsAreWritten()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        var audit = new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf());
+        OpenEhrUpdateVersion[] callersVersions =
+        [
+            new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), audit),
+            new OpenEhrUpdateVersion(Fixtures.Composition(), Coded("complete", "532"), audit),
+        ];
+        var contribution = new OpenEhrNewContribution(callersVersions, audit);
+
+        callersVersions[1] = new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), audit);
+        await TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution);
+
+        handler.SingleRequest.Body.ShouldBe(SingleVersionJson(FolderVersion(Creation, precedingVersionUid: null) + "," + CompositionVersion));
+    }
+
+    [Fact]
+    public void GivenAContribution_WhenMutatingItsVersions_ThenTheyAreReadOnly()
+    {
+        var audit = new OpenEhrUpdateAudit(Coded("creation", "249"), new PartySelf());
+        var contribution = new OpenEhrNewContribution([new OpenEhrUpdateVersion(Fixtures.Composition(), Coded("complete", "532"), audit)], audit);
+
+        (contribution.Versions as OpenEhrUpdateVersion[]).ShouldBeNull();
+        var asList = (IList<OpenEhrUpdateVersion>)contribution.Versions;
+        Should.Throw<NotSupportedException>(() => asList[0] = new OpenEhrUpdateVersion(Fixtures.Folder(), Coded("complete", "532"), audit));
+        contribution.Versions.Single().Data.ShouldBeOfType<Composition>();
+    }
+
+    [Theory]
+    [InlineData("changeType")]
+    [InlineData("lifecycle")]
+    public async Task GivenDeleteWhoseCodeIsChangedAfterConstruction_WhenCreateContribution_ThenRefusesWithoutSending(string code)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        DvCodedText lifecycle = Coded("deleted", "523");
+        var audit = new OpenEhrUpdateAudit(Coded("deleted", "523"), new PartySelf());
+        OpenEhrNewContribution contribution = SingleVersion(OpenEhrUpdateVersion.Delete(Fixtures.DirectoryVersionUid, lifecycle, audit));
+
+        if (code == "changeType")
+        {
+            audit.ChangeType.DefiningCode!.CodeString = "249";
+        }
+        else
+        {
+            lifecycle.DefiningCode!.CodeString = "532";
+        }
+
+        ArgumentException exception = await Should.ThrowAsync<ArgumentException>(
+            () => TestClient.Create(handler).CreateContributionAsync(Fixtures.EhrId, contribution));
+
+        exception.Message.ShouldStartWith(code == "changeType"
+            ? "A delete's commit audit must have change type 523 (deleted)."
+            : "A delete's lifecycle state must be 523 (deleted).");
+        handler.Requests.ShouldBeEmpty();
+    }
+
     private static string FolderVersion(string changeType, string? precedingVersionUid) =>
         "{"
         + (precedingVersionUid is null ? string.Empty : "\"preceding_version_uid\":{\"_type\":\"OBJECT_VERSION_ID\",\"value\":\"" + precedingVersionUid + "\"},")

@@ -416,6 +416,42 @@ public sealed class DirectoryEndpointTests
         handler.Requests.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task GivenAFolderWithAnUnpairedSurrogate_WhenWritingTheDirectoryInJson_ThenThrowsWithoutSending()
+    {
+        var handler = new FakeHttpMessageHandler();
+        Folder folder = Fixtures.Folder();
+        folder.Name = new DvText { Value = "bad" + '\uD800' + "name" };
+
+        await Should.ThrowAsync<OpenEhrJsonException>(() => TestClient.Create(handler).CreateDirectoryAsync(Fixtures.EhrId, folder));
+
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAFolderWithAnUnpairedSurrogate_WhenWritingTheDirectoryInXml_ThenThrowsWithoutSending()
+    {
+        var handler = new FakeHttpMessageHandler();
+        Folder folder = Fixtures.Folder();
+        folder.Name = new DvText { Value = "bad" + '\uD800' + "name" };
+
+        await Should.ThrowAsync<OpenEhrXmlException>(() => TestClient.CreateXml(handler).CreateDirectoryAsync(Fixtures.EhrId, folder));
+
+        handler.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GivenAFolderWithAControlCharacter_WhenWritingTheDirectoryInJson_ThenItIsSentEscaped()
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.Created);
+        Folder folder = Fixtures.Folder();
+        folder.Name = new DvText { Value = "a\u0001b" };
+
+        await TestClient.Create(handler).CreateDirectoryAsync(Fixtures.EhrId, folder);
+
+        handler.SingleRequest.Body.ShouldNotBeNull().ShouldContain("\"value\":\"a\\u0001b\"");
+    }
+
     [Theory]
     [MemberData(nameof(BadIdentifiers))]
     public async Task GivenABadEhrId_WhenCallingAnyDirectoryMethod_ThenThrowsNamingEhrIdWithoutSending(string kind)
