@@ -107,7 +107,7 @@ internal sealed class ContributionCommitter
         }
 
         OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
-            tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], cancellationToken);
+            tenantId, systemId, ehrId, null, plan.Value.Audit.Audit, [plan.Value], label: null, cancellationToken);
         if (!contribution.IsSuccess)
         {
             return contribution.Problem;
@@ -137,13 +137,18 @@ internal sealed class ContributionCommitter
         IReadOnlyList<VersionPlan> plans,
         IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
         CancellationToken cancellationToken) =>
-        AttemptAsync(tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, expectedTemplates, beforeSubmit: null, cancellationToken);
+        AttemptAsync(
+            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, expectedTemplates, beforeSubmit: null, label: null, cancellationToken);
 
     /// <summary>
     /// As the overload without <paramref name="beforeSubmit"/>, which runs once planning against the store has passed
     /// (the EHR, its modifiability, every target and preceding version checked, the version uids assigned to the plans'
     /// copies) and before the contribution is submitted: a problem it returns is the answer, with nothing submitted. So a
     /// stale or missing target is answered as such, never masked by what the step finds. Null for none.
+    /// <paramref name="label"/>, when not null, names the plan at each index: an <see cref="OpenEhrProblem.Invalid"/> that
+    /// planning finds for one plan (its target already deleted, its last version reached, its kind or content uid not its
+    /// target's) has each error prefixed with that plan's label and <c>": "</c>. The EHR's problems, a missing target
+    /// (<see cref="OpenEhrProblem.NotFound"/>) and the conflicts, which carry the latest version uid, keep their messages.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<ContributionAttempt>> AttemptAsync(
@@ -155,11 +160,12 @@ internal sealed class ContributionCommitter
         IReadOnlyList<VersionPlan> plans,
         IReadOnlyDictionary<string, TemplateRevision> expectedTemplates,
         Func<OpenEhrProblem?>? beforeSubmit,
+        Func<int, string>? label,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expectedTemplates);
         OpenEhrResult<ContributionWrite> contribution = await PlanContributionAsync(
-            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, cancellationToken);
+            tenantId, systemId, ehrId, contributionUid, contributionAudit, plans, label, cancellationToken);
         if (!contribution.IsSuccess)
         {
             return contribution.Problem;
@@ -220,7 +226,7 @@ internal sealed class ContributionCommitter
             throw new ArgumentException("An ingestion commits a composition only.", nameof(composition));
         }
         OpenEhrResult<ContributionWrite> contribution = newEhrStatus is null
-            ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], cancellationToken)
+            ? await PlanContributionAsync(tenantId, systemId, ehrId, null, composition.Audit.Audit, [composition], label: null, cancellationToken)
             : PlanNewEhr(systemId, ehrId, newEhrStatus, composition);
         if (!contribution.IsSuccess)
         {
@@ -254,6 +260,7 @@ internal sealed class ContributionCommitter
         Guid? contributionUid,
         ResolvedAudit contributionAudit,
         IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
         CancellationToken cancellationToken)
     {
         ThrowIfFolderPlansCannotCommit(plans);
@@ -273,14 +280,17 @@ internal sealed class ContributionCommitter
         // Every version this contribution follows is read first, so the commit time can be placed after all of them, and
         // after the EHR's creation (its first contribution), which bounds a version with no predecessor.
         List<VersionRecord?> latests = new(plans.Count);
-        foreach (VersionPlan plan in plans)
+        for (int i = 0; i < plans.Count; i++)
         {
+            VersionPlan plan = plans[i];
             OpenEhrResult<VersionRecord>? latest = plan.Operation == VersionOperation.Create
                 ? null
                 : await GetPrecedingAsync(tenantId, ehr.Value, plan, cancellationToken);
             if (latest is { IsSuccess: false })
             {
-                return latest.Problem;
+                return label is not null && latest.Problem is OpenEhrProblem.Invalid invalid
+                    ? new OpenEhrProblem.Invalid([.. invalid.Errors.Select(e => $"{label(i)}: {e}")])
+                    : latest.Problem;
             }
 
             latests.Add(latest?.Value);

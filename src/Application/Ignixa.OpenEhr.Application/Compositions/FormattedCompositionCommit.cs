@@ -152,6 +152,7 @@ internal sealed class FormattedCompositionCommit(
                     document = rendered.Value;
                     return null;
                 },
+                label: null,
                 cancellationToken),
             afterRefusedCommit: null,
             cancellationToken);

@@ -229,6 +229,27 @@ public sealed class CommitSdtContributionHandlerTests
     }
 
     [Fact]
+    public async Task GivenALastVersionDeletingAnAlreadyDeletedComposition_WhenCommitted_ThenInvalidLabelledWithItsVersionAndNothingIsCommitted()
+    {
+        EhrView ehr = await _fixture.ProvisionAsync(OptXml);
+        VersionView a = await CreateAsync(ehr, "A");
+        SdtContributionView deleted = (await Handler().HandleAsync(
+            Command(ehr, SdtShape.Flat, new SdtContributionVersion(null, a.Uid, ApplicationHarness.ChangeType(Deletion))), CancellationToken.None)).Value;
+        int commits = App.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<SdtContributionView> result = await Handler().HandleAsync(
+            Command(
+                ehr,
+                SdtShape.Flat,
+                Create(FlatBody(FlatFields("New"))),
+                new SdtContributionVersion(null, deleted.Contribution.Versions[0].Uid, ApplicationHarness.ChangeType(Deletion))),
+            CancellationToken.None);
+
+        ShouldBeInvalid(result, "versions[1]: The composition is already deleted.");
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
     public async Task GivenAPrecedingVersionThatIsNotTheLatest_WhenCommitted_ThenAVersionConflictNamingTheLatest()
     {
         EhrView ehr = await _fixture.ProvisionAsync(OptXml);

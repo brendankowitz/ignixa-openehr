@@ -35,7 +35,9 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// The first payload refused is the answer, its errors labelled with its <c>versions[i]</c>: the read's refusals as
 /// <see cref="SdtRefusals"/> maps them, Invalid or <see cref="OpenEhrProblem.Unprocessable"/>.</item>
 /// <item>The versions are planned from those canonical JSONs (and the deletions without data) and committed as the
-/// canonical contribution commits its versions, all or nothing.</item>
+/// canonical contribution commits its versions, all or nothing; a request error the committer finds for one version (its
+/// target already deleted, for example) is labelled with its <c>versions[i]</c> too, which the canonical contribution's
+/// is not.</item>
 /// </list>
 /// The answer is the committed contribution, reference-only as the canonical contribution's (no codec runs on it), with the
 /// warnings of the committed attempt's reads counted by code. Every error is a fixed sentence: none quotes the data, the
@@ -140,6 +142,7 @@ public sealed class CommitSdtContributionHandler(
                     warnings = prepared.IsSuccess ? attempt.Warnings : [];
                     return prepared;
                 },
+                labelPlanningErrors: true,
                 cancellationToken);
             return committed.Map(contribution => new SdtContributionView(contribution, warnings));
         }

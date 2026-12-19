@@ -84,6 +84,7 @@ public sealed class CommitContributionHandler(
             request.ContributionUid,
             audit!,
             _ => Task.FromResult(new OpenEhrResult<IReadOnlyList<VersionPlan>>(plans)),
+            labelPlanningErrors: false,
             cancellationToken);
     }
 }

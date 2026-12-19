@@ -119,7 +119,10 @@ internal sealed class ContributionCommit(
     /// as one contribution to the EHR <paramref name="ehrId"/>, with the template findings labelled per version and the
     /// tenant's system id read once. A client <paramref name="contributionUid"/> already used in the tenant is
     /// <see cref="OpenEhrProblem.AlreadyExists"/> before every state-dependent precondition, and again after any refused
-    /// commit, so a replay is answered as such rather than as a conflict with what it committed itself.
+    /// commit, so a replay is answered as such rather than as a conflict with what it committed itself. With
+    /// <paramref name="labelPlanningErrors"/>, the <see cref="OpenEhrProblem.Invalid"/> the committer's planning finds for one
+    /// version (its target already deleted, for example) is labelled with that version too (see
+    /// <see cref="ContributionCommitter"/>); without it those errors keep the canonical contribution's unlabelled messages.
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     public async Task<OpenEhrResult<ContributionView>> CommitAsync(
@@ -128,6 +131,7 @@ internal sealed class ContributionCommit(
         Guid? contributionUid,
         ResolvedAudit audit,
         Func<TemplatePins, Task<OpenEhrResult<IReadOnlyList<VersionPlan>>>> prepare,
+        bool labelPlanningErrors,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(audit);
@@ -136,6 +140,7 @@ internal sealed class ContributionCommit(
         // The system id is read once: the version uids the check validates are the ones the commit stores, under one
         // audit. A template replaced or deleted after the check is checked again once, and the steps after it run again.
         string systemId = _systemIds.GetSystemId(tenantId);
+        Func<int, string>? planningLabel = labelPlanningErrors ? Label : null;
         OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
             tenantId,
             systemId,
@@ -143,7 +148,7 @@ internal sealed class ContributionCommit(
             Label,
             () => ReplayedAsync(tenantId, contributionUid, cancellationToken),
             (plans, revisions) => _committer.AttemptAsync(
-                tenantId, systemId, ehrId, contributionUid, audit, plans, revisions, cancellationToken),
+                tenantId, systemId, ehrId, contributionUid, audit, plans, revisions, beforeSubmit: null, planningLabel, cancellationToken),
             () => ReplayedAsync(tenantId, contributionUid, cancellationToken),
             cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
