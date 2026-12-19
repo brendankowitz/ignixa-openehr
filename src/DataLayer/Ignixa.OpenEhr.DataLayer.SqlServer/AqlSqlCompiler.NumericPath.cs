@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 
 using System.Data;
+using Microsoft.Data.SqlClient;
 using Ignixa.OpenEhr.Aql.Ast;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
@@ -58,7 +59,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         // The sole comparison is the only possible decimal binding. Never resolve an argument a second time.
-        string? operand = _parameters.SingleOrDefault(p => p.SqlDbType == SqlDbType.Decimal)?.ParameterName;
+        string? operand = DecimalOperand(_parameters);
         if (operand is null)
         {
             return null;
@@ -68,6 +69,18 @@ internal sealed partial class AqlSqlCompiler
             [$"/data[{data.Value}]", $"/events[{events.Value}]", $"/data[{tree.Value}]", $"/items[{item.Value}]"],
             ["value", "magnitude"]);
         return new NumericCount(key, comparison.Operator, operand);
+    }
+
+    // Zero decimals leaves the JSON statement alone; more than one cannot name the comparison's operand, so refuse.
+    internal static string? DecimalOperand(IReadOnlyList<SqlParameter> parameters)
+    {
+        string[] names = [.. parameters.Where(p => p.SqlDbType == SqlDbType.Decimal).Select(p => p.ParameterName)];
+        return names.Length switch
+        {
+            0 => null,
+            1 => names[0],
+            _ => throw new AqlNotSupportedException("The numeric population index needs exactly one decimal operand."),
+        };
     }
 
     private CompiledAqlQuery NumericStatement(NumericCount count, CompiledAqlQuery json, string queryableEhrs)
