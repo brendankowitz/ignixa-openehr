@@ -1,0 +1,166 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Buffers;
+using System.Collections.Immutable;
+using System.Text.Json;
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Formats.Binding;
+using Ignixa.OpenEhr.Sdt.Formats.Construction;
+using Ignixa.OpenEhr.Sdt.Formats.Context;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
+
+namespace Ignixa.OpenEhr.Sdt.Examples;
+
+/// <summary>
+/// Generates the required example of a template (ITS-REST <c>/example</c>, <c>type=input</c>,
+/// <c>detail_level=required</c>): one composition with only what the template and the RM require, valid against the
+/// source operational template, and committable as it is. Part of C-SDT@1.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The example is not built by a second RM builder: generation plans typed fields (parsed key expressions and their
+/// values) and feeds them to the same staging, context resolution and materialization a FLAT read uses, so the example is
+/// exactly what reading those fields produces. The result is that read's: the composition and its warnings, or exactly one
+/// refusal and no composition. A refusal is a fixed message and a stable code, never text from the template; see the
+/// package README ("Examples") for the rules, the codes and the limits.
+/// </para>
+/// <para>
+/// The limits are the lesser of the caller's <see cref="SdtFormatOptions"/> and the example caps below, for the whole
+/// call; work and size are charged before repeats are expanded, alternatives scanned or values built. Every call is
+/// independent and thread-safe; the composition is a fresh graph the caller owns. It has no uid and no patient data:
+/// the composer is synthetic, the subject is the record's own (<c>PARTY_SELF</c>), and every time is the frozen
+/// <see cref="SdtFormatOptions.Clock"/> in UTC (event times add the template's offsets to it).
+/// </para>
+/// </remarks>
+public static class TemplateExampleGenerator
+{
+    /// <summary>The example cap on nesting (<c>depth-limit</c>).</summary>
+    public const int MaxDepth = 64;
+
+    /// <summary>The example cap on planned occurrences, staged objects and materialized RM objects together (<c>node-limit</c>).</summary>
+    public const int MaxNodes = 10_000;
+
+    /// <summary>The example cap on generated and copied text, in UTF-16 code units (<c>text-limit</c>).</summary>
+    public const long MaxTextCharacters = 1024 * 1024;
+
+    /// <summary>The example cap on work units (<c>work-limit</c>).</summary>
+    public const int MaxWorkUnits = 1_000_000;
+
+    /// <summary>The example cap on encoded bytes: the field values as UTF-8 JSON, and the bound a host renders the example within (<c>output-limit</c>).</summary>
+    public const int MaxEncodedBytes = 10 * 1024 * 1024;
+
+    /// <summary>
+    /// Generates the required example of <paramref name="webTemplate"/>, a web template this package generated (it keeps
+    /// its source operational template).
+    /// </summary>
+    /// <param name="webTemplate">The web template of the template.</param>
+    /// <param name="options">
+    /// The limits (capped as above), the clock read once for every time, and the terminology rows a coded value of an
+    /// openEHR group (category, setting, ISM state) takes its code or display from where the template has none.
+    /// </param>
+    /// <param name="cancellationToken">Observed between occurrences and pipeline stages.</param>
+    /// <returns>The example and its warnings, or one refusal.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    public static SdtReadResult Generate(WebTemplate webTemplate, SdtFormatOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(webTemplate);
+        ArgumentNullException.ThrowIfNull(options);
+        cancellationToken.ThrowIfCancellationRequested();
+        var ledger = new SdtLedger(Capped(options));
+        try
+        {
+            // The reader's root rule: a template without its source, or one whose root is the context prefix, has no example.
+            SdtRootAdmission.Admit(webTemplate, ledger);
+
+            // The template validator reports a template's own parser warnings against every composition: none is valid.
+            if (webTemplate.Source!.Issues.Count > 0)
+            {
+                throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
+            }
+
+            // The template validator reports a template's own parser warnings against every composition: none is valid.
+            if (webTemplate.Source!.Issues.Count > 0)
+            {
+                throw SdtRefusals.Refuse(SdtIssueCodes.UnsupportedTemplate, SdtIssueCodes.UnsupportedTemplateMessage, ordinal: null);
+            }
+            IReadOnlyList<ExampleField> fields = new ExampleBuilder(webTemplate, ledger, cancellationToken).Build();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Read(webTemplate, fields, ledger, cancellationToken);
+        }
+        catch (SdtRefusalException refusal)
+        {
+            // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported.
+            SdtIssue issue = refusal.Issue;
+            return new SdtReadResult(new SdtIssue(issue.Path, issue.Code, issue.Message, issue.Severity, issue.Kind));
+        }
+    }
+
+    /// <summary>The caller's options with each example cap applied.</summary>
+    internal static SdtFormatOptions Capped(SdtFormatOptions options) => options with
+    {
+        MaxDepth = Math.Min(options.MaxDepth, MaxDepth),
+        MaxNodes = Math.Min(options.MaxNodes, MaxNodes),
+        MaxTextCharacters = Math.Min(options.MaxTextCharacters, MaxTextCharacters),
+        MaxWorkUnits = Math.Min(options.MaxWorkUnits, MaxWorkUnits),
+        MaxOutputBytes = Math.Min(options.MaxOutputBytes, MaxEncodedBytes),
+    };
+
+    /// <summary>Encodes the planned values once, then stages, resolves and materializes the fields as a FLAT read does.</summary>
+    private static SdtReadResult Read(WebTemplate template, IReadOnlyList<ExampleField> fields, SdtLedger ledger, CancellationToken cancellationToken)
+    {
+        using JsonDocument values = Encode(fields, ledger);
+        var driver = new SdtStagingDriver(new SdtContext(template, SdtShape.Flat, ledger));
+        int ordinal = 0;
+        foreach (JsonElement value in values.RootElement.EnumerateArray())
+        {
+            driver.Stage(new SdtField(fields[ordinal].Key, value, ordinal));
+            ordinal++;
+        }
+
+        SdtStagedDocument staged = driver.Complete();
+        cancellationToken.ThrowIfCancellationRequested();
+        SdtContextPlan plan = SdtContextResolver.Resolve(staged, ledger);
+        cancellationToken.ThrowIfCancellationRequested();
+        (Composition composition, ImmutableArray<SdtIssue> warnings) = SdtMaterializer.Materialize(staged, plan, ledger);
+        return new SdtReadResult(composition, warnings);
+    }
+
+    /// <summary>
+    /// Writes every value into one JSON array, refusing <c>output-limit</c> as soon as the encoded bytes pass
+    /// <see cref="SdtFormatOptions.MaxOutputBytes"/> (each value is charged as text before it is written).
+    /// </summary>
+    private static JsonDocument Encode(IReadOnlyList<ExampleField> fields, SdtLedger ledger)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        int limit = ledger.Options.MaxOutputBytes;
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (ExampleField field in fields)
+            {
+                ledger.ChargeWork(1);
+                field.Value.WriteTo(writer, SdtIssueCodes.RootPath);
+                writer.Flush();
+                CheckOutput(writer.BytesCommitted, limit);
+            }
+
+            writer.WriteEndArray();
+            writer.Flush();
+            CheckOutput(writer.BytesCommitted, limit);
+        }
+
+        return JsonDocument.Parse(buffer.WrittenMemory);
+    }
+
+    private static void CheckOutput(long written, int limit)
+    {
+        if (written > limit)
+        {
+            throw SdtLedger.Exceeded(SdtIssueCodes.OutputLimit, ordinal: null);
+        }
+    }
+}

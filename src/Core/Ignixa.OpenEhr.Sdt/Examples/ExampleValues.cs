@@ -1,0 +1,332 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Ignixa.OpenEhr.Sdt.Formats.Fields;
+using Ignixa.OpenEhr.Sdt.Formats.Values;
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Sdt.Examples;
+
+/// <summary>
+/// Chooses the fields of one example value from its web template node and the source constraint of its value branch:
+/// the template's legal default where it has one, else its first admissible listed value, else the value nearest to zero
+/// in its range, else fixed synthetic text where the constraint allows it. Every choice is charged before it is built.
+/// A value with no admissible choice is refused (<see cref="ExampleIssueCodes"/>, <c>unresolved-term</c>); nothing is
+/// guessed. Call-local.
+/// </summary>
+internal sealed class ExampleValues(SdtLedger ledger, ExampleTerms terms, DateTime now)
+{
+    /// <summary>The synthetic text of a free text value.</summary>
+    public const string SyntheticText = "Example text";
+
+    /// <summary>The synthetic name of the composer.</summary>
+    public const string SyntheticComposer = "Example composer";
+
+    /// <summary>The synthetic name of any other party the template requires (a provider, a performer).</summary>
+    public const string SyntheticParty = "Example party";
+
+    private const string SyntheticIdentifier = "example-identifier";
+    private const string SyntheticUri = "https://example.org/example";
+    private const string SyntheticEhrUri = "ehr://example/example";
+    private const string SyntheticMediaType = "text/plain";
+    private const string SyntheticFormalism = "text/plain";
+    private const string OtherSuffix = "other";
+
+    private static readonly string[] ProportionKinds = ["ratio", "unitary", "percent", "fraction", "integer_fraction"];
+
+    /// <summary>Returns the fields of <paramref name="node"/>'s value; <paramref name="group"/> names the openEHR rows a coded value may come from.</summary>
+    public IReadOnlyList<ExampleLeaf> Choose(WebTemplateNode node, string? group)
+    {
+        ledger.ChargeWork(1 + node.Inputs.Count);
+        return node.RmType switch
+        {
+            "DV_TEXT" or "STRING" => [Bare(Text(node, null))],
+            "DV_CODED_TEXT" => CodedText(node, group),
+            "CODE_PHRASE" => CodePhrase(node),
+            "DV_QUANTITY" => Quantity(node),
+            "DV_COUNT" => [Bare(SdtValueToken.Integral(Count(node)))],
+            "DV_ORDINAL" => Ordinal(node),
+            "DV_BOOLEAN" or "BOOLEAN" => [Bare(SdtValueToken.Bool(Boolean(node)))],
+            "DV_DATE" or "DV_TIME" or "DV_DATE_TIME" => [Bare(String(ExampleTemporals.Point(node.RmType, Primitive(node) as CTemporal, now)))],
+            "DV_DURATION" => [Bare(String(ExampleTemporals.Duration(Primitive(node) as CDuration)))],
+            "DV_PROPORTION" => Proportion(node),
+            "DV_IDENTIFIER" => [new ExampleLeaf(null, "id", String(Text(node, "id", SyntheticIdentifier)))],
+            "DV_URI" => [Bare(String(SyntheticUri))],
+            "DV_EHR_URI" => [Bare(String(SyntheticEhrUri))],
+            "DV_PARSABLE" => [Bare(String(SyntheticText)), new ExampleLeaf(null, "formalism", String(SyntheticFormalism))],
+            "DV_MULTIMEDIA" => [Bare(String(SyntheticUri)), new ExampleLeaf(null, "mediatype", String(SyntheticMediaType)), new ExampleLeaf(null, "size", SdtValueToken.Integral(0))],
+            "PARTY_SELF" => [new ExampleLeaf(null, "_type", String("PARTY_SELF"))],
+            "PARTY_PROXY" or "PARTY_IDENTIFIED" or "PARTY_RELATED" => [new ExampleLeaf(null, "name", String(SyntheticParty))],
+            _ when node.RmType.StartsWith("DV_INTERVAL", StringComparison.Ordinal) => Interval(node),
+            _ => throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsupportedBranch),
+        };
+    }
+
+    /// <summary>The constraint of the node's first value branch (or its own object), after internal references are resolved.</summary>
+    private static CObject? Constraint(WebTemplateNode node) =>
+        node.ValueBranches.Count > 0 ? node.ValueBranches[0].Effective : node.Route.Count > 0 ? node.Route[^1].Effective : null;
+
+    /// <summary>The primitive constraint of a data value's <c>value</c> attribute, or of a primitive node itself.</summary>
+    private static CPrimitive? Primitive(WebTemplateNode node) => Constraint(node) switch
+    {
+        CPrimitiveObject primitive => primitive.Item,
+        CObject complex => complex.Children.FirstOrDefault(attribute => attribute.RmAttributeName == "value")?.Children.OfType<CPrimitiveObject>().FirstOrDefault()?.Item,
+        _ => null,
+    };
+
+    private static ExampleLeaf Bare(SdtValueToken value) => new(null, null, value);
+
+    private static WebTemplateInput? Input(WebTemplateNode node, string? suffix) => node.Inputs.FirstOrDefault(input => input.Suffix == suffix);
+
+    private SdtValueToken String(string text)
+    {
+        ledger.ChargeText(text.Length);
+        return SdtValueToken.String(text);
+    }
+
+    private SdtValueToken Text(WebTemplateNode node, string? suffix) => String(Text(node, suffix, SyntheticText));
+
+    /// <summary>A text input's default, else its first listed value, else <paramref name="synthetic"/> when its pattern admits it.</summary>
+    private string Text(WebTemplateNode node, string? suffix, string synthetic)
+    {
+        WebTemplateInput? input = Input(node, suffix);
+        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset)
+        {
+            return preset.TextValue;
+        }
+
+        if (input?.List is [var first, ..])
+        {
+            return first.Value;
+        }
+
+        if (input?.Validation?.Pattern is { } pattern && !Admits(pattern, synthetic))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        return synthetic;
+    }
+
+    /// <summary>Whether the template's whole-string pattern admits <paramref name="text"/>, matched as the template validator matches it.</summary>
+    private bool Admits(string pattern, string text)
+    {
+        ledger.ChargeWork(1 + SdtLedger.ScanUnits(pattern.Length) + SdtLedger.ScanUnits(text.Length));
+        try
+        {
+            return new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking).IsMatch(text);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A coded text from its list or group; a merged coded and text node falls back to free text (<c>|other</c>).</summary>
+    private IReadOnlyList<ExampleLeaf> CodedText(WebTemplateNode node, string? group)
+    {
+        bool merged = Input(node, OtherSuffix) is not null;
+        ExampleCoded coded;
+        try
+        {
+            coded = terms.Choose(node, group);
+        }
+        catch (SdtRefusalException refusal) when (merged && refusal.Issue.Kind != SdtIssueKind.Limit)
+        {
+            return [new ExampleLeaf(null, OtherSuffix, String(SyntheticText))];
+        }
+
+        return
+        [
+            new ExampleLeaf(null, "code", SdtValueToken.String(coded.Code)),
+            new ExampleLeaf(null, "value", SdtValueToken.String(coded.Display)),
+            new ExampleLeaf(null, "terminology", SdtValueToken.String(coded.Terminology)),
+        ];
+    }
+
+    /// <summary>A code phrase from its listed codes; an unlisted code phrase has no evidence.</summary>
+    private IReadOnlyList<ExampleLeaf> CodePhrase(WebTemplateNode node)
+    {
+        WebTemplateInput input = node.Inputs.FirstOrDefault(candidate => candidate.Suffix == "code" && candidate.List.Count > 0)
+            ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
+        string code = input.DefaultValue is { Kind: WebTemplateScalarKind.Text } preset && input.List.Any(item => item.Value == preset.TextValue)
+            ? preset.TextValue
+            : input.List[0].Value;
+        string terminology = input.Terminology ?? SdtTerms.Local;
+        return [new ExampleLeaf(null, "code", String(code)), new ExampleLeaf(null, "terminology", String(terminology))];
+    }
+
+    /// <summary>
+    /// The template's assumed quantity when a row admits it, else the first unit row whose range holds a value on its
+    /// precision's grid: that value nearest to zero, with the row's units, precision and units system.
+    /// </summary>
+    private IReadOnlyList<ExampleLeaf> Quantity(WebTemplateNode node)
+    {
+        if (Constraint(node) is not CDvQuantity { List.Count: > 0 } quantity)
+        {
+            throw ExampleIssueCodes.Refuse(Constraint(node) is CDvQuantity { Property: not null } ? ExampleIssueCodes.UnsatisfiableConstraint : ExampleIssueCodes.MissingEvidence);
+        }
+
+        foreach (CQuantityItem row in quantity.List)
+        {
+            ledger.ChargeWork(1);
+            int? places = row.Precision is { } precision ? Places(precision) : null;
+            if (row.Precision is not null && places is null)
+            {
+                continue;
+            }
+
+            decimal? magnitude = quantity.AssumedValue is { } assumed && assumed.Units == row.Units && ExampleBounds.Of(row.Magnitude) is { } assumedBounds
+                && assumedBounds.Contains((decimal)assumed.Magnitude)
+                ? (decimal)assumed.Magnitude
+                : ExampleBounds.Of(row.Magnitude) is { } bounds ? ExampleNumbers.Nearest(bounds, places is >= 0 ? places : null) : null;
+            if (magnitude is not { } chosen)
+            {
+                continue;
+            }
+
+            List<ExampleLeaf> leaves =
+            [
+                new ExampleLeaf(null, "magnitude", SdtValueToken.Number((double)chosen)),
+                new ExampleLeaf(null, "unit", String(row.Units)),
+            ];
+            if (places is { } fixedPlaces)
+            {
+                leaves.Add(new ExampleLeaf(null, "precision", SdtValueToken.Integral(fixedPlaces)));
+            }
+
+            if (row.UnitsSystem is { } system)
+            {
+                leaves.Add(new ExampleLeaf(null, "units_system", String(system)));
+            }
+
+            return leaves;
+        }
+
+        throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>
+    /// The fewest decimal places from zero up a precision interval admits, else <c>-1</c> (no limit) when it admits that,
+    /// else <see langword="null"/>.
+    /// </summary>
+    private static int? Places(Interval<int> precision)
+    {
+        ExampleBounds bounds = ExampleBounds.Of(precision);
+        ExampleBounds fromZero = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = true };
+        return ExampleNumbers.NearestWhole(fromZero) is { } places ? (int)places : bounds.Contains(-1m) ? -1 : null;
+    }
+
+    /// <summary>A count's default, else its first listed value, else the whole number nearest to zero in its range.</summary>
+    private long Count(WebTemplateNode node)
+    {
+        WebTemplateInput? input = Input(node, null);
+        if (input?.DefaultValue is { Kind: WebTemplateScalarKind.WholeNumber } preset)
+        {
+            return preset.IntegerValue;
+        }
+
+        if (input?.List is [var first, ..])
+        {
+            return long.TryParse(first.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long listed)
+                ? listed
+                : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        return ExampleBounds.Of(input?.Validation?.Range) is { } bounds && ExampleNumbers.NearestWhole(bounds) is { } nearest
+            ? nearest
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>An ordinal's default row, else its first row: its code, label and ordinal together.</summary>
+    private IReadOnlyList<ExampleLeaf> Ordinal(WebTemplateNode node)
+    {
+        (WebTemplateInputValue item, string display) = terms.Ordinal(node);
+        return
+        [
+            new ExampleLeaf(null, "code", SdtValueToken.String(item.Value)),
+            new ExampleLeaf(null, "value", SdtValueToken.String(display)),
+            new ExampleLeaf(null, "ordinal", SdtValueToken.Integral(item.Ordinal!.Value)),
+        ];
+    }
+
+    /// <summary>A boolean's default, else its only valid value, else <see langword="true"/>.</summary>
+    private static bool Boolean(WebTemplateNode node)
+    {
+        WebTemplateInput? input = Input(node, null);
+        return input?.DefaultValue is { Kind: WebTemplateScalarKind.Boolean } preset
+            ? preset.BooleanValue
+            : input?.List is [var only] ? only.Value == "true" : true;
+    }
+
+    /// <summary>
+    /// A proportion of its first allowed kind: a unitary or percent denominator is fixed (1, 100), any other is the nonzero
+    /// value nearest to zero in its range; the numerator is the value nearest to zero, whole for the fraction kinds.
+    /// </summary>
+    private IReadOnlyList<ExampleLeaf> Proportion(WebTemplateNode node)
+    {
+        string kind = node.ProportionTypes.Count > 0 ? node.ProportionTypes[0] : ProportionKinds[0];
+        int type = Array.IndexOf(ProportionKinds, kind);
+        bool whole = type >= 3;
+        decimal denominator = kind switch
+        {
+            "unitary" => 1m,
+            "percent" => 100m,
+            _ => Nonzero(ExampleBounds.Of(Input(node, "denominator")?.Validation?.Range), whole),
+        };
+        decimal numerator = ExampleBounds.Of(Input(node, "numerator")?.Validation?.Range) is { } bounds
+            && (whole ? ExampleNumbers.NearestWhole(bounds) : ExampleNumbers.Nearest(bounds, null)) is { } nearest
+                ? nearest
+                : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        return
+        [
+            new ExampleLeaf(null, "numerator", SdtValueToken.Number((double)numerator)),
+            new ExampleLeaf(null, "denominator", SdtValueToken.Number((double)denominator)),
+            new ExampleLeaf(null, "type", SdtValueToken.Integral(type < 0 ? 0 : type)),
+        ];
+    }
+
+    /// <summary>The value nearest to zero in <paramref name="bounds"/> that is not zero, as a denominator must be.</summary>
+    private static decimal Nonzero(ExampleBounds? bounds, bool whole)
+    {
+        if (bounds is null)
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        ExampleBounds positive = bounds.Lower is { } lower && lower > 0m ? bounds : bounds with { Lower = 0m, LowerIncluded = false };
+        decimal? chosen = whole ? ExampleNumbers.NearestWhole(positive) : ExampleNumbers.Nearest(positive, null);
+        if (chosen is null && (bounds.Upper is not { } upper || upper < 0m || (upper == 0m && !bounds.UpperIncluded)))
+        {
+            ExampleBounds negative = bounds with { Upper = 0m, UpperIncluded = false };
+            chosen = whole ? ExampleNumbers.NearestWhole(negative) : ExampleNumbers.Nearest(negative, null);
+        }
+
+        return chosen ?? throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>An interval's first bound that has a value; the other bound is left unbounded.</summary>
+    private IReadOnlyList<ExampleLeaf> Interval(WebTemplateNode node)
+    {
+        foreach (WebTemplateNode bound in node.Children)
+        {
+            ledger.ChargeWork(1);
+            if (bound.Max == 0)
+            {
+                continue;
+            }
+
+            return [.. Choose(bound, null).Select(leaf => leaf with { Child = bound.Id })];
+        }
+
+        throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsupportedBranch);
+    }
+}

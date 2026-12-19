@@ -4,7 +4,8 @@ Generates the openEHR web template (`application/openehr.wt+json`) from a parsed
 (ADR 2612, contract C-SDT@1 part 1). The web template describes, for every field of a composition, a
 simple id, the archetype path, the occurrence limits, localized names and the inputs a form needs. This
 package contains the generator and the JSON writer, and the FLAT and STRUCTURED data formats that use the web
-template ids and paths (C-SDT@1 part 2, see [FLAT and STRUCTURED compositions](#flat-and-structured-compositions)).
+template ids and paths (C-SDT@1 part 2, see [FLAT and STRUCTURED compositions](#flat-and-structured-compositions)),
+and the generator of a template's required example composition (C-SDT@1, additive, see [Examples](#examples)).
 
 ```csharp
 using var stream = File.OpenRead("blood_pressure.opt");
@@ -645,6 +646,137 @@ library ever reaches an issue or a write exception.
   `assumed-terminology` warning, as context defaults are.
 * **Sibling alias, both root prefixes, `_instruction_details`**: see `sdt-second-id`, `sdt-root` and
   `sdt-instruction-details` under Divergences.
+
+## Examples
+
+`TemplateExampleGenerator` (namespace `Ignixa.OpenEhr.Sdt.Examples`) generates a template's required example: the one
+composition ITS-REST 1.1.0 calls `type=input`, `detail_level=required`, "a minimal composition including only mandatory
+data points ... expected to be committable without adjustment". The other types and detail levels are not generated.
+
+```csharp
+SdtReadResult example = TemplateExampleGenerator.Generate(webTemplate, options, cancellationToken);
+if (example.IsSuccess) { Composition composition = example.Composition; }   // else example.Issues[0] is the refusal
+```
+
+**Contract.** The result is the same as a read: the composition and its warnings, or exactly one error and no
+composition. The web template must be one this package generated (it keeps its source OPT). The composition is a fresh
+graph with no `uid`; run `RmValidator.Validate` and `TemplateValidator.Validate` against the source OPT before using it,
+as for any read. Null arguments are programmer errors; cancellation is observed between occurrences and between
+pipeline stages and throws `OperationCanceledException`. Stateless and thread-safe.
+
+**No second builder.** Generation plans typed fields, parsed key expressions (`FlatCompositionKey`,
+`FlatContextKey`) with their values, and feeds them to the reader's own `SdtStagingDriver`, `SdtContextResolver` and
+`SdtMaterializer` (ADR 2613 Amendment 1). No key is spelled and parsed, no grammar or RM builder is added, and every
+rule of a read (identity, context, history times, mandatory attributes) applies to the example unchanged. The traversal
+context is immutable (`ExamplePath`, a persistent list of key segments); all mutable state is the call's: its ledger,
+its planned fields and its per-occurrence plans.
+
+### What an example holds
+
+Each structural occurrence is planned from the web template routes (`UseSite`/`Effective`, collapsed levels included),
+the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOccurrence`):
+
+* A child occurs its own minimum times, as dense repeats (`:0`, `:1`, ...) in template order. The nodes one object
+  generates under several listed names share that object's occurrences: the minimum goes to the first name.
+* Then, from the occurrence down through every collapsed level that holds something, each attribute the OPT
+  (existence, cardinality) or the RM (mandatory, its own cardinality) requires gets members until it has enough: the
+  first member in template order with room is repeated up to its maximum, then the next; a required collapsed level
+  (an observation's history, its lone event, an item structure) is filled with its first feasible descendant. A required
+  level is never left empty, since an empty level has no field to be read from.
+* An element takes its first value choice that has an example; a merged coded text takes its first listed code, else
+  free text through `|other`. A child chosen only to meet a requirement that turns out to have no example is excluded
+  and the occurrence is planned again with the next candidate; a child that occurs for its own minimum has no
+  alternative, so its refusal is the example's.
+* Optional and prohibited branches are left out. Minima whose sum exceeds the attribute's cardinality, or a requirement
+  no remaining member meets, is refused (`unsatisfiable-constraint`).
+* A level that must hold an archetype slot (a filler the template does not name), or a mandatory RM attribute that
+  nothing in the web template and no reading rule supplies, is refused (`unsupported-branch`); no filler is invented.
+* A required locatable none of whose children is required (a section whose items are all optional) is written with its
+  own derived name (`_name`, the name its node already implies), so that reading keeps it.
+* The context (`ctx/`) gives the root language (the template's default language, or the first the composition's
+  `language` lists), the territory (`US`, or the first listed), a synthetic composer (`Example composer`) and, only
+  when an event context, observation or action takes a time, the one frozen instant. Reading then supplies, as for any
+  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time and its
+  default setting, history origins and event times (origin plus the template's minimum offset), action times and an
+  activity's action archetype id. An event composition (`433`) gets its event context.
+
+### Values
+
+`ExampleValues` chooses each value from the node's inputs and the source constraint of its value branch, charging the
+work and text before the value is built:
+
+* **Legal defaults first**: an assumed value or template default where one exists.
+* **Coded values** (`ExampleTerms`): the first listed code that has a display, the display from the template's label in
+  the composition's language (for openEHR codes, the label the web template's rubric provider gave), else the caller's
+  `TerminologyRows` row for that code, else the setting `238` / `other care` that Simplified Formats 6.16 states. An
+  openEHR group the template leaves unlisted (category, setting, ISM current state) takes the caller's rows of that
+  group and language in ordinal code order. Code, display and terminology always come from one source; a code without a
+  display is `unresolved-term`, and a coded text that lists nothing (an unlisted value set) is `missing-evidence`.
+* **Ordinals**: the first row with a label, its code, label and ordinal together.
+* **Quantities**: the first unit row whose magnitude range holds a value on its precision's grid: the value nearest to
+  zero, written with the row's units, precision and units system. A quantity without unit rows is `missing-evidence`.
+* **Numbers** (`ExampleNumbers`): the representable value nearest to zero inside the range, computed in decimal; an
+  exclusive end that falls on the grid steps one grid unit inward (`(0.1..10]` at precision 2 is `0.11`). Counts are
+  whole numbers; a proportion's denominator is never zero.
+* **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
+  allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
+  where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an
+  exclusive end stepping one unit of the finest written component inward. Durations are zero of the finest allowed
+  component, or the inclusive lower end of a range above zero.
+* **Text**: the first listed value, else the fixed synthetic text `Example text` (an identifier's `example-identifier`)
+  only where the constraint's pattern, matched as the template validator matches it, admits it; otherwise
+  `unsatisfiable-constraint`. URIs, media types and formalisms are fixed synthetic values (`https://example.org/example`,
+  `text/plain`), and a required party other than the composer is named `Example party`.
+* Types a read takes only as a fragment (`DV_STATE`, `DV_SCALE`, ...) are `unsupported-branch`.
+
+### Limits and refusals
+
+Each limit is the lesser of the example cap and the caller's `SdtFormatOptions`, for the whole call (planning,
+staging, context and materialization share one ledger). Repeats are charged before they are expanded, alternatives
+before they are scanned and values before they are built, so a minimum of a million repeats is refused at the node cap
+without allocating per repeat. The template parser reads at most 64 nested constraint objects, so the depth cap admits
+the deepest template it reads.
+
+| Cap (`TemplateExampleGenerator`) | Value | Code |
+|---|---|---|
+| `MaxDepth` | 64 | `depth-limit` |
+| `MaxNodes` | 10,000 planned occurrences, staged and materialized objects | `node-limit` |
+| `MaxTextCharacters` | 1 Mi UTF-16 units | `text-limit` |
+| `MaxWorkUnits` | 1,000,000 | `work-limit` |
+| `MaxEncodedBytes` | 10 MiB of encoded field values (`MaxOutputBytes`); also the bound a host renders the example within | `output-limit` |
+
+`Examples/TemplateExampleLimitTests` pins each limit at its measured need and one below, the caps against higher caller
+limits, and the allocation of minima of one and two million repeats.
+
+Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids):
+
+| Code | When |
+|---|---|
+| `missing-evidence` | A required value has no admissible choice: an unlisted code, a quantity without unit rows. |
+| `unsatisfiable-constraint` | A required value or count cannot meet its constraint: a pattern, an empty range, minima beyond a cardinality. |
+| `unsupported-branch` | A required branch has no example form: a slot that must be filled, a fragment-only type, a mandatory attribute with no route. |
+| `unresolved-term` | A required code has no display in the template's labels or the caller's rows. |
+| `unsupported-template` | No source OPT, a reserved root id, or parser warnings the template validator reports against every composition. |
+| any read refusal or limit code | Reading the planned fields refused them (for example `missing-required` for a name no term derives). |
+
+**Terminology prerequisite.** An event composition's category, an unlisted setting or ISM state needs either the web
+template's rubric provider or the caller's terminology rows; without either, the example is `unresolved-term`, never a
+guessed display. A host therefore supplies the same operator rows it reads with (see Terminology rows).
+
+### Corpus
+
+`Examples/TemplateExampleCorpusTests` generates the example of all 39 templates of the corpus (the 32 CNF
+`valid_templates` OPTs, the two openFHIR fixtures and the five authored templates that generate a web template), with
+an operator's rows in the corpus languages: **35 are generated, 4 refused**. Every generated example has no
+`RmValidator` or `TemplateValidator` finding against its source OPT, no warning and no `uid`, and reads back to the same
+canonical composition from its FLAT and STRUCTURED writes and through canonical JSON and XML. The refusals are pinned:
+
+| Template | Code | Why |
+|---|---|---|
+| `removed_optional_elements/minimal_action_removed_language.opt` | `missing-required` | It declares no language and its terms carry none, so no composition name can be derived. |
+| `validation/cardinality_of_section.opt` | `unsatisfiable-constraint` | The content admits one member, but its sections require at least 1, 1, 3 and 3. |
+| `validation/clinical_content_validation.opt` | `unsupported-template` | A constraint outside any attribute, which the validator reports against every composition. |
+| `openfhir/KDS_Laborbericht.opt` | `missing-evidence` | A required coded text names a FHIR value set and lists no code. |
 
 ## Divergences
 

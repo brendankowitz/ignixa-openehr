@@ -1,0 +1,298 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using System.Globalization;
+using System.Text;
+using Ignixa.OpenEhr.Templates;
+
+namespace Ignixa.OpenEhr.Sdt.Examples;
+
+/// <summary>
+/// The example dates, times and date times: the frozen clock in UTC, written to the components the template's pattern
+/// allows (required and optional components are written, forbidden ones and everything finer are left out, fractional
+/// seconds never), with <c>Z</c> where a zone is mandatory or a date time has a time, and moved into the template's range
+/// when the clock lies outside it (an exclusive end moves one unit of the finest written component inward). A pattern or
+/// range this cannot read, or a range no written value meets, refuses <c>unsatisfiable-constraint</c>; an assumed value is
+/// taken as the template's legal default.
+/// </summary>
+internal static class ExampleTemporals
+{
+    private const int Year = 0;
+    private const int Month = 1;
+    private const int Day = 2;
+    private const int Hour = 3;
+    private const int Minute = 4;
+    private const int Second = 5;
+
+    /// <summary>Returns the example value of a <c>DV_DATE</c>, <c>DV_TIME</c> or <c>DV_DATE_TIME</c> for <paramref name="constraint"/> at <paramref name="now"/>.</summary>
+    public static string Point(string rmType, CTemporal? constraint, DateTime now)
+    {
+        if (constraint?.AssumedValue is { Length: > 0 } assumed)
+        {
+            return assumed;
+        }
+
+        (int first, int last) = rmType switch
+        {
+            "DV_DATE" => (Year, Day),
+            "DV_TIME" => (Hour, Second),
+            _ => (Year, Second),
+        };
+        bool[] written = Components(constraint?.Pattern, rmType, first, last);
+        bool zoned = Zoned(rmType, constraint, written);
+        string text = Format(now, written, zoned);
+        if (constraint?.Range is not { } range)
+        {
+            return text;
+        }
+
+        DateTime? lower = Bound(range.Lower, rmType, now);
+        DateTime? upper = Bound(range.Upper, rmType, now);
+        if ((range.Lower is not null && lower is null) || (range.Upper is not null && upper is null))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        DateTime candidate = Truncate(now, written);
+        if (!Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded))
+        {
+            candidate = lower is { } start && candidate < start ? Truncate(start, written) : Truncate(upper ?? candidate, written);
+            if (!Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded))
+            {
+                candidate = lower is { } from && candidate <= from ? Step(candidate, written, 1) : Step(candidate, written, -1);
+            }
+        }
+
+        return Within(candidate, lower, range.LowerIncluded, upper, range.UpperIncluded)
+            ? Format(candidate, written, zoned)
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>
+    /// Returns the example duration: the template's assumed value, else zero of the finest component the pattern allows,
+    /// else, when zero is below the range, its inclusive lower end.
+    /// </summary>
+    public static string Duration(CDuration? constraint)
+    {
+        if (constraint?.AssumedValue is { Length: > 0 } assumed)
+        {
+            return assumed;
+        }
+
+        string pattern = constraint?.Pattern ?? "PYMWDTHMS";
+        if (pattern.Length > "PYMWDTHMS".Length || !pattern.StartsWith('P'))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        if (constraint?.Range is { Lower: { } lower } range && lower.Any(character => character is >= '1' and <= '9'))
+        {
+            return range.LowerIncluded ? lower : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        int split = pattern.IndexOf('T', StringComparison.Ordinal);
+        string date = split < 0 ? pattern : pattern[..split];
+        string time = split < 0 ? string.Empty : pattern[split..];
+        return time.Contains('S', StringComparison.Ordinal) ? "PT0S"
+            : time.Contains('M', StringComparison.Ordinal) ? "PT0M"
+            : time.Contains('H', StringComparison.Ordinal) ? "PT0H"
+            : date.Contains('D', StringComparison.Ordinal) ? "P0D"
+            : date.Contains('W', StringComparison.Ordinal) ? "P0W"
+            : date.Contains('M', StringComparison.Ordinal) ? "P0M"
+            : date.Contains('Y', StringComparison.Ordinal) ? "P0Y"
+            : throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+    }
+
+    /// <summary>
+    /// Which components are written: every component of the type the pattern does not forbid (<c>XX</c> or absent), cut
+    /// at the first left out, since ISO 8601 cannot skip one. A required component after a cut cannot be met.
+    /// </summary>
+    private static bool[] Components(string? pattern, string rmType, int first, int last)
+    {
+        bool[] written = new bool[Second + 1];
+        bool[] required = new bool[Second + 1];
+        if (pattern is null || pattern == "*")
+        {
+            for (int component = first; component <= last; component++)
+            {
+                written[component] = true;
+            }
+
+            return written;
+        }
+
+        string[] parts = pattern.ToUpperInvariant().Split('T');
+        string? datePart = rmType == "DV_TIME" ? null : parts[0];
+        string? timePart = rmType == "DV_TIME" ? parts[0] : parts.Length == 2 ? parts[1] : null;
+        if (parts.Length > (rmType == "DV_DATE_TIME" ? 2 : 1)
+            || (datePart is not null && !Read(datePart, '-', Year, "YYYY", "MM", "DD", written, required))
+            || (timePart is not null && !Read(timePart, ':', Hour, "HH", "MM", "SS", written, required)))
+        {
+            throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+        }
+
+        bool cut = false;
+        for (int component = first; component <= last; component++)
+        {
+            cut |= !written[component];
+            written[component] &= !cut;
+            if (required[component] && !written[component])
+            {
+                throw ExampleIssueCodes.Refuse(ExampleIssueCodes.UnsatisfiableConstraint);
+            }
+        }
+
+        return written;
+    }
+
+    private static bool Read(string part, char delimiter, int start, string first, string second, string third, bool[] written, bool[] required)
+    {
+        string[] components = part.Split(delimiter);
+        if (components.Length > 3)
+        {
+            return false;
+        }
+
+        string[] names = [first, second, third];
+        for (int index = 0; index < components.Length; index++)
+        {
+            string component = components[index];
+            if (component == names[index])
+            {
+                (written[start + index], required[start + index]) = (true, true);
+            }
+            else if (component == "??")
+            {
+                written[start + index] = true;
+            }
+            else if (component != "XX" || (index == 0 && start == Year))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Zoned(string rmType, CTemporal? constraint, bool[] written)
+    {
+        if (rmType == "DV_DATE" || !written[Hour])
+        {
+            return false;
+        }
+
+        if (constraint?.TimezoneValidity is { } validity && validity != TimezoneValidity.Optional)
+        {
+            return validity == TimezoneValidity.Mandatory;
+        }
+
+        // A range compares only like with like: follow its bounds' zone.
+        if (constraint?.Range is { } range && (range.Lower ?? range.Upper) is { } bound)
+        {
+            return bound.EndsWith('Z') || HasOffset(bound, rmType == "DV_DATE_TIME");
+        }
+
+        return rmType == "DV_DATE_TIME";
+    }
+
+    private static bool HasOffset(string bound, bool dateTime)
+    {
+        int time = bound.IndexOf('T', StringComparison.Ordinal);
+        if (dateTime && time < 0)
+        {
+            return false;
+        }
+
+        string tail = bound[(time + 1)..];
+        return tail.Contains('+', StringComparison.Ordinal) || tail.Contains('-', StringComparison.Ordinal);
+    }
+
+    private static string Format(DateTime value, bool[] written, bool zoned)
+    {
+        var text = new StringBuilder();
+        if (written[Year])
+        {
+            text.Append(value.Year.ToString("D4", CultureInfo.InvariantCulture));
+            Append(text, written[Month], '-', value.Month);
+            Append(text, written[Day] && written[Month], '-', value.Day);
+        }
+
+        if (written[Hour])
+        {
+            if (written[Year])
+            {
+                text.Append('T');
+            }
+
+            text.Append(value.Hour.ToString("D2", CultureInfo.InvariantCulture));
+            Append(text, written[Minute], ':', value.Minute);
+            Append(text, written[Second] && written[Minute], ':', value.Second);
+            if (zoned)
+            {
+                text.Append('Z');
+            }
+        }
+
+        return text.ToString();
+    }
+
+    private static void Append(StringBuilder text, bool written, char delimiter, int value)
+    {
+        if (written)
+        {
+            text.Append(delimiter).Append(value.ToString("D2", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static DateTime Truncate(DateTime value, bool[] written) => new(
+        written[Year] ? value.Year : 1,
+        written[Month] ? value.Month : 1,
+        written[Day] ? value.Day : 1,
+        written[Hour] ? value.Hour : 0,
+        written[Minute] ? value.Minute : 0,
+        written[Second] ? value.Second : 0,
+        DateTimeKind.Utc);
+
+    private static DateTime Step(DateTime value, bool[] written, int direction)
+    {
+        int finest = Array.LastIndexOf(written, true);
+        return finest switch
+        {
+            Year => value.AddYears(direction),
+            Month => value.AddMonths(direction),
+            Day => value.AddDays(direction),
+            Hour => value.AddHours(direction),
+            Minute => value.AddMinutes(direction),
+            _ => value.AddSeconds(direction),
+        };
+    }
+
+    private static bool Within(DateTime value, DateTime? lower, bool lowerIncluded, DateTime? upper, bool upperIncluded) =>
+        (lower is not { } start || value > start || (value == start && lowerIncluded))
+        && (upper is not { } end || value < end || (value == end && upperIncluded));
+
+    /// <summary>Reads a range bound as a UTC instant (a time on the clock's date); <see langword="null"/> when it is not ISO 8601 text of the type.</summary>
+    private static DateTime? Bound(string? text, string rmType, DateTime now)
+    {
+        if (text is null)
+        {
+            return null;
+        }
+
+        string[] formats = rmType switch
+        {
+            "DV_DATE" => ["yyyy-MM-dd", "yyyy-MM", "yyyy"],
+            "DV_TIME" => ["HH:mm:ss.FFFFFFFK", "HH:mm:ssK", "HH:mmK", "HHK", "HH:mm:ss.FFFFFFF", "HH:mm:ss", "HH:mm", "HH"],
+            _ => ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mmK", "yyyy-MM-dd'T'HHK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH", "yyyy-MM-dd", "yyyy-MM", "yyyy"],
+        };
+        if (!DateTimeOffset.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
+        {
+            return null;
+        }
+
+        DateTime instant = parsed.UtcDateTime;
+        return rmType == "DV_TIME" ? now.Date + instant.TimeOfDay : instant;
+    }
+}
