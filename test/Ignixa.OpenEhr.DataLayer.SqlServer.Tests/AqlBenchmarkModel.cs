@@ -56,11 +56,11 @@ internal static class AqlBenchmarkModel
     }
 
     /// <summary>The systolic events at or above the threshold, and the compositions with at least one.</summary>
-    public static (long Events, long Compositions) ExpectedHypertensive()
+    public static (long Events, long Compositions) ExpectedHypertensive(long total = Compositions)
     {
         long events = 0;
         long compositions = 0;
-        for (long n = 0; n < Compositions; n++)
+        for (long n = 0; n < total; n++)
         {
             int hits = (Systolic1(n) >= SystolicThreshold ? 1 : 0) + (Systolic2(n) >= SystolicThreshold ? 1 : 0);
             events += hits;

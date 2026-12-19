@@ -3,10 +3,14 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using System.Text.Json;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Ingestion;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Rm;
 using Microsoft.Data.SqlClient;
+using TestRm = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestRm;
+using TestWrites = Ignixa.OpenEhr.DataLayer.TestSupport.OpenEhrTestWrites;
 
 namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 
@@ -29,7 +33,44 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         GROUP BY i.name, i.type_desc, i.is_unique;
         """;
 
-    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery"];
+    private const string NodeRowsSql =
+        "SELECT (SELECT * FROM dbo.Node ORDER BY TenantId, EhrId, ObjectUid, TrunkVersion, Ordinal FOR JSON PATH);";
+
+    // Facts by path text, not PathId, which a backfill assigns in its own order.
+    private const string NumericFactRowsSql =
+        """
+        SELECT CONCAT(f.TenantId, N'|', f.EhrId, N'|', f.ObjectUid, N'|', f.TrunkVersion, N'|', f.AnchorOrdinal, N'|',
+            f.LeafOrdinal, N'|', p.Path, N'|', ISNULL(CONVERT(nvarchar(48), f.ExactValue), N'NULL'))
+        FROM dbo.NumericFact AS f
+        JOIN dbo.NumericPath AS p ON p.TenantId = f.TenantId AND p.PathId = f.PathId
+        ORDER BY f.TenantId, f.EhrId, f.ObjectUid, f.TrunkVersion, f.AnchorOrdinal, f.LeafOrdinal, p.Path;
+        """;
+
+    // Every dictionary row; a duplicate path would show twice.
+    private const string NumericPathsSql = "SELECT CONCAT(TenantId, N'|', Path) FROM dbo.NumericPath ORDER BY TenantId, Path;";
+
+    private const string MarkersSql =
+        """
+        SELECT CONCAT(TenantId, N'|', EhrId, N'|', ObjectUid, N'|', TrunkVersion, N'|', NumericFactsComplete)
+        FROM dbo.ObjectVersion ORDER BY TenantId, EhrId, ObjectUid, TrunkVersion;
+        """;
+
+    private const string VersionFiveArtifactsSql =
+        """
+        SELECT name FROM sys.tables WHERE name IN (N'NumericFact', N'NumericPath')
+        UNION ALL
+        SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.ObjectVersion') AND name = N'NumericFactsComplete'
+        UNION ALL
+        SELECT name FROM sys.indexes
+        WHERE object_id = OBJECT_ID(N'dbo.ObjectVersion') AND name IN (N'IX_ObjectVersion_LatestLive', N'IX_ObjectVersion_NumericFactsIncomplete');
+        """;
+
+    private static readonly string[] LatestLedger = ["1:BaselineStorage", "2:Node", "3:NodeQueryIndexes", "4:IngestionReceiptQuery", "5:NumericPathFacts"];
+
+    // EHR ids in SQL Server's uniqueidentifier order, which compares the last group first.
+    private static readonly Guid FirstEhr = new("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid SecondEhr = new("00000000-0000-0000-0000-000000000002");
+    private static readonly Guid ThirdEhr = new("00000000-0000-0000-0000-000000000003");
 
     [SqlServerFact]
     public async Task GivenEmptyDatabase_WhenDeploying_ThenLedgerRecordsEachMigrationOnceInOrder()
@@ -103,7 +144,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
         await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
 
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
         (await TestSql.StringsAsync(database, IndexSql)).ShouldBe(["TenantId", "State", "SourceEndpointHash"]);
         var query = ((IIngestionStore)store as IIngestionReceiptQuery).ShouldNotBeNull();
         (await query.ListReceiptsAsync(tenant, ReceiptState.Failed, "endpoint", 1, null, CancellationToken.None))
@@ -122,7 +163,7 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
 
         (await TestSql.ScalarAsync<string>(database,
             "SELECT CONVERT(varchar(6), dbo.ReceiptOrdinalKey(N'a'), 2);")).ShouldBe("010061");
-        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
     }
 
     [SqlServerFact]
@@ -140,6 +181,8 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
             "IngestionCheckpoint",
             "IngestionReceipt",
             "Node",
+            "NumericFact",
+            "NumericPath",
             "ObjectVersion",
             "SchemaVersion",
             "SubjectLink",
@@ -167,12 +210,260 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         var ehrId = Guid.NewGuid();
         var objectUid = Guid.NewGuid();
         await StorageRows.InsertFirstVersionAsync(database, 7, ehrId, objectUid);
+        await TestSql.ExecuteAsync(
+            database, "UPDATE dbo.ObjectVersion SET DataJson = @data;", ("@data", StoreTestRm.Json(StoreTestRm.Composition("Legacy"))));
 
         await SchemaDeployer.DeployAsync(database, CancellationToken.None);
 
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
-        await StorageRows.InsertNodeAsync(database, 7, ehrId, objectUid, 0, null, "/0/");
-        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = 7;")).ShouldBe(1);
+        (await TestSql.StringsAsync(
+            database,
+            "SELECT CONCAT(TrunkVersion, N':', Ordinal, N':', RmType) FROM dbo.Node WHERE TenantId = 7 AND ObjectUid = @uid AND ParentOrdinal IS NULL;",
+            ("@uid", objectUid))).ShouldBe(["1:0:COMPOSITION"]);
+        (await TestSql.ScalarAsync<int>(
+            database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = 7 AND NumericFactsComplete = 1;")).ShouldBe(1);
+    }
+
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithStoreWrittenVersionsAndOneMissingNodeTree_WhenDeployingLatest_ThenNodesFactsAndMarkersMatchTheStoreAndRedeployKeepsThem()
+    {
+        (string database, SqlServerOpenEhrStore store) = await AqlTestData.CreateStoreAsync(databases);
+        var tenant = new TenantId(1);
+        var ehrId = Guid.NewGuid();
+        var amended = Guid.NewGuid();
+        await AqlTestData.NewEhrAsync(store, tenant, ehrId);
+        await AqlTestData.CommitAsync(store, tenant, ehrId, Guid.NewGuid(), Vitals(1e21));
+        await AqlTestData.CommitAsync(store, tenant, ehrId, amended, Vitals(72.5));
+        await AqlTestData.CommitAsync(store, tenant, ehrId, amended, Vitals(80), trunk: 2);
+        await store.CommitAsync(tenant, TestWrites.DeleteComposition(ehrId, amended, 3, TestRm.At(3)), null, CancellationToken.None);
+        await AqlTestData.NewEhrWithAsync(store, new TenantId(2), Vitals(5));
+        string nodes = string.Concat(await TestSql.StringsAsync(database, NodeRowsSql));
+        IReadOnlyList<string> facts = await TestSql.StringsAsync(database, NumericFactRowsSql);
+        IReadOnlyList<string> paths = await TestSql.StringsAsync(database, NumericPathsSql);
+        IReadOnlyList<string> markers = await TestSql.StringsAsync(database, MarkersSql);
+        facts.ShouldContain(fact => fact.EndsWith("|NULL", StringComparison.Ordinal));
+        markers.Count(marker => marker.EndsWith("|1", StringComparison.Ordinal)).ShouldBe(4);
+        await RevertToVersionFourAsync(database);
+        await TestSql.ExecuteAsync(database, "DELETE FROM dbo.Node WHERE ObjectUid = @uid AND TrunkVersion = 1;", ("@uid", amended));
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+        string.Concat(await TestSql.StringsAsync(database, NodeRowsSql)).ShouldBe(nodes);
+        (await TestSql.StringsAsync(database, NumericFactRowsSql)).ShouldBe(facts);
+        (await TestSql.StringsAsync(database, NumericPathsSql)).ShouldBe(paths);
+        (await TestSql.StringsAsync(database, MarkersSql)).ShouldBe(markers);
+
+        await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+
+        (await TestSql.StringsAsync(database, NumericFactRowsSql)).ShouldBe(facts);
+        (await TestSql.StringsAsync(database, NumericPathsSql)).ShouldBe(paths);
+    }
+
+    // Each persisted tree differs from the one its canonical data derives: a missing leaf, a trailing space (which BIN2
+    // equality alone ignores), and a changed fragment.
+    [SqlServerTheory]
+    [InlineData("DELETE FROM dbo.Node WHERE ObjectUid = @uid AND Ordinal = (SELECT MAX(Ordinal) FROM dbo.Node WHERE ObjectUid = @uid);")]
+    [InlineData("UPDATE dbo.Node SET ArchetypePath = ArchetypePath + N' ' WHERE ObjectUid = @uid AND Ordinal = 1;")]
+    [InlineData("UPDATE dbo.Node SET JsonFragment = REPLACE(JsonFragment, N'72.5', N'72.50') WHERE ObjectUid = @uid AND Ordinal = 0;")]
+    public async Task GivenVersionFourDatabaseWithAnInconsistentNodeTree_WhenDeployingLatest_ThenItRefusesWithoutVersionFiveAndKeepsTheTree(string corruptSql)
+    {
+        (string database, SqlServerOpenEhrStore store) = await AqlTestData.CreateStoreAsync(databases);
+        var tenant = new TenantId(1);
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await AqlTestData.NewEhrAsync(store, tenant, ehrId);
+        await AqlTestData.CommitAsync(store, tenant, ehrId, compositionUid, Vitals(72.5));
+        await RevertToVersionFourAsync(database);
+        await TestSql.ExecuteAsync(database, corruptSql, ("@uid", compositionUid));
+        string nodes = string.Concat(await TestSql.StringsAsync(database, NodeRowsSql));
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 1, rebuilt: 0, invalid: 0, inconsistent: 1, incomplete: 1, compositionUid));
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+        string.Concat(await TestSql.StringsAsync(database, NodeRowsSql)).ShouldBe(nodes);
+    }
+
+    [SqlServerTheory]
+    [InlineData("not JSON")]
+    [InlineData("untyped object")]
+    [InlineData("repeated property")]
+    [InlineData("EHR_STATUS root")]
+    public async Task GivenVersionFourDatabaseWithInvalidCanonicalData_WhenDeployingLatest_ThenItRefusesWithoutVersionFiveOrNodes(string invalidCase)
+    {
+        string dataJson = invalidCase switch
+        {
+            "not JSON" => "not JSON",
+            "untyped object" => "{}",
+            "repeated property" => "{\"_type\":\"COMPOSITION\",\"_type\":\"COMPOSITION\"}",
+            "EHR_STATUS root" => StoreTestRm.Json(StoreTestRm.EhrStatus("Status")),
+            _ => throw new ArgumentOutOfRangeException(nameof(invalidCase)),
+        };
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        var invalid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, ehrId);
+        await InsertLegacyObjectAsync(database, 7, ehrId, invalid, [dataJson]);
+        await InsertLegacyObjectAsync(database, 7, ehrId, Guid.NewGuid(), [VitalsJson(5)]);
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 2, rebuilt: 1, invalid: 1, inconsistent: 0, incomplete: 1, invalid));
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(0);
+    }
+
+    // Tenant 3 holds two full pages and one more version; tenant 7 two versions each past the byte bound, then a small
+    // one, so each large version is a page of its own. Every tenant ends with an empty read.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithManyAndLargeVersions_WhenDeployingLatest_ThenPagesAreBoundedByRowsAndBytesAndRunWithoutATimeout()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        int many = (2 * SqlNumericPathIndex.BackfillPageRows) + 1;
+        var manyEhr = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 3, manyEhr);
+        await InsertLegacyObjectAsync(database, 3, manyEhr, Guid.NewGuid(), [.. Enumerable.Range(1, many).Select(n => VitalsJson(n))]);
+        string largeName = new('x', (SqlNumericPathIndex.BackfillPageBytes / sizeof(char)) + 1);
+        var largeEhr = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, largeEhr);
+        await InsertLegacyObjectAsync(database, 7, largeEhr, Guid.NewGuid(), [VitalsJson(1, largeName), VitalsJson(2, largeName), VitalsJson(3)]);
+        string withTimeout = new SqlConnectionStringBuilder(database) { CommandTimeout = 7 }.ConnectionString;
+        IReadOnlyList<(string Text, int Timeout)> commands;
+        int readsAfterMany;
+        int readsAfterLarge;
+        using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
+        {
+            await SchemaDeployer.DeployAsync(withTimeout, CancellationToken.None);
+            commands = recorder.Commands;
+            readsAfterMany = recorder.CommandsBinding(manyEhr);
+            readsAfterLarge = recorder.CommandsBinding(largeEhr);
+        }
+
+        // Each page read after a tenant's first resumes after the previous page's last key, binding its EHR.
+        readsAfterMany.ShouldBe(3);
+        readsAfterLarge.ShouldBe(3);
+        commands.Where(c => c.Timeout != 0).Select(c => c.Text).ShouldBeEmpty();
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 0;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(many + 3);
+        (await TestSql.ScalarAsync<int>(
+            database,
+            """
+            SELECT COUNT(*) FROM dbo.ObjectVersion AS v
+            WHERE EXISTS (
+                SELECT 1 FROM dbo.NumericFact AS f
+                WHERE f.TenantId = v.TenantId AND f.EhrId = v.EhrId AND f.ObjectUid = v.ObjectUid
+                    AND f.TrunkVersion = v.TrunkVersion AND f.ExactValue = v.TrunkVersion);
+            """)).ShouldBe(many + 3);
+    }
+
+    // A page holds versions while their stored data totals at most the byte bound (only a first version may exceed
+    // it), so a version that fits alone but not after a small one starts the next page: that read resumes after the
+    // small version, binding its EHR.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithASmallVersionThenOneThatOnlyFitsAPageAlone_WhenDeployingLatest_ThenTheyAreReadInSeparatePages()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        string small = VitalsJson(1);
+        string large = VitalsJson(2, new string('x', (SqlNumericPathIndex.BackfillPageBytes / sizeof(char)) - VitalsJson(2, "x").Length));
+        (large.Length * sizeof(char)).ShouldBeLessThanOrEqualTo(SqlNumericPathIndex.BackfillPageBytes);
+        ((small.Length + large.Length) * sizeof(char)).ShouldBeGreaterThan(SqlNumericPathIndex.BackfillPageBytes);
+        await StorageRows.InsertEhrAsync(database, 7, FirstEhr);
+        await StorageRows.InsertEhrAsync(database, 7, SecondEhr);
+        await InsertLegacyObjectAsync(database, 7, FirstEhr, Guid.NewGuid(), [small]);
+        await InsertLegacyObjectAsync(database, 7, SecondEhr, Guid.NewGuid(), [large]);
+        int readsAfterSmall;
+        int readsAfterLarge;
+        using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
+        {
+            await SchemaDeployer.DeployAsync(database, CancellationToken.None);
+            readsAfterSmall = recorder.CommandsBinding(FirstEhr);
+            readsAfterLarge = recorder.CommandsBinding(SecondEhr);
+        }
+
+        readsAfterSmall.ShouldBe(1);
+        readsAfterLarge.ShouldBe(1);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.ObjectVersion WHERE NumericFactsComplete = 0;")).ShouldBe(0);
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.NumericFact;")).ShouldBe(2);
+    }
+
+    // Data longer than the node index accepts can never be indexed, so it is refused as invalid by its length alone:
+    // it is not read, and adds nothing to its page's bytes, so the versions around it share one page and the only
+    // read that resumes is the one after the last.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithAVersionLongerThanTheNodeIndexAccepts_WhenDeployingLatest_ThenItIsRefusedAsInvalidWithoutFillingThePage()
+    {
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var oversized = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, FirstEhr);
+        await StorageRows.InsertEhrAsync(database, 7, SecondEhr);
+        await StorageRows.InsertEhrAsync(database, 7, ThirdEhr);
+        await InsertLegacyObjectAsync(database, 7, FirstEhr, Guid.NewGuid(), [VitalsJson(1)]);
+        await InsertLegacyObjectAsync(database, 7, SecondEhr, oversized, [VitalsJson(2)]);
+        await InsertLegacyObjectAsync(database, 7, ThirdEhr, Guid.NewGuid(), [VitalsJson(3)]);
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = REPLICATE(CONVERT(nvarchar(max), N'x'), @chars) WHERE ObjectUid = @objectUid;",
+            ("@chars", SqlCompositionNodeIndex.MaxPayloadBytes + 1),
+            ("@objectUid", oversized));
+        InvalidOperationException ex;
+        int readsAfterFirst;
+        int readsAfterOversized;
+        int readsAfterThird;
+        using (SqlCommandRecorder recorder = SqlCommandRecorder.Start(database))
+        {
+            ex = await Should.ThrowAsync<InvalidOperationException>(() => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+            readsAfterFirst = recorder.CommandsBinding(FirstEhr);
+            readsAfterOversized = recorder.CommandsBinding(SecondEhr);
+            readsAfterThird = recorder.CommandsBinding(ThirdEhr);
+        }
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 3, rebuilt: 2, invalid: 1, inconsistent: 0, incomplete: 1, oversized));
+        readsAfterFirst.ShouldBe(0);
+        readsAfterOversized.ShouldBe(0);
+        readsAfterThird.ShouldBe(1);
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+    }
+
+    // SQL Server stores any UTF-16 code units, so legacy data can hold a lone surrogate, which is not text JSON can
+    // parse. The test first pins that SqlClient returns the code unit as stored, rather than replacing it.
+    [SqlServerFact]
+    public async Task GivenVersionFourDatabaseWithALoneSurrogateInStoredData_WhenDeployingLatest_ThenItIsRefusedAsInvalid()
+    {
+        const string Marker = "LONE-SURROGATE";
+        string database = await databases.CreateEmptyDatabaseAsync(CancellationToken.None);
+        await SchemaDeployer.DeployAsync(database, 4, CancellationToken.None);
+        var ehrId = Guid.NewGuid();
+        var invalid = Guid.NewGuid();
+        await StorageRows.InsertEhrAsync(database, 7, ehrId);
+        await InsertLegacyObjectAsync(database, 7, ehrId, invalid, [VitalsJson(4, Marker)]);
+        await InsertLegacyObjectAsync(database, 7, ehrId, Guid.NewGuid(), [VitalsJson(5)]);
+        await TestSql.ExecuteAsync(
+            database,
+            "UPDATE dbo.ObjectVersion SET DataJson = REPLACE(DataJson, @marker, CONVERT(nvarchar(1), 0x3DD8)) WHERE ObjectUid = @objectUid;",
+            ("@marker", Marker),
+            ("@objectUid", invalid));
+        string stored = (await TestSql.StringsAsync(database, "SELECT DataJson FROM dbo.ObjectVersion WHERE ObjectUid = @objectUid;", ("@objectUid", invalid))).Single();
+        int surrogate = stored.IndexOf('\uD83D', StringComparison.Ordinal);
+        surrogate.ShouldBeGreaterThan(0);
+        char.IsLowSurrogate(stored[surrogate + 1]).ShouldBeFalse();
+
+        InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => SchemaDeployer.DeployAsync(database, CancellationToken.None));
+
+        ex.Message.ShouldBe(BackfillRefusal(read: 2, rebuilt: 1, invalid: 1, inconsistent: 0, incomplete: 1, invalid));
+        (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger[..4]);
+        (await TestSql.StringsAsync(database, VersionFiveArtifactsSql)).ShouldBeEmpty();
+        (await TestSql.ScalarAsync<int>(database, "SELECT COUNT(*) FROM dbo.Node;")).ShouldBe(0);
     }
 
     [SqlServerFact]
@@ -319,7 +610,57 @@ public sealed class SchemaDeployerTests(SqlServerTestDatabases databases) : ICla
         InvalidOperationException ex = await Should.ThrowAsync<InvalidOperationException>(
             () => SchemaDeployer.DeployAsync(database, 1, CancellationToken.None));
 
-        ex.Message.ShouldContain("version 4");
+        ex.Message.ShouldContain("version 5");
         (await TestSql.StringsAsync(database, LedgerSql)).ShouldBe(LatestLedger);
+    }
+
+    private static Composition Vitals(double systolic, string name = "Vitals") =>
+        AqlTestData.Composition(name, AqlTestData.BloodPressureObservation(("2026-01-01T00:00:00Z", systolic, null)));
+
+    private static string VitalsJson(double systolic, string name = "Vitals") => StoreTestRm.Json(Vitals(systolic, name));
+
+    private static string BackfillRefusal(int read, int rebuilt, int invalid, int inconsistent, int incomplete, params Guid[] refused) =>
+        $"Schema migration 5 could not backfill numeric facts, so it was not applied: {read} composition versions read, "
+        + $"{rebuilt} missing node trees rebuilt, {invalid} refused for invalid canonical data, {inconsistent} refused for a partial "
+        + $"or inconsistent node tree, {incomplete} left incomplete. First refused object UIDs: {string.Join(", ", refused)}. "
+        + "See 'Upgrading to schema version 5' in the SQL Server data layer README.";
+
+    // Undoes migration 5 in place, so the store-written rows become a version 4 database.
+    private static Task RevertToVersionFourAsync(string database) =>
+        TestSql.ExecuteAsync(
+            database,
+            """
+            DROP TABLE dbo.NumericFact;
+            DROP TABLE dbo.NumericPath;
+            DROP INDEX IX_ObjectVersion_NumericFactsIncomplete ON dbo.ObjectVersion;
+            DROP INDEX IX_ObjectVersion_LatestLive ON dbo.ObjectVersion;
+            ALTER TABLE dbo.ObjectVersion DROP CONSTRAINT DF_ObjectVersion_NumericFactsComplete;
+            ALTER TABLE dbo.ObjectVersion DROP COLUMN NumericFactsComplete;
+            DELETE FROM dbo.SchemaVersion WHERE Version = 5;
+            """);
+
+    // A COMPOSITION object whose version n holds dataJson[n - 1], all from one contribution; the last is the latest.
+    private static async Task InsertLegacyObjectAsync(string database, int tenantId, Guid ehrId, Guid objectUid, IReadOnlyList<string> dataJson)
+    {
+        var contributionUid = Guid.NewGuid();
+        await StorageRows.InsertVersionedObjectAsync(database, tenantId, ehrId, objectUid);
+        await StorageRows.InsertContributionAsync(database, tenantId, ehrId, contributionUid);
+        await TestSql.ExecuteAsync(
+            database,
+            """
+            INSERT INTO dbo.ObjectVersion
+                (TenantId, EhrId, ObjectUid, TrunkVersion, VersionUid, PrecedingVersionUid, ContributionUid,
+                 ContributionOrdinal, AuditJson, LifecycleState, TimeCommitted, DataJson, IsLatest)
+            SELECT @tenantId, @ehrId, @objectUid, d.Ordinal + 1,
+                   CONCAT(LOWER(CONVERT(nvarchar(36), @objectUid)), N'::test.system::', d.Ordinal + 1), NULL, @contributionUid,
+                   d.Ordinal, N'{}', N'532', SYSUTCDATETIME(), d.DataJson, CASE WHEN d.Ordinal = @last THEN 1 ELSE 0 END
+            FROM (SELECT CONVERT(int, [key]) AS Ordinal, [value] AS DataJson FROM OPENJSON(@dataJson)) AS d;
+            """,
+            ("@tenantId", tenantId),
+            ("@ehrId", ehrId),
+            ("@objectUid", objectUid),
+            ("@contributionUid", contributionUid),
+            ("@last", dataJson.Count - 1),
+            ("@dataJson", JsonSerializer.Serialize(dataJson)));
     }
 }

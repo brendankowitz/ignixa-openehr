@@ -20,9 +20,8 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 /// partial database that the fixture still drops.
 /// </summary>
 /// <param name="Database">A connection string that targets the loaded database.</param>
-/// <param name="NodesPerComposition">The <c>dbo.Node</c> rows of every composition, as the store wrote them for the template.</param>
-/// <param name="LoadTime">How long the set-based load took, excluding schema deployment.</param>
-internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposition, TimeSpan LoadTime)
+/// <param name="TemplateFacts">Production occurrence identities, with paths rather than database-local IDs.</param>
+internal sealed record AqlBenchmarkDataset(string Database, string TemplateFacts)
 {
     private const int BatchEhrs = 1000;
     private const int CommandTimeoutSeconds = 3600;
@@ -39,15 +38,86 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
     /// <summary>The loaded row counts of tenant <see cref="AqlBenchmarkModel.TenantId"/>.</summary>
     public sealed record Counts(long Ehrs, long LiveCompositions, long QueryableEhrs, long Nodes);
 
+    public sealed record FactCounts(long Covered, long Facts, long Markers, long MatchingNodes, long Systolic, long Hits, long Anchors);
+
     private sealed record TemplateVersion(Guid ObjectUid, string VersionUid, string AuditJson, string Lifecycle, string DataJson, string ContributionAuditJson);
 
     /// <summary>Creates the database, deploys the schema, and loads every composition.</summary>
-    public static async Task<AqlBenchmarkDataset> CreateAsync(SqlServerTestDatabases databases, Action<string> log, CancellationToken cancellationToken)
+    public static async Task<AqlBenchmarkDataset> CreateAsync(SqlServerTestDatabases databases, Action<string> log, CancellationToken cancellationToken,
+        int ehrs = AqlBenchmarkModel.Ehrs, AqlBenchmarkSeed? seed = null)
     {
-        SqlParameter[] templateParameters = await ReadTemplateAsync(databases, cancellationToken);
-        int nodes = JsonDocument.Parse(templateParameters.Single(p => p.ParameterName == "@nodes").Value!.ToString()!).RootElement.GetArrayLength();
+        (SqlParameter[] templateParameters, string templateFacts) = await ReadTemplateAsync(databases, cancellationToken);
+        using JsonDocument template = JsonDocument.Parse((string)templateParameters.Single(p => p.ParameterName == "@nodes").Value);
+        template.RootElement.GetArrayLength().ShouldBe(11);
 
-        string database = await StoreSeedRows.DeployAsync(databases);
+        log(FormattableString.Invariant($"seed schema=4 tenant={AqlBenchmarkModel.TenantId} EHRs={ehrs} compositions/EHR={AqlBenchmarkModel.CompositionsPerEhr} batch EHRs={BatchEhrs} epoch=2026-01-01T00:00:00Z systolic threshold={AqlBenchmarkModel.SystolicThreshold}"));
+        string database;
+        if (seed?.ExpectedHash is { } hash)
+        {
+            log($"checking and restoring pinned v4 SHA256={hash}");
+            database = await databases.RestoreSeedAsync(seed, cancellationToken);
+        }
+        else
+        {
+            seed?.RequireEmptyDirectory();
+            database = await databases.CreateEmptyDatabaseAsync(cancellationToken);
+            await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON;");
+            await SchemaDeployer.DeployAsync(database, 4, cancellationToken);
+        }
+
+        bool snapshot = await TestSql.ScalarAsync<bool>(database, "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID();");
+        log($"READ_COMMITTED_SNAPSHOT={(snapshot ? "ON" : "OFF")}");
+        snapshot.ShouldBeTrue();
+        if (seed?.ExpectedHash is null)
+        {
+            await LoadAsync(database, templateParameters, ehrs, log, cancellationToken);
+        }
+
+        var dataset = new AqlBenchmarkDataset(database, templateFacts);
+        log("v4 server: " + await dataset.DescribeServerAsync(cancellationToken));
+        if (seed is not null)
+        {
+            await dataset.VerifySeedAsync(ehrs, log, cancellationToken);
+            if (seed.ExpectedHash is null)
+            {
+                await seed.SaveAsync(database, log, cancellationToken);
+            }
+        }
+
+        await UpgradeAsync(database, log, cancellationToken);
+        await using var connection = new SqlConnection(database);
+        await connection.OpenAsync(cancellationToken);
+        await ExecuteAsync(connection, """
+            UPDATE STATISTICS dbo.ObjectVersion;
+            UPDATE STATISTICS dbo.NumericPath;
+            UPDATE STATISTICS dbo.NumericFact;
+            CHECKPOINT;
+            ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;
+            """, [], cancellationToken);
+        return dataset;
+    }
+
+    private async Task VerifySeedAsync(int ehrs, Action<string> log, CancellationToken cancellationToken)
+    {
+        await AqlBenchmarkSeed.VerifySchemaAsync(Database);
+        log("v4 schema verified: no numeric tables or coverage column; SIMPLE recovery, compatibility 160, RCSI ON");
+        long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
+        Counts counts = await CountAsync(cancellationToken);
+        counts.ShouldBe(new Counts(ehrs, total, ehrs, 11 * total));
+        log($"v4 verified: {counts}");
+        string path = "/content[" + AqlTestData.BloodPressure + "]/" + AqlTestData.ItemPath("at0004");
+        (long events, long anchors) = await CountHypertensiveAsync(path, cancellationToken);
+        (events, anchors).ShouldBe(AqlBenchmarkModel.ExpectedHypertensive(total));
+        log(FormattableString.Invariant($"v4 Node reference verified: hits={events} anchors={anchors}"));
+        var executor = new SqlServerAqlExecutor(_ => Database, new SqlServerAqlOptions { CommandTimeout = TimeSpan.FromMinutes(5) });
+        var result = await executor.ExecuteAsync(new TenantId(AqlBenchmarkModel.TenantId),
+            AqlTestData.Parse("SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c"), new Dictionary<string, object?>(), null, null, cancellationToken);
+        AqlTestData.RowsOf(result).ShouldBe([[total]]);
+        log(FormattableString.Invariant($"v4 AQL visibility verified: {total}"));
+    }
+
+    private static async Task LoadAsync(string database, SqlParameter[] templateParameters, int ehrs, Action<string> log, CancellationToken cancellationToken)
+    {
         await using var connection = new SqlConnection(database);
         await connection.OpenAsync(cancellationToken);
         await ExecuteAsync(connection, AqlBenchmarkSql.SetRecoverySimple, [], cancellationToken);
@@ -56,15 +126,17 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
 
         var timer = Stopwatch.StartNew();
         const int BatchCompositions = BatchEhrs * AqlBenchmarkModel.CompositionsPerEhr;
-        for (long first = 0; first < AqlBenchmarkModel.Compositions; first += BatchCompositions)
+        long total = (long)ehrs * AqlBenchmarkModel.CompositionsPerEhr;
+        for (long first = 0; first < total; first += BatchCompositions)
         {
+            long loaded = Math.Min(first + BatchCompositions, total);
             await ExecuteAsync(
                 connection,
                 AqlBenchmarkSql.InsertBatch,
                 [
                     Parameter("@tenantId", SqlDbType.Int, AqlBenchmarkModel.TenantId),
                     Parameter("@fromN", SqlDbType.BigInt, first),
-                    Parameter("@toN", SqlDbType.BigInt, first + BatchCompositions),
+                    Parameter("@toN", SqlDbType.BigInt, loaded),
                     new SqlParameter("@baseTime", SqlDbType.DateTime2) { Scale = 7, Value = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
                     Text("@sentinelTime1", SentinelTime1),
                     Text("@sentinelTime2", SentinelTime2),
@@ -74,16 +146,68 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
                     Text("@sentinelDiastolic2", SentinelDiastolic2),
                 ],
                 cancellationToken);
-            long loaded = first + BatchCompositions;
             if (loaded % 100_000 == 0)
             {
-                log(string.Create(CultureInfo.InvariantCulture, $"loaded {loaded:N0} of {AqlBenchmarkModel.Compositions:N0} compositions after {timer.Elapsed:hh\\:mm\\:ss}"));
+                log(string.Create(CultureInfo.InvariantCulture, $"loaded {loaded:N0} of {total:N0} compositions after {timer.Elapsed:hh\\:mm\\:ss}"));
             }
         }
 
         await ExecuteAsync(connection, AqlBenchmarkSql.Finish, [], cancellationToken);
-        return new AqlBenchmarkDataset(database, nodes, timer.Elapsed);
+        timer.Stop();
+        log(FormattableString.Invariant($"v4 bulk load and statistics: {total} compositions in {timer.Elapsed}"));
     }
+
+    private static async Task UpgradeAsync(string database, Action<string> log, CancellationToken cancellationToken)
+    {
+        var usage = new AqlBenchmarkLog(log);
+        await usage.SampleAsync(database);
+        long? before = await ReadLogSizeAsync(database, log);
+        log(FormattableString.Invariant($"starting atomic v5 deployment; allocated log bytes={before}"));
+        using var stop = new CancellationTokenSource();
+        Task sampling = usage.ObserveAsync(database, stop.Token);
+        var deployment = Stopwatch.StartNew();
+        bool committed = false;
+        try
+        {
+            await SchemaDeployer.DeployAsync(database, 5, cancellationToken);
+            committed = true;
+        }
+        finally
+        {
+            deployment.Stop();
+            // Join the sole report writer before adding the outcome. No probe wait is inside the timing.
+            await stop.CancelAsync();
+            await sampling;
+            log(FormattableString.Invariant($"atomic v5 deployment committed={committed}; wall={deployment.Elapsed}"));
+            log(usage.Summary);
+            long? after = await ReadLogSizeAsync(database, log);
+            if (before.HasValue && after.HasValue)
+            {
+                log(FormattableString.Invariant($"allocated log bytes after={after}; growth={after - before}"));
+            }
+        }
+    }
+
+    private static async Task<long?> ReadLogSizeAsync(string database, Action<string> log)
+    {
+        try
+        {
+            return await TestSql.ScalarAsync<long>(database, AqlBenchmarkSql.LogSize);
+        }
+        catch (Exception ex) when (ex is SqlException or InvalidOperationException or InvalidCastException)
+        {
+            string reason = ex is SqlException sql ? $"SQL {sql.Number}" : ex.GetType().Name;
+            log($"allocated log size unavailable ({reason})");
+            return null;
+        }
+    }
+
+    public async Task<FactCounts> CountFactsAsync(string systolicPath, CancellationToken cancellationToken) =>
+        (await QueryAsync(Database, AqlBenchmarkSql.FactReference,
+            r => new FactCounts(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)),
+            cancellationToken, Text("@templateFacts", TemplateFacts), Text("@systolicPath", systolicPath),
+            Parameter("@threshold", SqlDbType.Int, AqlBenchmarkModel.SystolicThreshold),
+            Parameter("@tenantId", SqlDbType.Int, AqlBenchmarkModel.TenantId))).Single();
 
     public async Task<Counts> CountAsync(CancellationToken cancellationToken) =>
         (await QueryAsync(
@@ -132,7 +256,7 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
         }
     }
 
-    private static async Task<SqlParameter[]> ReadTemplateAsync(SqlServerTestDatabases databases, CancellationToken cancellationToken)
+    private static async Task<(SqlParameter[] Parameters, string Facts)> ReadTemplateAsync(SqlServerTestDatabases databases, CancellationToken cancellationToken)
     {
         (string database, SqlServerOpenEhrStore store) = await AqlTestData.CreateStoreAsync(databases);
         var tenant = new TenantId(AqlBenchmarkModel.TenantId);
@@ -185,7 +309,9 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
         RequireOccurs(status.DataJson, statusUidText, "the template EHR_STATUS");
         RequireOccurs(status.VersionUid, statusUidText, "the template EHR_STATUS's version id");
 
-        return
+        string facts = await TestSql.ScalarAsync<string>(database, AqlBenchmarkSql.TemplateFacts,
+            ("@tenantId", AqlBenchmarkModel.TenantId), ("@compositionUid", TemplateCompositionUid));
+        return (
         [
             Text("@systemId", systemId),
             Text("@compositionUidText", compositionUidText),
@@ -201,7 +327,7 @@ internal sealed record AqlBenchmarkDataset(string Database, int NodesPerComposit
             Text("@statusDataJson", status.DataJson),
             Text("@statusContributionAuditJson", status.ContributionAuditJson),
             Text("@nodes", nodes),
-        ];
+        ], facts);
     }
 
     private static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);

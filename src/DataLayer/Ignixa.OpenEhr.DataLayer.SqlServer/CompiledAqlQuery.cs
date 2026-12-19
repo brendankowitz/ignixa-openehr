@@ -51,4 +51,8 @@ internal sealed record CompiledAqlQuery(
     IReadOnlyList<SqlParameter> Parameters,
     IReadOnlyList<AqlResultColumn> Columns,
     IReadOnlyList<AqlProjection> Projections,
-    bool IsAggregate);
+    bool IsAggregate)
+{
+    /// <summary>The original statement and bindings, only when this query has a snapshot-only alternative.</summary>
+    internal CompiledAqlQuery? JsonControl { get; init; }
+}
