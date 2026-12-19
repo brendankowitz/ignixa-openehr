@@ -19,7 +19,8 @@ public sealed class SdtBody
 
     /// <summary>Initializes a new instance of the <see cref="SdtBody"/> class with its own copy of <paramref name="utf8"/>.</summary>
     /// <param name="templateId">
-    /// The template id the request names (the <c>openEHR-TEMPLATE_ID</c> header), compared ordinally as given.
+    /// The template id the request names (the <c>openehr-template-id</c> header, or its deprecated predecessor
+    /// <c>openEHR-TEMPLATE_ID</c>), compared ordinally as given.
     /// </param>
     /// <param name="shape">The format of <paramref name="utf8"/>.</param>
     /// <param name="utf8">The body's UTF-8 JSON, bounded by the transport.</param>

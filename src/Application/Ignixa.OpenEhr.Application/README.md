@@ -813,12 +813,9 @@ between its provisioning and its release. Compare with that constant, not a copy
 The FLAT and STRUCTURED simplified data formats (`Ignixa.OpenEhr.Sdt`, C-SDT@1) are registered by
 `OpenEhrApplicationModule`: `FlatFormat` as `IFlatFormat` and `StructuredFormat` as `IStructuredFormat` (stateless,
 single instances), `SdtSettings` (below) and the `SdtFormatOptionsFactory` over it, each a single instance unless the
-host registered its own. Selection on the wire is by media type only (`application/openehr.wt.flat+json`,
-`application/openehr.wt.structured+json` in `Content-Type` and `Accept`); ITS-REST 1.1.0 defines no `format` parameter, and
-EHRbase's `format=` exists only on its ECIS URL and is not supported. A simplified composition names its template in the
-`openEHR-TEMPLATE_ID` header. Both are handled by the API layer, whose work on them is still pending. The composition
-writes exist in the Application (below); the composition read and the contribution request that use the formats follow
-in a later slice, with the full request and outcome tables.
+host registered its own. The Application serves the web template, the simplified-format composition writes and read,
+and the simplified-format contribution (the [requests and outcomes](#simplified-formats-requests) below); the Api maps
+them to HTTP by the [wire rules](#simplified-formats-wire-rules), and its routes for them are still pending.
 
 > **Operator terminology interop dependency.** The server bundles no openEHR terminology (the terminology is CC BY-SA 3.0,
 > and the package must not carry its share-alike terms). A text-only `|mode` of a participation, which EHRbase writes
@@ -852,49 +849,135 @@ than one group, whatever the language. A list over 4,096 rows or over 1 MiB of U
 checking its rows.
 
 `SdtFormatOptionsFactory.Create(capturedUtc, payloadCount = 1)` builds the `SdtFormatOptions` of one read or write, which
-reads and writes alike use (the formatted composition writes below call it once per command): a clock fixed at the
-attempt's captured UTC instant and the settings' rows, with the Sdt
-default limits. For `N` payloads of one attempt (a contribution's compositions, processed one after another) each gets the
-lesser of the default and its share of 8,000,000 work units, 400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of
-output (`MaxOutputBytes`, which also bounds the canonical JSON a write takes of each decoded composition), divided by `N`
-and rounded down, with no floor, so the payloads together never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web template) is
-a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no implementation and
-does not supply one.
+reads and writes alike use (every request below calls it once per command): a clock fixed at the attempt's captured UTC
+instant and the settings' rows, with the Sdt default limits. For `N` payloads of one attempt (a contribution's
+compositions, processed one after another) each gets the lesser of the default and its share of 8,000,000 work units,
+400,000 nodes, 64 Mi UTF-16 code units of text and 64 MiB of output (`MaxOutputBytes`, which also bounds the canonical
+JSON a write takes of each decoded composition), divided by `N` and rounded down, with no floor, so the payloads together
+never pass the aggregate; `N` is between 1 and 400,000. `IOpenEhrTermRubrics` (the openEHR code labels of the web
+template) is a different seam of `Ignixa.OpenEhr.Sdt`, keyed by code and language only; the Application has no
+implementation and does not supply one.
 
-| Request | Success | Problems |
+<a id="simplified-formats-requests"></a>
+
+### Requests and outcomes
+
+Every request is an immutable Medino `IRequest<OpenEhrResult<T>>` record with its own handler, and its first field is the
+authenticated `TenantId` (never tenant 0). The shared types:
+
+- `SdtBody(templateId, SdtShape, utf8)`: a FLAT or STRUCTURED composition as the request carries it. It copies its bytes
+  and hands out only their `Length` and copies (`ToArray`), so no caller can change them between attempts; duplicate
+  properties are kept for the format to refuse. `TemplateId` is the template-id header's value, compared ordinally;
+  `SdtShape` (`Flat`, `Structured`) comes from the request's `Content-Type`.
+- `CompositionOutput`: the representation the Api negotiated, `None` (a minimal or identifier response), `CanonicalJson`,
+  `CanonicalXml(OpenEhrXmlNamespace)`, `Flat` or `Structured`; its `MediaType` is the `Content-Type` to answer with.
+- `CompositionDocument(MediaType, Content)`: a representation as complete UTF-8 bytes, ready to send.
+- `SdtWarningCount(Code, Count)`: the reads' warnings counted by code, in the order of `SdtWarningCount.Codes`
+  (`context-overridden`, `context-unused`, `assumed-reference`, `assumed-terminology`, `defaulted-time`) and then
+  `other` for a code the server does not know: at most six counts, none with a zero count, and empty when there were no
+  warnings.
+
+| Request (fields) | Success view | HTTP, as the Api maps it |
 | --- | --- | --- |
-| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument`: the tenant's web template of the template (exact, ordinal template id) as complete UTF-8 JSON bytes with media type `application/openehr.wt+json`, generated per request from the catalog's current revision (nothing is kept between requests) | `NotFound` (404) `The tenant has no template with this template id.`; `Unprocessable` (422) `The template cannot be expressed as a web template.` when the generator refuses it (a limit, an unresolved reference, a node id that is no path predicate). Cancellation and a stored template that no longer parses propagate. |
+| `GetWebTemplateQuery(TenantId, TemplateId)` | `WebTemplateDocument(MediaType, Content)`: the web template of the tenant's current revision of the template (exact, ordinal id), `application/openehr.wt+json`, generated per request (nothing is kept between requests) | 200 with the bytes. `NotFound` 404 `The tenant has no template with this template id.`; `Unprocessable` 422 `The template cannot be expressed as a web template.` No warnings header. |
+| `CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView(VersionView Version, CompositionDocument? Document, ImmutableArray<SdtWarningCount> Warnings)`; `Document` is null exactly for `Output` `None` | 201 with `Location` (the new version), the version uid as weak `ETag` and `Last-Modified`, from `Version`, as the canonical create. `Prefer: return=minimal` (the default) and `return=identifier` send `Output` `None`, identifier answering `{"uid": …}` JSON; `return=representation` answers `Document` with its `MediaType`. `OpenEhr-Sdt-Warnings` from `Warnings`, on every success, minimal included. |
+| `UpdateFormattedCompositionCommand(TenantId, EhrId, Guid VersionedObjectUid, ObjectVersionId PrecedingVersionUid, SdtBody Body, AuditInput Audit, CompositionOutput Output)` | `FormattedCompositionView` | As the canonical update, with `PrecedingVersionUid` the `If-Match` value: 204 minimal, 200 identifier or representation, the same headers and `OpenEhr-Sdt-Warnings`; a stale `If-Match` is 412 with the latest version as the weak `ETag`. |
+| `GetSdtCompositionQuery(TenantId, EhrId, string UidBasedId, DateTimeOffset? VersionAtTime, CompositionOutput Output)`; `Output` is never `None` | `SdtCompositionView(VersionView Version, CompositionDocument? Document)`; `Document` is null exactly for a deleted version (`Version.IsDeleted`) | 200 with `Document` (`Content-Type` its `MediaType`) and the version's weak `ETag` and `Last-Modified`, as the canonical read; a deleted version is 204 with no body. No warnings header: a write reports none. |
+| `CommitSdtContributionCommand(TenantId, EhrId, string TemplateId, SdtShape Shape, IReadOnlyList<SdtContributionVersion> Versions, AuditInput Audit, Guid? ContributionUid)`, each version `SdtContributionVersion(SdtBody? Data, ObjectVersionId? PrecedingVersionUid, AuditInput Audit)` | `SdtContributionView(ContributionView Contribution, ImmutableArray<SdtWarningCount> Warnings)` | 201 with `Location` (the contribution) and the contribution uid as weak `ETag`, as the canonical contribution, and `Prefer` as there: minimal, `{"uid": …}`, or the CONTRIBUTION, whose versions are OBJECT_REFs without data, in canonical JSON or XML (a simplified-format `Accept` gets the same canonical JSON: the response carries no composition data, so no codec runs). `OpenEhr-Sdt-Warnings` from `Warnings`. The contribution is read back with the existing `GetContributionQuery`, unchanged. |
+| `GET /definition/template/adl1.4/{template_id}/example` | Coming: not in the Application yet | Coming |
 
-### Composition writes (`CreateFormattedCompositionCommand`, `UpdateFormattedCompositionCommand`)
+`OpenEhr-Sdt-Warnings` (proposed): the `Warnings` as comma-separated `code=count` pairs in their order, for example
+`OpenEhr-Sdt-Warnings: context-unused=2, defaulted-time=1`, omitted when `Warnings` is empty. It is bounded whatever the
+request (at most six pairs of allowlisted codes, each count at most the read's issue limit), and the RM JSON is never
+changed to carry warnings.
 
-`CreateFormattedCompositionCommand(TenantId, EhrId, SdtBody, Audit, CompositionOutput)` and
-`UpdateFormattedCompositionCommand(TenantId, EhrId, VersionedObjectUid, PrecedingVersionUid, SdtBody, Audit,
-CompositionOutput)` commit a composition from a simplified-format body, with the outcomes of the canonical create and
-update (201; 200/204 by `Prefer`; headers and ETag from the `VersionView`), and answer `FormattedCompositionView`: the
-version, the committed composition in the requested `CompositionOutput` (`None`, `CanonicalJson`, `CanonicalXml(namespace)`,
-`Flat` or `Structured`) as a `CompositionDocument` (media type and UTF-8 bytes; null for `None`), and the read's warnings
-as `SdtWarningCount`s by allowlisted code. `SdtBody(TemplateId, SdtShape, Utf8)` copies its bytes and hands out only
-their `Length` and copies (`ToArray`), so no caller can change them between attempts; the template id is the
-`openEHR-TEMPLATE_ID` header value, compared ordinally. The body is parsed once (at most 64 MiB, depth 128); each attempt
-decodes it with the web template of its pinned template (generated and cached within the attempt only), takes the
-decoded composition's canonical JSON once under the payload's `SdtFormatOptions.MaxOutputBytes` (the writer refuses as
-soon as it passes it), plans and validates the composition from that JSON as the canonical writes do, and renders the
-output from the copy carrying the uid the commit
-assigns once the committer has checked the EHR and the preceding version (so a missing EHR or a stale version is answered
-as such) and before the commit, so a representation that cannot be produced is refused with nothing committed. The codecs'
-clock is one read of the injected `TimeProvider` for the command, not the commit time.
+**Composition writes.** The body is parsed once (at most 64 MiB, depth 128). Each attempt decodes it with the web
+template of the template it pinned (generated and cached within the attempt only), takes the decoded composition's
+canonical JSON once under the payload's `SdtFormatOptions.MaxOutputBytes` (a create's root uid dropped first, as the
+server assigns it), compares its digest with the first attempt's on a retry, plans and validates the composition from
+that JSON as the canonical writes do, and renders the output from the copy carrying the uid the commit assigns. It
+renders once the committer has checked the EHR and the preceding version (so a missing EHR or a stale version is
+answered as such) and before the commit, so a representation that cannot be produced is refused with nothing
+committed. The codecs' clock is one read of the injected `TimeProvider` for the command, not the commit time.
 
-| Condition | Problem |
-| --- | --- |
-| Not one well-formed JSON value in valid UTF-8 within the size and depth limits | `Invalid` 400 (fixed sentence) |
-| Key syntax, shape, duplicate field, unknown root, key, context field or suffix | `Invalid` 400, `{sentence} ({code})` |
-| Unknown template id; a template with no web template; a body that decodes to a composition of another template (checked ordinally before planning, the other id never looked up); every other read refusal; template findings | `Unprocessable` 422 (read refusals as `{sentence} ({code})`) |
-| The decoded composition's canonical JSON is larger than the payload's output ceiling | `Unprocessable` 422 (fixed sentence) |
-| The format cannot write the composition, or canonical XML cannot carry it | `NotAcceptable` 406 `The composition cannot be represented in the requested format; nothing was committed.` |
-| Template changed meanwhile | as under [Revision precondition](#template-lifecycle): retried once; a body that now decodes to another composition (another SHA-256 of its canonical JSON, members in ordinal order, compared before planning) or a second race is 409 |
+**Composition read.** The version is selected by the injected `GetCompositionQuery` handler, whose outcomes (an EHR or
+version not found, a malformed uid or time) are answered unchanged. Canonical JSON and XML are written by the canonical
+serializers and read no template. FLAT and STRUCTURED are written with the web template of the template the selected
+version names (`archetype_details/template_id`) at the catalog's **current** revision: the server keeps one revision
+of a template, and a template a retained version uses is protected from replacement and deletion, so that is the
+revision the version was written with unless the template changed outside those protections, when the current one is
+used, since no older text is kept. A template no longer there, or with no web template, is 406 (the canonical
+representations remain available). The writer's clock is one read of the injected `TimeProvider`.
 
-No message repeats a key, value, the template id or a codec's text. The Api answers `NotAcceptable` 406 with its fixed
-negotiation sentence (`The requested media type is not supported.`); the routes are pending (m1-10b).
+**Contribution.** One template id and one shape hold for every payload: data of another template or shape is refused.
+A creation (249) or a composition update (250, 251, 252) carries its composition as data; a deletion (523) carries none.
+The data is always a composition, so a contribution cannot update an EHR_STATUS through a simplified format. Before any
+body is parsed: the envelope (no versions, a nil contribution uid, the audit), the data rules per version, then 64 MiB
+of data in all; then every body is parsed once, in order. Each attempt decodes the payloads one after another with its
+pinned templates and each payload's `1/N` share of the budget (`N` the payloads, deletions excluded), checking
+cancellation between them, takes each payload's canonical JSON as the writes do, and plans every version through the
+canonical contribution's planning (the duplicate-object check included), template check, contribution uid replay
+precedence and atomic commit: all or nothing, so a refusal of any version, the last included, writes nothing. A retry
+after a template change decodes every original payload again, and one that now decodes to another composition is 409.
+
+<a id="simplified-formats-conditions"></a>
+
+### Conditions
+
+| Condition | `OpenEhrProblem` | HTTP |
+| --- | --- | --- |
+| A body that is not one well-formed JSON value in valid UTF-8 within 64 MiB and depth 128; key syntax, shape, a duplicate field, an unknown root, key, context field or suffix; a contribution version's data of another template or shape, a deletion with data, a creation or update without data, more than 64 MiB of data in all; every request error of the canonical writes | `Invalid` | 400 |
+| The EHR, or the composition or version, is not found | `EhrNotFound`, `NotFound` | 404 |
+| An unknown template id (writes); a template with no web template (writes); a body that decodes to a composition of another template; every other read refusal; a decoded composition whose canonical JSON passes the payload's output ceiling; RM and template findings | `Unprocessable` | 422; 400 for `CommitSdtContributionCommand` (`UnprocessableAsBadRequest`) |
+| A contribution uid already used (a replay); the template changed during the commit and a payload now decodes to another composition (changed meaning); the template changed again on the retry | `AlreadyExists` | 409 |
+| A preceding version that is not the latest | `VersionConflict` | 412 with the latest version as the weak `ETag` on the update (`If-Match`); 409 on the contribution |
+| A contribution deletion whose preceding version is not the latest | `NotLatest` | 409 |
+| The EHR is not modifiable | `NotModifiable` | 409 |
+| The requested format cannot write the composition, or canonical XML cannot carry it; on the read, the version's template is not available as a web template | `NotAcceptable` | 406 |
+| Transport only, decided by the Api before any request is sent | none | 415 for an unsupported `Content-Type`; 413 for a body over the Api's limit; 406 when no representation the request accepts exists |
+
+Each error is a fixed sentence, a read's refusal followed by its allowlisted code in parentheses (`{sentence} ({code})`),
+and a contribution version's errors are prefixed with its `versions[i]: ` label. No message repeats a key, a value, the
+template id or a codec's text. The Api answers `NotAcceptable` with its fixed negotiation sentence
+(`The requested media type is not supported.`).
+
+<a id="simplified-formats-wire-rules"></a>
+
+### Wire rules for the Api
+
+- **Media types select the format.** `Content-Type` selects the input (`application/openehr.wt.flat+json` is
+  `SdtShape.Flat`, `application/openehr.wt.structured+json` is `SdtShape.Structured`, canonical JSON and XML keep their
+  existing requests), and `Accept` selects the output (`application/json`, the default, `application/xml` and the two
+  simplified types), with `OpenEhrAccept`'s quality, specificity and exclusions and `Vary: Accept`. Input and output are
+  independent: a FLAT write can answer STRUCTURED or canonical XML.
+- **No query parameters select anything.** There is no `format` query parameter and no `templateId` query parameter:
+  ITS-REST 1.1.0 defines neither, and EHRbase's `format=` exists only on its ECIS URL and is not supported.
+- **Template id headers.** `openehr-template-id` is the canonical header; `openEHR-TEMPLATE_ID` is its deprecated
+  predecessor (a different header name, not a case variant of it), also accepted. Exactly one value is allowed across
+  both: a repeated header, a second value, or both headers present is a fixed 400. The value is the id as sent, within
+  `TemplateIdMaxUtf8Bytes` (256 UTF-8 bytes by default) and the template id path rules, never trimmed, completed or
+  inferred from a previous version; ids match exactly, by ordinal comparison. A simplified-format composition POST or PUT
+  requires it, and a simplified-format contribution sends one for all its `versions[i].data`.
+- **Contribution envelope.** The NewContribution envelope is canonical JSON; only `versions[i].data` is in the simplified
+  shape of the request's `Content-Type`, kept as an owned `SdtBody` rather than deserialized as a `Locatable`.
+  `ContributionRequest`'s metadata, duplicate and count checks (`MaxContributionVersions`) apply as for the canonical
+  contribution. There is no contribution PUT.
+- **`/example`.** Coming: the template example route is not in this slice.
+- **Operator terminology.** Interoperable reads of text-only context terms depend on the operator's rows (see the
+  [terminology note](#simplified-formats) above); without them a text-only participation mode is refused with
+  `unresolved-term`.
+
+### Limits per request and attempt
+
+| Bound | Default | Where |
+| --- | --- | --- |
+| Request body | `MaxJsonBodyBytes`, 10 MiB (413 over it) | Api |
+| Contribution versions | `MaxContributionVersions`, 500 | Api |
+| Simplified-format bytes | 64 MiB per body and 64 MiB in all per command, rechecked before anything is parsed; JSON depth 128 | Application |
+| Each payload of an attempt of `N` payloads | the lesser of the Sdt default and 8,000,000/`N` work units, 400,000/`N` nodes, 64 Mi/`N` text characters and 64 MiB/`N` output bytes, rounded down, no floor; the other Sdt limits at their defaults (100,000 keys, key length 4,096, 8 MiB per value, 1,024 issues) | Application |
+| Templates per command | `TemplateValidationMaxTemplatesPerCommand`, 16 | Application |
+| Template check work | `TemplateValidationMaxWorkUnitsPerComposition`; `TemplateValidationMaxWorkUnitsPerCommand`, 1,000,000 | Application |
+| Attempts | 2: one retry after a template changed during the commit | Application |
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
