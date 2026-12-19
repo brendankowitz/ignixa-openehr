@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Aql\Ignixa.OpenEhr.Aql.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.FhirConnect\Ignixa.OpenEhr.FhirConnect.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Sdt\Ignixa.OpenEhr.Sdt.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
     <ProjectReference Include="..\..\Core\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
   </ItemGroup>

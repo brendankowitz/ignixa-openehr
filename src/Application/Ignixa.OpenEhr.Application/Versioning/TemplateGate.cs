@@ -74,7 +74,8 @@ internal sealed partial class TemplateGate
     private const string FindingsLimit =
         "/: The template findings exceed the server's per-request limit; the remaining findings are not reported and the remaining versions are not checked.";
 
-    private const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
+    /// <summary>The fixed finding of a command that names more distinct template ids than one command looks up.</summary>
+    internal const string TemplatesLimit = "/: The request names more templates than the server checks per request.";
 
     // The attribute names of every registered RM type: fixed vocabulary, the only names a reported path may contain. An
     // OPT's rm_attribute_name outside it is template text.
@@ -149,22 +150,41 @@ internal sealed partial class TemplateGate
     /// <exception cref="StoredTemplateUnparseableException">
     /// The stored text of a template looked up does not parse: a server fault, never a finding.
     /// </exception>
-    public async Task<TemplateCheck> CheckAsync(
+    public Task<TemplateCheck> CheckAsync(
         TenantId tenantId,
+        string systemId,
+        IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
+        CancellationToken cancellationToken) =>
+        CheckAsync(new TemplatePins(_templates, tenantId, _maxTemplatesPerCommand), systemId, plans, label, cancellationToken);
+
+    /// <summary>
+    /// As the overload that looks the templates up itself, but with the templates <paramref name="pins"/> holds: an id
+    /// already pinned (by the attempt that prepared the plans) is validated against that entry and never looked up again,
+    /// and an id not yet pinned is looked up and pinned within the pins' bound, which replaces
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxTemplatesPerCommand"/> as the bound on the distinct ids.
+    /// <see cref="TemplateCheck.Revisions"/> is every pinned template the tenant has.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The stored text of a template looked up does not parse: a server fault, never a finding.
+    /// </exception>
+    public async Task<TemplateCheck> CheckAsync(
+        TemplatePins pins,
         string systemId,
         IReadOnlyList<VersionPlan> plans,
         Func<int, string>? label,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(pins);
         ArgumentNullException.ThrowIfNull(plans);
         var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
-        TemplateValidationOptions validation = _codeMemberships.TryGet(tenantId, out ICodeReferenceMembership? membership)
+        TemplateValidationOptions validation = _codeMemberships.TryGet(pins.TenantId, out ICodeReferenceMembership? membership)
             ? _perComposition with { CodeReferenceMembership = membership }
             : _perComposition;
 
-        // Each distinct template id the command names is looked up once, known or not: the catalog caches only known
-        // templates, so an unknown one named again would be read from the store again.
-        Dictionary<string, CatalogTemplate?> templates = new(StringComparer.Ordinal);
+        // Each distinct template id the command names is looked up once, known or not (the pins keep an unknown one too):
+        // the catalog caches only known templates, so an unknown one named again would be read from the store again.
         List<string> reported = [];
         int characters = 0;
         for (int i = 0; i < plans.Count; i++)
@@ -183,16 +203,11 @@ internal sealed partial class TemplateGate
             }
             else
             {
-                if (!templates.TryGetValue(templateId, out CatalogTemplate? template))
+                (bool withinLimit, CatalogTemplate? template) = await pins.GetAsync(templateId, cancellationToken);
+                if (!withinLimit)
                 {
-                    if (templates.Count == _maxTemplatesPerCommand)
-                    {
-                        reported.Add(TemplatesLimit);
-                        return Result(reported, templates);
-                    }
-
-                    template = await _templates.GetWithRevisionAsync(tenantId, templateId, cancellationToken);
-                    templates.Add(templateId, template);
+                    reported.Add(TemplatesLimit);
+                    return Result(reported, pins);
                 }
 
                 if (template is null)
@@ -211,7 +226,7 @@ internal sealed partial class TemplateGate
                 if (reported.Count == _maxFindingsPerCommand || text.Length > _maxFindingCharactersPerCommand - characters)
                 {
                     reported.Add(FindingsLimit);
-                    return Result(reported, templates);
+                    return Result(reported, pins);
                 }
 
                 reported.Add(text);
@@ -220,19 +235,14 @@ internal sealed partial class TemplateGate
 
             if (workLimit)
             {
-                return Result(reported, templates);
+                return Result(reported, pins);
             }
         }
 
-        return Result(reported, templates);
+        return Result(reported, pins);
     }
 
-    private static TemplateCheck Result(List<string> findings, Dictionary<string, CatalogTemplate?> templates) =>
-        new(
-            findings,
-            templates
-                .Where(entry => entry.Value is not null)
-                .ToDictionary(entry => entry.Key, entry => entry.Value!.Revision, StringComparer.Ordinal));
+    private static TemplateCheck Result(List<string> findings, TemplatePins pins) => new(findings, pins.Revisions);
 
     // The plan's COMPOSITION, with the uid the commit assigns, or null when it has none to check. It is the plan's own
     // copy, which the committer gives this same uid; so a template constraint on COMPOSITION.uid judges the stored uid.

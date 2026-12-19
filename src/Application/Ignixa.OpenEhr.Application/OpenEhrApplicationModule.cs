@@ -8,8 +8,10 @@ using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain.Purge;
+using Ignixa.OpenEhr.Sdt;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application;
@@ -49,6 +51,12 @@ namespace Ignixa.OpenEhr.Application;
 /// one for plaintext loopback requests, which never use a proxy) and is disposed with the container. One
 /// <see cref="FhirSyncMetrics"/> (the sync job's meter)
 /// is registered unless the host registered its own, and is disposed with the container.
+/// For the simplified formats, it registers the stateless <see cref="FlatFormat"/> and <see cref="StructuredFormat"/> as
+/// <see cref="IFlatFormat"/> and <see cref="IStructuredFormat"/>, <see cref="SdtOptions"/> (defaults: no terminology rows)
+/// with the <see cref="SdtSettings"/> snapshot of them and the <see cref="SdtFormatOptionsFactory"/> over it, each as a
+/// single instance unless the host registered its own. The selected <see cref="SdtSettings"/> is resolved when the
+/// container is built, so malformed Sdt options fail <c>Build()</c> (with its <see cref="InvalidOperationException"/>,
+/// listing every failure and no configured value, inside Autofac's exception).
 /// For the physical delete, it registers <see cref="PhysicalDeleteOptions"/> (defaults), <see cref="NoPurgeKeys"/> as the
 /// <see cref="IPurgeKeyProvider"/> (no tenant has a purge key, so every purge is 501 until the host registers its own
 /// provider, such as <see cref="EphemeralPurgeKeyProvider"/> for a development host) and one
@@ -135,5 +143,23 @@ public sealed class OpenEhrApplicationModule : Module
             .As<ISourceKeyDigester>()
             .SingleInstance()
             .IfNotRegistered(typeof(ISourceKeyDigester));
+        builder.RegisterType<FlatFormat>()
+            .As<IFlatFormat>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IFlatFormat));
+        builder.RegisterType<StructuredFormat>()
+            .As<IStructuredFormat>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(IStructuredFormat));
+        builder.RegisterType<SdtOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(SdtOptions));
+        builder.RegisterType<SdtSettings>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(SdtSettings));
+        builder.RegisterBuildCallback(scope => scope.Resolve<SdtSettings>());
+        builder.RegisterType<SdtFormatOptionsFactory>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(SdtFormatOptionsFactory));
     }
 }

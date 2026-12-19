@@ -1,0 +1,178 @@
+// -------------------------------------------------------------------------------------------------
+// Copyright (c) Ignixa Contributors. All rights reserved.
+// Licensed under the MIT License. See LICENSE in the repo root for license information.
+// -------------------------------------------------------------------------------------------------
+
+using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Sdt.Examples;
+using static Ignixa.OpenEhr.Sdt.Tests.Compositions.CompositionHarness;
+using static Ignixa.OpenEhr.Sdt.Tests.Examples.ExampleOpt;
+using static Ignixa.OpenEhr.Sdt.Tests.OptXml;
+
+namespace Ignixa.OpenEhr.Sdt.Tests.Examples;
+
+/// <summary>
+/// What an example holds: only what the template and the RM require, with minima met by dense repeats in template order,
+/// aggregate cardinalities met by the first members with room, collapsed levels the RM requires filled with their first
+/// feasible descendant, one feasible alternative per choice, no uid and no patient data; and what it refuses.
+/// </summary>
+public class TemplateExampleStructureTests
+{
+    private static readonly string Terms = Term("at0000", "Entry") + Term("at0001", "First") + Term("at0002", "Second") + Term("at0003", "Third");
+
+    [Fact]
+    public void GivenATemplateWhoseContentIsOptional_WhenGenerated_ThenTheExampleIsTheRequiredCompositionAtTheFrozenClock()
+    {
+        SdtReadResult result = ExampleHarness.Generate(Template(OptFixtures.MinimalObservation));
+
+        Canonical(result.Example()).ShouldBe(Normalize("""
+            {"_type":"COMPOSITION","archetype_details":{"_type":"ARCHETYPED","archetype_id":{"_type":"ARCHETYPE_ID","value":"openEHR-EHR-COMPOSITION.minimal.v1"},"rm_version":"1.1.0","template_id":{"_type":"TEMPLATE_ID","value":"minimal_observation.en.v1"}},
+             "archetype_node_id":"openEHR-EHR-COMPOSITION.minimal.v1",
+             "category":{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"433","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"event"},
+             "composer":{"_type":"PARTY_IDENTIFIED","name":"Example composer"},
+             "context":{"_type":"EVENT_CONTEXT","setting":{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"238","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"other care"},"start_time":{"_type":"DV_DATE_TIME","value":"2026-12-19T02:43:17.5230000Z"}},
+             "language":{"_type":"CODE_PHRASE","code_string":"en","terminology_id":{"_type":"TERMINOLOGY_ID","value":"ISO_639-1"}},
+             "name":{"_type":"DV_TEXT","value":"Minimal"},
+             "territory":{"_type":"CODE_PHRASE","code_string":"US","terminology_id":{"_type":"TERMINOLOGY_ID","value":"ISO_3166-1"}}}
+            """));
+        result.Issues.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GivenAnyCorpusTemplate_WhenGenerated_ThenTheExampleHasNoUidAndNoPartyIdentifier()
+    {
+        foreach (string file in new[] { OptFixtures.VitalSigns, OptFixtures.AllTypes, OptFixtures.MinimalAction, OptFixtures.CompositionEvaluation })
+        {
+            Rm.Composition example = ExampleHarness.Generate(Template(file)).Example();
+
+            string canonical = Canonical(example);
+            canonical.ShouldNotContain("\"uid\"");
+            canonical.ShouldNotContain("external_ref");
+            canonical.ShouldNotContain("PARTY_REF");
+        }
+    }
+
+    [Fact]
+    public void GivenAnElementThatMustOccurThreeTimes_WhenGenerated_ThenThreeDenseRepeatsAreWritten()
+    {
+        Rm.Composition example = Generate(Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1), lower: 3, upper: null));
+
+        Items(example).ShouldBe(["First:Example text", "First:Example text", "First:Example text"]);
+    }
+
+    [Fact]
+    public void GivenACardinalityOverOptionalElements_WhenGenerated_ThenTheFirstElementRepeatsToItsMaximumBeforeTheNext()
+    {
+        string first = Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1), lower: 0, upper: 2);
+        string second = Item("at0002", Complex("DV_BOOLEAN", string.Empty, lower: 1), lower: 0, upper: null);
+
+        Rm.Composition example = Generate(first + second, lower: 4);
+
+        Items(example).ShouldBe(["First:Example text", "First:Example text", "Second:true", "Second:true"]);
+    }
+
+    [Fact]
+    public void GivenMinimaThatExceedTheCardinality_WhenGenerated_ThenUnsatisfiableConstraint()
+    {
+        string first = Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1), lower: 1, upper: 1);
+        string second = Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1), lower: 1, upper: 1);
+
+        SdtReadResult result = ExampleHarness.Generate(ExampleOpt.Template(Entry(first + second, Terms, lower: 0, upper: 1)));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenARequiredFillerWhoseFirstCandidateHasNoExample_WhenGenerated_ThenTheNextCandidateFillsIt()
+    {
+        string unitless = Item("at0001", UnitlessQuantity(), lower: 0);
+        string text = Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1), lower: 0);
+
+        Rm.Composition example = Generate(unitless + text, lower: 1);
+
+        Items(example).ShouldBe(["Second:Example text"]);
+    }
+
+    [Fact]
+    public void GivenAnElementWhoseFirstValueChoiceHasNoExample_WhenGenerated_ThenItsNextChoiceIsTaken()
+    {
+        string choices = Complex("ELEMENT", "at0001", Single("value", UnitlessQuantity() + Complex("DV_COUNT", string.Empty, lower: 1)), 1, 1);
+
+        Rm.Composition example = Generate(choices);
+
+        Items(example).ShouldBe(["First:0"]);
+    }
+
+    [Fact]
+    public void GivenARequiredEntryWithOnlyOptionalItems_WhenGenerated_ThenItsRequiredHiddenTreeHoldsTheFirstItem()
+    {
+        string optional = Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1), lower: 0) + Item("at0002", Complex("DV_COUNT", string.Empty, lower: 1), lower: 0);
+
+        Rm.Composition example = Generate(optional);
+
+        Items(example).ShouldBe(["First:Example text"]);
+    }
+
+    [Fact]
+    public void GivenAnArchetypeSlotThatMustOccur_WhenGenerated_ThenUnsupportedBranchAndNoFillerIsInvented()
+    {
+        string slot = Required(Slot("CLUSTER", "at0003"));
+
+        SdtReadResult result = ExampleHarness.Generate(ExampleOpt.Template(Entry(Item("at0001", Complex("DV_TEXT", string.Empty, lower: 1)) + slot, Terms)));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsupported-branch", "A required template branch has no example form.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenARequiredActionWithAnUnconstrainedTransition_WhenGenerated_ThenItsStateIsTheOrdinallyFirstRowOfTheGroup()
+    {
+        string action = Required(Root(
+            "ACTION",
+            "openEHR-EHR-ACTION.sdt_example.v1",
+            Single("description", Complex("ITEM_TREE", "at0001", Multiple("items", Item("at0002", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
+            Term("at0000", "Action") + Term("at0001", "Tree") + Term("at0002", "Detail")));
+
+        Rm.Composition example = ExampleHarness.Generate(ExampleOpt.Template(action)).Example();
+
+        Canonical(((Rm.Action)example.Content![0]).IsmTransition!.CurrentState!).ShouldBe(
+            """{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"245","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"active"}""");
+        Canonical(((Rm.Action)example.Content![0]).Time!).ShouldBe("""{"_type":"DV_DATE_TIME","value":"2026-12-19T02:43:17.5230000Z"}""");
+    }
+
+    [Fact]
+    public void GivenATemplateWithoutItsSource_WhenGenerated_ThenUnsupportedTemplate()
+    {
+        var detached = new WebTemplate("t", "en", ["en"], Template(OptFixtures.MinimalObservation).Tree);
+
+        ExampleHarness.Generate(detached).Refusal().Code.ShouldBe("unsupported-template");
+    }
+
+    [Fact]
+    public void GivenNullArguments_WhenGenerated_ThenArgumentNullException()
+    {
+        Should.Throw<ArgumentNullException>(() => TemplateExampleGenerator.Generate(null!, new SdtFormatOptions(), CancellationToken.None));
+        Should.Throw<ArgumentNullException>(() => TemplateExampleGenerator.Generate(Template(OptFixtures.MinimalObservation), null!, CancellationToken.None));
+    }
+
+    [Fact]
+    public void GivenACanceledToken_WhenGenerated_ThenOperationCanceledException()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        Should.Throw<OperationCanceledException>(() => TemplateExampleGenerator.Generate(Template(OptFixtures.VitalSigns), ExampleHarness.Options(), cancellation.Token));
+    }
+
+    private static Rm.Composition Generate(string items, int lower = 0) =>
+        ExampleHarness.Generate(ExampleOpt.Template(Entry(items, Terms, lower))).Example();
+
+    /// <summary>The items of the entry's tree as <c>name:value</c>.</summary>
+    private static string[] Items(Rm.Composition example) =>
+        [.. ((ItemTree)((AdminEntry)example.Content![0]).Data!).Items!.Cast<Element>().Select(element => element.Name!.Value + ":" + element.Value switch
+        {
+            DvText text => text.Value,
+            DvBoolean boolean => boolean.Value ? "true" : "false",
+            DvCount count => count.Magnitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => "?",
+        })];
+}
