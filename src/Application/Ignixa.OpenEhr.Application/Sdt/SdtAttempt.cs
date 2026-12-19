@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -11,7 +10,6 @@ using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Templates;
 using Ignixa.OpenEhr.Rm;
 using Ignixa.OpenEhr.Sdt;
-using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Application.Sdt;
 
@@ -107,32 +105,10 @@ internal sealed class SdtAttempt(TemplatePins pins, IFlatFormat flat, IStructure
     public OpenEhrResult<CompositionDocument> Render(
         Composition composition, WebTemplate webTemplate, CompositionOutput output, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(composition);
         ArgumentNullException.ThrowIfNull(webTemplate);
-        ArgumentNullException.ThrowIfNull(output);
-        cancellationToken.ThrowIfCancellationRequested();
-        byte[] content;
-        try
-        {
-            content = output switch
-            {
-                CompositionOutput.CanonicalJson => OpenEhrJson.SerializeToUtf8Bytes(composition),
-                CompositionOutput.CanonicalXml xml => OpenEhrXml.SerializeToUtf8Bytes(composition, xml.Namespace),
-
-                // The written value is the codec's own, bounded by MaxOutputBytes: its UTF-8 is sent as written.
-                CompositionOutput.Flat => JsonMarshal.GetRawUtf8Value(_flat.Write(composition, webTemplate, _options)).ToArray(),
-                CompositionOutput.Structured => JsonMarshal.GetRawUtf8Value(_structured.Write(composition, webTemplate, _options)).ToArray(),
-                _ => throw new ArgumentOutOfRangeException(nameof(output), "There is no representation to render."),
-            };
-        }
-        catch (Exception ex) when (ex is SdtWriteException or OpenEhrXmlException or OpenEhrJsonException)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        return new CompositionDocument(output.MediaType!, content);
+        return CompositionRenderer.Render(composition, webTemplate, output, _flat, _structured, _options, cancellationToken) is { } document
+            ? document
+            : new OpenEhrProblem.NotAcceptable(SdtRefusals.NotRenderable);
     }
 
     private WebTemplate WebTemplateOf(string templateId, CatalogTemplate template)
