@@ -146,7 +146,7 @@ internal sealed partial class AqlSqlCompiler
         cancellationToken.ThrowIfCancellationRequested();
         if (unsupported.Length > 0)
         {
-            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.");
+            throw new AqlNotSupportedException($"Unsupported SQL Server AQL features: {string.Join(", ", unsupported)}.", unsupported[0]);
         }
 
         new AqlSqlShapeBudget(options ?? new SqlServerAqlOptions()).Check(query, cancellationToken);
