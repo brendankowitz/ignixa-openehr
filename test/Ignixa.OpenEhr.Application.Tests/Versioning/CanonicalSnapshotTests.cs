@@ -3,6 +3,7 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Ignixa.OpenEhr.Application.Versioning;
@@ -130,6 +131,38 @@ public sealed class CanonicalSnapshotTests
 
         string error = snapshot.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldHaveSingleItem();
         error.ShouldBe("/name/value: the content cannot be represented in canonical JSON.");
+    }
+
+    [Fact]
+    public void GivenTheWriterStillHoldsTheMemoryItLastGot_WhenTheScratchGrows_ThenTheReplacedArrayIsNoLongerLive()
+    {
+        // Utf8JsonWriter keeps the memory it last got until GetMemory returns its replacement, so a growth step must not
+        // let that memory keep the old array alive next to the new one: at most one scratch array is live at any time.
+        using var buffer = new CanonicalSnapshot.ScratchBufferWriter(int.MaxValue, target: null, scratch: null);
+        Memory<byte> held = buffer.GetMemory(1024 * 1024);
+        WeakReference replaced = WeakReferenceToScratch(buffer);
+        WriteOneByte(buffer, held);
+
+        Memory<byte> grown = buffer.GetMemory(2 * 1024 * 1024);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        replaced.IsAlive.ShouldBeFalse();
+        grown.Length.ShouldBeGreaterThanOrEqualTo(2 * 1024 * 1024);
+        GC.KeepAlive(held);
+    }
+
+    // Outside the test's frame, so no local of the test keeps the scratch array alive.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WeakReferenceToScratch(CanonicalSnapshot.ScratchBufferWriter buffer) => new(buffer.Scratch);
+
+    // Writes and advances as the writer does, with the span it writes through in this frame and not the test's.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void WriteOneByte(IBufferWriter<byte> buffer, Memory<byte> memory)
+    {
+        memory.Span[0] = (byte)'1';
+        buffer.Advance(1);
     }
 
     // What serializing the graph once allocates by itself: the writer writes into one array that is reused, so only the

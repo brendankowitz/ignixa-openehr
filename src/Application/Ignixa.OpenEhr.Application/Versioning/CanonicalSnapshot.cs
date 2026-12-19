@@ -19,11 +19,13 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// one long value is never written out whole. Immutable; a read returns a new graph every time.
 /// </summary>
 /// <remarks>
-/// The JSON is written twice through one reusable scratch span: first only measured, then copied into an array of exactly
-/// its length, which the snapshot owns. No buffer grows or is cloned, so taking a snapshot holds at most the JSON itself
-/// (never more than the ceiling) plus the scratch span, which is the larger of 4 KiB and the writer's largest single request
-/// (one value's worst-case encoding). A refused graph costs only the scratch span. The price is serializing twice; the
-/// readers (<see cref="OpenEhrJson"/>'s and <see cref="JsonDocument"/>'s) need the JSON contiguous, which rules out chunks.
+/// The JSON is written twice through one reusable scratch array: first only measured, then copied into an array of exactly
+/// its length, which the snapshot owns. Neither the JSON nor its copy grows or is cloned, so taking a snapshot holds at most
+/// the JSON itself (never more than the ceiling) plus one scratch array, which is the larger of 4 KiB and the writer's
+/// largest single request (one value's worst-case encoding). A request larger than the scratch array replaces it, and the
+/// old array is unreachable before the new one is allocated (see <see cref="ScratchBufferWriter"/>). A refused graph
+/// costs only the scratch array. The price is serializing twice; the readers (<see cref="OpenEhrJson"/>'s and
+/// <see cref="JsonDocument"/>'s) need the JSON contiguous, which rules out chunks.
 /// </remarks>
 internal sealed class CanonicalSnapshot
 {
@@ -52,7 +54,7 @@ internal sealed class CanonicalSnapshot
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        var measure = new ScratchBufferWriter(maxBytes, target: null, scratch: null);
+        using var measure = new ScratchBufferWriter(maxBytes, target: null, scratch: null);
         try
         {
             Write(measure, content);
@@ -69,7 +71,7 @@ internal sealed class CanonicalSnapshot
         // The same graph writes the same bytes again, now into an array of exactly their length. A graph changed between the
         // passes breaks that, and is the caller's bug: the new ceiling refuses more bytes, and fewer are caught here.
         byte[] utf8 = new byte[measure.Written];
-        var fill = new ScratchBufferWriter(utf8.Length, utf8, measure.Scratch);
+        using var fill = new ScratchBufferWriter(utf8.Length, utf8, measure.Scratch);
         Write(fill, content);
         if (fill.Written != utf8.Length)
         {
@@ -155,7 +157,14 @@ internal sealed class CanonicalSnapshot
     /// the IBufferWriter contract has the writer request a buffer again after every advance, so nothing is pending in the
     /// array it replaces.
     /// </summary>
-    private sealed class ScratchBufferWriter(int maxBytes, byte[]? target, byte[]? scratch) : IBufferWriter<byte>
+    /// <remarks>
+    /// It is also the <see cref="MemoryManager{T}"/> behind every <see cref="Memory{T}"/> it hands out, so that memory
+    /// refers to this writer and not to the array. <see cref="Utf8JsonWriter"/> keeps the memory it last got until
+    /// <see cref="GetMemory"/> returns its replacement; were that memory the array itself, the old array would still be live
+    /// while the larger one is allocated. As it is, the old array is unreachable once dropped, and at most one scratch array
+    /// is live at any time. The memory is never pinned (<see cref="Pin"/> refuses), and disposing it releases nothing.
+    /// </remarks>
+    internal sealed class ScratchBufferWriter(int maxBytes, byte[]? target, byte[]? scratch) : MemoryManager<byte>, IBufferWriter<byte>
     {
         private byte[] _scratch = scratch ?? new byte[4096];
 
@@ -195,13 +204,32 @@ internal sealed class CanonicalSnapshot
         public Memory<byte> GetMemory(int sizeHint = 0)
         {
             Reserve(sizeHint);
-            return _scratch.AsMemory(0, _available);
+            return CreateMemory(_available);
         }
 
-        public Span<byte> GetSpan(int sizeHint = 0)
+        Span<byte> IBufferWriter<byte>.GetSpan(int sizeHint)
         {
             Reserve(sizeHint);
             return _scratch.AsSpan(0, _available);
+        }
+
+        /// <summary>Returns the current scratch array, which every memory this writer handed out refers to.</summary>
+        public override Span<byte> GetSpan() => _scratch;
+
+        /// <inheritdoc/>
+        public override MemoryHandle Pin(int elementIndex = 0) =>
+            throw new NotSupportedException("The canonical JSON writer's scratch memory cannot be pinned.");
+
+        /// <inheritdoc/>
+        public override void Unpin()
+        {
+            // Nothing is ever pinned.
+        }
+
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            // The scratch array is managed memory; there is nothing to release.
         }
 
         private void Reserve(int sizeHint)
@@ -215,7 +243,8 @@ internal sealed class CanonicalSnapshot
                     Pass();
                 }
 
-                // Dropped before the larger one is allocated, so the two are never both held here.
+                // Dropped before the larger one is allocated. The memory the caller still holds refers to this writer, not to
+                // the old array, so the two arrays are never both live.
                 _scratch = [];
                 _scratch = new byte[needed];
             }
