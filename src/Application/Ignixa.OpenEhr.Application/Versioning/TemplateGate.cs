@@ -31,8 +31,9 @@ namespace Ignixa.OpenEhr.Application.Versioning;
 /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerComposition"/>, and all the COMPOSITIONs of one
 /// command (a direct <c>POST</c> or <c>PUT</c>, or a contribution) within one
 /// <see cref="TemplateValidationWorkBudget"/> of
-/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each
-/// <see cref="CheckAsync"/> call and used by it alone. The validator reports a fixed work-limit
+/// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, created by each public
+/// <c>CheckAsync</c> call and used by it alone, or (the internal overload) the caller's, which another check of the same
+/// command shares. The validator reports a fixed work-limit
 /// <c>unsupported-constraint</c> finding when a work charge is denied, replacing any other finding for that COMPOSITION,
 /// so the command is <see cref="OpenEhrProblem.Unprocessable"/> and nothing is committed; the check stops there, and
 /// the remaining versions are not checked (their templates are neither read nor validated). Once the command's budget
@@ -169,7 +170,7 @@ internal sealed partial class TemplateGate
     /// <exception cref="StoredTemplateUnparseableException">
     /// The stored text of a template looked up does not parse: a server fault, never a finding.
     /// </exception>
-    public async Task<TemplateCheck> CheckAsync(
+    public Task<TemplateCheck> CheckAsync(
         TemplatePins pins,
         string systemId,
         IReadOnlyList<VersionPlan> plans,
@@ -177,11 +178,45 @@ internal sealed partial class TemplateGate
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pins);
-        ArgumentNullException.ThrowIfNull(plans);
-        var commandBudget = new TemplateValidationWorkBudget(_maxWorkUnitsPerCommand);
-        TemplateValidationOptions validation = _codeMemberships.TryGet(pins.TenantId, out ICodeReferenceMembership? membership)
+        return CheckAsync(pins, systemId, plans, label, ValidationFor(pins.TenantId), NewCommandBudget(), cancellationToken);
+    }
+
+    /// <summary>
+    /// The validation policy the gate applies to <paramref name="tenantId"/>'s COMPOSITIONs: the per-COMPOSITION work
+    /// bound, value-set references fail-closed, and the tenant's code membership source when it has one. Resolved once
+    /// per call, so a caller that validates the same command itself resolves it once for both.
+    /// </summary>
+    internal TemplateValidationOptions ValidationFor(TenantId tenantId) =>
+        _codeMemberships.TryGet(tenantId, out ICodeReferenceMembership? membership)
             ? _perComposition with { CodeReferenceMembership = membership }
             : _perComposition;
+
+    /// <summary>A fresh budget of <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>, one command's.</summary>
+    internal TemplateValidationWorkBudget NewCommandBudget() => new(_maxWorkUnitsPerCommand);
+
+    /// <summary>
+    /// As the overload that takes the pinned templates, but under the caller's <paramref name="validation"/> policy
+    /// (<see cref="ValidationFor"/>) and spending the caller's <paramref name="commandBudget"/>, which other validation of
+    /// the same command may already have spent: so a command checked in more than one pass stays within one
+    /// <see cref="OpenEhrApplicationOptions.TemplateValidationMaxWorkUnitsPerCommand"/>.
+    /// </summary>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    /// <exception cref="StoredTemplateUnparseableException">
+    /// The stored text of a template looked up does not parse: a server fault, never a finding.
+    /// </exception>
+    internal async Task<TemplateCheck> CheckAsync(
+        TemplatePins pins,
+        string systemId,
+        IReadOnlyList<VersionPlan> plans,
+        Func<int, string>? label,
+        TemplateValidationOptions validation,
+        TemplateValidationWorkBudget commandBudget,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pins);
+        ArgumentNullException.ThrowIfNull(plans);
+        ArgumentNullException.ThrowIfNull(validation);
+        ArgumentNullException.ThrowIfNull(commandBudget);
 
         // Each distinct template id the command names is looked up once, known or not (the pins keep an unknown one too):
         // the catalog caches only known templates, so an unknown one named again would be read from the store again.

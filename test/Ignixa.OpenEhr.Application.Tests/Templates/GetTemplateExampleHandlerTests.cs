@@ -8,6 +8,7 @@ using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Sdt;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Tests.Compositions;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Rm;
@@ -206,6 +207,31 @@ public sealed class GetTemplateExampleHandlerTests
     }
 
     [Fact]
+    public async Task GivenACommandBudgetEachCheckFitsButNotBoth_WhenRequested_ThenInvalidSinceBothChecksShareIt()
+    {
+        string optXml = ExampleOpt.Template(TemplateId);
+        await UploadAsync(optXml);
+        OperationalTemplate source = TemplateCatalog.Parse(optXml);
+        var example = (Composition)TemplateExampleGenerator.Generate(
+            WebTemplateGenerator.Generate(source), _fixture.SdtOptions.Create(_fixture.App.Time.GetUtcNow()), CancellationToken.None).Composition!;
+        VersionPlan plan = VersionPlan.NewComposition(example, AuditInput.Empty).Value;
+        var stamped = (Composition)plan.Data!;
+        stamped.Uid = plan.VersionUid(_fixture.App.SystemIds.GetSystemId(Tenant));
+        int unstampedNeed = WorkNeed(example, source);
+        int stampedNeed = WorkNeed(stamped, source);
+        int shared = unstampedNeed + stampedNeed;
+        shared.ShouldBeGreaterThan(Math.Max(unstampedNeed, stampedNeed));
+
+        _fixture.App.Options.TemplateValidationMaxWorkUnitsPerCommand = shared;
+        OpenEhrResult<TemplateExampleDocument> fits = await QueryAsync(new CompositionOutput.CanonicalJson());
+        _fixture.App.Options.TemplateValidationMaxWorkUnitsPerCommand = shared - 1;
+        OpenEhrResult<TemplateExampleDocument> over = await QueryAsync(new CompositionOutput.CanonicalJson());
+
+        fits.IsSuccess.ShouldBeTrue();
+        over.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe([NotValid]);
+    }
+
+    [Fact]
     public async Task GivenARepresentationTheFormatCannotWrite_WhenRequested_ThenNotAcceptable()
     {
         await UploadAsync(ExampleOpt.Template(TemplateId));
@@ -288,6 +314,29 @@ public sealed class GetTemplateExampleHandlerTests
     }
 
     private Task UploadAsync(string optXml) => UploadAsync(_fixture, optXml);
+
+    /// <summary>The least command budget in which <paramref name="composition"/> validates against <paramref name="source"/> under the gate's policy.</summary>
+    private static int WorkNeed(Composition composition, OperationalTemplate source)
+    {
+        var validation = new TemplateValidationOptions { ValueSetMembershipPolicy = ValueSetMembershipPolicy.RequireProvider };
+        int low = 1;
+        int high = 1_000_000;
+        TemplateValidator.Validate(new TemplateValidationWorkBudget(high), composition, source, validation, CancellationToken.None).ShouldBeEmpty();
+        while (low < high)
+        {
+            int middle = low + ((high - low) / 2);
+            if (TemplateValidator.Validate(new TemplateValidationWorkBudget(middle), composition, source, validation, CancellationToken.None).Count == 0)
+            {
+                high = middle;
+            }
+            else
+            {
+                low = middle + 1;
+            }
+        }
+
+        return low;
+    }
 
     private static async Task UploadAsync(FormattedCompositionFixture fixture, string optXml) =>
         (await fixture.App.UploadTemplate.HandleAsync(new UploadTemplateCommand(Tenant, optXml), CancellationToken.None)).IsSuccess.ShouldBeTrue();
