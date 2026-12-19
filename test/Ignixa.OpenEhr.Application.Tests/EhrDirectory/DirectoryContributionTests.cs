@@ -492,8 +492,10 @@ public sealed class DirectoryContributionTests
 
         result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(competing.Versions[0].Uid.Value);
         await AssertNothingOfTheContributionIsStoredAsync(ehr.EhrId, contributionUid);
-        (await App.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None))
-            .Value.Uid.Value.ShouldBe(competing.Versions[0].Uid.Value);
+        VersionView latest = (await App.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None))
+            .Value;
+        latest.Uid.Value.ShouldBe(competing.Versions[0].Uid.Value);
+        latest.Data.ShouldBeOfType<Composition>().Name!.Value.ShouldBe("Competing");
         (await App.Store.GetVersionsAsync(Tenant, ehr.EhrId, compositionUid, CancellationToken.None)).Select(v => v.Version).ShouldBe([1, 2]);
     }
 

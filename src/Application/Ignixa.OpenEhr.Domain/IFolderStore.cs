@@ -31,9 +31,8 @@ namespace Ignixa.OpenEhr.Domain;
 /// version the store refuses (a stale preceding version, a kind mismatch, a taken versioned object uid, or
 /// <see cref="CommitResult.DirectoryAlreadyExists"/> for the FOLDER itself), in either order, leaves no link, no FOLDER
 /// object or version, no other version and no contribution. A FOLDER version is checked like any other (the preceding
-/// version, the kind, the
-/// commit time), and, like a COMPOSITION, requires a modifiable EHR (<see cref="ContributionWrite.RequiresModifiableEhr"/>).
-/// A contribution holds at most one FOLDER version (<see cref="ContributionWrite"/> refuses more on construction). Stored
+/// version, the kind, the commit time), and, like a COMPOSITION, requires a modifiable EHR
+/// (<see cref="ContributionWrite.RequiresModifiableEhr"/>). A contribution holds at most one FOLDER version (<see cref="ContributionWrite"/> refuses more on construction). Stored
 /// FOLDER content is read back as a <c>FOLDER</c> (the kind decides the type, as for the other kinds).
 /// </para>
 /// <para>

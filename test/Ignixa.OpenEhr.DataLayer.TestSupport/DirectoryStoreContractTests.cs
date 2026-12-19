@@ -243,7 +243,7 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
             ehr.EhrId,
             folderFirst,
             TestWrites.CreateFolderVersion(folderUid, TestRm.At(3)),
-            TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(3), expectedPreceding: TestRm.VersionId(compositionUid, 1)));
+            TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(3), "stale", TestRm.VersionId(compositionUid, 1)));
 
         CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
 
@@ -253,6 +253,12 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
             .Select(v => v.Version).ShouldBe([1, 2]);
+        VersionRecord latest = (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .ShouldNotBeNull();
+        latest.Version.ShouldBe(2);
+        latest.IsDeleted.ShouldBeFalse();
+        latest.TimeCommitted.ShouldBe(TestRm.At(2));
+        latest.Data.ShouldBeOfType<Composition>().Name!.Value.        ShouldBe("Test composition");
     }
 
     [Theory]
@@ -280,6 +286,12 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
             .Select(v => v.Version).ShouldBe([1, 2]);
+        VersionRecord latest = (await stores.VersionedObjects.GetLatestVersionAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .ShouldNotBeNull();
+        latest.Version.ShouldBe(2);
+        latest.IsDeleted.ShouldBeFalse();
+        latest.TimeCommitted.ShouldBe(TestRm.At(2));
+        latest.Data.ShouldBeOfType<Composition>().Name!.Value.ShouldBe("Test composition");
     }
 
     [Theory]
@@ -348,6 +360,7 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         result.ShouldBe(new CommitResult.DirectoryAlreadyExists(ehr.EhrId));
         await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, newFolderUid, existingDirectory: directoryUid);
         (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, newCompositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, newCompositionUid, CancellationToken.None)).ShouldBeEmpty();
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, directoryUid, CancellationToken.None)).Count.ShouldBe(1);
     }
 
