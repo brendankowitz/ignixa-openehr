@@ -44,7 +44,8 @@ public sealed record SdtWarningCount(string Code, int Count)
     /// <summary>
     /// Counts the <see cref="SdtIssueSeverity.Warning"/> issues of <paramref name="issues"/> by code, in the order of
     /// <see cref="Codes"/> and then <see cref="Other"/>, omitting codes with none. At most six counts, each at most the
-    /// number of issues (which a read bounds by its <c>MaxIssues</c>).
+    /// number of issues: one read's are bounded by its <c>MaxIssues</c>, so the warnings of several reads counted together
+    /// (a contribution's payloads) by the sum of theirs.
     /// </summary>
     internal static ImmutableArray<SdtWarningCount> Of(IEnumerable<SdtIssue> issues)
     {

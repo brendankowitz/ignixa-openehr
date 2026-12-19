@@ -13,6 +13,7 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// is rendered in any representation without a codec, and read back with <see cref="GetContributionQuery"/>.
 /// </param>
 /// <param name="Warnings">
-/// The warnings of every payload's read, counted together by code (<see cref="SdtWarningCount"/>); empty when there were none.
+/// The warnings of every payload's read, counted together by code (<see cref="SdtWarningCount"/>), so a count can reach the
+/// sum of the payloads' warning counts rather than one read's issue limit; empty when there were none.
 /// </param>
 public sealed record SdtContributionView(ContributionView Contribution, ImmutableArray<SdtWarningCount> Warnings);
