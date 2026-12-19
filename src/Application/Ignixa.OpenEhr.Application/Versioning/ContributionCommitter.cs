@@ -56,6 +56,7 @@ internal sealed class ContributionCommitter
     private readonly IVersionedObjectStore _versionedObjects;
     private readonly IOpenEhrUnitOfWork _unitOfWork;
     private readonly bool _statesTemplateRevisions;
+    private readonly bool _directorySupported;
     private readonly TimeProvider _timeProvider;
     private readonly string _defaultCommitterName;
 
@@ -76,6 +77,7 @@ internal sealed class ContributionCommitter
         _versionedObjects = versionedObjects;
         _unitOfWork = unitOfWork;
         _statesTemplateRevisions = unitOfWork is IEnforcesTemplateRevisions;
+        _directorySupported = DirectoryCapability.ForWrites(versionedObjects, unitOfWork) is not null;
         _timeProvider = timeProvider;
         _defaultCommitterName = options.DefaultCommitterName;
     }
@@ -314,7 +316,7 @@ internal sealed class ContributionCommitter
             return;
         }
 
-        if (_unitOfWork is not IFolderStore)
+        if (!_directorySupported)
         {
             throw new InvalidOperationException("A FOLDER version was planned for a unit of work that does not store directories.");
         }
@@ -386,7 +388,9 @@ internal sealed class ContributionCommitter
         CommitResult.Committed committed => committed.Contribution,
         CommitResult.VersionConflict conflict => new OpenEhrProblem.VersionConflict(conflict.LatestVersionUid, StaleMessage),
         CommitResult.NotLatest notLatest => new OpenEhrProblem.NotLatest(notLatest.LatestVersionUid, StaleMessage),
-        // The handler's own check normally answers this first (see GetPrecedingAsync); CommitAsync names a deleted directory.
+        // The handler's own check normally answers this first (see GetPrecedingAsync). Unreachable for a contribution's
+        // directory delete: GetPrecedingAsync answers it by kind, so only a composition reaches this arm; CommitAsync names
+        // the kind of a version it finds deleted.
         CommitResult.AlreadyDeleted => new OpenEhrProblem.Invalid([AlreadyDeleted(VersionedObjectKind.Composition)]),
         CommitResult.VersionedObjectNotFound => new OpenEhrProblem.NotFound("A versioned object the contribution changes does not exist in the EHR."),
         CommitResult.VersionedObjectAlreadyExists => new OpenEhrProblem.AlreadyExists("A versioned object the contribution creates already exists."),
@@ -451,9 +455,9 @@ internal sealed class ContributionCommitter
         VersionRecord? latest = await _versionedObjects.GetLatestVersionAsync(tenantId, ehr.EhrId, target, cancellationToken);
         if (latest is { Kind: VersionedObjectKind.Folder } && plan.KindSource == VersionKindSource.Preceding)
         {
-            // Only reachable through a unit of work without the directory capability over a store holding a directory:
-            // the handler's capability check could not see this FOLDER version, since its content did not name it.
-            if (_unitOfWork is not IFolderStore)
+            // Only reachable through a storage without the directory capability (as the handler's check judges it) that
+            // holds a directory: the handler could not see this FOLDER version, since its content did not name it.
+            if (!_directorySupported)
             {
                 return new OpenEhrProblem.NotSupported(DirectoryCapability.NotSupported);
             }

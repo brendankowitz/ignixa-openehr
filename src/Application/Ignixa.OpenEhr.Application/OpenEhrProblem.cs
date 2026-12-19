@@ -218,7 +218,7 @@ namespace Ignixa.OpenEhr.Application;
 /// store instead; each error prefixed with its <c>versions[i]</c>, but a fixed finding at <c>/</c> about the command's
 /// limits): 422, which the Api answers 400 on this route (<c>UnprocessableAsBadRequest</c>, as for <c>POST /ehr</c>).
 /// <see cref="NotSupported"/> (a FOLDER version, and the storage does not implement <c>IFolderStore</c>): 501, after
-/// planning and before anything is read, with the DIRECTORY routes' text. Only a plan without errors whose COMPOSITIONs
+/// planning and before the template check (nothing is read), with the DIRECTORY routes' text. Only a plan without errors whose COMPOSITIONs
 /// conform reaches the store-dependent
 /// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.

@@ -56,10 +56,10 @@ public static class CnfFixtures
         OpenEhrJson.Deserialize<Folder>(File.ReadAllBytes(Path.Combine([Root, "directory", .. (name + ".json").Split('/')])));
 
     /// <summary>
-    /// Returns a CNF FOLDER contribution (<c>contributions/valid/minimal/{name}.json</c>) as the Api's contribution parser
-    /// hands it to the handler: the contribution audit and, per version, its <c>data</c>, <c>preceding_version_uid</c>,
-    /// <c>commit_audit</c> and <c>lifecycle_state</c>, each attribute deserialised on its own as the RM type the parser
-    /// reads it as, and nothing else interpreted (the server-assigned parts are absent from these fixtures).
+    /// Returns a CNF FOLDER contribution (<c>contributions/valid/minimal/{name}.json</c>) as the handler is given it: the
+    /// contribution audit and, per version, its <c>data</c>, <c>preceding_version_uid</c>, <c>commit_audit</c> and
+    /// <c>lifecycle_state</c>, each attribute read with <see cref="OpenEhrJson"/> at its static type, as
+    /// <c>ContributionRequest</c> does, and nothing else interpreted (the server-assigned parts are absent from these fixtures).
     /// </summary>
     public static (AuditInput Audit, ContributionVersionInput[] Versions) FolderContribution(string name)
     {

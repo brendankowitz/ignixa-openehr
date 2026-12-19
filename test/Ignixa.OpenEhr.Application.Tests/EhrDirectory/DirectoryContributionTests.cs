@@ -10,6 +10,7 @@ using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.TestSupport;
 using Ignixa.OpenEhr.Domain;
+using Ignixa.OpenEhr.Domain.Storage;
 using Ignixa.OpenEhr.Rm;
 
 namespace Ignixa.OpenEhr.Application.Tests.EhrDirectory;
@@ -416,6 +417,46 @@ public sealed class DirectoryContributionTests
     }
 
     [Fact]
+    public async Task GivenAFolderCreateAndACompositionNamingAnUnknownTemplate_WhenTheStorageLacksTheDirectoryCapability_ThenNotSupportedBeforeTheTemplateCheck()
+    {
+        EhrView ehr = await App.CreateEhrAsync(Tenant);
+        Composition composition = OpenEhrTestRm.Composition();
+        composition.ArchetypeDetails!.TemplateId = new TemplateId { Value = "not-provisioned" };
+        int commits = App.UnitOfWork.Commits.Count;
+
+        // Had the template been checked first, its 422 would be the answer.
+        (await CommitThroughAppAsync(
+            ehr.EhrId,
+            Version(OpenEhrTestRm.Folder(), null, OpenEhrTerms.Creation),
+            Version(composition, null, OpenEhrTerms.Creation))).Problem.ShouldBe(new OpenEhrProblem.NotSupported(NotSupported));
+
+        App.UnitOfWork.Commits.Count.ShouldBe(commits);
+    }
+
+    [Fact]
+    public async Task GivenAUnitOfWorkWithTheDirectoryCapabilityOverAVersionedObjectStoreWithoutIt_WhenAContributionCarriesAFolder_ThenNotSupportedAndNothingIsCommitted()
+    {
+        // The handler and the committer judge the capability alike: a unit of work that stores directories is not enough.
+        (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();
+        var handler = new CommitContributionHandler(
+            App.Store, new VersionedObjectsOnly(App.Store), App.Store, _directory.UnitOfWork, App.SystemIds, App.Options, App.Time,
+            App.Templates, App.CodeMemberships, _directory.Guardrails);
+        int commits = _directory.UnitOfWork.Commits.Count;
+        var expected = new OpenEhrProblem.NotSupported(NotSupported);
+
+        // A FOLDER the content names is refused by the handler; a dataless delete only the committer can see is refused alike.
+        (await handler.HandleAsync(
+            new CommitContributionCommand(Tenant, ehr.EhrId, [Version(OpenEhrTestRm.Folder(), directory.Uid, OpenEhrTerms.Modification)], AuditInput.Empty),
+            CancellationToken.None)).Problem.ShouldBe(expected);
+        (await handler.HandleAsync(
+            new CommitContributionCommand(Tenant, ehr.EhrId, [Version(null, directory.Uid, OpenEhrTerms.Deleted)], AuditInput.Empty),
+            CancellationToken.None)).Problem.ShouldBe(expected);
+
+        _directory.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await _directory.GetAsync(ehr.EhrId)).Value.IsDeleted.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task GivenAnEhrThatIsNotModifiable_WhenAContributionCreatesItsDirectory_ThenNotModifiable()
     {
         EhrView ehr = await _directory.CreateEhrAsync(OpenEhrTestRm.EhrStatus(isModifiable: false));
@@ -433,4 +474,24 @@ public sealed class DirectoryContributionTests
 
     private Task<OpenEhrResult<ContributionView>> CommitThroughAppAsync(Guid ehrId, params ContributionVersionInput[] versions) =>
         App.CommitContribution.HandleAsync(new CommitContributionCommand(Tenant, ehrId, versions, AuditInput.Empty), CancellationToken.None);
+
+    // Reads through another store but is not itself an IFolderStore, as a decorator over a directory-capable store would be.
+    private sealed class VersionedObjectsOnly(IVersionedObjectStore inner) : IVersionedObjectStore
+    {
+        public Task<VersionedObjectRecord?> GetVersionedObjectAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetVersionedObjectAsync(tenantId, ehrId, uid, cancellationToken);
+
+        public Task<VersionRecord?> GetLatestVersionAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetLatestVersionAsync(tenantId, ehrId, uid, cancellationToken);
+
+        public Task<VersionRecord?> GetVersionAsync(TenantId tenantId, Guid ehrId, ObjectVersionId versionUid, CancellationToken cancellationToken) =>
+            inner.GetVersionAsync(tenantId, ehrId, versionUid, cancellationToken);
+
+        public Task<VersionRecord?> GetVersionAtTimeAsync(
+            TenantId tenantId, Guid ehrId, Guid uid, DateTimeOffset time, CancellationToken cancellationToken) =>
+            inner.GetVersionAtTimeAsync(tenantId, ehrId, uid, time, cancellationToken);
+
+        public Task<IReadOnlyList<VersionRecord>> GetVersionsAsync(TenantId tenantId, Guid ehrId, Guid uid, CancellationToken cancellationToken) =>
+            inner.GetVersionsAsync(tenantId, ehrId, uid, cancellationToken);
+    }
 }
