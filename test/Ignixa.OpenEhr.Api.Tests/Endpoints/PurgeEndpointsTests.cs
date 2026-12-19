@@ -151,6 +151,20 @@ public sealed class PurgeEndpointsTests
     }
 
     [Fact]
+    public async Task GivenANameOnlyLocalDemoAdmin_WhenDeletingAll_Then403WithoutAllowOrDispatch()
+    {
+        ConcurrentQueue<object> requests = new();
+        await using OpenEhrFactory factory = Record(OpenEhrFactory.LocalDemo(), requests);
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.DeleteAsync($"{AdminPath}/all");
+
+        await response.ShouldBeOpenEhrErrorAsync(403);
+        response.Content.Headers.Contains("Allow").ShouldBeFalse();
+        Purges(requests).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task GivenAReadableEhrAndATestKey_WhenPurgedAndRepeated_Then204AndTheEhrIsNoLongerReadable()
     {
         await using OpenEhrFactory factory = WithKey(OpenEhrFactory.SingleTenantJwt());
