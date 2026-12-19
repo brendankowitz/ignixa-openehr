@@ -42,14 +42,13 @@ internal sealed partial class AqlSqlCompiler
             _cancellationToken.ThrowIfCancellationRequested();
             bool independent = ContainsNot(operand);
             LoweringState nested = state with { Leaf = independent ? null : scope, Trace = new OperandTrace() };
+            string text = Condition(ref nested, operand);
             if (independent)
             {
-                string text = Condition(ref nested, operand);
                 negated.Add((text, nested.Trace));
             }
             else
             {
-                string text = Positive(ref nested, operand);
                 positive.Add((text, nested.Trace));
                 scope = nested.Leaf!;
             }
@@ -111,24 +110,12 @@ internal sealed partial class AqlSqlCompiler
         return [.. components.Select(c => (c.Aliases, c.Texts))];
     }
 
-    /// <summary>A condition without NOT, as one test over the current scope: AND and OR of leaf tests.</summary>
-    private string Positive(ref LoweringState state, AqlCondition condition)
-    {
-        _cancellationToken.ThrowIfCancellationRequested();
-        return condition switch
-        {
-            AqlAnd and => "(" + string.Join(" AND ", Conditions(ref state, and.Operands, positive: true)) + ")",
-            AqlOr or => "(" + string.Join(" OR ", Conditions(ref state, or.Operands, positive: true)) + ")",
-            _ => LeafTest(ref state, condition),
-        };
-    }
-
-    private List<string> Conditions(ref LoweringState state, ImmutableArray<AqlCondition> operands, bool positive)
+    private List<string> Conditions(ref LoweringState state, ImmutableArray<AqlCondition> operands)
     {
         List<string> parts = [];
         foreach (AqlCondition operand in operands)
         {
-            parts.Add(positive ? Positive(ref state, operand) : Condition(ref state, operand));
+            parts.Add(Condition(ref state, operand));
         }
 
         return parts;

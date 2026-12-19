@@ -132,6 +132,8 @@ internal sealed partial class AqlSqlCompiler
         _now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond));
         _ehr = ehr;
         _status = status;
+        _conditions = new ConditionVisitor(this);
+        _functionOperands = new FunctionOperandVisitor(this);
     }
 
     /// <summary>
@@ -1222,23 +1224,6 @@ internal sealed partial class AqlSqlCompiler
         }
     }
 
-    /// <summary>
-    /// Compiles one WHERE leaf as "some occurrence satisfies the test". The chains it joins beyond the projected ones
-    /// live in a correlated <c>EXISTS</c>, over a single dummy row so an absent chain still yields one null row to
-    /// test, and never add rows to the result.
-    /// </summary>
-    private string Leaf(ref LoweringState state, AqlCondition condition)
-    {
-        LoweringState nested = state with { Leaf = new LeafScope(), Trace = new OperandTrace() };
-        string text = LeafTest(ref nested, condition);
-        state = nested with
-        {
-            Leaf = state.Leaf,
-            Trace = state.Trace.Claim(nested.Trace.Keys),
-        };
-        return Witnessed(ref state, nested.Leaf!, nested.Trace.Aliases, text);
-    }
-
     private string Witnessed(ref LoweringState state, LeafScope scope, IReadOnlySet<string> aliases, string text)
     {
         List<string> joins = [];
@@ -1323,25 +1308,10 @@ internal sealed partial class AqlSqlCompiler
     private string Condition(ref LoweringState state, AqlCondition condition)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        return condition switch
-        {
-            AqlAnd and => Conjunction(ref state, and),
-            AqlOr or => "(" + string.Join(" OR ", Conditions(ref state, or.Operands, positive: false)) + ")",
-            AqlNot not => "(NOT " + Condition(ref state, not.Operand) + ")",
-            _ => Leaf(ref state, condition),
-        };
+        Lowered<string> lowered = condition.Accept(_conditions, state);
+        state = lowered.State;
+        return lowered.Result;
     }
-
-    /// <summary>The unwrapped test of one leaf condition, over whatever scope is current.</summary>
-    private string LeafTest(ref LoweringState state, AqlCondition condition) => condition switch
-    {
-        AqlExists exists => Exists(ref state, exists.Path),
-        AqlComparison comparison => Comparison(ref state, comparison.Left, comparison.Operator, Operand(comparison.Right)),
-        AqlLike like => Like(ref state, like),
-        AqlMatches matches => Matches(ref state, matches),
-        AqlFunctionComparison comparison => FunctionComparison(ref state, comparison),
-        _ => throw new AqlNotSupportedException($"The condition {condition} is not supported."),
-    };
 
     private string Matches(ref LoweringState state, AqlMatches matches)
     {
@@ -1477,43 +1447,34 @@ internal sealed partial class AqlSqlCompiler
 
         // Each non-aggregate column in order: a selected path's index, or a literal's bound parameter.
         var outputs = new List<(int Path, string? Literal)>();
+        var visitor = new ProjectionVisitor(this);
         for (int i = 0; i < columns.Length; i++)
         {
             _cancellationToken.ThrowIfCancellationRequested();
             AqlColumn column = columns[i];
             string name = column.Alias ?? "#" + i.ToString(CultureInfo.InvariantCulture);
-            switch (column.Expression)
+            Lowered<Selection> lowered = ((AqlNode)column.Expression).Accept(visitor, state);
+            state = lowered.State;
+            Selection selection = lowered.Result;
+            resultColumns.Add(new AqlResultColumn(name, selection.Path));
+            projections.Add(selection.Projection);
+            if (selection.Reference is { } reference)
             {
-                case AqlAggregate function:
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(Aggregate(ref state, function, select));
-                    break;
-                case AqlLiteral literal:
-                    string parameter = LiteralColumn(ref state, literal);
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Literal, string.Empty));
-                    if (aggregate)
-                    {
-                        select.Add($"{parameter} AS l{outputs.Count.ToString(CultureInfo.InvariantCulture)}");
-                    }
+                outputs.Add((selectedPaths.Count, null));
+                selectedPaths.Add((selection.Key ?? "#fn" + i.ToString(CultureInfo.InvariantCulture), reference));
+            }
+            else if (selection.Literal is { } parameter)
+            {
+                if (aggregate)
+                {
+                    select.Add($"{parameter} AS l{outputs.Count.ToString(CultureInfo.InvariantCulture)}");
+                }
 
-                    outputs.Add((-1, parameter));
-                    break;
-                case AqlFunctionCall call:
-                    ValueRef result = FunctionColumn(ref state, call);
-                    resultColumns.Add(new AqlResultColumn(name, null));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
-                    outputs.Add((selectedPaths.Count, null));
-                    selectedPaths.Add(("#fn" + i.ToString(CultureInfo.InvariantCulture), result));
-                    break;
-                default:
-                    var path = (AqlIdentifiedPath)column.Expression;
-                    ValueRef reference = Projected(ref state, path);
-                    resultColumns.Add(new AqlResultColumn(name, path.Path is null ? null : "/" + path.Path));
-                    projections.Add(new AqlProjection(AqlProjectionKind.Scalar, string.Empty));
-                    outputs.Add((selectedPaths.Count, null));
-                    selectedPaths.Add((PathKey(path), reference));
-                    break;
+                outputs.Add((-1, parameter));
+            }
+            else
+            {
+                select.AddRange(selection.Fragments);
             }
         }
 
@@ -1705,20 +1666,6 @@ internal sealed partial class AqlSqlCompiler
 
     private static string Paging(ref LoweringState state, long skip, long take) =>
         $"OFFSET {AddParameter(ref state, SqlDbType.BigInt, skip)} ROWS FETCH NEXT {AddParameter(ref state, SqlDbType.BigInt, take)} ROWS ONLY";
-
-    /// <summary>
-    /// Binds a SELECT literal as a typed parameter; a string is returned exactly as written, whatever it looks like,
-    /// and a real must be exact in <c>decimal(38,18)</c>, as it would be to compare.
-    /// </summary>
-    private string LiteralColumn(ref LoweringState state, AqlLiteral literal) => literal switch
-    {
-        AqlStringLiteral text => Text(ref state, text.Value),
-        AqlIntegerLiteral integer => AddParameter(ref state, SqlDbType.BigInt, (long)integer.Value),
-        AqlRealLiteral real => Decimal(ref state, ((AqlScalar.NumberValue)AqlScalar.FromLiteral(real)).Value),
-        AqlBooleanLiteral boolean => Bit(ref state, boolean.Value),
-        AqlNullLiteral => AddParameter(ref state, SqlDbType.NVarChar, DBNull.Value),
-        _ => throw new AqlNotSupportedException($"The literal {literal} cannot be selected."),
-    };
 
     private static CompiledAqlQuery Finish(
         LoweringState state, string sql, List<AqlResultColumn> columns, List<AqlProjection> projections, bool isAggregate) =>

@@ -129,12 +129,7 @@ internal sealed partial class AqlSqlCompiler
         }
 
         Typed l = Call(ref state, call);
-        Typed r = right switch
-        {
-            AqlFunctionCall rightCall => Call(ref state, rightCall),
-            AqlIdentifiedPath rightPath => new Typed(As(Projected(ref state, rightPath), l.Type), l.Type),
-            _ => Value(ref state, right, AqlFunctionCall.NameOf(call.Function) + " comparison"),
-        };
+        Typed r = FunctionOperand(ref state, right, l.Type, AqlFunctionCall.NameOf(call.Function) + " comparison");
         if (r.Type != l.Type)
         {
             throw new AqlNotSupportedException(
@@ -245,12 +240,7 @@ internal sealed partial class AqlSqlCompiler
     private string Argument(ref LoweringState state, AqlFunctionCall call, int index, FunctionType expected)
     {
         AqlOperand argument = call.Arguments[index];
-        Typed typed = argument switch
-        {
-            AqlIdentifiedPath path => new(As(Projected(ref state, path), expected), expected),
-            AqlFunctionCall nested => Call(ref state, nested),
-            _ => Value(ref state, argument, AqlFunctionCall.NameOf(call.Function)),
-        };
+        Typed typed = FunctionOperand(ref state, argument, expected, AqlFunctionCall.NameOf(call.Function));
         if (typed.Type != expected)
         {
             throw new AqlNotSupportedException(
@@ -260,34 +250,65 @@ internal sealed partial class AqlSqlCompiler
         return typed.Sql;
     }
 
-    /// <summary>A literal or parameter as a bound value of its own type; NULL and date-time parameters have no function type.</summary>
-    private Typed Value(ref LoweringState state, AqlOperand operand, string where)
+    private Typed FunctionOperand(ref LoweringState state, AqlOperand operand, FunctionType expected, string where)
     {
-        if (operand is AqlNullLiteral)
+        Lowered<Typed> lowered = operand.Accept(_functionOperands, new FunctionContext(state, expected, where));
+        state = lowered.State;
+        return lowered.Result;
+    }
+
+    private readonly record struct FunctionContext(LoweringState State, FunctionType Expected, string Where);
+
+    private sealed class FunctionOperandVisitor(AqlSqlCompiler compiler) : SqlVisitor<FunctionContext, Typed>
+    {
+        public override Lowered<Typed> VisitIdentifiedPath(AqlIdentifiedPath node, FunctionContext context)
         {
-            throw new AqlNotSupportedException($"NULL is not a {where} argument: a function of NULL has no value to return.");
+            LoweringState state = context.State;
+            ValueRef path = compiler.Projected(ref state, node);
+            return new(new Typed(As(path, context.Expected), context.Expected), state);
         }
 
-        if (operand is AqlStringLiteral text)
+        public override Lowered<Typed> VisitFunctionCall(AqlFunctionCall node, FunctionContext context)
         {
-            // A string literal is text as written, even when it looks like a date.
-            return new(Text(ref state, text.Value), FunctionType.Text);
+            LoweringState state = context.State;
+            return new(compiler.Call(ref state, node), state);
         }
 
-        AqlScalar scalar = operand switch
+        public override Lowered<Typed> VisitNullLiteral(AqlNullLiteral node, FunctionContext context) =>
+            throw new AqlNotSupportedException($"NULL is not a {context.Where} argument: a function of NULL has no value to return.");
+
+        // A string literal is text as written, even when it looks like a date.
+        public override Lowered<Typed> VisitStringLiteral(AqlStringLiteral node, FunctionContext context)
         {
-            AqlLiteral literal => AqlScalar.FromLiteral(literal),
-            AqlParameter parameter => AqlScalar.FromParameter(parameter.Name, _arguments),
-            _ => throw new AqlNotSupportedException($"The operand {operand} is not supported."),
-        };
-        return scalar switch
+            LoweringState state = context.State;
+            return new(new Typed(Text(ref state, node.Value), FunctionType.Text), state);
+        }
+
+        public override Lowered<Typed> VisitParameter(AqlParameter node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromParameter(node.Name, compiler._arguments), context);
+
+        public override Lowered<Typed> VisitIntegerLiteral(AqlIntegerLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        public override Lowered<Typed> VisitRealLiteral(AqlRealLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        public override Lowered<Typed> VisitBooleanLiteral(AqlBooleanLiteral node, FunctionContext context) =>
+            BindValue(node, AqlScalar.FromLiteral(node), context);
+
+        private static Lowered<Typed> BindValue(AqlOperand operand, AqlScalar scalar, FunctionContext context)
         {
-            AqlScalar.TextValue value => new(Text(ref state, value.Value), FunctionType.Text),
-            AqlScalar.NumberValue number => new(Decimal(ref state, number.Value), FunctionType.Number),
-            AqlScalar.BooleanValue boolean => new(Bit(ref state, boolean.Value), FunctionType.Boolean),
-            _ => throw new AqlNotSupportedException(
-                $"{operand} is a date-time; {where} takes text or numbers. Compare a date-time path with it directly instead."),
-        };
+            LoweringState state = context.State;
+            Typed result = scalar switch
+            {
+                AqlScalar.TextValue value => new(Text(ref state, value.Value), FunctionType.Text),
+                AqlScalar.NumberValue number => new(Decimal(ref state, number.Value), FunctionType.Number),
+                AqlScalar.BooleanValue boolean => new(Bit(ref state, boolean.Value), FunctionType.Boolean),
+                _ => throw new AqlNotSupportedException(
+                    $"{operand} is a date-time; {context.Where} takes text or numbers. Compare a date-time path with it directly instead."),
+            };
+            return new(result, state);
+        }
     }
 
     /// <summary>A stored scalar read as <paramref name="type"/>: NULL when it is missing or has another JSON type.</summary>

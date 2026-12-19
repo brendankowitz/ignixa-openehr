@@ -15,6 +15,37 @@ namespace Ignixa.OpenEhr.DataLayer.SqlServer.Tests;
 public sealed class AqlSqlCompilerParityTests
 {
     [Fact]
+    public void GivenLiteralsAroundAggregates_WhenCompiling_ThenLiteralOrdinalsSkipAggregateColumns()
+    {
+        CompiledAqlQuery result = Build(Parse("SELECT 'a', COUNT(*), 2 FROM EHR e"), 7);
+
+        result.Sql.ShouldStartWith("SELECT @p1 AS l0, COUNT_BIG(*), @p2 AS l1 FROM ");
+        result.Parameters.Select(p => p.Value).ShouldBe([7, "a", 2L]);
+    }
+
+    [Fact]
+    public void GivenPositiveAndInsideOr_WhenReusingRepeatedSteps_ThenAllTestsShareOneWitness()
+    {
+        string statement = EhrScopedAqlCases.Get("correlated AND").Scoped
+            + $" AND ({EhrScopedAqlCases.Systolic} < 150 OR ({EhrScopedAqlCases.Systolic} < 160 AND {EhrScopedAqlCases.Diastolic} < 90))";
+
+        CompiledAqlQuery result = Build(Parse(statement), 7);
+
+        result.Sql.Split("EXISTS (SELECT 1 FROM (SELECT 1 AS o) AS g", StringSplitOptions.None).Length.ShouldBe(2);
+        result.Parameters.Where(p => p.SqlDbType == SqlDbType.Decimal).Select(p => p.ParameterName)
+            .ShouldBe(["@p14", "@p18", "@p19", "@p20", "@p21"]);
+    }
+
+    [Fact]
+    public void GivenInvalidSelectAndWhereOperands_WhenCompiling_ThenWhereComparisonRefusesFirst()
+    {
+        AqlQuery query = Parse("SELECT LENGTH($missing) FROM EHR e WHERE LENGTH('a') = NULL");
+
+        Should.Throw<AqlNotSupportedException>(() => Build(query, 7)).Message
+            .ShouldBe("NULL is not a LENGTH comparison argument: a function of NULL has no value to return.");
+    }
+
+    [Fact]
     public void GivenJsonArgument_WhenNextLookupDisposesItsDocument_ThenLoweringUsesTheCapturedValue()
     {
         using var document = JsonDocument.Parse("\"alpha\"");
