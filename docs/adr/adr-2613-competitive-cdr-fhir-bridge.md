@@ -110,7 +110,7 @@ and each closes with integrated acceptance at the main head.
      `Accept: application/openehr.wt+json`.
    - The FLAT and STRUCTURED composition formats, for both reading and writing, on the composition
      and contribution endpoints. They follow the openEHR SDT specification and ITS-REST media
-     types and `format` handling.
+     types and header-only negotiation, as clarified in the C-API@2 erratum below.
 2. **Canonical XML** for every RM type the API accepts or returns. The XSDs come from the openEHR
    ITS-XML release. RAW_XML and TDD are not part of M1.
 3. **Template lifecycle.**
@@ -304,7 +304,7 @@ and each closes with integrated acceptance at the main head.
 
   InMemory implements every port. SQL Server implements them through migrations 0005 onward.
 - **Api/Web** gain:
-  - the media types and `format` negotiation;
+  - the media types and header-only negotiation;
   - the definition/query, directory and admin routes;
   - the FHIR facade routes under `/tenant/{id}/fhir/`;
   - SMART/OIDC authentication and the audit middleware.
@@ -349,7 +349,20 @@ the coordinator.
 - Media types: `application/openehr.wt+json`, `application/openehr.wt.flat+json` and
   `application/openehr.wt.structured+json`, plus `application/xml` for canonical XML. The exact
   strings come from ITS-REST and are verified at implementation.
-- The `format` query parameter, which the spec gives precedence over the Content-Type.
+- **Erratum (2026-12-19, M1-F30).** ITS-REST 1.1.0 negotiates formats by header only:
+  `Content-Type` selects the request format (unsupported: `415 Unsupported Media Type`),
+  and `Accept` selects the response format (unfulfillable: `406 Not Acceptable`).
+  There is no `format` query parameter or query precedence on the ITS-REST routes.
+  See [ITS-REST 1.1.0, Simplified Formats](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#tag/Resources/Data-representation/Simplified-Formats)
+  and [Create COMPOSITION](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/ehr.html#tag/COMPOSITION/operation/composition_create).
+  The CNF `format=FLAT` requests target the EHRbase ECIS URL (NE-015), not ITS-REST.
+  We do not expose that compatibility route or accept an ECIS `templateId` query parameter
+  for composition writes.
+- For a simplified COMPOSITION write whose payload cannot carry the template ID,
+  [ITS-REST 1.1.0 specifies `openehr-template-id`](https://specifications.openehr.org/releases/ITS-REST/Release-1.1.0/overview.html#tag/Requests_and_responses/HTTP-headers/openehr-template-id)
+  as the canonical request header. For compatibility, accept `openEHR-TEMPLATE_ID` as
+  a deprecated alias. Require exactly one value across both names; duplicates (including
+  supplying both names) return a fixed `400 Bad Request`.
 
 **M2 and M3 contracts** (C-BRIDGE@1 for the outbox and reverse sync, C-FACADE@1, C-TERM@1,
 C-AUTHZ@1, C-AUDIT@1) are designed in a short addendum before their wave, once M1's shapes have
@@ -368,7 +381,11 @@ Every check is observed at the integrated main head of its milestone.
    - Every CNF valid canonical composition converts canonical → FLAT → canonical and
      canonical → STRUCTURED → canonical with semantic equality.
    - The oracle FLAT/STRUCTURED fixtures parse to the same canonical composition.
-   - A FLAT/STRUCTURED POST, GET and PUT works end to end through the API.
+   - FLAT/STRUCTURED POST, GET and PUT work end to end through the ITS-REST API using
+     `Content-Type` and `Accept` as applicable. Unsupported request media types return `415`;
+     unfulfillable response media types return `406`. When a template ID header is required,
+     a single canonical header or deprecated alias works; missing or duplicate values return
+     a fixed `400`. No ECIS query parameter is needed.
 3. **Canonical XML.**
    - Every CNF XML fixture parses and validates against the ITS-XML XSDs.
    - JSON ↔ XML round-trips are semantically equal.
