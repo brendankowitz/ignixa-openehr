@@ -3,7 +3,6 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
-using System.Collections.Immutable;
 using Ignixa.OpenEhr.Aql.Ast;
 using Ignixa.OpenEhr.Aql.Parsing;
 
@@ -16,15 +15,19 @@ public static class AqlParser
     public const int MaxQueryLength = 65_536;
 
     /// <summary>
-    /// Deepest accepted nesting, applied separately to parentheses, NOT, and CONTAINS combined, and to predicates
-    /// nested in predicate paths. AND/OR chains and path, column, and list lengths are flat and not depth-limited.
+    /// Deepest accepted nesting. Each of these counters is separate, starts at zero and is capped at this value:
+    /// the FROM containment tree (parentheses and CONTAINS); a WHERE condition (parentheses, NOT and function calls,
+    /// including those in MATCHES); the function calls of one SELECT column; and predicates nested in predicate
+    /// paths, counted from each identified path (a FROM class predicate is its first level). Different counters do
+    /// not add up. AND/OR chains and path, column, and list lengths are flat and not depth-limited.
     /// </summary>
     public const int MaxNestingDepth = 32;
 
     /// <summary>
     /// Parses <paramref name="text"/>. Never throws for malformed input: the first syntax, unsupported-construct,
     /// or limit problem is returned as the only issue; a query that parses is then checked semantically and every
-    /// semantic issue is returned. Thread-safe.
+    /// semantic issue is returned. A failure inside the parser that no input should be able to cause is a defect and
+    /// surfaces as <see cref="InvalidOperationException"/>, not as an issue about the text. Thread-safe.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
     public static AqlParseResult Parse(string text)
@@ -32,25 +35,12 @@ public static class AqlParser
         ArgumentNullException.ThrowIfNull(text);
         if (text.Length > MaxQueryLength)
         {
-            return Failed(new AqlIssue(
+            return new AqlParseResult(null, [new AqlIssue(
                 AqlIssueKind.LimitExceeded,
                 $"The query is {text.Length} characters long; the maximum is {MaxQueryLength}.",
-                new AqlPosition(1, 1)));
+                new AqlPosition(1, 1))]);
         }
 
-        AqlQuery query;
-        try
-        {
-            query = new AqlQueryParser(text).ParseQuery();
-        }
-        catch (ParseAbortedException aborted)
-        {
-            return Failed(aborted.Issue);
-        }
-
-        ImmutableArray<AqlIssue> issues = AqlSemantics.Check(query);
-        return issues.IsEmpty ? new AqlParseResult(query, issues) : new AqlParseResult(null, issues);
+        return AqlGrammar.Parse(text);
     }
-
-    private static AqlParseResult Failed(AqlIssue issue) => new AqlParseResult(null, [issue]);
 }

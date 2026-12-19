@@ -51,6 +51,8 @@ section is read only when the provider is `SqlServer`.
 | `SqlServer:ApplySchemaOnStartup` | `false` | `true` applies pending schema migrations before the host serves requests; `false` leaves the schema to an out-of-band deployment. Only `true` or `false`, in any case. |
 | `SqlServer:Aql:*` | | The AQL executor's limits; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
 
+Eligible population AQL counts use the numeric path index only when `READ_COMMITTED_SNAPSHOT` is on. Azure SQL Database enables it by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. The server does not change this setting: when it is off, population queries use the JSON evaluator.
+
 ## Application
 
 `OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Startup fails on an unknown key,
@@ -79,15 +81,34 @@ The template catalog caches each tenant's parsed templates by template id. A sto
 never goes stale; an unknown id is not cached, so a template uploaded later is found. An upload hands its parsed template
 to the catalog.
 
+### Application guardrails and template reupload
+
+These settings are under `OpenEhr:Application`. Omit a setting to keep its default. Each subsection rejects unknown
+keys and non-empty scalar values, and each setting must be a scalar with no child keys. Integer values must be positive
+32-bit integers. `Reupload` accepts either policy name, case-insensitively.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `AqlGuardrails:DefaultFetch` | unset | Fetch to apply to an ad-hoc or stored query when the request has no `fetch` and the query has no `LIMIT`. |
+| `AqlGuardrails:MaxFetch` | unset | Largest explicit `fetch` a query request may ask for. |
+| `AqlGuardrails:MaxLimit` | unset | Largest `LIMIT` a query may specify. |
+| `TemplateUpload:Reupload` | `ReplaceUnreferenced` | Identical reuploads succeed without changes; different content can replace a template only if it is unreferenced, not needed by FHIR Connect bootstrap, and storage supports replacement. `Reject` refuses all reuploads of an existing id. |
+| `DirectoryGuardrails:MaxDepth` | 32 | Maximum DIRECTORY nesting depth; the root folder is depth 1. |
+| `DirectoryGuardrails:MaxItemsPerFolder` | 1000 | Maximum item references in any one DIRECTORY folder. |
+| `DirectoryGuardrails:MaxFolders` | 1000 | Maximum total folders in one DIRECTORY, including the root. |
+
+When both `AqlGuardrails:DefaultFetch` and `AqlGuardrails:MaxFetch` are set, `DefaultFetch` must not exceed `MaxFetch`;
+otherwise the host fails to start. An unset AQL guardrail imposes no application limit of its own.
+
 ## Api
 
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `Api:MaxTemplateUploadBytes` | 16777216 (16 MiB) | 1 to 209,715,200 | Largest template upload; over it, 413. Keep it below `Kestrel:Limits:MaxRequestBodySize`, so the template-specific 413 applies. |
 | `Api:MaxContributionVersions` | 500 | 1 to 10,000 | Most versions in one contribution; over it, 400. |
-| `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Largest canonical JSON request body (EHR_STATUS, COMPOSITION, contribution, AQL `POST`), or the server's request body limit if that is lower; over it, 413. |
+| `Api:MaxJsonBodyBytes` | 10485760 (10 MiB) | 1 to 104,857,600 | Caps canonical JSON request bodies (including AQL `POST`), canonical XML on supported RM routes, and `text/plain` stored-query definition `PUT` bodies. A lower server request-body limit takes precedence; over the effective limit, 413. |
 | `Api:MaxFhirConnectBodyBytes` | 8388608 (8 MiB) | 1 to 104,857,600 | Largest FHIR Connect request body (`$toopenehr`, `$commit`, `$tofhir`), or the server's request body limit if that is lower; over it, 413. `$tofhir` is also bounded by `Api:MaxJsonBodyBytes`. The default is the engine's own bound, so raising it does not let the engine read more. |
-| `Api:Aql:Enabled` | `false` | `true` or `false` | Maps the `/query/aql` endpoints; see [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
+| `Api:Aql:Enabled` | `false` | `true` or `false` | Maps both ad-hoc and stored query execution routes under `/query`. Stored query definition routes under `/definition/query` are unaffected. See [AQL queries](/ignixa-openehr/server/rest-api/#aql-queries). |
 | `Api:Aql:MaxQueryLength`, `MaxQueryParameters`, `MaxQueryParameterValueLength` | 16384, 64, 4096 | | The AQL request bounds; see [AQL limits](/ignixa-openehr/server/rest-api/#aql-limits). |
 | `Api:Compatibility:EmbedEhrStatusInEhr` | `false` | `true` or `false` | Interoperability testing only, not for production. When `true`, EHR answers carry the current EHR_STATUS as `ehr_status` instead of the OBJECT_REF; see [Deviations from the specification](/ignixa-openehr/server/rest-api/#deviations-from-the-specification). |
 

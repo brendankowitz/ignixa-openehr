@@ -14,33 +14,61 @@ using Microsoft.Data.SqlClient;
 namespace Ignixa.OpenEhr.DataLayer.SqlServer;
 
 /// <summary>
-/// Runs AQL over the SQL Server node index (<c>dbo.Node</c>) of one tenant, in one read-only statement.
+/// Runs AQL over one tenant's node index and numeric facts. One read-only statement reads tenant data;
+/// an eligible numeric count may first check database and session metadata on the same connection.
 /// </summary>
 /// <remarks>
 /// The query is compiled before any connection is resolved, so an unsupported query, an empty window or an
 /// over-limit request never touches the database. The tenant is bound as a parameter on every table the statement
 /// reads, and the connection comes from the same resolver the store uses. SQL errors and cancellation propagate;
 /// only a query outside the supported subset, a stored value that cannot be compared, ordered or aggregated exactly
-/// (see <see cref="AqlUnsupportedValue"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
+/// (see <see cref="AqlUnsupportedValue"/>), a statement SQL Server reports as too complex to evaluate (error 8632, see
+/// <see cref="DescribeQueryLimit"/>), or a result larger than <see cref="SqlServerAqlOptions"/> allows, is
 /// reported as <see cref="AqlExecutionResult.NotSupported"/>. An admission timeout is reported as
 /// <see cref="AqlExecutionResult.Busy"/>. Each thread-safe executor instance shares its admission limits across callers.
 /// </remarks>
 public sealed class SqlServerAqlExecutor : IAqlExecutor
 {
+    // SQL Server's "expression services limit has been reached": the optimizer expanded the statement past what it evaluates.
+    private const int ExpressionServicesLimit = 8632;
+
     private readonly Func<TenantId, string> _connectionStringResolver;
     private readonly SqlServerAqlOptions _options;
     private readonly AqlAdmissionLimiter _admissionLimiter;
+    private readonly bool _jsonOnly;
 
     /// <summary>Initializes a new instance of the <see cref="SqlServerAqlExecutor"/> class.</summary>
     /// <param name="connectionStringResolver">Resolves a tenant's connection string; never called for the default tenant.</param>
     /// <param name="options">The limits to enforce; the defaults when <see langword="null"/>.</param>
     public SqlServerAqlExecutor(Func<TenantId, string> connectionStringResolver, SqlServerAqlOptions? options = null)
+        : this(connectionStringResolver, options, jsonOnly: false)
+    {
+    }
+
+    internal SqlServerAqlExecutor(Func<TenantId, string> connectionStringResolver, SqlServerAqlOptions? options, bool jsonOnly)
     {
         ArgumentNullException.ThrowIfNull(connectionStringResolver);
+        _jsonOnly = jsonOnly;
         _connectionStringResolver = connectionStringResolver;
         _options = options ?? new SqlServerAqlOptions();
         _admissionLimiter = new AqlAdmissionLimiter(
             _options.MaxConcurrentQueries, _options.MaxConcurrentQueriesPerTenant, _options.AdmissionWaitTimeout);
+    }
+
+    /// <summary>
+    /// Reads the current database's READ_COMMITTED_SNAPSHOT flag for diagnostics, or <see langword="null"/> if
+    /// no flag is returned. Connection and query failures propagate. This does not establish the isolation level
+    /// or capability of any query's connection.
+    /// </summary>
+    public static async Task<bool?> ReadRcsiAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        // A failed diagnostic login must not put the application's connection pool into its blocking period.
+        var settings = new SqlConnectionStringBuilder(connectionString) { Pooling = false };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = DB_NAME()";
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as bool?;
     }
 
     /// <inheritdoc />
@@ -60,10 +88,13 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         ArgumentOutOfRangeException.ThrowIfNegative(offset.GetValueOrDefault());
         cancellationToken.ThrowIfCancellationRequested();
 
-        // REST paging slices the window the AQL LIMIT/OFFSET defines.
+        // REST paging slices the window the AQL defines: LIMIT/OFFSET, or TOP, whose count is a LIMIT whichever
+        // direction it takes (the compiler picks which rows a BACKWARD window holds). TOP and LIMIT never coexist.
+        // A default limit supplied by the Application layer would apply here, as the window when the query has none.
+        int? limit = query.Limit ?? query.Select.Top?.Count;
         long restOffset = offset.GetValueOrDefault();
         long skip = (long)(query.Offset ?? 0) + restOffset;
-        long? take = query.Limit is { } limit ? Math.Max(0, limit - restOffset) : null;
+        long? take = limit is { } window ? Math.Max(0, window - restOffset) : null;
         if (fetch is { } requested)
         {
             take = take is { } limited ? Math.Min(limited, requested) : requested;
@@ -87,7 +118,7 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         try
         {
             // Without an explicit window one extra row is read, to tell an exact fit from an overflow.
-            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _options, cancellationToken);
+            compiled = AqlSqlCompiler.Compile(query, parameters, tenantId.Value, skip, take ?? _options.MaxRows + 1L, _jsonOnly, _options, cancellationToken);
         }
         catch (AqlNotSupportedException ex)
         {
@@ -106,8 +137,19 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
             await using var connection = new SqlConnection(_connectionStringResolver(tenantId));
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
             await using SqlCommand command = connection.CreateCommand();
-            command.CommandText = compiled.Sql;
             command.CommandTimeout = _options.CommandTimeoutSeconds;
+            if (compiled.JsonControl is { } json)
+            {
+                // This is only a routing hint. Recheck in the statement in case of a reconnect or setting
+                // change; do not read any patient data, path ids, markers or coverage before that statement.
+                command.CommandText = AqlSqlCompiler.SnapshotCapability;
+                if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+                {
+                    compiled = json;
+                }
+            }
+
+            command.CommandText = compiled.Sql;
             command.Parameters.AddRange([.. compiled.Parameters]);
             await using SqlDataReader reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
@@ -134,5 +176,18 @@ public sealed class SqlServerAqlExecutor : IAqlExecutor
         {
             return new AqlExecutionResult.NotSupported(reason);
         }
+        catch (SqlException ex) when (DescribeQueryLimit(ex.Number) is { } tooComplex)
+        {
+            return new AqlExecutionResult.NotSupported(tooComplex);
+        }
     }
+
+    /// <summary>
+    /// The fixed reason for a SQL error that means the statement is too complex to evaluate, or <see langword="null"/>.
+    /// Only error 8632 ("internal error: an expression services limit has been reached") qualifies; the server's text
+    /// is never passed on.
+    /// </summary>
+    internal static string? DescribeQueryLimit(int errorNumber) => errorNumber == ExpressionServicesLimit
+        ? "The query is too complex for the database to evaluate. Nest fewer function calls, or select their arguments and combine them in the client."
+        : null;
 }

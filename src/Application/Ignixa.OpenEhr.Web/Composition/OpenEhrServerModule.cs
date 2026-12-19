@@ -6,8 +6,11 @@
 using Autofac;
 using Ignixa.OpenEhr.Api.Errors;
 using Ignixa.OpenEhr.Application;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
+using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.DataLayer.SqlServer;
 using Ignixa.OpenEhr.Domain.Storage;
@@ -33,6 +36,11 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
         builder.Register(context => context.Resolve<IOptions<OpenEhrApplicationOptions>>().Value)
             .As<OpenEhrApplicationOptions>()
             .SingleInstance();
+
+        // Application builds the AQL snapshot (including its cross-property check) from the configured instance.
+        builder.Register(context => context.Resolve<IOptions<AqlGuardrailOptions>>().Value).SingleInstance();
+        builder.Register(context => context.Resolve<IOptions<DirectoryGuardrailOptions>>().Value).SingleInstance();
+        builder.Register(context => context.Resolve<IOptions<TemplateUploadOptions>>().Value).SingleInstance();
 
         // Likewise for the FHIR integration: the module snapshots these options into FhirIntegrationSettings while the
         // container is built, so a malformed OpenEhr:FhirIntegration section fails the host build.
@@ -88,5 +96,7 @@ internal sealed class OpenEhrServerModule(IConfiguration configuration) : Module
             builder.RegisterInstance<SchemaDeployment>(SchemaDeployer.DeployAsync);
             builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
         }
+
+        builder.RegisterType<SqlServerRcsiDiagnosticService>().As<IHostedService>().SingleInstance();
     }
 }

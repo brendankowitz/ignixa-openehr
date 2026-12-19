@@ -14,28 +14,30 @@ using Medino;
 namespace Ignixa.OpenEhr.Application.Queries;
 
 /// <summary>
-/// Handles <see cref="ExecuteAqlQuery"/>: checks the paging, parses the query, scopes it to the request's EHR when one is
+/// Handles <see cref="ExecuteAqlQuery"/>: checks the paging, parses the query, applies the <see cref="AqlGuardrails"/>
+/// (a request above a configured maximum is refused; the configured default <c>fetch</c> is applied when the request has
+/// none and the query no <c>LIMIT</c>, and the result set reports it), scopes the query to the request's EHR when one is
 /// given, and runs it on the store's <see cref="IAqlExecutor"/>. The REST <c>offset</c> and <c>fetch</c> are passed to
 /// the executor unchanged; it slices the window the query's <c>LIMIT</c>/<c>OFFSET</c> select and refuses, rather than
 /// truncates, a result above the store's configured limits, so the rows it returns are answered as they are. Every
 /// problem is a fixed sentence: none quotes the query, a parameter, the parser's or the store's reason, or the tenant; a
 /// query that does not parse is named by the line and column of its first issue alone.
 /// </summary>
-public sealed class ExecuteAqlQueryHandler(IAqlExecutor aql, IEhrStore ehrs, TimeProvider timeProvider)
+public sealed class ExecuteAqlQueryHandler(
+    IAqlExecutor aql, IEhrStore ehrs, TimeProvider timeProvider, AqlGuardrails guardrails)
     : IRequestHandler<ExecuteAqlQuery, OpenEhrResult<AqlResultSet>>
 {
     private const string NegativePaging = "offset and fetch must not be negative.";
     private const string QueryNotValid = "The AQL query is not valid.";
     private const string EhrIdNotApplicable =
         "ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.";
-    private const string QueryNotExecutable =
-        "The AQL query uses a construct, value or result size this server cannot execute.";
     private const string StoreExecutesNoAql = "This server's storage does not execute AQL queries.";
     private const string StoreBusy = "The server cannot run the query now; retry later.";
 
     private readonly IAqlExecutor _aql = aql ?? throw new ArgumentNullException(nameof(aql));
     private readonly IEhrStore _ehrs = ehrs ?? throw new ArgumentNullException(nameof(ehrs));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly AqlGuardrails _guardrails = guardrails ?? throw new ArgumentNullException(nameof(guardrails));
 
     public async Task<OpenEhrResult<AqlResultSet>> HandleAsync(ExecuteAqlQuery request, CancellationToken cancellationToken)
     {
@@ -56,6 +58,12 @@ public sealed class ExecuteAqlQueryHandler(IAqlExecutor aql, IEhrStore ehrs, Tim
         }
 
         AqlQuery query = parsed.Query;
+        if (_guardrails.FindViolation(request.Fetch, query) is { } violation)
+        {
+            return new OpenEhrProblem.Invalid([violation]);
+        }
+
+        int? fetch = _guardrails.EffectiveFetch(request.Fetch, query);
         if (request.EhrId is { } ehrId)
         {
             OpenEhrResult<AqlQuery> scoped = await ScopeToEhrAsync(request.TenantId, query, ehrId, cancellationToken);
@@ -68,15 +76,15 @@ public sealed class ExecuteAqlQueryHandler(IAqlExecutor aql, IEhrStore ehrs, Tim
         }
 
         AqlExecutionResult result = await _aql.ExecuteAsync(
-            request.TenantId, query, request.QueryParameters, request.Fetch, request.Offset, cancellationToken);
+            request.TenantId, query, request.QueryParameters, fetch, request.Offset, cancellationToken);
         return result switch
         {
             AqlExecutionResult.Rows rows =>
-                new AqlResultSet(request.Q, rows.Columns, rows.Values, request.Offset, request.Fetch, Now()),
+                new AqlResultSet(request.Q, rows.Columns, rows.Values, request.Offset, fetch, Now()),
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Store } =>
                 new OpenEhrProblem.NotSupported(StoreExecutesNoAql),
             AqlExecutionResult.NotSupported { Scope: AqlNotSupportedScope.Query } =>
-                new OpenEhrProblem.Invalid([QueryNotExecutable]),
+                new OpenEhrProblem.AqlUnsupported(Feature: null),
             AqlExecutionResult.NotSupported notSupported => throw new InvalidOperationException(
                 $"The AQL executor returned an undefined NotSupported scope ({(int)notSupported.Scope})."),
             AqlExecutionResult.Busy => new OpenEhrProblem.ServiceUnavailable(StoreBusy),
@@ -84,7 +92,7 @@ public sealed class ExecuteAqlQueryHandler(IAqlExecutor aql, IEhrStore ehrs, Tim
         };
     }
 
-    private static string NotValid(AqlPosition position) =>
+    internal static string NotValid(AqlPosition position) =>
         position == AqlPosition.None
             ? QueryNotValid
             : string.Create(

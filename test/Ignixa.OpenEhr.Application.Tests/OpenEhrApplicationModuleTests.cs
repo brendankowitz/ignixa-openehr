@@ -3,10 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
+using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.DataLayer.InMemory;
 using Ignixa.OpenEhr.Domain;
 using Medino;
@@ -36,8 +39,8 @@ public sealed class OpenEhrApplicationModuleTests
             .Where(t => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>)))
             .ToArray();
 
-        requests.Length.ShouldBe(25);
-        HandlerInterfaces().Count.ShouldBe(25);
+        requests.Length.ShouldBe(41);
+        HandlerInterfaces().Count.ShouldBe(41);
     }
 
     [Theory]
@@ -55,6 +58,34 @@ public sealed class OpenEhrApplicationModuleTests
         using IContainer container = BuildContainer();
 
         container.Resolve<TemplateCatalog>().ShouldBeSameAs(container.Resolve<TemplateCatalog>());
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheGuardrailAndUploadOptions_ThenOneInstanceOfEachWithItsDefaultsIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        AqlGuardrailOptions guardrails = container.Resolve<AqlGuardrailOptions>();
+        TemplateUploadOptions upload = container.Resolve<TemplateUploadOptions>();
+
+        guardrails.ShouldBeSameAs(container.Resolve<AqlGuardrailOptions>());
+        upload.ShouldBeSameAs(container.Resolve<TemplateUploadOptions>());
+        (guardrails.DefaultFetch, guardrails.MaxFetch, guardrails.MaxLimit).ShouldBe((null, null, null));
+        upload.Reupload.ShouldBe(TemplateReuploadPolicy.ReplaceUnreferenced);
+    }
+
+    [Fact]
+    public async Task GivenTheHostsOwnUploadOptions_WhenATakenTemplateIdIsUploadedAgain_ThenTheHostsPolicyApplies()
+    {
+        using IContainer container = BuilderWith(new TemplateUploadOptions { Reupload = TemplateReuploadPolicy.Reject }).Build();
+        IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>> upload =
+            container.Resolve<IRequestHandler<UploadTemplateCommand, OpenEhrResult<TemplateView>>>();
+        string opt = DataLayer.TestSupport.OpenEhrTestRm.TemplateOptXml();
+        (await upload.HandleAsync(new UploadTemplateCommand(new TenantId(1), opt), CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        OpenEhrResult<TemplateView> again = await upload.HandleAsync(new UploadTemplateCommand(new TenantId(1), opt), CancellationToken.None);
+
+        again.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists("A template with this template id already exists in the tenant."));
     }
 
     [Fact]
@@ -241,7 +272,76 @@ public sealed class OpenEhrApplicationModuleTests
         container.Resolve<ISystemIdProvider>().ShouldBeSameAs(hostProvider);
     }
 
-    private static ContainerBuilder BuilderWith(OpenEhrApplicationOptions options)
+    [Fact]
+    public void GivenADefaultFetchAboveTheMaximumFetch_WhenBuildingTheContainer_ThenBuildThrowsNamingBothOptions()
+    {
+        // The setters validate each value on its own; only the pair is checked when the container is built.
+        ContainerBuilder builder = BuilderWith(new AqlGuardrailOptions { DefaultFetch = 11, MaxFetch = 10 });
+
+        InvalidOperationException invalid = Innermost<InvalidOperationException>(Should.Throw<Exception>(() => builder.Build()));
+
+        invalid.Message.ShouldContain(nameof(AqlGuardrailOptions.DefaultFetch));
+        invalid.Message.ShouldContain(nameof(AqlGuardrailOptions.MaxFetch));
+    }
+
+    [Fact]
+    public async Task GivenGuardrailOptions_WhenResolvingTheAdHocHandler_ThenTheGuardrailsApply()
+    {
+        using IContainer container = BuilderWith(new AqlGuardrailOptions { MaxFetch = 10 }).Build();
+
+        OpenEhrResult<AqlResultSet> result = await container.Resolve<IRequestHandler<ExecuteAqlQuery, OpenEhrResult<AqlResultSet>>>()
+            .HandleAsync(
+                new ExecuteAqlQuery(new TenantId(1), "SELECT e/ehr_id/value FROM EHR e", new Dictionary<string, object?>(), null, 11, null),
+                CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>().Errors.ShouldBe(["fetch exceeds this server's maximum of 10."]);
+    }
+
+    [Fact]
+    public void GivenModules_WhenResolvingTheGuardrails_ThenOneInstanceIsShared()
+    {
+        using IContainer container = BuildContainer();
+
+        container.Resolve<AqlGuardrails>().ShouldBeSameAs(container.Resolve<AqlGuardrails>());
+    }
+
+    [Fact]
+    public async Task GivenModules_WhenTheResolvedDirectoryHandlersRun_ThenTheDefaultBoundsAreSharedAndTheInMemoryStoreKeepsTheDirectory()
+    {
+        using IContainer container = BuildContainer();
+        var tenant = new TenantId(1);
+        DirectoryGuardrailOptions bounds = container.Resolve<DirectoryGuardrailOptions>();
+        EhrView ehr = (await container.Resolve<IRequestHandler<CreateEhrCommand, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new CreateEhrCommand(tenant, null, AuditInput.Empty), CancellationToken.None)).Value;
+
+        OpenEhrResult<VersionView> created = await container.Resolve<IRequestHandler<CreateDirectoryCommand, OpenEhrResult<VersionView>>>()
+            .HandleAsync(new CreateDirectoryCommand(tenant, ehr.EhrId, DataLayer.TestSupport.OpenEhrTestRm.Folder(), AuditInput.Empty), CancellationToken.None);
+        OpenEhrResult<DirectoryView> read = await container.Resolve<IRequestHandler<GetDirectoryQuery, OpenEhrResult<DirectoryView>>>()
+            .HandleAsync(new GetDirectoryQuery(tenant, ehr.EhrId, null, null, "episodes"), CancellationToken.None);
+
+        bounds.ShouldBeSameAs(container.Resolve<DirectoryGuardrailOptions>());
+        (bounds.MaxDepth, bounds.MaxItemsPerFolder, bounds.MaxFolders).ShouldBe((32, 1000, 1000));
+        read.Value.Version.Uid.Value.ShouldBe(created.Value.Uid.Value);
+        read.Value.Folder!.Name!.Value.ShouldBe("episodes");
+    }
+
+    [Fact]
+    public async Task GivenTheHostsOwnDirectoryBounds_WhenADirectoryOverThemIsCreated_ThenTheHostsBoundsApply()
+    {
+        using IContainer container = BuilderWith(new DirectoryGuardrailOptions { MaxFolders = 1 }).Build();
+        var tenant = new TenantId(1);
+        EhrView ehr = (await container.Resolve<IRequestHandler<CreateEhrCommand, OpenEhrResult<EhrView>>>()
+            .HandleAsync(new CreateEhrCommand(tenant, null, AuditInput.Empty), CancellationToken.None)).Value;
+
+        OpenEhrResult<VersionView> created = await container.Resolve<IRequestHandler<CreateDirectoryCommand, OpenEhrResult<VersionView>>>()
+            .HandleAsync(new CreateDirectoryCommand(tenant, ehr.EhrId, DataLayer.TestSupport.OpenEhrTestRm.Folder(), AuditInput.Empty), CancellationToken.None);
+
+        created.Problem.ShouldBeOfType<OpenEhrProblem.Unprocessable>().Errors.ShouldBe(["/: The directory holds more than 1 folders."]);
+    }
+
+    // Registers the host's own options instance (of any options type the module registers only if the host did not).
+    private static ContainerBuilder BuilderWith<TOptions>(TOptions options)
+        where TOptions : class
     {
         var builder = new ContainerBuilder();
         builder.RegisterInstance(options);

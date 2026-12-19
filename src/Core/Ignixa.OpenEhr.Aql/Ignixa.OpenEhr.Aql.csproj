@@ -7,8 +7,16 @@
 
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Hand-written openEHR AQL 1.1 subset parser producing an immutable, positioned AST.</Description>
+    <Description>openEHR AQL 1.1 subset parser producing an immutable, positioned AST.</Description>
     <PackageTags>$(PackageTags);aql</PackageTags>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Aql.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Superpower" />
+  </ItemGroup>
 
 </Project>

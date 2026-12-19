@@ -11,7 +11,8 @@ namespace Ignixa.OpenEhr.Application.Compositions;
 
 /// <summary>
 /// Handles <see cref="CreateCompositionCommand"/>: the plan, then the COMPOSITION against its provisioned template
-/// (<see cref="OpenEhrProblem.Unprocessable"/> on any finding), then the commit's store checks.
+/// (<see cref="OpenEhrProblem.Unprocessable"/> on any finding), then the commit's store checks. A template replaced or
+/// deleted between the check and the commit is checked again once (<see cref="TemplateCheckedCommit"/>).
 /// </summary>
 public sealed class CreateCompositionHandler(
     IEhrStore ehrs,
@@ -26,19 +27,29 @@ public sealed class CreateCompositionHandler(
 {
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
+    private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
     public async Task<OpenEhrResult<VersionView>> HandleAsync(CreateCompositionCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         string systemId = _systemIds.GetSystemId(request.TenantId);
-        OpenEhrResult<VersionPlan> plan = VersionPlan.NewComposition(request.Composition, request.Audit);
-        if (plan.IsSuccess
-            && await _templateGate.CheckAsync(request.TenantId, systemId, [plan.Value], label: null, cancellationToken) is { Count: > 0 } errors)
+        OpenEhrResult<VersionPlan> planned = VersionPlan.NewComposition(request.Composition, request.Audit);
+        if (!planned.IsSuccess)
         {
-            return new OpenEhrProblem.Unprocessable(errors);
+            return planned.Problem;
         }
 
-        return await _committer.CommitVersionAsync(request.TenantId, systemId, request.EhrId, plan, cancellationToken);
+        VersionPlan plan = planned.Value;
+        OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
+            request.TenantId,
+            systemId,
+            [plan],
+            label: null,
+            beforeCommit: null,
+            revisions => _committer.AttemptAsync(
+                request.TenantId, systemId, request.EhrId, null, plan.Audit.Audit, [plan], revisions, cancellationToken),
+            afterRefusedCommit: null,
+            cancellationToken);
+        return committed.Map(c => VersionView.From(c.Writes[0], c.Record.Uid));
     }
 }

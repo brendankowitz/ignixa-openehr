@@ -21,20 +21,23 @@ implementation.
 
 1. refuses a negative `offset` or `fetch`;
 2. parses `q` with the Core AQL parser (`Ignixa.OpenEhr.Aql`);
-3. when `ehr_id` is given, requires a FROM that starts with an EHR naming no EHR id of its own (binding over an explicit
+3. applies the AQL guardrails (below): refuses a `fetch` or `LIMIT` above a configured maximum, and applies a configured
+   default `fetch`;
+4. when `ehr_id` is given, requires a FROM that starts with an EHR naming no EHR id of its own (binding over an explicit
    one would replace the author's filter), requires that EHR to exist in the tenant, and binds it as an implicit
    `ehr_id/value` predicate;
-4. runs the query on the store's `IAqlExecutor`, passing `offset` and `fetch` through unchanged;
-5. maps the outcome:
+5. runs the query on the store's `IAqlExecutor`, passing `offset` and `fetch` through unchanged;
+6. maps the outcome:
 
 | Outcome | Problem | HTTP | Text |
 | --- | --- | --- | --- |
 | Rows | (none: `AqlResultSet`) | 200 | RESULT_SET |
 | Negative `offset` or `fetch` | `Invalid` | 400 | `offset and fetch must not be negative.` |
 | `q` does not parse (any issue kind) | `Invalid` | 400 | `The AQL query is not valid (line L, column C).`, from the first issue; `The AQL query is not valid.` if it has no position |
+| `fetch` or `LIMIT` above a configured maximum | `Invalid` | 400 | see "AQL guardrails" |
 | `ehr_id` with a FROM that is not an EHR, or names an EHR id | `Invalid` | 400 | `ehr_id applies only to a query whose FROM starts with an EHR that names no EHR id.` |
 | `ehr_id` is not an EHR of the tenant | `EhrNotFound` | 404 | (the Api's) |
-| Executor `NotSupported`, scope `Query` | `Invalid` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
+| Executor `NotSupported`, scope `Query` | `AqlUnsupported` | 400 | `The AQL query uses a construct, value or result size this server cannot execute.` |
 | Executor `NotSupported`, scope `Store` (the in-memory store) | `NotSupported` | 501 | `This server's storage does not execute AQL queries.` |
 | Executor `Busy` (admission refused) | `ServiceUnavailable` | 503 | `The server cannot run the query now; retry later.` |
 
@@ -43,8 +46,9 @@ Every text is fixed. None quotes the query, a parameter name or value, the parse
 
 **Deviation from ADR 2612 §7.** The ADR says input outside the subset "is rejected with a 400 that names the construct".
 The handler answers a 400 with one fixed sentence instead, because the parser's messages and the executor's reasons can
-quote identifiers, literals and parameter values from the query. Naming the construct safely needs typed reason codes
-from the parser and the executor; F97 adds them, and the sentence can then name the construct from the code.
+quote identifiers, literals and parameter values from the query. `AqlUnsupported` can carry a typed `AqlFeature`;
+the API emits `unsupportedFeature` only for a defined feature. The current executor contract cannot supply one,
+so existing refusals omit the field.
 
 **Paging.** The query's own `LIMIT`/`OFFSET` select a window of rows; the REST `offset` and `fetch` slice that window
 (`offset` rows of the window are skipped, then at most `fetch` are returned). The executor does the slicing; the handler
@@ -59,12 +63,771 @@ result adds its 16 bytes after them), so such a query can be refused although it
 A result above either limit is answered as `NotSupported` (scope `Query`, so 400 here), never by truncating it.
 
 **RESULT_SET.** `AqlResultSetJson.Write` writes `meta` (`_type` `RESULT_SET`, `_created` in UTC with milliseconds,
-`_generator`, `fetch` and `offset` when the request gave them, and `resultsize`, the number of rows written), `q` (the
+`_generator`, `fetch` when the query ran with one (the request's, or the configured default applied when the request and
+the query gave none), `offset` when the request gave one, and `resultsize`, the number of rows written), `q` (the
 query as submitted), `columns` (`name`, and `path` unless the column is an aggregate) and
 `rows`. Cells are written as JSON null, strings (temporal values are strings), booleans, exact numbers and JSON values;
 any other CLR type is a programmer error and throws. The optional meta `_executed_aql` (the query after parameter
 replacement) is omitted: the submitted text is not it, and parameter values are never expanded into the response. The meta `_href` and `_schema_version` are the Api's to add, since
-it knows the request URL; a stored query's `name` is not written, since only ad-hoc queries are executed.
+it knows the request URL. `name` (the qualified name) is written at the top level, before `q`, as the ITS-REST Query API
+places it, only for the result of a stored query (`AqlResultSet.Name`, set by `ExecuteStoredQuery`; ad-hoc results have
+none).
+
+**AQL guardrails.** Three optional properties of `AqlGuardrailOptions` (namespace `Ignixa.OpenEhr.Application.Queries`)
+bound what a query may ask for; all are null (off) by
+default, so a server without them behaves as before. They apply, in `ExecuteAqlQueryHandler`, after the paging check and
+the parse and before the `ehr_id` scoping and the executor, so stored queries (which delegate to it) are bound alike.
+
+| Option | Effect | Problem | HTTP | Text |
+| --- | --- | --- | --- | --- |
+| `DefaultFetch` | a request with no `fetch`, for a query with no `LIMIT`, runs with this `fetch`; the RESULT_SET reports it as the applied `fetch` (a request `fetch`, or a query `LIMIT`, suppresses it) | (none) | | |
+| `MaxFetch` | a request `fetch` above it is refused and nothing runs; a request with no `fetch` is not bounded by it, only by the query's `LIMIT` (see `MaxLimit`) or, for a query without one, by `DefaultFetch` | `Invalid` | 400 | `fetch exceeds this server's maximum of {N}.` |
+| `MaxLimit` | a query `LIMIT` above it is refused and nothing runs (a query with no `LIMIT` is not affected: see the default `fetch`) | `Invalid` | 400 | `The query's LIMIT exceeds this server's maximum of {N}.` |
+
+`{N}` is the configured maximum, server configuration rather than a submitted value, so the text may state it. Each
+option is a positive integer or null (set to zero or a negative number it throws `ArgumentOutOfRangeException`). A
+default above the maximum `fetch` is a configuration error: the module resolves `AqlGuardrails` (a snapshot of the three
+options) when the container is built, so `Build()` fails with an `InvalidOperationException` naming both options rather
+than the first query. The Web host binds the options at startup from `OpenEhr:Application:AqlGuardrails`; omitted
+settings remain off.
+
+<a id="stored-queries"></a>
+
+## Stored queries
+
+ITS-REST 1.1.0 Definition and Query APIs: a stored query is one version of one named AQL query. The Api maps
+`PUT /definition/query/{name}[/{version}]` (`query_type` defaults to `AQL`) to `StoreQueryCommand`,
+`GET /definition/query[/{name pattern}]` to `ListStoredQueriesQuery`,
+`GET /definition/query/{name}/{version}` to `GetStoredQueryQuery`, and `GET` and `POST /query/{name}[/{version}]`
+(`query_parameters`, `offset`, `fetch`, `ehr_id`) to `ExecuteStoredQuery` when AQL execution is enabled.
+A `StoredQueryView` is the resource: `name` (the qualified name), `type` (`AQL`), `version`, `saved` (a whole millisecond)
+and `q`.
+
+**Names.** `[{namespace}::]{query-name}`; the namespace (a reverse domain name such as `org.openehr`) and the
+`query-name` each match `[a-zA-Z0-9_.-]+`; at most one `::`; at most 255 characters
+(`QualifiedQueryName.MaxLength`); a `query-name` of `aql` (any case) is reserved for the ad-hoc route and refused in every
+namespace. Names are kept exactly as given and compared ordinally: `Compositions` and `compositions` are different queries.
+
+**Versions.** `major.minor.patch`, numeric only (no pre-release or build text), no leading zero except `0`, each part
+within `int`. Versions order numerically, so `1.0.10` is later than `1.0.9`. A version in a read or execute request may
+be a prefix, `M` or `M.m` (or none, or empty): it selects the highest stored version with that prefix, and none selects
+the highest version of the name.
+
+**Storing.** A whole version is stored as given. With none, or a prefix, the handler chooses the next version: the
+highest stored version of the name matching the prefix with its patch incremented (`1.0.9` becomes `1.0.10`); when none
+matches, the prefix completed with zeros (none: `1.0.0`; `2`: `2.0.0`; `2.1`: `2.1.0`). The store's add is the arbiter,
+so when a concurrent writer takes the chosen version the handler chooses again from what the store now holds, at most
+three attempts in all. A stored query is never replaced.
+
+**Listing.** The pattern is empty or null (all queries), contains `::` (the one query with exactly that qualified name:
+`org.openehr::compositions` lists all its versions) or is a prefix of the qualified name (`org.openehr` lists every query
+whose name starts with it, so also `org.openehrx`). Only ASCII letters, digits and `_ . : -` are accepted, at most 255
+characters. The result is ordered by qualified name (ordinal), then version ascending (numeric); every version of every
+matching query is listed.
+
+**Executing.** `ExecuteStoredQuery` resolves the stored text as `GetStoredQueryQuery` does and sends
+`ExecuteAqlQuery` with it and the request's parameters, `offset`, `fetch` and `ehr_id` to the ad-hoc handler (injected as
+`IRequestHandler<ExecuteAqlQuery, ...>`), so every check, the guardrails and the mapping above are the ad-hoc ones and
+its problems are returned unchanged. The `AqlResultSet` carries the query's qualified name.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Stored, listed, read or executed | (none) | 200 | the view, the list or the RESULT_SET |
+| The storage has no stored query port (checked first, before any input is read, so nothing is read or written) | `NotSupported` | 501 | `This server's storage does not support stored queries.` |
+| The name is not a qualified query name | `Invalid` | 400 | `The qualified query name is not valid.` |
+| The version is not `M`, `M.m` or `M.m.p` | `Invalid` | 400 | `The query version is not a valid SEMVER version or prefix.` |
+| `query_type` is not `AQL` (any case; none is `AQL`) | `Invalid` | 400 | `Only the AQL query type is supported.` |
+| `q` is empty, blank or does not parse | `Invalid` | 400 | the ad-hoc sentence: `The AQL query is not valid (line L, column C).` (or without the position) |
+| The next version would pass `int.MaxValue` in the patch | `Invalid` | 400 | `The query version cannot be incremented.` |
+| The list pattern has other characters or is over 255 characters | `Invalid` | 400 | `The query name pattern is not valid.` |
+| The exact name and version exist (or a concurrent writer kept taking the chosen one) | `AlreadyExists` | 409 | `A stored query with this name and version already exists.` |
+| No stored query of the tenant has that name and a matching version | `NotFound` | 404 | `The tenant has no stored query with this name and version.` |
+
+The texts are fixed and never quote a submitted value. Handlers find the port by a type check on the injected
+`ITemplateStore` (`templates as IStoredQueryStore`), as `ListTemplatesHandler` does for `ITemplateSummaryStore`: a store
+implements `Ignixa.OpenEhr.Domain.IStoredQueryStore` once it subscribes to the DataLayer test support's opt-in
+`StoredQueryStoreContractTests`, and one without it answers 501 for every stored query operation (the in-memory store
+implements it; the SQL Server store does not yet). Stored queries are tenant-scoped: a query stored in one tenant is not
+found in another. The port has no delete; removing a stored query is a later capability.
+
+<a id="item-tags"></a>
+
+## Item tags
+
+ITS-REST 1.1.0 EHR API tags (the RM `ITEM_TAG`, `common.tags`): free-text key, value and path annotations on a composition
+or the EHR_STATUS, outside change control (a tag creates no version). Four requests serve them; the Api maps the routes
+to them: `GET /ehr/{ehr_id}/tags` (`tag_key`, `tag_value`, `tag_target_path`) to `ListEhrItemTagsQuery`, and for each of
+`/ehr/{ehr_id}/composition/{uid_based_id}/tags` and `/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags` (the route names
+`VersionedObjectKind` `Composition` or `EhrStatus`): `GET` to `GetItemTagsQuery`, `PUT` to `SetItemTagsCommand` and
+`DELETE .../tags/{key}` to `DeleteItemTagCommand`. An `ItemTagView` is one tag: `Key`, `Value`, `TargetPath`, `Target`
+(the versioned object uid in `D` form, or the version uid text, as the tag's target names it), `TargetKind` and `OwnerId`
+(the EHR). The Api renders the `ITEM_TAG`: `target` as a `HIER_OBJECT_ID` or an `OBJECT_VERSION_ID` in the `local`
+namespace, typed `COMPOSITION` or `EHR_STATUS` by `TargetKind`, and `owner_id` as the EHR.
+
+**Targets.** `uid_based_id` is read exactly as the composition GET reads it (the shared `UidBasedTarget`): a bare UUID
+(`D` form, either case) is the VERSIONED_OBJECT, the container of all versions; a value with two or more `::` must be an
+`OBJECT_VERSION_ID` and names that VERSION. The two are independent lists: tags on the container are not tags of any
+version, a new version neither moves nor copies tags, and the tags of version N stay on version N. A version uid is
+looked up with its object id in lower-case `D` form, as the composition GET looks it up. A UUID-rooted `HIER_OBJECT_ID`
+with an extension, a version uid whose object id is not a `D`-form UUID, a branch version (`trunk.branch.version`) and a
+version that does not exist name no stored target, so after the EHR check they are `NotFound`. A composition uid used as
+the EHR_STATUS (or the reverse) and a uid of another EHR are `NotFound` too. A logically deleted composition (its latest
+version is a deletion) can still be tagged and its tags read, and so can its deletion version.
+
+**Listing.** `GET .../tags` is the target's own tags, empty when none. `GET /ehr/{ehr_id}/tags` is every tag of every
+target of the EHR (containers and versions of compositions and the EHR_STATUS) selected by the filters; each filter is an
+exact, ordinal text match, an empty string is the same as an absent one, a tag with no value or no target path is never
+selected by a filter on that attribute, and a text no tag has selects nothing. Lists are ordered by target versioned object
+uid (its lower-case `D` text, ordinal), the container's tags before those of its versions (by trunk version number), then key
+(ordinal), then target path (ordinal, none first).
+
+**Replacing.** `PUT` replaces the target's whole list with the body (`[{key, value?, target_path?}]`); it does not merge,
+an empty list removes every tag, and the answer is the stored list. Tags on one target are unique by the (`key`,
+`target_path`) pair, both ordinal (`k` and `K`, or the same key at two paths, are different tags). A `target_path` of
+`""` means the whole target and is stored as none (the ITS-REST EHR_STATUS example returns `target_path: ''`), so
+`("k", "")` and `("k", null)` are duplicates.
+
+**Deleting.** `DELETE .../tags/{key}` removes every tag of that target with that key (ordinal, nothing trimmed or
+case-folded), whatever its target path, and only on that target; the request answers the number removed
+(`ItemTagsDeleted.Count`) for the Api's use, and the Api route answers 204 with no body (ITS-REST 1.1.0).
+
+**Bounds.** Key at most 256 characters, value 4096, target path 2048 (UTF-16 characters, `ItemTag.MaxKeyLength`,
+`MaxValueLength`, `MaxTargetPathLength`), and at most 100 tags per target (`IItemTagStore.MaxTagsPerTarget`).
+
+**Validation (`SetItemTagsCommand`).** The body is read in full and every failure is listed as `Invalid`, prefixed
+`tags[i]: ` with the tag's zero-based index and the check order key, value, target path, then duplicates: a missing or empty
+key; a key with leading or trailing whitespace; an empty value (a value of spaces is not empty); a control character
+(`char.IsControl`) in the key, value or target path; a key, value or target path over its bound; a non-empty target path
+that `Ignixa.OpenEhr.Paths` cannot parse as an archetype path; and a (`key`, `target_path`) pair already used by an earlier
+valid tag. A list of more than 100 tags is refused whole, unread (`tags: ...`).
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Read, replaced or listed | (none) | 200 | the list |
+| Deleted | (none) | 204 (the Api route; the request returns the count removed for the Api's use) | |
+| The storage has no item tag port (checked first, before any input is read, so nothing is read or written) | `NotSupported` | 501 | `This server's storage does not support item tags.` |
+| `uid_based_id` is not a UUID, a version uid or a `uuid::extension` id | `Invalid` | 400 | `uid_based_id is neither a version uid (uuid::system_id::version) nor a versioned object uid (a UUID).` |
+| `uid_based_id` has two or more `::` and is not an `OBJECT_VERSION_ID` | `Invalid` | 400 | `uid_based_id is not a valid version uid (uuid::system_id::version).` |
+| A body tag is missing (null) | `Invalid` | 400 | `tags[i]: The tag is missing.` |
+| Key missing or empty | `Invalid` | 400 | `tags[i]: The key is required and must not be empty.` |
+| Key with leading or trailing whitespace | `Invalid` | 400 | `tags[i]: The key must not have leading or trailing whitespace.` |
+| Empty value | `Invalid` | 400 | `tags[i]: The value, when given, must not be empty.` |
+| Control character | `Invalid` | 400 | `tags[i]: The key must not contain control characters.` (likewise `value`, `target_path`) |
+| Over a bound | `Invalid` | 400 | `tags[i]: The key must be at most 256 characters.` (likewise `value` 4096, `target_path` 2048) |
+| Target path is not an archetype path | `Invalid` | 400 | `tags[i]: The target_path is not a valid archetype path.` |
+| Two tags with one key and target path | `Invalid` | 400 | `tags[i]: Another tag has the same key and target_path.` (the later one) |
+| More than 100 tags | `Invalid` | 400 | `tags: A target has at most 100 tags.` |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no such composition (or version, or one that cannot be stored) | `NotFound` | 404 | `The EHR has no composition with this uid.` |
+| The EHR has no such EHR_STATUS (or version, or one that cannot be stored) | `NotFound` | 404 | `The EHR has no EHR_STATUS with this uid.` |
+| The target has no tag with the key to delete | `NotFound` | 404 | `The target has no tag with this key.` |
+
+The refusals are applied in this order, the first that applies being the answer: the port, `uid_based_id`, the body
+(`PUT` only), the EHR, the target, the key (`DELETE` only). The texts are fixed and never quote a submitted value. The
+handlers find the port by a type check on the injected `IVersionedObjectStore` (`versionedObjects as IItemTagStore`): a
+store implements `Ignixa.OpenEhr.Domain.IItemTagStore` once it subscribes to the DataLayer test support's opt-in
+`ItemTagStoreContractTests`, and one without it answers 501 for every item tag operation (the in-memory store implements
+it; the SQL Server store does not yet). The store checks, atomically with each read or write, that the EHR exists and that
+the target exists in it with that kind (and, for a version target, that the version exists), so no handler-side check races
+the write; a physical delete of a target ("Admin: physical delete" below) removes the target's tags in the same lock or
+transaction, so no tag outlives its target (and decrements the template reference count of each COMPOSITION version it
+removes). The handler checks the EHR itself only for a `uid_based_id` that can name
+no stored target. Tags are tenant-scoped.
+
+**For the Api owner.** The `openehr-item-tag` and `openehr-version-item-tag` headers on composition and EHR_STATUS reads
+and writes are Api work over these requests; they are not implemented here. Tag text may contain `"`, `;` and `,` (and
+non-ASCII characters), which the header encoding must escape, and a header value is not subject to the body's bounds
+until the Api has built the `SetItemTagsCommand` from it.
+
+<a id="ehr-directory"></a>
+
+## EHR directory
+
+ITS-REST 1.1.0 EHR API DIRECTORY: the EHR's directory, one versioned FOLDER per EHR (`EHR.directory`), versioned like a
+composition (each write is a contribution of one version whose audit is the version's own; the version uid is
+`uuid::system_id::N` and the server stamps it into the FOLDER's `uid`, whatever uid the body carried; the caller's object
+is not changed). Four requests, in `Ignixa.OpenEhr.Application.EhrDirectory` (not `.Directory`, which would hide
+`System.IO.Directory` in every `Ignixa.OpenEhr.Application.*` namespace):
+
+| Route | Request | Result |
+| --- | --- | --- |
+| `POST /ehr/{ehr_id}/directory` | `CreateDirectoryCommand(TenantId, EhrId, Folder, AuditInput)` | `VersionView` (version 1) |
+| `PUT /ehr/{ehr_id}/directory` (`If-Match`) | `UpdateDirectoryCommand(TenantId, EhrId, IfMatchVersionUid, Folder, AuditInput)` | `VersionView` |
+| `DELETE /ehr/{ehr_id}/directory` (`If-Match`) | `DeleteDirectoryCommand(TenantId, EhrId, IfMatchVersionUid, AuditInput)` | `VersionView` (the deletion, no `Data`) |
+| `GET /ehr/{ehr_id}/directory[?version_at_time=...&path=...]`, `GET /ehr/{ehr_id}/directory/{version_uid}[?path=...]` | `GetDirectoryQuery(TenantId, EhrId, VersionUid, VersionAtTime, Path)` | `DirectoryView` |
+
+The Api parses the body into an RM `Folder` and the audit headers into an `AuditInput` exactly as for the composition
+routes, and passes `If-Match` and `version_uid` as text (quotes stripped): the handlers parse them. `DirectoryView` holds
+the selected directory `Version` (its uid, contribution, audit and root FOLDER as `Data`, which name the `ETag` and
+`Location`) and the `Folder` the path selects within it (the root for no path; part of the same copy); `IsDeleted` is
+the version's. The write results are `VersionView`s as the composition writes return them: `ETag` the version uid, and the
+`Prefer` rendering (`return=representation` the committed FOLDER, `return=identifier` the uid, minimal no body) is the
+Api's.
+
+**One directory per EHR.** The storage keeps the EHR's directory link, set by the commit that creates the FOLDER and never
+removed by a logical delete: a second `POST` is `AlreadyExists` (409, the CNF "create the same DIRECTORY again" case; the
+ITS-REST POST response set lists no 409), also after the directory was deleted. A `PUT` whose `If-Match` is the deletion
+restores the same versioned object as its next version, with content. ITS-REST 1.1.0 says nothing about writing a
+deleted directory; restoring it is a deliberate choice, the same the composition route makes (updating a deleted
+composition restores it) and the precedent the design cites from EHRbase (not verified against EHRbase's source here).
+A physical delete of the EHR ("Admin: physical delete" below) is the only way to remove the link: it removes the link with
+the directory's versions and contributions in the same lock or transaction (and the EHR id stays reserved, so no EHR
+created again with the same id could inherit it). A physical delete of the directory alone is not offered.
+
+**If-Match.** Update and delete name the version the client says is the latest. A stale one, or a version of another
+object, is `VersionConflict` with the latest version uid: 412 with that `ETag`, for `DELETE` too (ITS-REST answers this
+route 412, never the composition delete's 409 `NotLatest`, which the handler converts). So the Api answers both `PUT` and
+`DELETE /ehr/{ehr_id}/directory` with its `IfMatchUpdate` problem context (412 and the `ETag` for a stale `If-Match`), and
+`POST` and `PUT` with `UnprocessableAsBadRequest` too, since their content errors must be 400 (`PUT` takes both contexts,
+as `PUT /ehr/{ehr_id}/ehr_status` does). An `If-Match` that is not an
+OBJECT_VERSION_ID is `Invalid`. A delete of a directory whose latest version is already a deletion is `Invalid`
+(`The directory is already deleted.`, 400), as a composition's is.
+
+**Path.** `path` names a sub-folder by the values of the FOLDER names from the root down, separated by `/`: one leading
+and one trailing `/` are ignored, null, `""` and `/` are the root, and each segment matches a child's `name/value`
+ordinally (case, spaces and an empty segment are significant; `a//b` names nothing). No match, or more than one, is
+`NotFound` (`The directory has no folder at this path.`); the directory rules make more than one impossible for a FOLDER
+written through these requests. The version metadata stays the directory version's whatever the path selects. The path
+applies to a version that is not a deletion: a latest or at-time deletion is answered as deleted whatever the path.
+
+**Content.** The FOLDER is validated in this order, each step a content error (`Unprocessable`) and nothing committed:
+the bounds, on the caller's object before it is copied or serialised (an iterative walk that visits at most the folder
+bound, so a FOLDER that contains itself is refused too); then the RM validator on the server's copy (`name/value` not
+blank, OBJECT_REF `namespace` and `type` not blank and a well-formed `id`, every other RM rule); then the directory rules on
+that copy: no folder name contains `/`, and the sub-folders of one folder have ordinally distinct names. A missing (null)
+`folders` or `items` entry has no canonical JSON form and is refused by the copy (`/folders[1]: the content cannot be
+represented in canonical JSON.`). Items are not resolved (an OBJECT_REF may name anything, a deleted composition included). The
+errors are listed at index paths (`/folders[1]/items[0]/type: ...`) and never quote a name, id or value; at most 100 are
+listed for one FOLDER, then `/: Further errors are not listed.`. A FOLDER has no template, and its archetype is not
+checked. The bounds are `DirectoryGuardrailOptions` (each a positive integer, validated when set, read per request).
+The Web host binds them at startup from `OpenEhr:Application:DirectoryGuardrails`:
+
+| Option | Default | Refusal (`Unprocessable`, 422) |
+| --- | --- | --- |
+| `MaxDepth` (the root is depth 1) | 32 | `/: The directory is nested deeper than 32 folders.` |
+| `MaxItemsPerFolder` | 1000 | `/: A folder holds more than 1000 items.` |
+| `MaxFolders` (the root counts) | 1000 | `/: The directory holds more than 1000 folders.` |
+
+ITS-REST lists no 422 for the DIRECTORY routes, so the Api answers `Unprocessable` 400 on them (its
+`UnprocessableAsBadRequest` context, as on `PUT /ehr/{ehr_id}/ehr_status`), with the same message and errors.
+
+**Writes (`CreateDirectoryCommand`, `UpdateDirectoryCommand`, `DeleteDirectoryCommand`).** The refusals are applied in this
+order, the first that applies being the answer: the capability; then the plan (the `If-Match`, the audit, the content uid
+on update, the content); then the EHR and its directory (update and delete); then the commit's checks (modifiability, the
+preceding version, the store's atomic repeat and its one-directory check). A directory write requires a modifiable EHR
+(`is_modifiable`), as a composition write does.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Created | (none) | 201 | |
+| Updated | (none) | 200 (204 with `Prefer: return=minimal`, as ITS-REST lists) | |
+| Deleted | (none) | 204 | |
+| The storage has no directory capability (checked first, nothing read) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.` |
+| `If-Match` is not an OBJECT_VERSION_ID (update, delete) | `Invalid` | 400 | `preceding_version_uid is not a valid OBJECT_VERSION_ID.` |
+| Invalid audit input | `Invalid` | 400 | (the composition routes' texts) |
+| The FOLDER's `uid` names another object (update) | `Invalid` | 400 | `FOLDER.uid does not name the versioned object being updated.` |
+| The FOLDER breaks a bound, an RM rule or a directory rule | `Unprocessable` | 400 on these routes | see **Content** |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no directory (update, delete) | `NotFound` | 404 | `The EHR has no directory.` |
+| The EHR is not modifiable | `NotModifiable` | 409 | (the Api's; its fixed text, `The EHR is not modifiable, so its compositions cannot be changed.`, names compositions, so these routes need a directory-appropriate wording) |
+| `If-Match` is stale or names another object (update, delete) | `VersionConflict` | 412, `ETag` = latest version uid | `The preceding version is not the latest version of the versioned object.` |
+| The latest version is already a deletion (delete) | `Invalid` | 400 | `The directory is already deleted.` |
+| `If-Match` is the latest and numbered `int.MaxValue` | `Invalid` | 400 | `The preceding version is the last version a versioned object can have; no version can follow it.` |
+| The EHR already has a directory (create) | `AlreadyExists` | 409 | `The EHR already has a directory.` |
+
+**Read (`GetDirectoryQuery`).** The answers come in this order: the capability, the selector, the EHR, the directory, the
+version, the path.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Found | (none) | 200, the FOLDER at the path | |
+| The latest version, or the one current at `version_at_time`, is a deletion (any path) | (none, `IsDeleted`) | 204, no body | |
+| The storage has no directory capability (checked first, nothing read) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.` |
+| `version_uid` is not an OBJECT_VERSION_ID | `Invalid` | 400 | `version_uid is not a valid OBJECT_VERSION_ID.` |
+| Both `version_uid` and `version_at_time` | `Invalid` | 400 | `Give either a version uid or a time, not both.` (not reachable through the two ITS-REST routes) |
+| The EHR is not in the tenant | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no directory | `NotFound` | 404 | `The EHR has no directory.` |
+| `version_uid` names no version of the directory (another object's included) | `NotFound` | 404 | `The directory has no version with this uid.` |
+| `version_uid` names a deletion | `NotFound` | 404 | `The directory version with this uid is a deletion.` |
+| No version at `version_at_time` (before the directory existed) | `NotFound` | 404 | `The directory has no version at the given time.` |
+| The path names no folder (or more than one) | `NotFound` | 404 | `The directory has no folder at this path.` |
+
+**Capability.** The handlers find it by type checks on the injected instances: a read needs the `IVersionedObjectStore` to
+be an `Ignixa.OpenEhr.Domain.IFolderStore`; a write needs the `IOpenEhrUnitOfWork` to be one too (only such a unit of work
+keeps the link). A store implements it once it subscribes to the DataLayer test support's opt-in
+`DirectoryStoreContractTests`; the in-memory store does, the SQL Server store does not yet. The committer never hands a
+FOLDER version to a unit of work that is not an `IFolderStore` (a programmer error that throws, the directory and
+contribution handlers having answered 501 first). The generic versioned-object reads (`GetVersionedObjectQuery`, `GetVersionQuery`,
+`GetRevisionHistoryQuery`) and the composition and EHR_STATUS reads scope by kind, so a directory's uid is `NotFound`
+through them; the item tag requests tag compositions and EHR_STATUSes only (any other kind is a programmer error that
+throws); AQL does not reach FOLDERs.
+
+**Contributions (`CommitContributionCommand`, CNF NE-023).** A contribution (`POST /ehr/{ehr_id}/contribution`) carries
+VERSION&lt;FOLDER&gt; and writes the directory exactly as the requests above do, through the same planners
+(`VersionPlan.NewFolder`'s rules: the same `DirectoryGuardrailOptions` bounds, RM validation, directory rules and fixed
+texts, prefixed `versions[i]: `) and the same store link. FOLDER has no template, so a FOLDER version has no template check
+and states no revision precondition. FOLDER versions may be mixed with COMPOSITION and EHR_STATUS versions; FOLDER items
+are OBJECT_REFs and are not resolved, so they may name compositions the same contribution creates. Ingestion and the new-EHR
+paths stay composition-only (FHIR never writes a FOLDER).
+
+| Change type | Version | Outcome |
+| --- | --- | --- |
+| 249 creation | FOLDER data, no `preceding_version_uid` | Creates the EHR's directory (version 1, server uid) and sets the link atomically with the commit, as `POST /ehr/{ehr_id}/directory` does. |
+| 250, 251, 252 | FOLDER data, `preceding_version_uid` the directory's latest | The next version; after a logical delete it restores the same directory, as `PUT` does. The FOLDER's `uid`, if any, must name the directory. |
+| 523 deleted | no data, `preceding_version_uid` the directory's latest | A logical delete (`FolderDelete` semantics): the link is kept. A delete's kind comes from the **stored** kind of its preceding version, read by the committer: a delete whose preceding version is the directory's FOLDER deletes the directory, and one whose preceding version is a COMPOSITION deletes that composition, as before. |
+| 523 deleted | FOLDER data | The same delete of the directory; the content is not kept, but it names the kind, so a preceding version of a composition is the kind mismatch below rather than a delete of that composition. |
+
+| Refusal | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| A second FOLDER version (any change types; listed once with the planning errors) | `Invalid` | 400 | `versions: a contribution can change the EHR's directory only once.` |
+| A FOLDER update or delete whose preceding version is a composition or the EHR_STATUS | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (directory, composition).` (or `EHR_STATUS`) |
+| A COMPOSITION update, or a delete carrying a COMPOSITION, whose preceding version is the directory | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (composition, directory).` |
+| A delete without data of the EHR_STATUS (still refused) | `Invalid` | 400 | `The version's content and its preceding version are of different kinds (composition, EHR_STATUS).` |
+| A FOLDER breaks a bound, an RM rule or a directory rule | `Unprocessable` | 400 on this route | the **Content** texts, prefixed `versions[i]: ` |
+| A FOLDER version, and the storage has no directory capability (the versioned object store or the unit of work is not an `IFolderStore`) | `NotSupported` | 501 | `This server's storage does not support the EHR directory.`, after planning found no error and before the template check, so before anything is read (the contribution uid lookup included); a contribution without FOLDER is unaffected |
+| A delete without data whose stored preceding version is a directory, on such a storage | `NotSupported` | 501 | the same text; only the read shows its kind; judged by the same capability, so a storage the handler refuses is refused here too |
+| A delete without data found to be a second FOLDER version once its kind is read | `Invalid` | 400 | the one-directory text above |
+| A FOLDER create in an EHR that already has a directory (also a deleted one) | `AlreadyExists` | 409 | `The EHR already has a directory.` (the store's `DirectoryAlreadyExists`, checked before the object-uid reuse) |
+| The directory is already deleted (delete) | `Invalid` | 400 | `The directory is already deleted.` |
+
+A content of any other RM type is `Invalid` `versions[i]: data must be a COMPOSITION, an EHR_STATUS or a FOLDER.`. A FOLDER
+version needs no SQL obligation beyond the `IFolderStore` ones below: the store sees the same `VersionWrite`s, at most one
+FOLDER per contribution (`ContributionWrite` guards it as a programmer error, the store keeps its own one-directory check),
+whichever route wrote them. A physical delete of the EHR removes a directory written by contributions like any other (the
+closure is unchanged; FOLDER versions are never ingestion sources, so they add no digest, `SourcePurged` or pending receipt).
+
+**CNF fixture exception M1-F32.** `vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json`
+(the NE-023 modification) has `versions[0].commit_audit.change_type.defining_code.code_string` = `"249"` (creation, line 32)
+under the value `"modification"` (expected `"251"`); that is the defect. The file alone has an empty
+`preceding_version_uid.value` (`""`), but the CNF flow commits it through the keyword
+`commit CONTRIBUTION - with preceding_version_uid (JSON)`, which injects the creation's real version uid, so the answer
+is the same either way. The change type's code
+decides the operation, so by the spec's rules it is a creation; the Api reads a present `preceding_version_uid` (empty
+or not) as a preceding version, so the creation names one and planning refuses it, `Invalid` (400)
+`versions[0]: A creation (change_type 249) has no preceding_version_uid.`, before the store could answer the directory the
+CNF flow's creation already made (409). It is not worked around. NE-023 therefore resolves to: the creation
+(`folder.contribution.creation.json`) passes; the modification is M1-F32 (`CnfDirectoryContributionTests`, with the file
+as it is and with the creation's version uid injected). The
+conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
+
+**For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
+Server store may implement the capability:
+
+- the read switch, `SqlServerOpenEhrStore.VersionedObjects.cs:162-168` (`ReadData`, `kind switch`, which throws for an
+  unknown kind), needs a `Folder` case deserialising `OpenEhrJson.Deserialize<Folder>`;
+- the commit captures each version's snapshot through the same switch, `SqlServerOpenEhrStore.Commit.cs:703`
+  (`ReadData(write.Kind, dataJson)`), so a FOLDER write throws there until the switch has the case; FOLDERs get no node
+  rows (`SqlServerOpenEhrStore.Commit.cs:542` indexes COMPOSITIONs only), and `RequiresModifiableEhr`
+  (`SqlServerOpenEhrStore.Commit.cs:318`) already covers FOLDER versions;
+- the kind constraint `CK_VersionedObject_Kind CHECK (Kind IN (1, 2))`,
+  `Migrations/0001_BaselineStorage.sql:44` (and the comment above it), must admit 3 in a new migration;
+- the link: a table keyed by (TenantId, EhrId) holding the directory's object uid, inserted in the same transaction as
+  the FOLDER create. The SQL store serialises every write of a tenant, not of an EHR: `RunInWriteTransactionAsync` takes
+  a transaction-owned exclusive `sp_getapplock` on a per-tenant resource before any check
+  (`SqlServerOpenEhrStore.cs:80-100`, the lock at `:102-123`). Under that lock, for a FOLDER create, the store reads the
+  link first and returns the typed `CommitResult.DirectoryAlreadyExists` when the EHR has one: in `CheckVersionAsync`'s
+  create branch before the object-uid check (`VersionedObjectExistsSql`, `SqlServerOpenEhrStore.Commit.cs:397-404`), so
+  a create reusing the directory's uid answers it too, and so before the first write (`WriteContributionAsync`,
+  `SqlServerOpenEhrStore.Commit.cs:220`, runs only after every check has passed, `:193-197`). A unique key on
+  (TenantId, EhrId) is a backstop only, not an alternative to the check: the store maps no SQL exception to a typed
+  result, so a key violation throws and rolls the whole contribution back (`SqlServerOpenEhrStore.Commit.cs:15-19`)
+  instead of answering `DirectoryAlreadyExists`. `GetDirectoryUidAsync` reads the link; a
+  logical delete leaves it; a physical delete of the EHR ("Admin: physical delete") must remove the EHR's row with the
+  directory's versions and contributions in the same transaction;
+- subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
+  delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them.
+
+<a id="admin-physical-delete"></a>
+
+## Admin: physical delete
+
+ITS-REST 1.1.0 Admin API (DEVELOPMENT): `DELETE /admin/ehr/{ehr_id}` physically deletes an EHR and everything owned by
+or associated with it (compositions, EHR_STATUS, ITEM_TAGs, contributions, every historical version): 204 when done
+synchronously, 404 for an unknown EHR. ADR 2613 (Goals M1.4) also asks for the physical delete of one composition, which
+ITS-REST has no route for; it is served as a documented extension. Physical delete is distinct from a logical delete (a
+deleted version) and is always audited: it leaves a tombstone. Two requests, in `Ignixa.OpenEhr.Application.Admin`,
+relative to the tenant's openEHR base like every other route:
+
+| Route | Request | Result |
+| --- | --- | --- |
+| `DELETE /admin/ehr/{ehr_id}` | `PurgeEhrCommand(TenantId, EhrId, ActorId, Reason)` | `PurgeView` |
+| `DELETE /admin/ehr/{ehr_id}/composition/{versioned_object_uid}` (extension) | `PurgeCompositionCommand(TenantId, EhrId, VersionedObjectUid, ActorId, Reason)` | `PurgeView` |
+| `DELETE /admin/ehr/all{?ehr_id*}` | none | The Api answers 405: ITS-REST allows a production server to refuse the bulk delete, and this one offers none. |
+
+The Api passes `versioned_object_uid` as text: the handler parses it as the composition routes do (the hyphenated UUID,
+`D` form, either letter case). `Reason` is a `PurgeReason` (`GdprErasure` = 1, `AdministrativeCorrection` = 2); ITS-REST
+has no parameter for it, so the Api chooses how a client states it (a query parameter, say), defaulting to
+`GdprErasure` so the ITS-REST route works as specified; an undefined value reaches the handler and is `Invalid`.
+`PurgeView(AlreadyPurged, DeletedAt, Counts)` says whether this request removed the target (with the `PurgeCounts` of the
+rows removed) or an earlier one had (no counts); the Api answers 204 with no body either way, and may log the counts. M1
+is synchronous only: the server never answers 202.
+
+**Authorization (the Api's).** Both requests are admin requests: the Api requires tenant access and its `OpenEhrAdmin`
+policy (as for the FHIR Connect reload), and supplies `ActorId`, the authenticated principal's stable id (an object id or
+subject claim, never a display name). Never anonymous: a host without an attributable actor (LocalDemo without
+authentication) must not reach the handler; the Api refuses first (401 or 403). The handler checks only that the actor
+is well formed (`PurgeAudit.IsValidActorId`: not blank, at most 256 UTF-16 code units, no control character, no unpaired
+surrogate). Every request over the tombstones is admin-gated too: `IPhysicalDelete.GetTombstoneAsync` has no request in
+M1 (no listing, no `GET`), and any later one is an admin request.
+
+**Outcomes.** In this order, the first that applies being the answer: the capability and the purge key (both checked
+before the request is looked at or anything is read); then the request (`Invalid` lists every request error it finds, in
+the order `versioned_object_uid`, actor, reason); then the store's purge, decided atomically (`IPhysicalDelete.PurgeAsync`).
+No text names an id.
+
+| Outcome | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Purged now | (none) | 204 | |
+| Already purged (a repeat, or a composition its EHR's purge removed): the existing tombstone stands, nothing changes | (none) | 204 | |
+| The unit of work is not an `IPhysicalDelete` | `NotSupported` | 501 | `This server's storage does not support physical delete.` |
+| The tenant has no purge key (`ISourceKeyDigester.CurrentKeyId` is null, or the store finds none when it purges: `PurgeKeyUnavailableException`, nothing changed) | `NotSupported` | 501 | `This server is not configured to tombstone purged data.` |
+| `versioned_object_uid` is not a hyphenated UUID (composition) | `Invalid` | 400 | `versioned_object_uid is not a valid UUID.` |
+| The actor is not well formed | `Invalid` | 400 | `The purge actor is not valid.` |
+| The reason is not a defined `PurgeReason` | `Invalid` | 400 | `The purge reason is not valid.` |
+| The EHR is not in the tenant (and no tombstone covers the target) | `EhrNotFound` | 404 | (the Api's) |
+| The EHR has no COMPOSITION with the uid (another kind's uid included) | `NotFound` | 404 | `The EHR has no composition with this uid.` |
+| A FHIR ingestion receipt for the target is Pending | `AlreadyExists` | 409 | `The EHR has FHIR ingestion receipts that have not settled; retry after they do.` |
+| The purge would remove more rows than `PhysicalDeleteOptions.MaxRowsPerPurge` | `AlreadyExists` | 409 | `The purge exceeds this server's synchronous limit.` |
+
+ITS-REST lists no 409 for `DELETE /admin/ehr/{ehr_id}`; both 409s are refusals with nothing changed, which a client can
+retry (the receipt settles) or take to an operator (the bound). The store needs the tenant's current purge key for every purge
+(it takes the key id first, as the one key of all the purge's digests): a key withdrawn between the handler's check and the
+purge is `PurgeKeyUnavailableException`, nothing changed, which the handler answers with the same 501. Any other exception
+propagates (500).
+
+**Pending.** ADR 2613, decision 3: '"Pending" in C-DOMAIN@3 means a receipt in the Pending state for that EHR. The delete
+is refused until that receipt settles.' A receipt is attributed to a target through its source resource's association
+(the association points into the EHR, or at the composition for a composition purge). A receipt whose source has no
+association, or one pointing elsewhere, never blocks, and the tenant is never blocked as a whole. A Failed receipt does
+not block. A Pending or Failed receipt is removed by the purge only when its source is associated into the target, or
+when the purge erases its source at resource scope; any other one is kept (the purge cannot attribute it), such as the
+sync job's failures for an erased Patient's resources that were never committed. Such a receipt goes when an ingestion
+attempt of that version reaches the store's commit and is refused (`SourcePurged` removes the refused version's own
+unsettled receipt): a `Failed` one only through `$commit`, since the sync job skips `Failed` receipts before the store,
+and a `Pending` one through a retry that reaches the commit (one that fails before it is recorded as an ordinary
+failure).
+
+**Bound (`PhysicalDeleteOptions`).** `MaxRowsPerPurge` (default 10000, a positive integer validated when set, read per
+request) bounds the rows one synchronous purge removes, as `PurgeCounts.Rows` counts them: every row of the closure, one
+logical row per record whatever the store's layout (versions, versioned objects, contributions removed and trimmed, item
+tags, receipts, associations, and for an EHR its record, its directory link and its subject link, one each). Rows a store
+derives from versions (the SQL node index, a path-index side table, the in-memory template reference counts) are not
+counted: they follow from the versions counted, so the bound means the same on every store. The store counts before it
+removes anything. The
+module registers the options unless the host registered its own; they are not bound from configuration yet.
+
+**Closure.** The store removes, in one lock or transaction with the tombstone write, everything listed in the Domain
+README ("C-DOMAIN@3 (physical delete)") and `IPhysicalDelete`: for a composition, its versioned object and every version
+(logical deletions included), the item tags on it and its versions, its references from contributions (a contribution
+left with other references keeps its uid, audit, time and their order; one left empty is removed), the associations
+pointing at it and the receipts attributable to it (a committed receipt by the contribution it committed, never by an
+association that may since have moved to another EHR; a Failed one by its source's association; and every other Pending or Failed receipt of a source the purge erases at resource scope, such as the sync job's failures for a source first committed without a version id, which has no association to block or attribute by), the versionless
+ingestion provenance of every contribution holding a removed version (removed with the contribution, cleared from a
+trimmed one), and its template references; the EHR stays. For an EHR, every
+versioned object (compositions, EHR_STATUS, FOLDER) with the same rows, every contribution, the directory link, the
+subject link and the EHR record. Kept: ingestion checkpoints, templates and their protections, stored queries, every
+other EHR. A composition purge leaves the items of the EHR's FOLDER versions that reference the purged composition's
+uid as they are (an object reference, no clinical content); since the uid is reserved, the reference never resolves
+again. A purged EHR id and every purged versioned object uid stay reserved: a later create with one is the ordinary
+409 (`EhrAlreadyExists`, `VersionedObjectAlreadyExists`), and a commit planned against the target before the purge fails
+after it rather than recreating the purged EHR or objects; a later commit that creates new objects (new uids) in an EHR
+that survives is new data and is not stopped by the purge.
+
+**Tombstone (the M1 audit record).** ADR 2613's M1 acceptance ("physical delete is shown to remove the data and to write
+an audit record") is met by the tombstone until M3's FHIR AuditEvent (C-AUDIT@1): the tenant, the target, the time (UTC,
+milliseconds), the actor and the reason, and HMAC digests of two kinds, under the one purge key the store snapshots first.
+No clinical content, no raw source identifier.
+
+- A *version digest* of every committed receipt the purge removes (the source version it committed), always, whatever
+  else survives.
+- A *resource digest* of each candidate source (the source of an association or committed receipt the purge removes,
+  the source a removed or trimmed contribution recorded as ingested without a version id, and, for an EHR purge, the
+  FHIR Patient of every subject link in its EHR_STATUS history), written only when the purge removes its last owner.
+  Owners, judged when the purge runs: an association of the source the purge does not remove; a committed receipt of
+  the source (any version, any EHR) the purge does not remove; a versionless provenance of the source on a contribution
+  the purge neither removes nor trims; and, for a Patient-typed source
+  however it became a candidate, an EHR subject link with its subject key (endpoint as namespace, logical id as id) the
+  purge does not remove.
+
+Pending and Failed receipts are neither candidates nor owners and leave no version digest; a source ingested without a
+version id has no receipt, so only the resource rule applies to it: the store keeps its key with the committed
+contribution (`ContributionWrite.IngestedSource`, the *versionless provenance*), which makes the source a candidate of
+a purge that removes or trims that contribution and an owner while it survives. A re-ingest, with or without a version
+id, is refused once the purge that removes the source's last owner writes its resource digest; while another owner
+survives (another composition's provenance, a committed receipt, an association), this purge writes no resource digest,
+so it refuses no retry resource-wide, but a retry naming a version whose committed receipt this or an earlier purge
+removed is still refused by that version's digest. The guarantees, exactly: no resource digest is written
+while, at purge time, an association, a committed receipt, a versionless provenance or (for a Patient) a subject link
+of the source survives the purge, so erasing one EHR never stops ingestion of a source another EHR still
+holds through one of them. Surviving data without such an owner does not hold its source back: when one contribution
+under one receipt created two compositions and one is purged, that receipt goes with the trimmed contribution, so the
+source is tombstoned although the other composition survives (its data stays; only a re-ingest of the source is
+refused). An owner created after the purge does not lift a digest (digests are never removed). A version digest
+refuses that version only, never a surviving earlier version (its receipt still replays) nor a new version; no digest is
+written when there is no qualifying receipt, association, versionless provenance, or FHIR Patient subject link in the purged data's history (data
+written through the openEHR API under a subject that is not a FHIR Patient link leaves none; an EHR purge still digests the
+FHIR Patient its EHR_STATUS history names, even with no receipt or association). `IPhysicalDelete.IsSourceVersionTombstonedAsync`
+matches either kind for a source version (`IsSourceTombstonedAsync` matches the resource digest alone); the store makes
+the same checks itself when it ingests (below).
+
+**Ingestion of an erased source.** The store refuses it, in the same lock or transaction as the write, so a purge and an
+ingestion of the same source serialise: either the ingestion committed first and the purge removed it, or it is refused.
+Nothing in the application checks the digests beforehand; the store's answer is the only gate.
+
+| Write | Refused when | Store answer | `$commit` | FHIR sync job |
+|---|---|---|---|---|
+| Commit with an ingestion write (receipt) | the receipt's version digest or its source's resource digest is kept | `CommitResult.SourcePurged`, nothing applied (no version, contribution, receipt, association or checkpoint); the refused version's own Pending or Failed receipt, if any, is removed in the same step (for this row and the new-EHR row below) | 409, `The FHIR source was physically deleted from this server and is not ingested again.` | `Purged` |
+| Commit of a source without a version id (no receipt; `ContributionWrite.IngestedSource`) | its resource digest is kept | `SourcePurged` | 409, same text | (the job always has a version id) |
+| Commit creating a new EHR for a FHIR writer (an ingestion write, an `IngestedSource` or a stated `ExpectedSubjectLink`) | the FHIR Patient its EHR_STATUS links has a kept resource digest | `SourcePurged` | 409, same text | `Purged` |
+| `IIngestionStore.RecordFailureAsync` | the version's version digest or its source's resource digest is kept | throws `SourcePurgedException`, nothing recorded; the version's own Pending or Failed receipt, if any, is removed | (not called) | `Purged` |
+
+- **Precedence.** The check runs after the commit's programmer-error checks (which throw) and before every precondition,
+  receipt first, then the ingested source, then the Patient: an erased source answers `SourcePurged` whatever else (its
+  purged EHR or composition, a receipt already committed, an association conflict) the commit would have met, so the
+  refusal is terminal. The text never names the source.
+- **What is not checked.** A contribution with none of the markers above (every openEHR REST write, including `POST
+  /ehr` for the erased Patient's subject) is not checked and needs no key. A version digest refuses that version only: a
+  surviving version still replays, and a new version of a source that still has an owner is new data. An ingestion that
+  creates new objects in a surviving EHR is governed by these digest checks, not by the reserved ids (which stop only
+  the purged EHR id and object uids from being created again). So once a REST `POST /ehr` recreates an EHR for the
+  erased Patient (an unchecked write, with a new EHR id), `$commit` and the sync job find that EHR by the Patient's link
+  and ingest the Patient's other, non-erased sources into it (the new-EHR check applies only to a FHIR writer creating
+  the EHR); the erased sources stay refused by their own digests.
+- **Keys.** With no tombstone digest in the tenant no key is needed, so a tenant that never purged ingests exactly as
+  before, keys configured or not. With digests kept, each check makes one HMAC per digest kind per kept key id (index
+  lookups, never a scan); a kept key id the provider no longer has throws `PurgeKeyUnavailableException` for every checked
+  write of the tenant (fail closed: the store cannot tell an erased source apart without it), even one whose source
+  matches under another kept key id (every kept key id is digested before any answer), nothing applied: `$commit`
+  answers 500 and the sync run ends with the exception at that entry, its checkpoint unchanged.
+- **Known M1 limit: unattributable failures.** A purge removes a Pending or Failed receipt only when its source is
+  associated into the target or erased at resource scope. The raw keys of failures the purge cannot attribute (an
+  erased Patient's resources the sync job failed and never committed) remain until that version is attempted again and
+  refused, and are listed by `ListFailedFhirReceiptsQuery` (when `Failed`) until then. A `Failed` receipt is cleared
+  only by a `$commit` of that version the store refuses: the sync job skips a `Failed` receipt before the store. A
+  `Pending` receipt is cleared only when its retry reaches the store's commit and is refused; a retry that fails before
+  the commit (its Patient missing, say) is recorded as an ordinary failure on that receipt.
+- **Purges under a running ingestion.** The FHIR committer plans again (within its attempts) when a purge removed an EHR,
+  composition, association or receipt it read, so the replan meets the store's answer rather than an exception; see
+  `$commit` below.
+
+**Purge keys.** `IPurgeKeyProvider` is the host's: each tenant's current key (`PurgeKey`: a key id and at least 32 bytes
+of secret material, never logged) and every retained key by id. The module registers `NoPurgeKeys` (no key for any
+tenant, so every purge is 501) and one `HmacSourceKeyDigester` over the selected provider as the `ISourceKeyDigester`,
+each unless the host registered its own; the in-memory data layer builds its store with the container's digester and
+`TimeProvider`, so the handlers and the store digest alike.
+
+- **Production** registers a provider backed by its secret store (a key vault reached with a managed identity), with a
+  current key per tenant and every earlier key retained for as long as any tombstone names it. Rotation makes a new key
+  current and keeps the old one: kept digests still match under their own key id. A retained key withdrawn while digests
+  name it makes `IsSourceTombstonedAsync` and every checked ingestion throw (`PurgeKeyUnavailableException`): ingestion
+  then fails closed rather than letting a purged source back in. With no tombstone digest in the tenant they need no key.
+- **Development** (the LocalDemo host over the in-memory store) opts into `EphemeralPurgeKeyProvider`: one random key per
+  process, matching the store's lifetime. The Web owner wires it in `OpenEhrServerModule`'s in-memory branch with
+  `builder.RegisterType<EphemeralPurgeKeyProvider>().As<IPurgeKeyProvider>().SingleInstance();` (before or after the
+  application module: its default is `IfNotRegistered`, and a later registration wins). Never with a durable store: its
+  tombstones would name a key id the next process lacks.
+
+**For a SQL store (`IPhysicalDelete`).** The SQL Server store does not implement the capability yet, so the application
+answers 501 for it. Before it may:
+
+- run the whole purge in one write transaction under the per-tenant exclusive lock every write takes
+  (`RunInWriteTransactionAsync`, `sp_getapplock`): the tombstone and reserved-id lookups, the existence checks, the pending
+  receipt check, the row counts (`SELECT COUNT` per `PurgeCounts` class, the logical rows only, never the derived node-index
+  or path-index rows; the Pending and Failed receipts of the sources erased at resource scope included, so the owner
+  rules are decided before the counts; compared with the bound before any `DELETE`), the tombstone
+  insert and every delete; a refusal or an exception rolls everything back;
+- delete, in that transaction, every row class of the closure, including the node index rows the commit derives per
+  COMPOSITION version and any later derived per-version table (the AQL path-index side table): a derived row never
+  outlives its version; the directory link row and both subject link directions go with the EHR;
+- keep the tombstones (tenant, target kind, EHR id, composition uid, time, actor, reason) and their digests of both kinds
+  (tenant, key id, HMAC, kind; indexed for the lookup by tenant, key id and HMAC, so a lookup costs one indexed seek per
+  digest kind and key id the tenant's digests name, never a scan), with the owner rules above decided in the purge's
+  transaction for the purge's candidate sources only, by indexed seeks (receipts, associations and versionless
+  provenance by tenant and source resource, subject links by subject key). (The in-memory store keeps no receipt index
+  by source, so its owner discovery scans every receipt of the tenant under the lock whenever a candidate stays unowned,
+  that is, whenever the purge writes a resource digest, and none when the purge has no candidate.);
+- keep the reserved ids (tenant, EHR id or versioned object uid) that `CommitAsync`'s existence checks consult,
+  answering `EhrAlreadyExists` and `VersionedObjectAlreadyExists`;
+- take the application's `ISourceKeyDigester` and a clock on construction, digest in the process with it (no secret reaches
+  SQL; the digest input encoding, length-prefixed UTF-16 code units for every part, is part of the cross-store contract, so
+  SQL never recomputes a digest itself and a key with an unpaired surrogate digests as any other),
+  and stamp `PurgeTombstone.DeletionTimeOf` (a `datetime2(3)` column keeps it exactly);
+- keep `ContributionWrite.IngestedSource` with the committed contribution (a nullable source endpoint, resource type and
+  logical id on the contribution row, indexed by tenant and source), delete it with the contribution and clear it when a
+  purge trims the contribution, all in the purge's transaction; it is not a row of its own in `PurgeCounts`;
+- enforce the ingestion refusals above in `CommitAsync`'s and `RecordFailureAsync`'s own transactions, under the same
+  tenant lock, by the indexed digest lookup (the digests computed in the process with the shared digester, one per kind
+  and kept key id), at the same point of the commit order (after the programmer-error checks, before every
+  precondition), applying nothing of the write on a refusal. A `SourcePurged` refusal of `CommitAsync` deletes the
+  refused version's own Pending or Failed receipt and commits that deletion (the transaction is not rolled back). The
+  same removal in `RecordFailureAsync` is defensive: while the purge contract holds it is unreachable (an erased
+  version's receipt was committed and went with the purge, and an erased source's unsettled receipts go with the purge
+  that erases it), so rolling it back together with the `SourcePurgedException` is acceptable;
+- subscribe to `PhysicalDeleteContractTests` (and the port guard), whose races (a stale update, a second purge, a
+  re-create of the EHR id, a tag write, a directory write, an ingestion, a failure record and a replay of the same source)
+  pin that the tenant lock serialises them; its ingestion part (`PhysicalDeleteIngestionContractTests.cs`) pins the
+  refusals, their precedence and the key rules.
+<a id="template-lifecycle"></a>
+
+## Template lifecycle
+
+Operational templates are provisioned by upload (`POST /definition/template/adl1.4`, `UploadTemplateCommand`), listed
+(`GET /definition/template/adl1.4`, `ListTemplatesQuery`) and read (`GetTemplateQuery`) as before; C-DOMAIN@3 adds
+replacing and deleting a template while no stored composition uses it and the tenant's FHIR Connect bootstrap does not
+depend on it, as two administrative requests
+(`ReplaceTemplateCommand`, `DeleteTemplateCommand`; their routes are the Api owner's later task), a re-upload policy for
+the upload route, and a commit precondition that keeps a composition from being stored against template text it was not
+validated with. Every answer is a `TemplateView`, the ITS-REST TemplateMetadata: `template_id`, `concept`,
+`archetype_id`, `created_timestamp` (a whole millisecond).
+
+**Referenced.** A template is *referenced* while some COMPOSITION version stored in the tenant names its template id
+(ordinal, trailing whitespace included) as `archetype_details.template_id`: in any EHR, at any point of its history (an
+older version of a composition since moved to another template, and the versions of a logically deleted composition,
+count). Only a physical delete ("Admin: physical delete") removes versions, so a referenced template stays referenced
+until every COMPOSITION version naming it is physically deleted. The store decides it atomically with the change (`ITemplateLifecycle`).
+
+**Protected (FHIR Connect bootstrap).** A template the tenant's FHIR Connect bootstrap depends on (every OPT of the
+tenant's bootstrap files the installed engine was built over, mapped or not, and every one a running reload has just
+provisioned or found unchanged, from the moment the reload stores it) cannot be replaced or deleted by any path while it
+is a dependency: an upload of different text, `ReplaceTemplateCommand` and `DeleteTemplateCommand` answer 409
+with the same texts as for a referenced template, and the stored template and the installed engine are kept, so the
+operator's reload keeps working. An upload of the stored text still succeeds unchanged (201) under the default
+`ReplaceUnreferenced` policy, whether or not the storage can replace templates (`Reject` refuses it, 409, as for any taken
+id). The bootstrap holds this
+as owner `fhir-connect` of `ITemplateLifecycle.ProtectAsync`, and each reload holds what it provisions as a pending owner
+of its own until it has published or given up (`ITemplateLifecycle.ProvisionAsync`), which the store checks in the same
+lock or transaction as the references. The 409 texts name stored compositions, but `Referenced` covers both reasons, a
+composition reference and an owner's protection; see [Bootstrap and reload](#bootstrap-and-reload-bootstrapfhirconnectcommand) for how a reload moves it.
+To change a bootstrapped template, the operator removes its OPT file and the mappings that use it from the tenant's
+bootstrap files and reloads (which releases it), replaces it, then restores the files with the new text and reloads. A
+template a stored composition uses stays refused whatever the bootstrap does; use a new template id for a changed one.
+
+**Re-upload.** An upload of a template id the tenant already has follows `TemplateUploadOptions.Reupload`
+(`TemplateReuploadPolicy`), bound at Web startup from `OpenEhr:Application:TemplateUpload:Reupload`.
+The default, `ReplaceUnreferenced`: the stored text uploaded again (ordinal-equal) succeeds
+and changes nothing, answering the stored template's metadata (its first `created_timestamp`); different text replaces
+the template through `ITemplateLifecycle.ReplaceAsync` when the storage can (below), no stored composition uses it and
+the FHIR Connect bootstrap does not depend on it, answering the new metadata; a template deleted between the add and the replacement is added again, once. When the
+storage can replace templates, the whole decision is the store's, atomic: `ReplaceAsync` answers `Unchanged` (the stored
+record, nothing written) for the stored text before it checks references, so concurrent uploads of one new text write it
+once and all answer the first's metadata, even after a composition was committed against it. `Reject` is the
+v0.1 behaviour: every upload of a taken id is refused. The route never answers 501. Why the default replaces: the
+openEHR conformance suite (CNF) expects 201 for an identical re-upload (NE-013, 33 tests; NE-010 `has_composition` and
+`has_contribution`) and for a different, unreferenced OPT under an existing id (NE-010 `validate_opt` "Removed Optional
+Elements"). The CNF `upload_opt-valid_opt_twice_conflict` suite expects 409 for an identical re-upload, which ITS-REST
+lists only as an optional response; it now fails, and the conformance owner records it as an upstream exception.
+
+| Upload of a taken template id | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| `ReplaceUnreferenced`, the stored text (referenced, protected or not; whether or not the storage can replace) | (none) | 201 | the stored template's metadata |
+| `ReplaceUnreferenced`, other text, unreferenced and unprotected, storage can replace | (none) | 201 | the new metadata |
+| `ReplaceUnreferenced`, other text, storage can replace, referenced or protected (the FHIR Connect bootstrap depends on it) | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant and is used by stored compositions, so it cannot be replaced.` |
+| `ReplaceUnreferenced`, other text, storage cannot replace (referenced, protected or not); or `Reject`; or (storage can replace) deleted after the add found it taken and taken again by another add, whatever its text (this upload's own text included), before the upload's one retry, itself an add | `AlreadyExists` | 409 | `A template with this template id already exists in the tenant.` |
+
+**Replace and delete.** `ReplaceTemplateCommand(TenantId, TemplateId, OptXml)` replaces the template by the OPT, which is
+checked as upload checks it (`TemplateUploadRules`, the same texts) and must name the request's template id; its
+`created_timestamp` is now; an OPT whose text is the stored text writes nothing and answers the stored metadata
+(`TemplateChangeResult.Unchanged`, decided before references, so it succeeds even for a template in use).
+`DeleteTemplateCommand(TenantId, TemplateId)` deletes it and answers its metadata. Both
+answer 501 first, before anything is read, unless the storage can change templates safely: the injected `ITemplateStore`
+implements `ITemplateLifecycle` and the injected `IOpenEhrUnitOfWork` declares `IEnforcesTemplateRevisions` (type checks
+on the injected instances, so a decorator keeps the capability only by implementing both). On success the catalog's entry
+is evicted (a replacement, as an upload, then installs its own parse and revision), so a composition committed after the
+answer is validated against the new text, or refused as naming an unknown template.
+
+| Outcome (in this order) | Problem | HTTP | Text |
+| --- | --- | --- | --- |
+| Replaced or deleted | (none) | the route's success status | the new, or the deleted, template's metadata |
+| The storage cannot change templates safely | `NotSupported` | 501 | `This server's storage cannot replace or delete templates.` |
+| Replace: the OPT fails the upload rules | `Invalid` | 400 | the upload's texts |
+| Replace: the OPT names another template id (ordinal) | `Invalid` | 400 | `The template's template id is not the template id of the request.` |
+| The tenant has no template with the id | `NotFound` | 404 | `The tenant has no template with this template id.` |
+| Replace: the OPT's text is the stored text (ordinal), used or not | (none) | the route's success status | the stored template's metadata, nothing written |
+| Replace: referenced or protected | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be replaced.` |
+| Delete: referenced or protected | `AlreadyExists` | 409 | `The template is used by stored compositions, so it cannot be deleted.` |
+
+**Catalog publication order.** Handlers can return in another order than the store applied their changes (a replacement
+may pause after the store applied it while a newer deletion or replacement completes), so the catalog must not let a
+late handler cache its older text. Every change of the store begins with `TemplateCatalog.BeginChange()`, before the store
+is called; `TemplateCatalog.Warm` then always evicts the key, and installs the change's parse only when no eviction (of
+any key: the count is global, so a rare spurious skip costs one store read) came after the change began, since that
+eviction may be a newer change's. A newer change that evicts after an older publication removes it, so no entry outlives a
+newer change. A load that read the store before an eviction or publication is not held when it completes (its entry is no
+longer the key's), though the lookups already waiting on it get what it read. The parse and the revision a catalog entry
+holds always come from one text (`CatalogTemplate.Parse`).
+
+**Deployment constraint (FHIR Connect bootstrap).** For M1 a single host per SQL database owns the FHIR Connect engine
+registry and the `fhir-connect` protection: the registry, which remembers the installed engine's templates, is in the
+host's memory, so two hosts reloading one tenant against one database would each narrow the protection to their own
+engine's templates. Multi-host coordination is deferred to the M3 high-availability work (the SQL-lease single runner of
+ADR 2613), together with the stale template cache across instances (the multi-instance limit below).
+
+**Revision precondition.** A writer validates a COMPOSITION against its template outside the store's transaction, so a
+replacement or deletion between the check and the commit would otherwise store a composition against text it was never
+validated with. Each template's `TemplateRevision` is the lower-case hex SHA-256 of its stored text as strict UTF-8 (no
+BOM added, the text's own U+FEFF kept, no normalisation; `TemplateRevision.Of`, the one definition the application and
+every store use), so a deleted template added again with the same text keeps its revision. The `TemplateCatalog` caches
+each parse with the revision of the very text it parsed, and the `TemplateGate` reports the revision of every template it
+validated against. The four writers (`CreateCompositionHandler`, `UpdateCompositionHandler`, `CommitContributionHandler`
+and `FhirSourceCommitter`, which `$commit` and the FHIR sync job share) give them to the `ContributionCommitter`, which
+states them as `ContributionWrite.ExpectedTemplates` only to a unit of work that declares `IEnforcesTemplateRevisions`
+(another would ignore them; its writes keep the v0.1 behaviour). The store checks them last of the preconditions, after
+the receipt and association checks, so a commit that fails another precondition answers that one; a template missing or
+of another revision is `CommitResult.TemplateChanged` with nothing applied. A COMPOSITION naming a template id the map does
+not state is a programmer error (`ArgumentException`).
+
+| Writer | On `TemplateChanged` | Answer once retries are spent |
+| --- | --- | --- |
+| Composition `POST`/`PUT`, contribution `POST` (`TemplateCheckedCommit`) | evict the catalog entry, check the templates again (findings: the ordinary 422) and commit again, once | `AlreadyExists` 409, `The composition's template changed while it was being committed; retry the request.` |
+| FHIR `$commit` and the sync job (`FhirSourceCommitter`) | evict, and plan again from the receipt read (a concurrency outcome, like a stale version), within `MaxAttempts` | the contention 409 of exhausted attempts |
+
+A contribution carrying its own uid that a replay committed meanwhile is still answered as the replay (409, the uid in
+use), whichever failure, a changed template included, its own commit met; it is not retried, but the catalog entry of
+a template the store reported changed is evicted all the same.
+
+**Listing.** `ListTemplatesQuery` keeps its positional `TenantId` and gains init properties: `TemplateIdPattern` and
+`ConceptPattern` (ITS-REST `template_id` and `concept`: `*` matches any run of characters, none included, every other
+character itself, ordinally, against the whole value; only a null (omitted) pattern selects all, and an empty one
+matches only an empty value; a template without a concept never matches a concept pattern), `Offset` (default 0) and
+`Fetch` (null: all). The order stays ordinal by template id, and the page is taken after filtering. A negative
+`offset` or `fetch` is `Invalid` (400) `offset and fetch must not be negative.`,
+before anything is read.
+
+**Known limit (multi-instance tier).** The precondition makes a *positive* stale validation safe on every instance: a
+COMPOSITION valid under a template's old text but committed after it changed is refused by the store and checked again
+against the stored text. A *negative* one is not: an instance whose catalog still holds the old text refuses (422) a
+COMPOSITION that is valid under the new text, and nothing reaches the store to tell it, until its entry is evicted (by the
+catalog's bound, a restart, or a commit that instance validates against the old text, which the store refuses). One instance evicts its own entry on every
+replacement and deletion it handles; cross-instance invalidation is a recorded follow-up of the M3 HA work.
+
+**For a SQL store.** To declare the capabilities the SQL Server store implements `ITemplateLifecycle` (subscribing to the
+DataLayer test support's opt-in `TemplateLifecycleContractTests`) and its unit of work declares
+`IEnforcesTemplateRevisions` (subscribing to `TemplateRevisionPreconditionContractTests`); until both are in place the
+store keeps the v0.1 behaviour (re-upload of different text 409, replace and delete 501). `ReplaceAsync` compares the
+stored text with the replacement's (ordinally, in the same transaction and under the same lock as the change) before the
+referenced check, answering `Unchanged` without writing. The referenced check needs the
+template id of every stored COMPOSITION version, read from the stored content (not the writer's objects), compared
+ordinally (not with `=`, which ignores trailing spaces). The revision is `TemplateRevision.Of` of the stored `nvarchar`
+text, taken once when the template is added or replaced and stored with it (a column written in the same statement), so
+a commit compares the stored revision under its lock instead of encoding and hashing OPT bodies on every commit (the
+in-memory store keeps it beside the record). A transaction under ordinary isolation does not serialise the lifecycle with
+commits: both must take an exclusive lock per tenant and template id for their whole transaction (for example
+`sp_getapplock` on a resource naming both), a commit taking the locks of all its stated templates in ordinal order of
+template id. `ProtectAsync` belongs to the same port: it compares the stored revisions with the stated ones and replaces
+the owner's set (for example rows keyed by tenant, owner and template id) in one transaction under the same locks, and
+`ReplaceAsync` and `DeleteAsync` answer `Referenced` for a template any owner's set names. Per-template locks alone do
+not serialise it: two calls for one tenant and owner naming disjoint templates (or an empty release, which names none)
+would interleave their rewrites of the owner's set, so the replacement of a whole (tenant, owner) set, releases included,
+must be serialised too, as well as with the replacements and deletions of every template the old or new set names; a
+tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on the tenant) does both. `ProvisionAsync`
+belongs to the port too: in one transaction under that tenant-wide lock it decides every record against the stored
+revisions, inserts the absent templates (with their revision, as an add does) and adds the absent and identical ones to
+the owner's set, never removing an id from it and never claiming a template of another revision. The protection is persistent,
+so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
+`fhir-connect` owner (`BootstrapFhirConnectHandler.ProtectionOwner`) of every served tenant without a FHIR integration,
+since no bootstrap runs for it to release it, and, in every tenant, every owner whose name starts with
+`BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
+between its provisioning and its release. Compare with that constant, not a copy of its value.
 
 <a id="fhir-connect-operations-api-contract-for-bison-task-23"></a>
 
@@ -169,11 +932,41 @@ files and 64 MiB together, strict UTF-8 after one leading UTF-8 byte order mark 
 links followed) and `{BootstrapPath}/{tenantId}/mappings/**` (the FHIR
 Connect loader's own bounds). Every OPT is checked by all the rules upload applies before it stores a template
 (`TemplateUploadRules`: it parses, its template id is a get-route path segment within `TemplateIdMaxUtf8Bytes`, its
-concept is not blank) and the mappings are loaded before anything is stored, so a predictable refusal stores nothing;
-each OPT the tenant does not have is then provisioned through `UploadTemplateCommand`; one it has with identical text
-(ordinal) is unchanged. Provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
+concept is not blank) and the mappings are loaded before anything is stored, so a refusal by these checks (before
+provisioning: an OPT the upload rules refuse, two files with one template id and different text, a rejected mapping file)
+stores nothing. A refusal by provisioning itself (an OPT that differs from the stored template) can come after other
+templates of the reload were stored; they stay stored.
+Bootstrap never replaces a template: one the tenant has with identical text (ordinal) is unchanged, and one it has with
+other text is the "differs" failure. With a template store that implements `ITemplateLifecycle` (the in-memory store),
+provisioning is one atomic `ITemplateLifecycle.ProvisionAsync` call for a pending owner of the reload's own
+(`BootstrapFhirConnectHandler.PendingOwnerPrefix`, `fhir-connect:pending:`, then a fresh GUID): every OPT the tenant does
+not have is stored and reserved for the reload at once, and every identical one reserved, so no upload, replacement or
+deletion can change it before the reload protects its engine's templates (below); templates it added beside an OPT that
+differs stay stored. The reload releases its pending owner whatever happens next (installed, refused, superseded,
+canceled or failed), after the engine's own protection step. The release removes only this reload's reservation: a
+template it added or reserved stays protected while the installed engine's owner (`fhir-connect`), another reload's
+pending owner or a stored composition still holds it, and the reload never touches the `fhir-connect` protection when it
+does not install. Without the lifecycle (the SQL Server store today, which cannot change a stored template) each OPT the tenant
+does not have is provisioned through `UploadTemplateCommand`, add-only (`AddOnly`, whatever the upload route's re-upload
+policy), one another request stores with identical text between the comparison and the provisioning counts unchanged,
+one stored with other text then is the "differs" failure, and one deleted again before bootstrap reads it is added once more; if that add finds the id taken and the read finds it gone again, the OPT fails with `The OPT file {file} could not be provisioned: its template id was taken and freed again concurrently; retry the reload.` (never an exception). That provisioning is not atomic: if it is canceled, or a concurrent upload takes one of the template
 ids with other text, the templates provisioned before stay, and the next bootstrap finds them unchanged. The engine maps to the bootstrapped templates a loaded root context names. Of overlapping reloads of one
 tenant, the result of the one that started last wins.
+
+Every OPT of the tenant's files is then protected for as long as the installed engine depends on it (owner
+`fhir-connect`, `ITemplateLifecycle.ProtectAsync`; see Protected under [Template lifecycle](#template-lifecycle)): no
+upload, replacement or deletion can change it, so none can make a later reload fail as "differs". The bootstraps of a
+tenant publish one at a time. A reload overtaken by a later one changes neither the engine nor the protection; otherwise
+it first protects the installed engine's templates and its own together, checking that each is still stored with the
+revision of the text it parsed (one missing or changed, which the reservation rules out for a store that keeps its
+contract, is the "differs" failure, and the installed engine and its protection are kept), then installs
+its engine, then narrows the protection to its own templates, releasing those its files dropped. Once the first
+protection succeeded the installation and narrowing finish even if the request is canceled, and the wait for its turn
+is not canceled either, so cancellation does not prevent a confirmed absence from removing the engine (only a newer
+reload that has already published supersedes it, and then its result stays); a narrowing that fails
+leaves more protected than needed and surfaces as an exception, the new engine staying installed. A confirmed absence (no
+`BootstrapPath` or no tenant folder) removes the engine first, then releases its protection; a failed reload changes
+neither. A template store without `ITemplateLifecycle` cannot change templates, so nothing is protected there.
 
 Trust model: `BootstrapPath` and everything under it is operator-owned configuration, like the configuration file that
 names it, and must be writable only by the operator. Bootstrap refuses a `BootstrapPath` that is itself a link and any
@@ -192,7 +985,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | Outcome | Problem | HTTP (reload) | Text |
 | --- | --- | --- | --- |
 | Engine installed | (none: `FhirConnectBootstrapView`: `EngineRegistered`, `TemplatesProvisioned`, `TemplatesUnchanged`, `MappingDocumentsLoaded`, `MappableTemplates`, `Warnings`, all counts) | 200 | |
-| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
+| No `BootstrapPath`, or no `{tenantId}` folder (confirmed absent: nothing at that path, and the bootstrap path confirmed again to be a folder and not a link, and the tenant folder still not found; a bootstrap path removed or replaced since its first check is `Invalid` with the `BootstrapPath` rows below, a tenant folder that appears by then is `Invalid` with the "changed during the reload" row, and one that cannot be inspected then with the "cannot be inspected" row, keeping the engine in place) | (none: `EngineRegistered` false; this reload installed no engine and removed the tenant's, then released its templates' protection, unless a newer concurrent reload has already installed one, which then stays) | 200 | |
 | Tenant not configured | `NotSupported` | 501 | `FHIR Connect is not configured for this tenant.` |
 | `BootstrapPath` does not exist | `Invalid` | 400 | `The FHIR integration bootstrap path does not exist.` |
 | `BootstrapPath` is a link | `Invalid` | 400 | `The FHIR integration bootstrap path is a link, which bootstrap does not follow.` |
@@ -201,7 +994,7 @@ Bootstrap results name files only by their path relative to the tenant's folder 
 | A file where the `{tenantId}` folder should be | `Invalid` | 400 | `The tenant's bootstrap folder is not a folder.` |
 | The `templates` folder cannot be listed | `Invalid` | 400 | `The tenant's templates folder cannot be read.` |
 | The `mappings` folder cannot be read (the loader throws) | `Invalid` | 400 | `The tenant's mappings folder cannot be read.` |
-| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, refused by the upload rules (`The OPT file templates/{file} is refused: ` and upload's fixed sentence, for example `The template is not a valid OPT 1.4 document (line L, position P).`), two files with one template id and different text, a stored template with different text | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
+| No `templates` or `mappings` folder, a link, a bound exceeded, an OPT file that cannot be read (`The OPT file templates/{file} cannot be read.`), not UTF-8, refused by the upload rules (`The OPT file templates/{file} is refused: ` and upload's fixed sentence, for example `The template is not a valid OPT 1.4 document (line L, position P).`), two files with one template id and different text, a stored template with different text (also one changed between the comparison and its protection; the engine in place and its protection are kept) | `Invalid` | 400 | one fixed sentence per file, naming it relative to the tenant folder |
 | A fatal mapping load issue | `Invalid` | 400 | `The mapping file mappings/{file} is rejected (line L, column C).` per issue (at most 100), never the loader's message |
 
 ### Issues in responses
@@ -339,6 +1132,18 @@ In order:
    `$commit` fails closed: when the injected `IOpenEhrUnitOfWork` does not declare `IEnforcesSubjectLinkIdentity`, every
    `$commit` is 501 `This server's storage cannot commit FHIR sources safely.`, checked first (before the
    tenant, the `templateId` and the conversion), with nothing read or written.
+7. Physical delete (**Admin: physical delete**, *Ingestion of an erased source*): a store that keeps tombstones refuses
+   a source a purge erased, by its version or resource digest, and a new EHR for an erased Patient; the answer is 409
+   with a fixed text that names no source, nothing written, never planned again. A root with a logical id but no
+   version id states its resource key (`ContributionWrite.IngestedSource`), so the store checks it too. A purge
+   between an attempt's reads and its commit (an EHR, composition, association or receipt gone) never throws: the
+   attempt is planned again (within the 3 attempts, then the 409 for contention; an association naming another EHR
+   than the one the subject lookup found is read again, and is the 422 only while it still stands as read), a replay
+   whose receipt went with the purge goes on as for no receipt (the receipt is read again after the version it would
+   return, and a replay is answered only while it is still committed to the same contribution, so a contribution a
+   purge trimmed to one surviving composition is never replayed under the receipt that went with the trim), and a
+   composition purged right after its commit is answered by the replan when the commit recorded a receipt and with a
+   fixed 404 when it did not (committing it again would re-create the erased data).
 
 An admitted conversion that maps nothing (a composition without content) is not refused: when the normal commit checks
 pass, `$commit` persists it as an empty composition (201 when it creates the composition, 200 when it updates or
@@ -365,6 +1170,9 @@ commits one (**Entries**). Recorded as F218.
 | Still invalidated by concurrent writers after 3 attempts | `AlreadyExists` | 409 | `Concurrent commits of the same FHIR resource or Patient kept conflicting with this one; retry the request.` |
 | Source version already committed and its receipt's contribution found in the requesting Patient's EHR, but it does not hold exactly one composition version with content (another writer recorded it; `$commit` never makes one). The order is fixed: the receipt's contribution is looked up in the requesting Patient's EHR first, and one not found there is the 422 above, so this 409 only ever concerns a contribution in that Patient's own EHR (a replayable one whose composition names another Patient in its FEEDER_AUDIT is again the 422) | `AlreadyExists` | 409 | `The committed FHIR resource version cannot be replayed.` |
 | A server-generated uid collides with an existing one | `AlreadyExists` | 409 | as for the composition routes |
+| The source version, the source, or (for a new EHR) its Patient was erased by a physical delete (`CommitResult.SourcePurged`, step 7) | `AlreadyExists` | 409 | `The FHIR source was physically deleted from this server and is not ingested again.` |
+| A source without a version id whose new composition was physically deleted right after the commit, before it was read back (step 7) | `NotFound` | 404 | `The committed composition was physically deleted before it could be read back.` |
+| The tenant keeps tombstone digests under a key id the purge key provider no longer has (`PurgeKeyUnavailableException`, nothing written) | (exception) | 500 | (the Api's) |
 
 An admission refusal names each issue by its severity, its F130 category (the same codes as the Parameters' category
 extension) and its engine code when that code is one of `FhirConnectIssueCodes` (the allowlist the Parameters writer
@@ -623,8 +1431,8 @@ A refused run records no metrics. The Web host logs the message at Warning and t
 reload may fix the last two). A disabled tenant is never sent, so the second refusal comes only from a caller other than the host's loop.
 
 **The run summary** (`FhirSyncRunView`) holds no source value: `TenantId`, `Outcome`, `Window` (`Start`, `End`),
-`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`, and
-`Lossy`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
+`PagesRead`, `Counts` (`Committed`, `Updated`, `Replayed`, `Deleted`, `Skipped`, `Failed`, `Poison`, `Deferred`,
+`Lossy` and `Purged`), `IssueCategories`, `CheckpointAdvanced`, `Reason` (null when the checkpoint advanced, else a fixed sentence) and `ForeignEntryError` (null,
 or `The history entry's fullUrl is not the FHIR source's URL of its resource.` when the run failed an entry with a
 foreign `fullUrl`, which is never recorded on a receipt, below; independent of `Reason`, so it is there whether or not
 the checkpoint advanced, and in a `Failed` run whose walk completed).
@@ -723,6 +1531,19 @@ Entries are handled oldest first.
 - A source version whose receipt is committed is **replayed**, and one whose receipt failed for good in an earlier
   run is **skipped** (it was counted **poison** once, by the run that failed it); neither is converted or reads
   anything.
+- An entry whose source version, resource or Patient a physical delete erased (**Admin: physical delete**, *Ingestion
+  of an erased source*) is **purged**: the store refuses it at its commit (`CommitResult.SourcePurged`) or, when the
+  entry fails before any commit (a Patient the source does not have, say), at its failure record
+  (`SourcePurgedException`). Nothing is written or recorded (no receipt names the erased source), and it is terminal:
+  never retried, it holds no checkpoint (the window advances past it as for any other terminal outcome) and defers no
+  newer version of the resource, each of which meets the store's check in its turn. The job does not look the digests
+  up itself: an erased entry is converted (and its Patient read) as any other before the store refuses it. **Purged**
+  counts the store's refusals only, so the outcomes that come first take precedence: an erased version a newer version
+  supersedes (a committed newer version in the window, or the stored composition's newer source version; **Order**
+  above) is **skipped** before it reaches the store, nothing written or recorded and the checkpoint as for any skipped
+  entry; a version whose receipt is committed is **replayed**. Nothing erased comes back either way: every write still
+  meets the store's check. A deletion of an erased resource finds no association and is **skipped**, as for any
+  resource without one.
 - An entry whose `fullUrl` is not the source's URL of its resource (see **Entries** under the walk; another server's
   resource, or another resource or version of this source) **fails** before anything else is decided for it and before
   anything is converted, read or written, and **touches no receipt**: its key names a version of this source it may not
@@ -972,17 +1793,21 @@ README, [Metrics](../Ignixa.OpenEhr.Api/README.md#metrics)). A run the host skip
 
 | Instrument | Kind | Unit | Tags |
 | --- | --- | --- | --- |
-| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`) |
+| `fhir_sync.items` | counter (`long`) | `{entry}` | `tenant` (the tenant number, an `int`), `outcome` (`committed`, `updated`, `replayed`, `deleted`, `skipped`, `failed`, `poison`, `deferred`, `purged`) |
 | `fhir_sync.fidelity` | counter (`long`) | `{entry}` | `tenant`, `fidelity` (`lossless`, or `lossy` for a conversion that reported an issue, `Counts.Lossy`) |
 | `fhir_sync.issues` | counter (`long`) | `{issue}` | `tenant`, `category` (`configuration`, `source-data`, `limit`, `unclassified`) |
 | `fhir_sync.run.duration` | histogram (`double`) | `s` | `tenant` |
 
 Each history entry a run handles is counted once, under one outcome. `failed` counts failed attempts whose receipt
-stays `Pending` (it will be retried), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
+stays `Pending` (a later run attempts it again; when the store then refuses it as erased, it counts `purged` and the
+receipt is removed), and every entry with a foreign `fullUrl` (nothing recorded, in every run that
 reads it); `poison` counts the attempt that makes a receipt `Failed`, once per source version, so alerting on `poison`
 alerts once per version that failed for good (a version read again after that is `skipped`). Failed attempts recorded
 on receipts are `failed` + `poison` less the foreign entries, which the run view's `ForeignEntryError` flags. `deferred`
 counts versions left for a later run behind an older version of the same resource that is still to be retried.
+`purged` counts entries the store refused because a physical delete erased their source or Patient (nothing recorded;
+it is not a failure); an erased version skipped as superseded before reaching the store counts `skipped`. The Web host's run log line lists the counts field by field and does not include `Purged` yet: the
+metric and the run view carry it.
 
 `fhir_sync.fidelity` counts each `committed` and `updated` entry once more, by the fidelity of the conversion it was
 committed from (so its sum equals those two outcomes of `fhir_sync.items`, and `lossy` is the run view's

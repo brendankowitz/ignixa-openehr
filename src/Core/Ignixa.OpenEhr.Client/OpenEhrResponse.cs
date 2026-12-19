@@ -2,6 +2,7 @@
 // Copyright (c) Ignixa Contributors. All rights reserved.
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 
@@ -10,11 +11,11 @@ namespace Ignixa.OpenEhr.Client;
 /// <summary>The status and openEHR metadata headers of a successful response.</summary>
 public class OpenEhrResponse
 {
-    internal OpenEhrResponse(HttpResponseMessage response, Uri requestUri)
+    internal OpenEhrResponse(HttpResponseMessage response, Uri requestUri, bool hasBody, bool locationOnOk = false)
     {
         StatusCode = response.StatusCode;
         ETag = ReadETag(response.Headers);
-        Location = response.StatusCode == HttpStatusCode.Created && response.Headers.Location is { } location
+        Location = (response.StatusCode == HttpStatusCode.Created || (locationOnOk && response.StatusCode == HttpStatusCode.OK)) && response.Headers.Location is { } location
             ? (location.IsAbsoluteUri ? location : new Uri(requestUri, location))
             : null;
         LastModified = response.Content.Headers.LastModified;
@@ -22,6 +23,7 @@ public class OpenEhrResponse
         OpenEhrUri = Raw(response.Headers, "openehr-uri");
         OpenEhrVersion = Raw(response.Headers, "openehr-version");
         OpenEhrAuditDetails = Raw(response.Headers, "openehr-audit-details") ?? Raw(response.Headers, "openEHR-AUDIT_DETAILS");
+        MediaType = hasBody ? Normalize(response.Content.Headers.ContentType?.MediaType) : null;
     }
 
     private protected OpenEhrResponse(OpenEhrResponse metadata)
@@ -34,6 +36,7 @@ public class OpenEhrResponse
         OpenEhrUri = metadata.OpenEhrUri;
         OpenEhrVersion = metadata.OpenEhrVersion;
         OpenEhrAuditDetails = metadata.OpenEhrAuditDetails;
+        MediaType = metadata.MediaType;
     }
 
     public HttpStatusCode StatusCode { get; }
@@ -44,7 +47,10 @@ public class OpenEhrResponse
     /// </summary>
     public string? ETag { get; }
 
-    /// <summary>The absolute URI of the created resource; only set for 201 Created, the one status that defines it.</summary>
+    /// <summary>
+    /// The absolute URI of the created resource: set for 201 Created and for the stored-query PUT's 200 (see
+    /// <see cref="OpenEhrClient.StoreQueryAsync"/>), the statuses where the specification defines it; null otherwise.
+    /// </summary>
     public Uri? Location { get; }
 
     public DateTimeOffset? LastModified { get; }
@@ -66,6 +72,13 @@ public class OpenEhrResponse
     /// </summary>
     public string? OpenEhrAuditDetails { get; }
 
+    /// <summary>
+    /// The media type of the body, from <c>Content-Type</c> without its parameters and in lower case
+    /// (<c>application/json</c>, <c>application/xml</c>): the format the server actually answered in. Null when there is no
+    /// body or no valid <c>Content-Type</c>.
+    /// </summary>
+    public string? MediaType { get; }
+
     internal static string? ReadETag(HttpResponseHeaders headers)
     {
         string? value = Raw(headers, "ETag")?.Trim();
@@ -85,4 +98,7 @@ public class OpenEhrResponse
     // Read without validation: servers send unquoted ETags and custom headers the typed parsers reject.
     private static string? Raw(HttpResponseHeaders headers, string name)
         => headers.NonValidated.TryGetValues(name, out HeaderStringValues values) ? values.ToString() : null;
+
+    [SuppressMessage("Globalization", "CA1308:Normalize strings to uppercase", Justification = "Media types are conventionally lower case (RFC 9110); the value is exposed, not compared.")]
+    private static string? Normalize(string? mediaType) => mediaType?.ToLowerInvariant();
 }

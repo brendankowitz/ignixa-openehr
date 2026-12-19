@@ -1,0 +1,213 @@
+{
+  "$comment": "Every difference between this generator's web template and the EHRbase 2.39.0 capture of the same CNF OPT (vendor/ehrbase-oracle) must be classified by exactly one rule. A rule names a divergence id of the Divergences section of src/Core/Ignixa.OpenEhr.Sdt/README.md, the members it covers (properties joined by '.', keys in '[]', '[*]' for any key, pseudo members '#node', '#parent', '#children-order', '#order'), the changes it accepts and the condition in Oracle/OraclePredicates.cs that must hold. 'ours' is this generator, 'oracle' is EHRbase.",
+  "rules": [
+    {
+      "id": "id-suffix",
+      "divergence": "id-suffix",
+      "members": [ "id" ],
+      "changes": [ "differs" ],
+      "where": "ours-suffix-one-below",
+      "note": "A repeated sibling id: ours is base_N, EHRbase's is base(N+1)."
+    },
+    {
+      "id": "root-name",
+      "divergence": "root",
+      "members": [ "id", "name", "localizedName", "localizedNames[*]" ],
+      "changes": [ "differs" ],
+      "where": "root-named-after-template-id",
+      "note": "The root's name (and its default-language localized name) is the template id and its id derives from it; EHRbase names the root with its archetype term."
+    },
+    {
+      "id": "root-aql-path",
+      "divergence": "root",
+      "members": [ "aqlPath" ],
+      "changes": [ "ours-only" ],
+      "where": "root-path-empty",
+      "note": "The root has aqlPath \"\"; EHRbase writes none."
+    },
+    {
+      "id": "synthetic-name",
+      "divergence": "synthetic-names",
+      "members": [ "name" ],
+      "changes": [ "differs" ],
+      "where": "attribute-name-capitalized",
+      "note": "A node for an RM attribute the OPT leaves unconstrained is named after the attribute with a capital first letter (Start_time); EHRbase uses the attribute name (start_time)."
+    },
+    {
+      "id": "non-locatable-name",
+      "divergence": "non-locatable-name",
+      "members": [ "name", "localizedName" ],
+      "changes": [ "oracle-only" ],
+      "where": "attribute-name-on-non-locatable",
+      "note": "A non-locatable node the OPT constrains has no name; EHRbase names it after its attribute."
+    },
+    {
+      "id": "non-locatable-node-id",
+      "divergence": "non-locatable-name",
+      "members": [ "nodeId" ],
+      "changes": [ "ours-only" ],
+      "where": "empty-node-id-without-name",
+      "note": "A non-locatable node the OPT constrains has nodeId \"\"; EHRbase writes no nodeId."
+    },
+    {
+      "id": "openehr-rubrics",
+      "divergence": "openehr-rubrics",
+      "members": [ "inputs[*].list[*].label", "inputs[*].list[*].localizedLabels" ],
+      "changes": [ "oracle-only" ],
+      "where": "openehr-code",
+      "note": "Labels of openehr codes come only from the optional rubric port, which the comparison does not set; EHRbase bundles the terminology."
+    },
+    {
+      "id": "term-bindings",
+      "divergence": "term-bindings-and-depends-on",
+      "members": [ "termBindings" ],
+      "changes": [ "ours-only" ],
+      "where": null,
+      "note": "EHRbase writes no termBindings."
+    },
+    {
+      "id": "name-predicate-syntax",
+      "divergence": "name-predicates",
+      "members": [ "aqlPath" ],
+      "changes": [ "differs" ],
+      "where": "name-predicate-syntax",
+      "note": "The same name predicate, written [at0004,'Pulse Rate'] by this generator and [at0004 and name/value='Pulse Rate'] by EHRbase."
+    },
+    {
+      "id": "name-predicate-added",
+      "divergence": "name-predicates",
+      "members": [ "aqlPath" ],
+      "changes": [ "differs" ],
+      "where": "name-predicate-added",
+      "note": "EHRbase also writes a name predicate on segments whose name the template fixes though no sibling shares the node id; every other segment is equal."
+    },
+    {
+      "id": "sibling-order",
+      "divergence": "sibling-order",
+      "members": [ "#children-order" ],
+      "changes": [ "differs" ],
+      "where": "same-order-of-archetyped-children",
+      "note": "Children with an at-code or archetype id are in the same order; only RM attribute and other non-locatable nodes are placed differently."
+    },
+    {
+      "id": "in-context-generated-parent",
+      "divergence": "in-context-generated-parents",
+      "members": [ "inContext" ],
+      "changes": [ "ours-only" ],
+      "where": "in-context-below-unconstrained-node",
+      "note": "inContext under a parent the OPT does not constrain (a generated context or ism_transition), or on an ism_transition the OPT does not constrain."
+    },
+    {
+      "id": "careflow-step-min",
+      "divergence": "careflow",
+      "members": [ "min" ],
+      "changes": [ "differs" ],
+      "where": "careflow-step-min",
+      "note": "careflow_step has min 0 (optional in the RM); EHRbase writes 1."
+    },
+    {
+      "id": "careflow-step-unconstrained",
+      "divergence": "careflow",
+      "members": [ "#node" ],
+      "changes": [ "ours-only" ],
+      "where": "careflow-step-of-unconstrained-transition",
+      "note": "An action's ism_transition always has careflow_step; EHRbase has none when the OPT does not constrain ism_transition."
+    },
+    {
+      "id": "local-terminology",
+      "divergence": "local-terminology",
+      "members": [ "inputs[*].terminology" ],
+      "changes": [ "oracle-only" ],
+      "where": "local-terminology",
+      "note": "A local terminology is never written; EHRbase writes terminology \"local\"."
+    },
+    {
+      "id": "instruction-details",
+      "divergence": "instruction-details",
+      "members": [ "#node" ],
+      "changes": [ "oracle-only" ],
+      "where": "instruction-details-of-action",
+      "note": "EHRbase writes instruction_details/activity_id and instruction_details/instruction_id under an action; this generator writes no instruction_details."
+    },
+    {
+      "id": "interval-bound-min",
+      "divergence": "interval-bounds",
+      "members": [ "min" ],
+      "changes": [ "differs" ],
+      "where": "interval-bound-min",
+      "note": "An interval bound has min 0; EHRbase takes the occurrences of the bound object (1)."
+    },
+    {
+      "id": "choice-min",
+      "divergence": "element-choices",
+      "members": [ "min" ],
+      "changes": [ "differs" ],
+      "where": "choice-min",
+      "note": "A value choice of an element has min 0; EHRbase takes the occurrences of the value object (1)."
+    },
+    {
+      "id": "quantity-unit-text",
+      "divergence": "quantity-unit-text",
+      "members": [ "inputs[*].type" ],
+      "changes": [ "differs" ],
+      "where": "unit-without-rows",
+      "note": "A quantity without unit rows has a TEXT unit; EHRbase writes CODED_TEXT without a list."
+    },
+    {
+      "id": "string-pattern",
+      "divergence": "string-pattern",
+      "members": [ "inputs[*].validation" ],
+      "changes": [ "ours-only" ],
+      "where": "string-pattern",
+      "note": "A String pattern is written as validation.pattern; EHRbase writes none."
+    },
+    {
+      "id": "duration-range",
+      "divergence": "duration-range",
+      "members": [ "inputs[*].validation.range.min", "inputs[*].validation.range.minOp", "inputs[*].validation.range.max", "inputs[*].validation.range.maxOp" ],
+      "changes": [ "differs", "oracle-only" ],
+      "where": "duration-range-unsplit",
+      "note": "A duration field input keeps its >= 0 range; EHRbase splits the OPT range over the fields."
+    },
+    {
+      "id": "duration-pattern",
+      "divergence": "duration-pattern",
+      "members": [ "inputs" ],
+      "changes": [ "ours-only" ],
+      "where": "duration-pattern-fields",
+      "note": "A duration pattern such as PTM gives the field inputs it names; EHRbase writes no inputs for it."
+    },
+    {
+      "id": "malformed-xsi-archetype-roots",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "#node" ],
+      "changes": [ "ours-only" ],
+      "where": "malformed-xsi-dropped-archetype-root",
+      "note": "The OPT declares the xsi namespace without its colon and EHRbase reads none of its typed constraints: a nested archetype root of the OPT, and every node below it, is only ours; EHRbase has no node at the root's path."
+    },
+    {
+      "id": "malformed-xsi-coded-text",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "inputs[*]", "inputs[*].list", "inputs[*].type", "inputs[*].terminology" ],
+      "changes": [ "ours-only", "oracle-only", "differs" ],
+      "where": "malformed-xsi-coded-text-default-shape",
+      "note": "A coded text the OPT constrains with a code list (category): EHRbase writes the inputs of an unconstrained DV_CODED_TEXT (code and value TEXT); ours is the one CODED_TEXT code input with the OPT's terminology and codes."
+    },
+    {
+      "id": "malformed-xsi-min",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "min" ],
+      "changes": [ "differs" ],
+      "where": "malformed-xsi-min-from-occurrences",
+      "note": "The min of a node below the root (context): EHRbase writes the RM default of its attribute, ours is the lower occurrence bound of the OPT's object there. Never the root."
+    },
+    {
+      "id": "malformed-xsi-in-context",
+      "divergence": "malformed-xsi-namespace",
+      "members": [ "inContext" ],
+      "changes": [ "ours-only" ],
+      "where": "malformed-xsi-in-context-of-dropped-constraint",
+      "note": "inContext on an RM attribute node under a node below the root that the OPT constrains (context): EHRbase does not see the constraint, so, as under any node it sees unconstrained, writes no inContext."
+    }
+  ]
+}

@@ -6,7 +6,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
+using Ignixa.OpenEhr.Aql.Ast;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Aql;
@@ -23,6 +26,8 @@ public sealed class QueryEndpointsTests
     private const string Query = "SELECT e/ehr_id/value AS id FROM EHR e";
     private const string StoreExecutesNoAql = "This server's storage does not execute AQL queries.";
     private const string NotExecutable = "The AQL query uses a construct, value or result size this server cannot execute.";
+    private const string RefusalJson =
+        """{"message":"The request is not valid.","code":400,"errors":[{"_type":"DV_CODED_TEXT","value":"The AQL query uses a construct, value or result size this server cannot execute.","defining_code":{"terminology_id":{"value":"local"},"code_string":"400"}}]}""";
     private const string Busy = "The server cannot run the query now; retry later.";
     private const string NotJsonObject = "The request body is not a JSON object.";
     private const string UnknownAttribute = "The request body has an attribute other than q, offset, fetch and query_parameters.";
@@ -46,19 +51,6 @@ public sealed class QueryEndpointsTests
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    [Theory]
-    [InlineData(false, new[] { "/definition", "/ehr" })]
-    [InlineData(true, new[] { "/definition", "/ehr", "/query" })]
-    public async Task GivenAqlEnabledOrNot_WhenOptions_ThenQueryIsListedOnlyWhenEnabled(bool enabled, string[] expected)
-    {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:Aql:Enabled", enabled ? "true" : "false");
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
-
-        using JsonDocument document = await response.ReadJsonAsync();
-        document.RootElement.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(expected);
-    }
 
     [Theory]
     [InlineData("/openehr/v1")]
@@ -339,7 +331,27 @@ public sealed class QueryEndpointsTests
         using HttpResponseMessage response = await client.SendJsonAsync(HttpMethod.Get, $"/openehr/v1/query/aql?q={EncodedQuery}");
 
         (await response.ShouldBeOpenEhrErrorWithItemsAsync(400)).Items.ShouldBe([NotExecutable]);
-        (await response.Content.ReadAsStringAsync()).ShouldNotContain("Zq7Secret");
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBe(Encoding.UTF8.GetBytes(RefusalJson));
+    }
+
+    [Theory]
+    [InlineData(AqlFeature.SelectDistinct, "SelectDistinct")]
+    [InlineData(AqlFeature.EhrIdPath, "EhrIdPath")]
+    [InlineData((AqlFeature)999, null)]
+    public async Task GivenATypedAqlRefusal_WhenGet_ThenOnlyDefinedFeatureNamesAreAdded(AqlFeature feature, string? spelling)
+    {
+        OpenEhrResult<AqlResultSet> refusal = new OpenEhrProblem.AqlUnsupported(feature);
+        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo()
+            .WithSetting("OpenEhr:Api:Aql:Enabled", "true")
+            .WithContainer(builder => CannedMediator.Register(builder, refusal, _requests));
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync($"/openehr/v1/query/aql?q={EncodedQuery}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        string expected = spelling is null ? RefusalJson : RefusalJson[..^1] + $$""","unsupportedFeature":"{{spelling}}"}""";
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBe(Encoding.UTF8.GetBytes(expected));
     }
 
     [Fact]

@@ -3,10 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using System.Globalization;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Application.Versioning;
 using Ignixa.OpenEhr.Domain;
 using Ignixa.OpenEhr.Domain.Storage;
+using Ignixa.OpenEhr.Domain.Templates;
+using Ignixa.OpenEhr.Rm;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application.Contributions;
@@ -40,6 +43,19 @@ namespace Ignixa.OpenEhr.Application.Contributions;
 /// answers both 409 here, never 412, since a contribution POST carries no <c>If-Match</c> (see
 /// <see cref="OpenEhrProblem"/>).
 /// </summary>
+/// <remarks>
+/// A version may be a VERSION&lt;FOLDER&gt;, the EHR's directory, planned as the directory requests plan it: a create
+/// within <see cref="DirectoryGuardrailOptions"/> and the directory rules (content errors, so Unprocessable), an update
+/// of the directory its preceding version names (restoring a deleted one), and a delete, which a FOLDER in its content or,
+/// without content, the stored kind of its preceding version makes a delete of the directory. A second FOLDER version is
+/// a request error (<see cref="ContributionCommitter.OneDirectoryChangeMessage"/>), listed once with the others; a
+/// contribution delete whose stored kind shows it to be a second one is refused the same way once it is read. A
+/// contribution with a FOLDER version whose storage lacks the directory capability is
+/// <see cref="OpenEhrProblem.NotSupported"/> once planning found no error, before anything is read; a delete without
+/// content naming a stored directory is found only when its preceding version is read, and answered the same. A FOLDER
+/// create in an EHR that already has a directory (also a deleted one) is the store's
+/// <see cref="OpenEhrProblem.AlreadyExists"/> (<see cref="ContributionCommitter.DirectoryAlreadyExistsMessage"/>).
+/// </remarks>
 public sealed class CommitContributionHandler(
     IEhrStore ehrs,
     IVersionedObjectStore versionedObjects,
@@ -49,13 +65,16 @@ public sealed class CommitContributionHandler(
     OpenEhrApplicationOptions options,
     TimeProvider timeProvider,
     TemplateCatalog templates,
-    ITenantCodeMembershipRegistry codeMemberships)
+    ITenantCodeMembershipRegistry codeMemberships,
+    DirectoryGuardrailOptions guardrails)
     : IRequestHandler<CommitContributionCommand, OpenEhrResult<ContributionView>>
 {
     private readonly IContributionStore _contributions = contributions ?? throw new ArgumentNullException(nameof(contributions));
     private readonly ISystemIdProvider _systemIds = systemIds ?? throw new ArgumentNullException(nameof(systemIds));
+    private readonly DirectoryGuardrailOptions _guardrails = guardrails ?? throw new ArgumentNullException(nameof(guardrails));
+    private readonly bool _directorySupported = DirectoryCapability.ForWrites(versionedObjects, unitOfWork) is not null;
     private readonly ContributionCommitter _committer = new(ehrs, versionedObjects, unitOfWork, options, timeProvider);
-    private readonly TemplateGate _templateGate = new(templates, codeMemberships, options);
+    private readonly TemplateCheckedCommit _templateCheckedCommit = new(templates, codeMemberships, options);
 
     public async Task<OpenEhrResult<ContributionView>> HandleAsync(CommitContributionCommand request, CancellationToken cancellationToken)
     {
@@ -80,7 +99,7 @@ public sealed class CommitContributionHandler(
             errors.AddRange(((OpenEhrProblem.Invalid)audit.Problem).Errors.Select(e => $"audit: {e}"));
         }
 
-        List<VersionPlan> plans = PlanVersions(request.Versions, errors, contentErrors);
+        List<VersionPlan> plans = PlanVersions(request.Versions, new DirectoryRules(_guardrails), errors, contentErrors);
         if (errors.Count > 0)
         {
             return new OpenEhrProblem.Invalid([.. errors, .. contentErrors]);
@@ -91,41 +110,31 @@ public sealed class CommitContributionHandler(
             return new OpenEhrProblem.Unprocessable(contentErrors);
         }
 
+        // A valid request whose FOLDER the storage cannot keep, answered before anything is read (the contribution uid
+        // included). A delete without content names no kind, so its FOLDER, if the store holds one, is only known once it
+        // is read (see ContributionCommitter).
+        if (!_directorySupported && plans.Any(plan => plan.Kind == VersionedObjectKind.Folder))
+        {
+            return new OpenEhrProblem.NotSupported(DirectoryCapability.NotSupported);
+        }
+
         // Each version's COMPOSITION against its provisioned template: content errors too, reported within the command's
         // finding limits (the gate labels each with its version and stops at a terminal finding), and before the
         // store-dependent checks (the contribution uid lookup included), so nothing is committed. The system id is read
         // once: the version uids the check validates are the ones the commit stores, under one audit. Planning found no
-        // error, so there is one plan per version, in request order, and the plan's index is its version's.
+        // error, so there is one plan per version, in request order, and the plan's index is its version's. A template
+        // replaced or deleted after the check is checked again once, and the steps after the check run again with it.
         string systemId = _systemIds.GetSystemId(request.TenantId);
-        IReadOnlyList<string> templateErrors = await _templateGate.CheckAsync(request.TenantId, systemId, plans, Label, cancellationToken);
-        if (templateErrors.Count > 0)
-        {
-            return new OpenEhrProblem.Unprocessable(templateErrors);
-        }
-
-        // Contribution uids are unique per tenant, so the lookup is tenant-wide: a uid already used in another EHR is
-        // AlreadyExists too, whatever state this command's versions are in.
-        if (request.ContributionUid is { } contributionUid
-            && await _contributions.ExistsAsync(request.TenantId, contributionUid, cancellationToken))
-        {
-            return AlreadyExists();
-        }
-
-        OpenEhrResult<CommittedContribution> committed = await _committer.CommitAsync(
-            request.TenantId, systemId, request.EhrId, request.ContributionUid, audit.Value, plans, cancellationToken);
-
-        // The committer checks the EHR, its modifiability and the versions before the store sees the uid, so a replay
-        // that lost the race to the command it replays (committed after the lookup above) finds the state already moved
-        // on: its versions superseded, or the EHR locked by the very contribution it replays. The uid check precedes
-        // every state-dependent precondition, so whichever failure the commit reports, if the uid exists now the
-        // command is answered as the replay it is.
-        if (request.ContributionUid is { } uid
-            && !committed.IsSuccess
-            && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken))
-        {
-            return AlreadyExists();
-        }
-
+        OpenEhrResult<CommittedContribution> committed = await _templateCheckedCommit.CommitAsync(
+            request.TenantId,
+            systemId,
+            plans,
+            Label,
+            () => ReplayedAsync(request, cancellationToken),
+            revisions => _committer.AttemptAsync(
+                request.TenantId, systemId, request.EhrId, request.ContributionUid, audit.Value, plans, revisions, cancellationToken),
+            () => ReplayedAsync(request, cancellationToken),
+            cancellationToken);
         return committed.Map(c => ContributionView.From(c.Record));
     }
 
@@ -133,14 +142,29 @@ public sealed class CommitContributionHandler(
 
     private static string Label(int index) => string.Create(CultureInfo.InvariantCulture, $"versions[{index}]");
 
+    // Run twice per attempt by TemplateCheckedCommit. Before the commit: contribution uids are unique per tenant, so the
+    // lookup is tenant-wide, and a uid already used (in another EHR too) is the answer at once, a confirmed replay with no
+    // commit attempted and no second lookup. After a commit that failed (TemplateCheckedCommit has already evicted a
+    // changed template's entry): the committer checks the EHR, its modifiability and the versions before the store sees
+    // the uid, so a replay that lost the race to the command it replays (committed after the first lookup) finds the
+    // state already moved on: its versions superseded, or the EHR locked by the very contribution it replays. The uid
+    // check precedes every state-dependent precondition, so whichever failure the commit reports (a changed template
+    // included), if the uid exists now the command is answered as the replay it is, without a retry.
+    private async Task<OpenEhrProblem?> ReplayedAsync(CommitContributionCommand request, CancellationToken cancellationToken) =>
+        request.ContributionUid is { } uid && await _contributions.ExistsAsync(request.TenantId, uid, cancellationToken)
+            ? AlreadyExists()
+            : null;
+
     // Every version is planned, and its target checked against the earlier versions', whatever errors it has: a
     // duplicate target is a request error, so it is reported even next to content errors, and each version's request
-    // errors go to the request list (listed first) and its content errors to the content list.
+    // errors go to the request list (listed first) and its content errors to the content list. So is a second FOLDER
+    // version, once, whatever its change type: an EHR has one directory, which a contribution changes at most once.
     private static List<VersionPlan> PlanVersions(
-        IReadOnlyList<ContributionVersionInput> versions, List<string> errors, List<string> contentErrors)
+        IReadOnlyList<ContributionVersionInput> versions, DirectoryRules rules, List<string> errors, List<string> contentErrors)
     {
         List<VersionPlan> plans = new(versions.Count);
         Dictionary<Guid, int> firstIndexByTarget = [];
+        int folders = 0;
         for (int i = 0; i < versions.Count; i++)
         {
             string label = Label(i);
@@ -150,7 +174,7 @@ public sealed class CommitContributionHandler(
                 continue;
             }
 
-            VersionPlanning planning = VersionPlan.ContributionVersion(versions[i]);
+            VersionPlanning planning = VersionPlan.ContributionVersion(versions[i], rules);
             errors.AddRange(planning.RequestErrors.Select(e => $"{label}: {e}"));
             contentErrors.AddRange(planning.ContentErrors.Select(e => $"{label}: {e}"));
             if (planning.TargetUid is { } target && !firstIndexByTarget.TryAdd(target, i))
@@ -158,6 +182,11 @@ public sealed class CommitContributionHandler(
                 errors.Add(string.Create(
                     CultureInfo.InvariantCulture,
                     $"{label}: its versioned object is already changed by versions[{firstIndexByTarget[target]}]; a contribution holds one version per object."));
+            }
+
+            if (versions[i].Data is Folder && ++folders == 2)
+            {
+                errors.Add(ContributionCommitter.OneDirectoryChangeMessage);
             }
 
             if (planning.Plan is { } plan)

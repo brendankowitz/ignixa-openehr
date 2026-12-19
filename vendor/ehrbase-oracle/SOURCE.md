@@ -11,9 +11,9 @@ Responses that EHRbase 2.39.0 returned for the vendored openEHR CNF fixtures and
 | Versions reported by the server | `captures/server/status.json`: EHRbase 2.39.0, openEHR SDK 2.36.0, Archie 3.13.0, JVM Eclipse Adoptium 25.0.5.1+2-LTS, PostgreSQL 16.2. The host OS is normalized to `{{HOST_OS}}` |
 | Input fixtures | `vendor/openehr-cnf-templates` and `vendor/openehr-cnf-compositions`. Both are pinned to openEHR/specifications-CNF commit `239dfb4ed2c634ca713aee95df074604a6f5ab56` and are Apache-2.0 (see their `SOURCE.md`). `captures/inventory.json` gives every file of both folders with its sha256 and what the oracle did with it |
 | License | `LICENSE` and `NOTICE` are verbatim copies of the upstream repository-root files at the pinned commit (Apache License 2.0; NOTICE attributes Vitasystems GmbH and Hannover Medical School). See "Redistribution terms" |
-| Generated | 2026-12-17, Docker Desktop engine 29.10.1 (`linux/amd64`), Python 3.12.10, on Windows |
+| Generated | 2026-12-17; AQL corpus extended and recaptured in task m1-12c. Docker Desktop engine 29.10.1 (`linux/amd64`), Python 3.12.10, on Windows |
 | Modifications | The captures are server output with normalized placeholders (see "Normalization"). `LICENSE` and `NOTICE` are unmodified |
-| Files | `LICENSE`, `NOTICE`, `SOURCE.md`, `README.md`, `.gitattributes`, `tools/` (generator, compose file, AQL corpus, `.env.example`), and `captures/`. `captures/` holds 669 files and 4,640,425 bytes. Each one is listed in `captures/manifest.json` |
+| Files | `LICENSE`, `NOTICE`, `SOURCE.md`, `README.md`, `.gitattributes`, `tools/` (generator, compose file, AQL corpus, `.env.example`), and `captures/`. `captures/` holds 700 files and 4,689,800 bytes, including `captures/manifest.json`, which lists the other 699 files |
 
 ## Redistribution terms
 
@@ -59,7 +59,7 @@ Each run uses three fresh stacks, in the order A, C, B, and each stack is owned 
 2. **Stack C** POSTs each duplicate-id variant OPT as the only holder of its template id (`variants/uploads.json`). It then replays every format-capture fixture of those ids through the same stages (`variants/compositions/`).
 3. **Stack B** uploads the primary templates again. It then seeds 10 EHRs from the CNF `query/data_load/ehrs` statuses and 45 CNF query compositions (EHR01–EHR09 get five each; EHR10 gets none). It updates `EHR01/minimal_evaluation_1` twice, to version 3. The two `all_types` compositions are attempted and rejected. All of this is logged in `aql/seed.json`. It then runs every query in `tools/aql_corpus.json` (`aql/results/`, `aql/summary.json`).
 
-`manifest.json` records the sha256 of `tools/compose.oracle.yml`, `tools/aql_corpus.json` and `tools/generate_oracle.py` that produced the tree. It also records the sha256, byte count, stage and request of every captured file, plus its CNF source fixture or AQL corpus id where one applies, so it serves as the per-file provenance record. A change to any of these three inputs must be followed by a fresh `run --replace` and a second-run `compare`. `tools/test_generate_oracle.py` is not an input to the captures.
+`manifest.json` records the sha256 of `tools/compose.oracle.yml`, `tools/aql_corpus.json` and `tools/generate_oracle.py` that produced the tree. It also records the sha256, byte count, stage and request of every captured file, plus its CNF source fixture or AQL corpus id where one applies, so it serves as the per-file provenance record. A change to any of these three inputs must be followed by a fresh capture and a second-run `compare` against the committed tree. `tools/test_generate_oracle.py` is not an input to the captures.
 
 The stack publishes only `127.0.0.1:18380` (EHRbase) and `127.0.0.1:15432` (PostgreSQL). Secrets live only in `tools/.env`, which the compose file reads as required `${VAR:?}` interpolation. They are never passed in argv, printed or captured. `tools/.env.example` lists the keys with empty values. A missing `tools/.env` is created exclusively (`O_EXCL`) with mode `0600`; an existing one is never rewritten. Windows applies only the read-only bit of that mode, so there the file inherits the directory ACL.
 
@@ -98,10 +98,14 @@ Rules (enforced by `Normalizer` in the generator, which fails closed):
 
 ## Verification
 
+- The AQL corpus was extended from 172 to 203 original queries and recaptured from the pinned images without changing the generator or Compose file.
+  - Two sequential `run --out` commands using separate scratch directories, followed by `compare`, produced identical 700-file trees. The 31 new result files and the two indexes were installed from the first tree; `compare` again reported 700 identical files.
+  - Against `208a6621…`, no file was removed and all 667 pre-existing files other than `manifest.json` and `aql/summary.json` are byte-identical. The summary retains the original stack and 172 entries, appends the 31 new entries in corpus order, and reports 141 result, 12 empty and 50 refused.
+  - The manifest now records the current generator hash `a6ac7b9b2a983801b93a77fac428b93b3f344b5e3dcf461942e6d38e5bb9f5d5`, superseding the historical hash below. The corpus hash changed; the Compose hash did not.
+  - `tools/test_generate_oracle.py`: 48 tests passed. No `oehr-oracle` containers, volumes or networks remained after capture.
 - 2026-12-17, source-only hardening after the committed capture (three commits after `81169b47`): bounded HTTP response bodies, corpus-id and capture-path containment, and install-time revalidation for `--replace`. These changes affect only failure handling. None of them changes a request, a normalization rule or the bytes written for an accepted response.
-  - **Not recaptured, by decision.** `captures/` is the tree produced by generator sha256 `5f76b5a928acb13bfeed960e20c258517f4c6a5d45242d932d0fe6c73e960f3b`. That historical value is left in `manifest.json`, so it no longer matches the current `tools/generate_oracle.py`.
-  - This is a verification caveat. The committed bytes were not produced by the current generator. The rule above (re-run after a generator change) is deferred to the next capture-affecting change, and that run must record the new hash.
-  - The `compose.oracle.yml` and `aql_corpus.json` hashes in the manifest still match the current files.
+  - The earlier capture kept generator sha256 `5f76b5a928acb13bfeed960e20c258517f4c6a5d45242d932d0fe6c73e960f3b` until the AQL extension recaptured with the hardened generator.
+  - The `compose.oracle.yml` and `aql_corpus.json` hashes in the manifest matched the source files at that time.
   - After the change, `validate_capture` accepted the unchanged `captures/` (669 files). `compare` of `captures/` against the earlier scratch run reported "compared 669 vs 669 files: IDENTICAL". `tools/test_generate_oracle.py` passed 48 tests with no skips; the symlink, junction and hard-link cases ran.
   - No Docker run was made. The `oehr-oracle` label filters on containers, volumes and networks were empty.
 - 2026-12-17, generator with `query_parameters` support (172-query corpus), the loopback-only no-proxy/no-redirect client and the SDK citations unified on openEHR_SDK `v2.36.0` (`0c0f6de7`):

@@ -6,6 +6,7 @@
 using System.Net;
 using Ignixa.OpenEhr.Client.Tests.TestSupport;
 using Ignixa.OpenEhr.Rm;
+using Ignixa.OpenEhr.Serialization;
 
 namespace Ignixa.OpenEhr.Client.Tests;
 
@@ -22,6 +23,13 @@ public sealed class EhrStatusEndpointTests
     private const string OriginalVersionJson =
         """{"_type":"ORIGINAL_VERSION","uid":{"_type":"OBJECT_VERSION_ID","value":"6cb19121-4307-4648-9da0-d62e4d51f19b::openEHRSys.example.com::1"},"lifecycle_state":{"_type":"DV_CODED_TEXT","value":"complete","defining_code":{"_type":"CODE_PHRASE","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"},"code_string":"532"}},"data":"""
         + Fixtures.EhrStatusJson + "}";
+
+    /// <summary>
+    /// <see cref="OriginalVersionJson"/> as canonical XML, written by hand: the root and <c>data</c> carry <c>xsi:type</c>
+    /// because their declared types (VERSION, and the generic parameter) do not name the concrete type.
+    /// </summary>
+    private static string OriginalVersionXml(string namespaceUri) =>
+        $"""<?xml version="1.0" encoding="utf-8"?><version xmlns="{namespaceUri}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ORIGINAL_VERSION"><uid><value>6cb19121-4307-4648-9da0-d62e4d51f19b::openEHRSys.example.com::1</value></uid><data xsi:type="EHR_STATUS" archetype_node_id="openEHR-EHR-EHR_STATUS.generic.v1"><name><value>EHR Status</value></name><subject/><is_queryable>true</is_queryable><is_modifiable>true</is_modifiable></data><lifecycle_state><value>complete</value><defining_code><terminology_id><value>openehr</value></terminology_id><code_string>532</code_string></defining_code></lifecycle_state></version>""";
 
     [Fact]
     public async Task GivenEhrId_WhenGetEhrStatus_ThenGetsLatestAndReadsEtag()
@@ -164,6 +172,22 @@ public sealed class EhrStatusEndpointTests
         OriginalVersion<EhrStatus> version = response.Value.ShouldBeOfType<OriginalVersion<EhrStatus>>();
         version.Uid.ShouldNotBeNull().Value.ShouldBe(Fixtures.EhrStatusVersionUid);
         version.Data.ShouldNotBeNull().IsModifiable.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(OpenEhrXml.V1NamespaceUri)]
+    [InlineData(OpenEhrXml.V2NamespaceUri)]
+    public async Task GivenCanonicalXml_WhenGetEhrStatusVersion_ThenDecodesOriginalVersion(string namespaceUri)
+    {
+        var handler = new FakeHttpMessageHandler().Respond(HttpStatusCode.OK, OriginalVersionXml(namespaceUri), "application/xml");
+
+        OpenEhrResponse<Version<EhrStatus>> response = await TestClient.CreateXml(handler).GetEhrStatusVersionAsync(Fixtures.EhrId);
+
+        OriginalVersion<EhrStatus> version = response.Value.ShouldBeOfType<OriginalVersion<EhrStatus>>();
+        version.Uid.ShouldNotBeNull().Value.ShouldBe("6cb19121-4307-4648-9da0-d62e4d51f19b::openEHRSys.example.com::1");
+        version.LifecycleState.ShouldNotBeNull().DefiningCode.ShouldNotBeNull().CodeString.ShouldBe("532");
+        version.Data.ShouldNotBeNull().Name.ShouldNotBeNull().Value.ShouldBe("EHR Status");
+        OpenEhrJson.Serialize(response.Value).ShouldBe(OriginalVersionJson);
     }
 
     [Fact]

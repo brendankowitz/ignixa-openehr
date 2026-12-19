@@ -24,6 +24,9 @@ internal sealed partial class AqlSqlCompiler
     /// <summary>Length of the fixed-width UTC prefix of an instant key (<c>yyyy-mm-dd hh:mi:ss.fffffff</c>).</summary>
     internal const int InstantKeyPrefixLength = 27;
 
+    /// <summary>The SQL type of an exact stored number.</summary>
+    internal const string ExactNumberType = NumberText;
+
     private const string DateTimeType = "N'DV_DATE_TIME'";
     private const string PartialTypes = "(N'DV_DATE', N'DV_TIME', N'DV_DURATION')";
 
@@ -39,12 +42,18 @@ internal sealed partial class AqlSqlCompiler
     private static string ExactNumber(ValueRef reference)
     {
         string v = reference.V;
-        string exact =
-            $"{v} COLLATE {Bin2} NOT LIKE N'%[eE]%' AND TRY_CONVERT({NumberText}, {v}) IS NOT NULL "
-            + $"AND (CHARINDEX(N'.', {v}) = 0 OR SUBSTRING({v}, CHARINDEX(N'.', {v}) + 19, LEN({v})) COLLATE {Bin2} NOT LIKE N'%[^0]%')";
-        return $"(CASE WHEN {reference.T} = {JsonNumber} THEN CASE WHEN {exact} THEN CONVERT({NumberText}, {v}) "
+        return $"(CASE WHEN {reference.T} = {JsonNumber} THEN CASE WHEN {ExactNumberLexeme(v)} THEN CONVERT({NumberText}, {v}) "
             + $"ELSE CONVERT({NumberText}, {AqlUnsupportedValue.Raise(AqlUnsupportedValue.Number, v)}) END END)";
     }
+
+    /// <summary>
+    /// The predicate that the JSON number lexeme <paramref name="v"/> converts to <c>decimal(38, 18)</c> without
+    /// rounding: no exponent, at most 20 integer digits, and no nonzero digit past the 18th fractional one. The query
+    /// fallback and the stored numeric facts both classify with it, so a number has one meaning in both.
+    /// </summary>
+    internal static string ExactNumberLexeme(string v) =>
+        $"{v} COLLATE {Bin2} NOT LIKE N'%[eE]%' AND TRY_CONVERT({NumberText}, {v}) IS NOT NULL "
+        + $"AND (CHARINDEX(N'.', {v}) = 0 OR SUBSTRING({v}, CHARINDEX(N'.', {v}) + 19, LEN({v})) COLLATE {Bin2} NOT LIKE N'%[^0]%')";
 
     private static string IsInstantType(ValueRef reference) => $"{reference.R} = {DateTimeType}";
 

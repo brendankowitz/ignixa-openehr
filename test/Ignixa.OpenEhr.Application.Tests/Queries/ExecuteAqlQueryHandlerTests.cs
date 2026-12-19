@@ -28,7 +28,7 @@ public sealed class ExecuteAqlQueryHandlerTests
 
     public ExecuteAqlQueryHandlerTests()
     {
-        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time);
+        _handler = new ExecuteAqlQueryHandler(_executor, _app.Store, _app.Time, new AqlGuardrails(new AqlGuardrailOptions()));
     }
 
     public static TheoryData<string, string> InvalidQueries() => new()
@@ -104,7 +104,7 @@ public sealed class ExecuteAqlQueryHandlerTests
     }
 
     [Fact]
-    public async Task GivenAQueryTheStoreCannotExecute_WhenExecuting_ThenInvalidWithTheFixedSentenceOnly()
+    public async Task GivenAQueryTheStoreCannotExecute_WhenExecuting_ThenAQueryRefusalWithoutAFeature()
     {
         _executor
             .ExecuteAsync(default, default!, default!, default, default, default)
@@ -112,9 +112,7 @@ public sealed class ExecuteAqlQueryHandlerTests
 
         OpenEhrResult<AqlResultSet> result = await ExecuteAsync("SELECT e/ehr_id/value FROM EHR e");
 
-        OpenEhrProblem.Invalid invalid = result.Problem.ShouldBeOfType<OpenEhrProblem.Invalid>();
-        invalid.Errors.ShouldBe(["The AQL query uses a construct, value or result size this server cannot execute."]);
-        invalid.Errors.ShouldAllBe(error => !error.Contains(Marker, StringComparison.OrdinalIgnoreCase));
+        result.Problem.ShouldBe(new OpenEhrProblem.AqlUnsupported(Feature: null));
     }
 
     [Fact]

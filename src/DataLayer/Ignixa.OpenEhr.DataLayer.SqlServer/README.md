@@ -1,12 +1,36 @@
 # SQL Server data layer
 
+Requires **SQL Server 2022 or later**, or Azure SQL Database, with database compatibility
+level **160 or higher**. Schema deployment checks the level before applying any migrations;
+hosts that apply the schema at startup stop if the check fails. SQL Server 2019 LocalDB
+(maximum level 150) cannot run the integration suite.
+
+For local development and integration tests, set `MSSQL_SA_PASSWORD` in your shell to a strong
+throwaway password and start an isolated SQL Server 2022 container on a loopback port:
+
+```powershell
+docker run --detach --rm --name ignixa-openehr-sql2022 --publish 127.0.0.1:14633:1433 --env ACCEPT_EULA=Y --env MSSQL_SA_PASSWORD mcr.microsoft.com/mssql/server:2022-latest
+```
+
+Once SQL Server is ready, point `IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION` at
+`127.0.0.1,14633` with the container credentials and run
+`dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests`. The fixture creates and drops
+uniquely named test databases. Stop the container after the run with
+`docker stop ignixa-openehr-sql2022`.
+
 ## Commit preconditions
 
 The store checks optional subject and source-association expectations under the tenant write lock, before applying any changes. For an existing EHR, the latest stored EHR_STATUS determines the subject; for a new EHR, the initial status does. A committed receipt takes precedence over an association conflict, so replaying a receipt remains idempotent.
 
 ## AQL execution
 
-`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's queryable EHRs and latest live compositions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+`SqlServerAqlExecutor` implements the Domain `IAqlExecutor` port. It queries only the given tenant's currently queryable EHRs. Ordinary composition containment reads latest live compositions; `VERSION` and `VERSIONED_OBJECT` support historical access, with `ALL_VERSIONS` selecting across revisions. Named containment binds node occurrences; anonymous containment and `OR` qualify the parent without adding rows. Variables declared inside an `OR` cannot be used outside it.
+
+Current `EHR_STATUS` scalar paths work through `e/ehr_status`, `EHR CONTAINS EHR_STATUS`, or `FROM EHR_STATUS`. `VERSION CONTAINS EHR_STATUS` reads the selected version's own status, but still requires the EHR's current status to be queryable. Supported status paths are `uid/value`, `name/value`, `archetype_node_id`, `is_modifiable`, `is_queryable`, and `subject/external_ref/{namespace,type,id/value,id/scheme}`. Whole status, `other_details`, and class predicates on `EHR_STATUS` are not supported.
+
+`SELECT` supports literals (including `NULL`), `DISTINCT`, `COUNT`, `COUNT(DISTINCT ...)`, `MIN`, `MAX`, `SUM` and `AVG`. Aggregate and nonaggregate paths cannot be mixed; implicit grouping is not supported. `WHERE` supports `AND`, `OR`, `NOT`, `EXISTS`, `LIKE` and literal-list `MATCHES`. Remote terminology expansion is not supported. `TOP BACKWARD` requires `ORDER BY`; `LIMIT` and `OFFSET` are applied to the AQL result window.
+
+Supported scalar functions are `LENGTH`, `CONTAINS`, `POSITION`, `SUBSTRING`, `CONCAT`, `CONCAT_WS`, `ABS`, `MOD`, `CEIL`, `FLOOR`, `ROUND`, `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_DATE_TIME`, `CURRENT_TIMEZONE` and `NOW`. Arguments and results are checked against the supported scalar domains. AQL `CONCAT` propagates `NULL`, unlike SQL Server's native `CONCAT`.
 
 Repeated steps shared by projected paths bind the same occurrence. Missing optional values are returned as `null`. In `WHERE`, conjuncts on the same unprojected repeated step must match the same occurrence, without adding result rows. Negating the whole conjunction is supported; combining a negated test with a sibling test on the same unprojected repeated step returns `NotSupported` because the scope of the negation is ambiguous.
 
@@ -16,6 +40,30 @@ When an offset-bearing stored `DV_DATE_TIME` is evaluated chronologically (a com
 
 Numeric comparisons use exact decimals with magnitude below `10^20` and no nonzero digits after the 18th fractional place; stored exponential notation is unsupported. Returned numeric scalars, including extrema, must also fit the materializer's 28-significant-digit limit. An unsupported scalar encountered during evaluation can fail the query as a whole with `NotSupported`.
 
+### Numeric population counts (schema 5)
+
+The fact plan requires **both `READ_COMMITTED_SNAPSHOT` ON and a session known to be at `READ COMMITTED`**. The executor does not change either setting or take a tenant reader lock. With default locking `READ COMMITTED`, another isolation level or no affirmative capability result, it runs the original typed JSON query. A metadata-only check routes the command; the fact statement checks again rather than trusting a previous connection or setting. Changing RCSI requires other connections to leave the database. A forced disconnect cannot carry an in-flight statement across the change, and a reconnected command must pass its own check.
+
+Azure SQL Database enables RCSI by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. If startup confirms that RCSI is off, the host logs `population AQL index disabled: RCSI off` once. The service does not change the setting.
+
+Only this shape qualifies (variable names, literal archetype and node IDs, comparison and threshold may vary):
+
+```sql
+SELECT COUNT(*) FROM EHR e CONTAINS COMPOSITION c
+CONTAINS OBSERVATION o[openEHR-EHR-OBSERVATION.blood_pressure.v2]
+WHERE o/data[at0001]/events[at0006]/data[at0003]/items[at0004]/value/magnitude >= 140
+```
+
+The EHR is unscoped; COMPOSITION and OBSERVATION must be named. The only projection is `COUNT(*)` (alias allowed), without `DISTINCT` or `TOP`. The single, non-negated comparison uses `=`, `!=`, `<`, `<=`, `>` or `>=` and an exact numeric literal or parameter. All four node predicates and the observation archetype are literal IDs. No additional predicates, classes, historical selectors, functions or other tails qualify. Ordinary admission, paging and result limits still apply.
+
+One statement snapshot covers dictionary resolution (tenant, hash, binary path and byte length), coverage, markers, matches and visibility. It counts each matching `(tenant, EHR, object, trunk version, observation ordinal)` once, including observations below SECTIONs, only on latest live versions with a queryable latest EHR_STATUS. Any incomplete latest live COMPOSITION in the tenant or any unsupported marker for the requested tenant/path, even alongside a match or in history, routes the whole count through the typed JSON evaluator. That evaluator, not the marker, decides refusal.
+
+The fact key does not prove the number of matching COMPOSITION ancestors. The statement also checks the tenant's Node rows for a root that does not match COMPOSITION, a nested COMPOSITION or a space-padded OBSERVATION (SQL equality ignores trailing spaces, the extractor does not). Any such row conservatively selects JSON. **Cost:** this structural check can scan the tenant's Nodes even when the JSON branch does no work; schema 5 has no narrow structural coverage flag. The small-fixture plan is not a population latency result.
+
+### Aggregation and limits
+
+`SUM` and `AVG` are exact in that domain and ignore missing values; over no values they return `null` and `COUNT` returns 0. SQL Server sums the integer parts and the fractions separately, so totals never overflow and SQL `AVG` is never used. The materializer returns `AVG` only when the exact mean has at most 18 decimal places, never rounding it, and either result only when it fits 28 significant digits. A path that also yields a string, date-time, Boolean, object or array, or an unsupported number, returns `NotSupported` for the whole query.
+
 `SqlServerAqlOptions` controls the result row cap (1,000 by default), result byte cap (8 MiB by default), and command timeout (30 seconds by default). REST paging slices the AQL `LIMIT`/`OFFSET` window. Exceeding a cap returns `NotSupported` rather than silently truncating the result. Cancellation and SQL failures propagate to the caller.
 
 Separate from output bounds, the SQL compiler checks static shape budgets on every AST before lowering or resolving a connection:
@@ -24,10 +72,14 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 | --- | ---: | --- |
 | `MaxContainmentNodes` | 48 | FROM root, classes and Boolean groups |
 | `MaxJoinUnits` | 128 | Two per non-EHR class (node and possible version join), plus every path step, including WHERE, without credit for join sharing |
-| `MaxProjectedPaths` | 32 | SELECT columns (including aggregates) plus ORDER BY paths |
-| `MaxPredicateTerms` | 64 | WHERE Boolean operators and tests (one per `MATCHES` value), plus FROM and path constraints |
+| `MaxProjectedPaths` | 32 | SELECT columns (including aggregates) plus ORDER BY paths, plus each path argument of a selected function call |
+| `MaxPredicateTerms` | 64 | WHERE Boolean operators and tests (one per `MATCHES` value), FROM and path constraints, plus one per function call and one per argument (1 + arguments) |
 
-`MATCHES` also charges path work per value. Containment, WHERE and nested path syntax each have a fixed 24-level ceiling to bound recursive lowering and formatting. These are conservative work estimates, not SQL plan estimates; budget refusals return `NotSupported` without including query values. For deployments where untrusted users share SQL Server, use Resource Governor or workload isolation: static shape limits do not bound database cost on live data.
+`MATCHES` also charges path work per value, and a path argument of a function charges its steps as join work. Containment, WHERE and nested path syntax each have a fixed 24-level ceiling to bound recursive lowering and formatting; function calls nest at most 8 deep. These are conservative work estimates, not SQL plan estimates; budget refusals return `NotSupported` without including query values. For deployments where untrusted users share SQL Server, use Resource Governor or workload isolation: static shape limits do not bound database cost on live data.
+
+Function arguments are let-bound, so the emitted SQL grows linearly with nesting, but SQL Server may inline a let-bound argument everywhere the function body reads it. A nested call is then evaluated as often as the product of those reads along its path (for example six for `POSITION`'s search string and fifteen for `SUBSTRING`'s start). Each nested call charges its 1 + arguments terms once per extra copy against a fixed, non-configurable budget of 2,048 repeated function terms. An eight-level chain of `CONCAT` calls of up to seven arguments fits (1,976 of 2,048) and eight arguments does not; a chain ending in a much wider call can be refused even within the default term budget. Alternating `POSITION` and `SUBSTRING` stops at three levels, and a chain of `MOD`, `CEIL`, `FLOOR` or `SUBSTRING` text stops at six calls. The outermost call counts as one copy; a `DISTINCT` query may read its result five to eight times (a plain selection two or three), a constant factor the term budget and workload isolation must absorb. A `CONCAT_WS` separator is repeated between every pair of values, so it must be a literal, parameter or path, never a function call. If SQL Server still reports a statement as too complex (error 8632), the executor returns a fixed `NotSupported` reason without the server's message.
+
+The [EHRbase oracle corpus](../../../vendor/ehrbase-oracle/) pins four result differences. EHRbase returns all rows for the literal-only `select-literals-limit` case despite the [AQL 1.1 LIMIT clause](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_limit), and does not match offset-equivalent instants in `where-temporal-utc-equivalent` despite [AQL 1.1's rules for date/time literals](https://specifications.openehr.org/releases/QUERY/Release-1.1.0/AQL.html#_literals). The two duration cases differ because EHRbase renders `PT60M` as `PT1H` and the scalar comparison sees that string; [RM 1.1.0 DV_DURATION](https://specifications.openehr.org/releases/RM/Release-1.1.0/data_types.html#_dv_duration_class) distinguishes ISO 8601 representation from magnitude. None of these cases counts as a direct match.
 
 ### Work admission
 
@@ -40,6 +92,115 @@ Separate from output bounds, the SQL compiler checks static shape budgets on eve
 | `AdmissionWaitTimeout` | 250 ms | Finite maximum wait for both limits to have capacity (`TimeSpan`) |
 
 The executor acquires capacity before compiling a query and holds it through SQL execution and cleanup. An admission timeout returns `Busy` without compiling or resolving a connection; caller cancellation propagates. Callers sharing one executor instance share its limits. Separate instances have separate limits, even in the same process, and limits are not coordinated across processes. There is no FIFO guarantee for waiting calls.
+
+### Latency benchmark (ADR 2613 Decision 2)
+
+`SqlServerAqlBenchmarkTests` measures the ADR targets through `SqlServerAqlExecutor` over one million compositions. It is opt-in and in the `Benchmark` category, so neither the standard run nor the `Integration` run loads the dataset. Run it alone, because it needs the server to itself:
+
+```powershell
+$env:IGNIXA_OPENEHR_SQLSERVER_TEST_CONNECTION = '<connection string of a scratch SQL Server 2022>'
+$env:IGNIXA_OPENEHR_SQLSERVER_BENCHMARK = '1'                  # opt in; without it the test is skipped
+$env:IGNIXA_OPENEHR_BENCHMARK_OUTPUT = "$PWD\benchmark.txt"    # optional: also write the full report to this file
+dotnet test test\Ignixa.OpenEhr.DataLayer.SqlServer.Tests --filter "Category=Benchmark" --logger "console;verbosity=detailed"
+```
+
+Allow hours and sufficient space for data, the atomic migration log and tempdb. Use a fresh output path per run. The scratch login needs database creation, plan and server performance DMV permissions. `IGNIXA_OPENEHR_BENCHMARK_LABEL` labels the report. The output file records progress during the run; xUnit prints the report at the end.
+
+**Optional restart checkpoint (isolated SQL Server 2022 Linux container).** Use a dedicated empty host directory, not a database data directory. Set `IGNIXA_OPENEHR_BENCHMARK_SEED` to its absolute host path and bind-mount that directory at `/var/opt/ignixa-seed` when creating the container (`docker run --mount "type=bind,source=$env:IGNIXA_OPENEHR_BENCHMARK_SEED,target=/var/opt/ignixa-seed" ...`). The SQL service must be able to write to the mount. Leave `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` unset for the first run. Use the same benchmark command above.
+
+Before backup and again after restore, the harness requires a v4 ledger, neither numeric table nor the coverage column, SIMPLE recovery, compatibility 160 and RCSI ON. It verifies fixture counts, the independent Node reference and AQL visibility. It writes `v4.bak` with `COPY_ONLY`, compression and checksums, runs `RESTORE VERIFYONLY WITH CHECKSUM`, and records the host file's byte count and SHA-256 alongside the seed parameters in the report. Retain that report separately.
+
+For a retry, use a **new** output file, mount the same directory read-only, and set `IGNIXA_OPENEHR_BENCHMARK_SEED_SHA256` to the **original verified digest**. Only use a trusted backup created by this harness. A mismatch fails before restore; no retry falls back to reseeding. Restore uses a fresh database name and new data/log paths, without `REPLACE`. The separately filtered `Category=BenchmarkSeed` smoke test exercises backup, wrong-hash rejection and restore with 30 compositions; give it its own empty mount, never the 1M seed directory.
+
+| Series, in order | Warm-ups | Samples | p95 gate |
+| --- | ---: | ---: | ---: |
+| EHR-scoped, distinct EHRs | 100 | 300 | < 200 ms |
+| Numeric population, RCSI ON | 20 | 100 | < 2,000 ms |
+| Same-build JSON-only population control | 5 | 20 | — |
+| Production commit | 5 | 100 | < 200 ms |
+| Fact writes disabled | 5 | 100 | — |
+
+**Fixture and migration.** The harness enables and verifies `READ_COMMITTED_SNAPSHOT` on its disposable database. It bulk-loads schema 4 from a production-written template (100,000 queryable EHRs, ten live compositions each, 11 million Nodes), then times one real, atomic `SchemaDeployer` upgrade to 5. No facts are bulk-copied. The check resolves the template's paths in the destination dictionary and compares anchor, leaf, version, path and magnitude against Node data: 1M covered compositions, 4M facts, zero unsupported markers. The AQL visibility count must also be 1M. See [Upgrading to schema version 5](#upgrading-to-schema-version-5) for quiescence and physical deletion requirements.
+
+**Migration log.** In addition to allocated bytes before and after, a separate connection samples allocated bytes, DMV total and used bytes, and the largest active user write transaction's ID, bytes used and bytes reserved. The probe runs before deployment and then at five-second intervals plus query time. The report records probe failures without stopping deployment. Peaks are sampled lower bounds; the combined transaction peak uses paired readings, not the sum of separate maxima. A short deployment can finish without a transaction sample (`unobserved`).
+
+**Reads.** A sample times one `ExecuteAsync` call, including compilation and materialization, not AQL parsing or verification. Scoped results must match all 20 ordered time/systolic pairs. On the same unchanged data, both population queries count blood-pressure observation anchors with any systolic magnitude ≥ 140: 901,098 of 2M events qualify, yielding 714,285 anchors. C# formulas, relational Node counts and indexed occurrences must agree. This is not evidence for coded-text, string or date/time indexing. Every warm-up and sample is checked. There is no slow-sample cutoff. AQL command timeout is five minutes (production default: 30 seconds); a timeout is not a latency. Incomplete series keep raw values but have no median or nearest-rank p95 and fail the trial.
+
+**Plan evidence.** The database enables `LAST_QUERY_PLAN_STATS`. Immediately after each indexed execution, outside the timer, the harness checks the exact statement's cumulative execution count and last runtime counters. Missing evidence or any JSON-branch Node or `OPENJSON` execution invalidates the trial. A separate `SET STATISTICS XML ON` execution per query captures the actual plan, including reads, spills and the `[shape]` structural check (summed CPU and maximum thread elapsed time, not an additive share of wall time). With file output, look beside the report for `.scoped.sqlplan`, `.indexed.sqlplan` and `.json.sqlplan`. Lightweight per-call plans can lack operator timing and read counters; the separate actual plan supplies those.
+
+**Writes.** Only `SqlServerOpenEhrStore.CommitAsync` is timed, with a prebuilt two-event composition and a separate pre-created EHR per call. Both arms use the test command recorder. In the control only, it replaces the exact numeric write batch in the scratch database with `RETURN;`, retaining extraction, payload and round trip. The delta isolates SQL maintenance, not all extraction cost. Outside timing the harness verifies commit success, 11 Nodes, four exact facts and complete coverage (control: zero facts and incomplete), and measures physical log bytes written via `sys.dm_io_virtual_file_stats`. These database-wide deltas include block rounding and possible background writes, not exact transaction record sizes. No reads are benchmarked after these commits.
+
+#### Schema 5 trial, 2026-12-19 — incomplete
+
+Harness `65e5b6dc`, Debug .NET 10. Dedicated SQL Server 2022 Developer 16.0.4335.5 container on Ubuntu 22.04.5, compatibility 160, SIMPLE recovery, RCSI verified ON. SQL Server reported 16 logical CPUs and 25,675 MB physical memory. The AMD EPYC 9V74 host had 8 cores / 16 logical CPUs and 64 GiB RAM. Other workloads shared the Docker Desktop VM (16 CPUs, 31.3 GiB).
+
+The first attempt lost the connection during the v4 load. After Docker recovered, a new scratch run finished loading 1,000,000 compositions and updating v4 statistics in **1:29:56.095** (33,928 MB of data files). The log had **746,586,112 bytes allocated** before `SchemaDeployer.DeployAsync(..., 5, ...)`. After **36.597 s** the connection reset in `SqlNumericPathIndex.Backfill.WriteBatchAsync` (SQL client error 10054). The log-size probe failed (1225), and the Docker engine pipe was unavailable at cleanup. This is elapsed time to interruption, **not** a completed migration time. The client did not confirm commit, rollback or log growth. These failures do not establish a transaction-size limit.
+
+**Reserved retry with checkpoint (`a9fcb1cb`).** On the same hardware, loading v4 and updating statistics took **46:54.592**. With RCSI ON, the pre-upgrade checks confirmed 100,000 queryable EHRs, 1,000,000 visible live compositions, 11,000,000 Nodes, 901,098 hits and 714,285 qualifying compositions. The verified compressed v4 backup survived the failure (1,711,169,536 bytes; SHA-256 `62F19D15FC9ACABBEB49DFE9A16636C8C5C11AB930D61344A489B692219AED48`).
+
+The atomic upgrade lost its connection in `WriteBatchAsync` after **1:17:12.836** (10054; post-failure probe 1225; Docker engine pipe unavailable). An independent connection recorded 796 samples of the same transaction, averaging 5.82 seconds apart:
+
+| Log measurement | Observed bytes |
+|---|---:|
+| Allocated before deployment | 813,694,976 |
+| Highest sampled allocation | 2,625,634,304 |
+| Observed allocation growth | 1,811,939,328 |
+| Highest DMV total / used | 2,625,626,112 / 2,583,597,056 |
+| Highest transaction used / reserved | 822,816,028 / 1,468,342,473 |
+| Highest transaction used + reserved in one sample | 2,291,158,501 |
+
+The upgrade was still running when Docker disconnected, after more than 77 minutes and with at least 2.5 GB of transaction log in use. These are lower bounds, not a completed migration time, log sizing recommendation or evidence of log exhaustion. Neither commit nor rollback was confirmed. The **1M population p95 and structural scan cost are unmeasured**; the run never reached post-upgrade validation, any of the five timing series or full-size plans. The population latency target remains open. Restore the pinned v4 backup into a fresh database on a stable SQL host before drawing performance conclusions.
+
+#### Historical pre-index environment
+
+Host AMD EPYC 9V74 80-Core (8 cores, 16 logical), 64 GiB. Docker Desktop VM with 16 logical CPUs and 31.3 GiB. SQL Server 2022 Developer RTM-CU28-GDR 16.0.4335.5 on Ubuntu 22.04 in a container, database compatibility level 160, 16 logical CPUs and 25,675 MB visible memory, max server memory left at the default, recovery model SIMPLE, 33.7 GB of data files. Other containers were running on the host during the measurement (other agents' SQL Server containers and a FHIR control plane, each using part of a CPU), so treat the figures as indicative of an order of magnitude, not as precise.
+
+#### Baseline (before compiler fix `e3b4f915`): both targets missed
+
+Run of 2026-12-18 on the compiler of `701d6c90`; the earlier attempt on the same fixture also timed out on the first scoped warm-up at 5 minutes. The numbers below are every measurement taken. The fixture loaded in 40 min 47 s and was verified: 100,000 EHRs, 1,000,000 live compositions, 11,000,000 `Node` rows, and the formula counts above matched the relational counts.
+
+| Series | Target | Warm-ups (ms) | Samples (ms) | p95 | Result |
+| --- | --- | --- | --- | --- | --- |
+| EHR-scoped | p95 < 200 ms | none completed | none | not measurable | **TIMEOUT**: the first warm-up hit the 5-minute command timeout after 305,241 ms |
+| Population one-path predicate | p95 < 2,000 ms | 188,298.8 | none (stopped early) | not measurable; the single warm-up was 94 times the target | **FAIL** |
+| AQL visibility count (not a target) | none | n/a | 128,102 | n/a | correct count, 1,000,000 |
+
+The timeout is reported separately: it is a query that did not finish in 5 minutes, not a measured latency, so no p95 exists for the scoped series.
+
+Plans (both cached with sampled parameters, no hint or path index): at 10,000 compositions the scoped plan is nested-loop seeks with an estimated cost of about 2, and it ran in 0.5 s on its first execution. At 1,000,000 SQL Server chose for the scoped query a parallel hash-and-merge join plan with an estimated cost of 307,386 that reads all 11,000,000 `Node` rows twice (`PK_Node`), and for the population query a parallel nested-loop plan of cost 315 with a lazy spool that took 188 s. The `Node` joins compare `ArchetypePath` with a computed value (`CASE WHEN ... THEN '' ELSE n.ArchetypePath END + @step`), which cannot be an index seek key; whether that, the estimates, or something else explains the plan choice was not isolated. This only describes the baseline evidence; whether to add a path index or change the compiled shape is an open decision for ADR 2613.
+
+#### Fixed (compiler `e3b4f915`, typed EHR bound explicitly to every row source)
+
+**Run 5 (tree `0521ea68`, full 1M fixture, loaded in 47 min 42 s and verified): no p95, harness rule at fault.** The first scoped warm-up took 3,660.2 ms (cold compile and first execution of a very large SQL text). The harness then applied its "stop when a warm-up exceeds ten times the target" rule to the gating series as well, so 0 of 300 samples were taken and the gate reported `FAIL (incomplete)`. That rule is only meant for reported series. A cold first execution says little about steady-state latency, and stopping at it made the gate unmeasurable, so the rule now applies to non-gating series only (`AqlBenchmarkSeries`).
+
+The actual plan of run 5 (scoped query, a different EHR from the ones the series sampled, 20 result rows) is still valid evidence of the fixed shape: it is a parallel plan with estimated cost 1,544.67, and seven `Node` operators, all seeks, on `PK_Node [TenantId, EhrId, @tenantId, @p1]` (110 to 1,100 rows read each) or `IX_Node_Parent [TenantId, EhrId, ObjectUid, TrunkVersion, @tenantId, @p1]`. In total 1,760 `Node` rows were actually read, and `VERIFY` was `YES` (every `Node` access is a seek keyed on `TenantId` and `EhrId`). The estimates are far above the actual rows (12,415 estimated against 110 actual on the leaf seeks), which is why the plan is parallel with hash joins.
+
+The population query (reported only) read 45,715,046 `Node` rows (all seeks, but driven per EHR and per composition: 1,000,000 executions of the inner seeks), and its single warm-up took 113,995 ms. The reported store-commit series gave 5 warm-ups of 343.1, 26.6, 57.4, 142.8 and 171.6 ms, then 100 samples with min 25.3, median 37.6, p95 230.6 and max 450.2 ms; it has no target.
+
+**Run 6 (same compiler, corrected warm-up rule): scoped p95 210.8 ms, target missed.** All 10 warm-ups and 300 timed samples completed and returned the expected rows (min 67.0 ms, median 117.2 ms, max 505.7 ms). The actual scoped plan still used seven tenant-and-EHR-keyed Node seeks and read 1,760 Node rows; the plan was parallel and one leaf seek estimated 12,415 rows against 110 actual. The population query read 45,657,866 Node rows and took 131,388.4 ms on the first warm-up, so it stopped without a p95. Store-commit p95 was 30.2 ms across 100 samples.
+
+#### Matched trials (100 warm-ups, 300 timed samples, same 1M fixture and hardware)
+
+| Trial | EHR-scoped median / p95 / max | Scoped actual plan | Population first warm-up | Commit p95 |
+| --- | ---: | --- | ---: | ---: |
+| Run 7: unhinted control | 140.3 / 244.8 / 699.7 ms | Parallel; 7 tenant-and-EHR-keyed Node seeks, 1,760 rows read | 143.742 s | 63.3 ms |
+| Run 8: scoped `MAXDOP 1` | 23.4 / **36.4** / 86.0 ms | Serial; 7 tenant-and-EHR-keyed Node seeks, 1,980 rows read | 135.235 s | 75.0 ms |
+
+Both trials completed all 100 warm-ups and verified all 300 sampled results. Only the hinted trial met the scoped p95 target. Neither population series measured a p95: both stopped after the first warm-up, and both used unhinted SQL. Commit p95 uses 100 samples in each trial and is not gated.
+
+The compiler emits the statement-local `OPTION (MAXDOP 1)` only for an ordinary forward, non-DISTINCT, nonaggregate selection with a valid typed root EHR equality and a main path join. Queries spanning historical versions are excluded. The hint avoids parallel exchanges when the cost model overestimates these scoped path joins; it neither changes the query's results nor limits database or population-query parallelism. A single EHR can still contain many compositions, so the benchmark is evidence for its measured shape, not a latency guarantee for every EHR.
+
+## Upgrading to schema version 5
+
+Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFact`, `ObjectVersion.NumericFactsComplete`). In the same transaction, after the script and before recording version 5 in the ledger, the deployer backfills every live composition version stored earlier, current and historical. It derives each version's node rows and facts from its stored canonical JSON with the contribution writer's own traversal. A version with no node rows gets the derived ones; a version that has node rows must already hold exactly the derived tree. It then writes the facts, checks the persisted facts against the derived ones, and only then marks the version complete.
+
+**Physical-delete closure:** m1-08c defines the contract. m1-09b must remove each affected version's `NumericFact` rows before their parent `Node` rows in the same audited transaction, for composition and whole-EHR deletion. Logical deletion and supersession retain historical facts. This change does not implement physical deletion.
+
+- **Stop the service first.** Stop every instance of the service and any other process that uses the store, readers as well as writers, for the whole deployment, and start only the new release afterwards; never run instances of different versions against the database. The schema deployment lock coordinates deployers, not the service. Migration 5's DDL takes schema-modification locks on the tables it changes and holds them until the deployment commits or rolls back, and those block every query on those tables, including GET and AQL reads and row-versioned (snapshot or read-committed-snapshot) readers, which still need a schema-stability lock. The backfill also takes each tenant's exclusive write lock as it reaches the tenant and keeps it until the deployment ends. A service left running therefore stalls for the whole deployment rather than failing fast. A large store takes correspondingly long; reads are bounded to pages of at most 256 versions whose stored data totals at most 8 MiB (only a page's first version may be larger alone), and writes to batches of at most 33,554,432 characters of derived rows (a larger version is written alone).
+- **Plan and rehearse a maintenance window.** At 1M compositions the atomic backfill was still running after 77 minutes, with at least 2.5 GB of log in use, when the test environment disconnected. Do not treat either figure as an upper bound or a sizing recommendation. Rehearse on a copy of the database to size the outage and transaction log for the full upgrade and allow time for rollback. Evaluating chunked or online backfill, or defining a supported offline upgrade window, remains a pre-1.0 follow-up.
+- **All or nothing.** The backfill reads every version before it decides. When any version is refused, or any live composition version is still incomplete afterwards, it throws `InvalidOperationException` and the whole deployment rolls back: no version 5 ledger row, no new table or column, and no node row or fact is kept. Only after that rollback is the database usable again, at its previous version and by the previous release; it is never usable during the deployment.
+- **Diagnostic.** The message has fixed text with counts and at most 10 object UIDs, never stored data or parser text: versions read, missing node trees rebuilt, versions refused for invalid canonical data, versions refused for a partial or inconsistent node tree, versions left incomplete, and the first refused object UIDs. Invalid canonical data is data that is longer than 33,554,432 characters (refused by its length, without being read), is not well-formed UTF-16 (a lone surrogate code unit, which SQL Server stores and returns unchanged), is not JSON, is not canonical RM JSON (an object without a registered `_type`, an unknown attribute, a repeated property, an unsafe `archetype_node_id`), is not a `COMPOSITION`, or whose node rows exceed the 32 MiB node index limit. A partial or inconsistent node tree is node rows that are not exactly those its data derives: rows missing or extra, or a differing parent, path, type or fragment.
+- **Remedy.** Find each listed object's versions in `dbo.ObjectVersion` (by `ObjectUid`). For invalid data, correct or remove the version's `DataJson` through your data-repair process; the store cannot recover a version it cannot parse. For a partial or inconsistent tree, when the canonical data is right, delete that version's `dbo.Node` rows so the backfill rebuilds them from the data. Then deploy again; only the first 10 objects are listed, so repeat until the deployment succeeds.
 
 ## Migration notes
 

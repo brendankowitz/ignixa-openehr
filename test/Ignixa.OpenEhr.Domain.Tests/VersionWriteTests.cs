@@ -226,6 +226,40 @@ public sealed class VersionWriteTests
             .ParamName.ShouldBe("operation");
     }
 
+    [Fact]
+    public void GivenAFolderCreateAndUpdate_WhenConstructed_ThenTheyKeepTheFolder()
+    {
+        var folder = new Folder();
+
+        VersionWrite created = Create(VersionOperation.Create, Version(1), null, folder, kind: VersionedObjectKind.Folder);
+        VersionWrite updated = Create(VersionOperation.Update, Version(2), Version(1), folder, kind: VersionedObjectKind.Folder);
+
+        created.Kind.ShouldBe(VersionedObjectKind.Folder);
+        created.Data.ShouldBeSameAs(folder);
+        updated.Data.ShouldBeSameAs(folder);
+    }
+
+    [Fact]
+    public void GivenAFolderDelete_WhenConstructed_ThenItIsAllowedAndHasNoData()
+    {
+        VersionWrite deleted = Create(
+            VersionOperation.Delete, Version(2), Version(1), null, OpenEhrTerms.LifecycleDeleted, kind: VersionedObjectKind.Folder);
+
+        deleted.Operation.ShouldBe(VersionOperation.Delete);
+        deleted.Data.ShouldBeNull();
+    }
+
+    [Fact]
+    public void GivenFolderDataUnderAnotherKindOrOtherDataUnderTheFolderKind_WhenConstructed_ThenThrows()
+    {
+        Should.Throw<ArgumentException>(
+                () => Create(VersionOperation.Create, Version(1), null, new Folder(), kind: VersionedObjectKind.Composition))
+            .ParamName.ShouldBe("data");
+        Should.Throw<ArgumentException>(
+                () => Create(VersionOperation.Create, Version(1), null, new Composition(), kind: VersionedObjectKind.Folder))
+            .ParamName.ShouldBe("data");
+    }
+
     private static ObjectVersionId Version(int trunk) => ObjectVersionId.Create(ObjectUid.ToString("D"), "sys", trunk);
 
     [Theory]

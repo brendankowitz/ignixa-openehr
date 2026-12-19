@@ -1,0 +1,40 @@
+{
+  "id": "agg-magnitude-count-min-max",
+  "title": "COUNT, MIN and MAX of DV_QUANTITY magnitudes",
+  "features": [
+    "count",
+    "min",
+    "max"
+  ],
+  "q": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), MIN(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+  "ordered": true,
+  "status": 200,
+  "outcome": "result",
+  "response": {
+    "meta": {
+      "_type": "RESULTSET",
+      "_schema_version": "1.0.3",
+      "_created": "{{AQL_RESULT_CREATED}}",
+      "_executed_aql": "SELECT COUNT(ev/data[at0001]/items[at0002]/value/magnitude), MIN(ev/data[at0001]/items[at0002]/value/magnitude), MAX(ev/data[at0001]/items[at0002]/value/magnitude) FROM EVALUATION ev[openEHR-EHR-EVALUATION.minimal.v1]",
+      "resultsize": 1
+    },
+    "columns": [
+      {
+        "name": "#0"
+      },
+      {
+        "name": "#1"
+      },
+      {
+        "name": "#2"
+      }
+    ],
+    "rows": [
+      [
+        9,
+        78.5,
+        82.4
+      ]
+    ]
+  }
+}

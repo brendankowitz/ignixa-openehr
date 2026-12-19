@@ -67,7 +67,10 @@ internal static partial class AqlSyntax
 
     public static bool IsArchetypeId(string? text) => text is not null && ArchetypeIdPattern().IsMatch(text);
 
-    /// <summary>A MATCHES URI: a scheme, ':', then at least one character that is neither whitespace nor '}'.</summary>
+    /// <summary>
+    /// A MATCHES URI: an absolute URI, so a scheme and ':', then at least one character that is neither whitespace nor
+    /// '}'. Every '%' starts a percent escape of two hex digits.
+    /// </summary>
     public static bool IsMatchesUri(string? text) => text is not null && MatchesUriPattern().IsMatch(text);
 
     /// <summary>A URI scheme: an ASCII letter, then ASCII letters, digits, '+', '.', or '-'.</summary>
@@ -147,7 +150,7 @@ internal static partial class AqlSyntax
     [GeneratedRegex("^(at|id)[0-9]+(\\.[0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex AtCodePattern();
 
-    [GeneratedRegex("\\A[A-Za-z][A-Za-z0-9+.\\-]*:[^\\s}]+\\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("\\A[A-Za-z][A-Za-z0-9+.\\-]*:([^\\s}%]|%[0-9A-Fa-f]{2})+\\z", RegexOptions.CultureInvariant)]
     private static partial Regex MatchesUriPattern();
 
     [GeneratedRegex(

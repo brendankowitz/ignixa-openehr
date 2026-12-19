@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Generates the openEHR web template (application/openehr.wt+json) from a parsed operational template, and reads and writes compositions in the simplified data formats FLAT and STRUCTURED.</Description>
+    <PackageTags>$(PackageTags);web-template;simplified-formats</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ignixa.OpenEhr.Rm\Ignixa.OpenEhr.Rm.csproj" />
+    <ProjectReference Include="..\Ignixa.OpenEhr.Templates\Ignixa.OpenEhr.Templates.csproj" />
+    <!-- ArchetypePath bounds generated paths (MaxLength) and checks that each node id reads back as a path predicate. -->
+    <ProjectReference Include="..\Ignixa.OpenEhr.Paths\Ignixa.OpenEhr.Paths.csproj" />
+    <!-- Canonical RM JSON for the typed fragments (|raw) of the FLAT and STRUCTURED formats. -->
+    <ProjectReference Include="..\Ignixa.OpenEhr.Serialization\Ignixa.OpenEhr.Serialization.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Tokenizer and grammar of the FLAT field language (ADR 2613, Amendment 1). -->
+    <PackageReference Include="Superpower" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ignixa.OpenEhr.Sdt.Tests" />
+  </ItemGroup>
+
+</Project>

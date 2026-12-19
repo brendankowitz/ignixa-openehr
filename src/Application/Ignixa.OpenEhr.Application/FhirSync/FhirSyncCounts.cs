@@ -20,8 +20,9 @@ namespace Ignixa.OpenEhr.Application.FhirSync;
 /// always has content), so the composition does not carry everything the source held. Not an outcome of its own; the
 /// run view's <see cref="FhirSyncRunView.IssueCategories"/> counts those issues by category.
 /// </param>
+/// <param name="Purged">Entries refused because a physical delete erased their source or its Patient.</param>
 public sealed record FhirSyncCounts(
-    int Committed, int Updated, int Replayed, int Deleted, int Skipped, int Failed, int Poison, int Deferred, int Lossy = 0)
+    int Committed, int Updated, int Replayed, int Deleted, int Skipped, int Failed, int Poison, int Deferred, int Lossy = 0, int Purged = 0)
 {
     /// <summary>Gets the counts of a run that handled no entry.</summary>
     public static FhirSyncCounts None { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
@@ -40,6 +41,7 @@ public sealed record FhirSyncCounts(
         FhirSyncItemOutcome.Failed => this with { Failed = Failed + 1 },
         FhirSyncItemOutcome.Poison => this with { Poison = Poison + 1 },
         FhirSyncItemOutcome.Deferred => this with { Deferred = Deferred + 1 },
+        FhirSyncItemOutcome.Purged => this with { Purged = Purged + 1 },
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "The outcome is not a FhirSyncItemOutcome."),
     };
 }

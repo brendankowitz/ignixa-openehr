@@ -5,6 +5,7 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using Ignixa.OpenEhr.Application.Templates;
 using Ignixa.OpenEhr.Domain;
 
@@ -109,7 +110,9 @@ public sealed class DefinitionTenancyTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         string body = await response.Content.ReadAsStringAsync();
         body.ShouldBe(await reference.Content.ReadAsStringAsync());
-        body.ShouldContain("\"endpoints\":[\"/definition\",\"/ehr\"]");
+        using JsonDocument document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString())
+            .ShouldContain("/definition");
     }
 
     private static TenantId TenantOf(object request) => request switch

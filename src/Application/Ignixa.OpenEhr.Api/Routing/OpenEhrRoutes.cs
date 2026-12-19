@@ -26,6 +26,12 @@ public static class OpenEhrRoutes
     /// <summary>The base of the FHIR sync admin operations; tenant-qualified only, like <see cref="FhirConnectBase"/>.</summary>
     public const string FhirSyncAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/fhir-sync";
 
+    /// <summary>The tenant-qualified base of the ADL 1.4 template admin operations.</summary>
+    public const string TemplateAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/definition/template/adl1.4";
+
+    /// <summary>The tenant-qualified base of the physical delete admin operations.</summary>
+    public const string PurgeAdminBase = "/tenant/{tenantId:" + OpenEhrTenantIdRouteConstraint.Name + "}/admin/ehr";
+
     /// <summary>The route value that carries the tenant id on <see cref="TenantBase"/>.</summary>
     public const string TenantIdRouteKey = "tenantId";
 }

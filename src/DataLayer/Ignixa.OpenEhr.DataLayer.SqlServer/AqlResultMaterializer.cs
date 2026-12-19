@@ -6,6 +6,7 @@
 using System.Buffers;
 using System.Data.SqlTypes;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -29,6 +30,9 @@ internal static class AqlResultMaterializer
     internal const int JsonBytesPerChar = 16;
 
     private const int ChunkChars = 4096;
+
+    // The decimal places of the exact number domain, and so of a SUM or AVG result.
+    private const int TotalScale = 18;
 
     // Match canonical storage's nesting limit without relaxing the result byte budget.
     private static readonly JsonDocumentOptions StoredJsonOptions = new() { MaxDepth = 256 };
@@ -91,6 +95,10 @@ internal static class AqlResultMaterializer
                 return (reader.GetInt64(ordinal), ordinal + 1);
             case AqlProjectionKind.MinMax:
                 return (await ReadExtremeAsync(reader, projection.Function, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 7);
+            case AqlProjectionKind.Sum or AqlProjectionKind.Average:
+                return (ReadTotal(reader, projection, ordinal, budget), ordinal + 4);
+            case AqlProjectionKind.Literal:
+                return (await ReadLiteralAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false), ordinal + 1);
             default:
                 string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
                 int type = await reader.IsDBNullAsync(ordinal + 1, cancellationToken).ConfigureAwait(false)
@@ -134,6 +142,46 @@ internal static class AqlResultMaterializer
         {
             ArrayPool<char>.Shared.Return(chunk);
         }
+    }
+
+    /// <summary>
+    /// Reads a SELECT literal, typed by the parameter the compiler bound it as; the returned value is charged like
+    /// a stored value of the same type.
+    /// </summary>
+    private static async Task<object?> ReadLiteralAsync(SqlDataReader reader, int ordinal, Budget budget, CancellationToken cancellationToken)
+    {
+        Type type = reader.GetFieldType(ordinal);
+        if (type == typeof(string))
+        {
+            string? text = await ReadTextAsync(reader, ordinal, budget, cancellationToken).ConfigureAwait(false);
+            budget.Charge(2L * (text?.Length ?? 0));
+            return text;
+        }
+
+        if (await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidDataException($"The database returned null for a literal of type {type.Name}.");
+        }
+
+        if (type == typeof(long))
+        {
+            budget.Charge(8);
+            return reader.GetInt64(ordinal);
+        }
+
+        if (type == typeof(decimal))
+        {
+            budget.Charge(16);
+            return ParseNumber(reader.GetSqlDecimal(ordinal).ToString());
+        }
+
+        if (type == typeof(bool))
+        {
+            budget.Charge(1);
+            return reader.GetBoolean(ordinal);
+        }
+
+        throw new InvalidDataException($"The database returned a literal of the unexpected type {type.Name}.");
     }
 
     private static object? ToValue(string? text, int type, Budget budget)
@@ -233,6 +281,67 @@ internal static class AqlResultMaterializer
         }
 
         return instants > 0 ? DecodeKey(instantKey!, AqlSqlCompiler.InstantKeyPrefixLength) : null;
+    }
+
+    /// <summary>
+    /// Reads SUM or AVG from the integer-part sum, the fraction sum and the counts of numbers and other values (see
+    /// <see cref="AqlProjectionKind.Sum"/>). The total is exact in units of 1e-18; AVG is returned only when the
+    /// count divides it, so the mean never needs rounding, and either result only when it is an exact decimal.
+    /// </summary>
+    private static decimal? ReadTotal(SqlDataReader reader, AqlProjection projection, int ordinal, Budget budget)
+    {
+        SqlDecimal integers = reader.GetSqlDecimal(ordinal);
+        SqlDecimal fractions = reader.GetSqlDecimal(ordinal + 1);
+        long numbers = reader.GetInt64(ordinal + 2);
+        long others = reader.GetInt64(ordinal + 3);
+        if (others > 0)
+        {
+            throw new AqlNotSupportedException(
+                $"{projection.Function} is only defined over numbers; this path also has values of another type (strings, date-times, booleans, objects or arrays).");
+        }
+
+        if (numbers == 0)
+        {
+            return null;
+        }
+
+        BigInteger total = Units(integers) + Units(fractions);
+        if (projection.Kind == AqlProjectionKind.Average)
+        {
+            total = BigInteger.DivRem(total, numbers, out BigInteger remainder);
+            if (!remainder.IsZero)
+            {
+                throw new AqlNotSupportedException(
+                    $"{projection.Function} of these values is not supported: the exact mean has more than {TotalScale} decimal places, and it is never rounded.");
+            }
+        }
+
+        budget.Charge(16);
+        string magnitude = BigInteger.Abs(total).ToString(CultureInfo.InvariantCulture).PadLeft(TotalScale + 1, '0');
+        string text = (total.Sign < 0 ? "-" : string.Empty) + magnitude[..^TotalScale] + "." + magnitude[^TotalScale..];
+        return AqlExactNumber.TryParse(text, out decimal value)
+            ? Normalize(value)
+            : throw new AqlNotSupportedException(
+                $"{projection.Function} of these values cannot be returned exactly: the result needs more than 28 significant digits.");
+    }
+
+    /// <summary>The exact value of a SQL decimal of scale at most <see cref="TotalScale"/>, in units of 1e-18.</summary>
+    private static BigInteger Units(SqlDecimal value)
+    {
+        if (value.IsNull || value.Scale > TotalScale)
+        {
+            throw new InvalidDataException("The database returned a sum that is null or finer than 1e-18 beside a count of numbers.");
+        }
+
+        int[] data = value.Data;
+        BigInteger magnitude = BigInteger.Zero;
+        for (int i = data.Length - 1; i >= 0; i--)
+        {
+            magnitude = (magnitude << 32) + (uint)data[i];
+        }
+
+        magnitude *= BigInteger.Pow(10, TotalScale - value.Scale);
+        return value.IsPositive ? magnitude : -magnitude;
     }
 
     /// <summary>The bytes of returned values still available under the cap.</summary>

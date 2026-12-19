@@ -5,6 +5,7 @@
 
 using System.Collections.Immutable;
 using System.Text;
+using Ignixa.OpenEhr.Aql.Visitors;
 
 namespace Ignixa.OpenEhr.Aql.Ast;
 
@@ -69,6 +70,9 @@ public sealed class AqlPredicate : AqlNode
     public AqlOperand? NameValue { get; }
 
     public ImmutableArray<AqlPredicateComparison> Comparisons { get; }
+
+    public override TOutput Accept<TContext, TOutput>(IAqlExpressionVisitor<TContext, TOutput> visitor, TContext context) =>
+        visitor.VisitPredicate(this, context);
 
     public override string ToString()
     {

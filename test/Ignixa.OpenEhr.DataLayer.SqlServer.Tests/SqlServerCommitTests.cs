@@ -139,6 +139,86 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
     }
 
     [SqlServerFact]
+    public async Task GivenObservationCommitWhoseFinalCheckpointWriteFails_WhenCommitted_ThenNoNumericFactOrPathIsKept()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        await FailCheckpointWritesAsync(database);
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        ContributionWrite write = TestWrites.Contribution(
+            ehrId,
+            TestRm.At(0),
+            [
+                TestWrites.CreateEhrStatusVersion(Guid.NewGuid(), new SubjectKey("patients", "numeric-rollback"), TestRm.At(0)),
+                WithQuantity(TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(0)), 72.5),
+            ],
+            new NewEhrWrite(ehrId, TestRm.SystemId, TestRm.At(0)));
+
+        SqlException failure = await Should.ThrowAsync<SqlException>(() => store.CommitAsync(
+            Tenant, write, TestWrites.Ingestion(TestWrites.SourceVersion(), ehrId, compositionUid, TestRm.At(0)), CancellationToken.None));
+
+        failure.Number.ShouldBe(InjectedFailure);
+        (await CountRowsAsync(database, Tenant)).Where(table => table.Rows != 0).ShouldBeEmpty();
+    }
+
+    [SqlServerFact]
+    public async Task GivenObservationCreatedUpdatedAndDeleted_WhenCommitted_ThenEachLiveVersionKeepsItsOwnFactsAndTheDeletionAddsNone()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, Guid.NewGuid(), null, TestRm.At(0)));
+
+        await CommitAsync(
+            store, Tenant, TestWrites.Contribution(ehrId, TestRm.At(1), [WithQuantity(TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(1)), 72.5)]));
+        await CommitAsync(
+            store, Tenant, TestWrites.Contribution(ehrId, TestRm.At(2), [WithQuantity(TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2)), 80)]));
+        await CommitAsync(store, Tenant, TestWrites.DeleteComposition(ehrId, compositionUid, 3, TestRm.At(3)));
+
+        IReadOnlyList<(int TrunkVersion, string Value)> facts = await TestSql.QueryAsync(
+            database,
+            """
+            SELECT TrunkVersion, CONVERT(varchar(48), ExactValue)
+            FROM dbo.NumericFact
+            WHERE TenantId = 1 AND ObjectUid = @objectUid
+            ORDER BY TrunkVersion;
+            """,
+            reader => (reader.GetInt32(0), reader.GetString(1)),
+            ("@objectUid", compositionUid));
+
+        facts.ShouldBe([(1, "72.500000000000000000"), (2, "80.000000000000000000")]);
+        (await CountRowsAsync(database, Tenant)).ShouldContain(("NumericPath", 1));
+    }
+
+    [SqlServerFact]
+    public async Task GivenEhrStatusAndCompositionVersionsCommitted_WhenReadingNumericFactCoverage_ThenOnlyIndexedLiveCompositionVersionsAreComplete()
+    {
+        (string database, SqlServerOpenEhrStore store) = await CreateStoreAsync();
+        var ehrId = Guid.NewGuid();
+        var ehrStatusUid = Guid.NewGuid();
+        var compositionUid = Guid.NewGuid();
+        await CommitAsync(store, Tenant, TestWrites.NewEhr(ehrId, ehrStatusUid, null, TestRm.At(0)));
+        await CommitAsync(store, Tenant, TestWrites.CreateComposition(ehrId, compositionUid, TestRm.At(1)));
+        await CommitAsync(
+            store, Tenant, TestWrites.Contribution(ehrId, TestRm.At(2), [WithQuantity(TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(2)), 80)]));
+        await CommitAsync(store, Tenant, TestWrites.DeleteComposition(ehrId, compositionUid, 3, TestRm.At(3)));
+
+        IReadOnlyList<(bool IsComposition, int TrunkVersion, bool Complete)> coverage = await TestSql.QueryAsync(
+            database,
+            """
+            SELECT CONVERT(bit, CASE WHEN ObjectUid = @compositionUid THEN 1 ELSE 0 END), TrunkVersion, NumericFactsComplete
+            FROM dbo.ObjectVersion
+            WHERE TenantId = 1 AND ObjectUid IN (@ehrStatusUid, @compositionUid)
+            ORDER BY 1, TrunkVersion;
+            """,
+            reader => (reader.GetBoolean(0), reader.GetInt32(1), reader.GetBoolean(2)),
+            ("@ehrStatusUid", ehrStatusUid),
+            ("@compositionUid", compositionUid));
+
+        coverage.ShouldBe([(false, 1, false), (true, 1, true), (true, 2, true), (true, 3, false)]);
+    }
+
+    [SqlServerFact]
     public async Task GivenSourceDeletionWithAuditProvenance_WhenReloadingTheTombstone_ThenItsAuditAndReceiptNameTheSameDeletion()
     {
         const string Description = "FHIR source deletion Observation/obs-1/_history/2 lastUpdated 2026-01-01T00:00:02.1234567+00:00";
@@ -456,6 +536,23 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
         SqlServerOpenEhrStore store, TenantId tenant, ContributionWrite write, IngestionWrite? ingestion = null) =>
         (await store.CommitAsync(tenant, write, ingestion, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
 
+    /// <summary>Gives the composition of <paramref name="version"/> one OBSERVATION with one quantity.</summary>
+    private static VersionWrite WithQuantity(VersionWrite version, double magnitude)
+    {
+        var element = new Element
+        {
+            Name = new DvText { Value = "Value" },
+            ArchetypeNodeId = "at0004",
+            Value = new DvQuantity { Magnitude = magnitude, Units = "mm[Hg]" },
+        };
+        var tree = new ItemTree { Name = new DvText { Value = "Tree" }, ArchetypeNodeId = "at0003", Items = [element] };
+        var pointEvent = new PointEvent<ItemStructure> { Name = new DvText { Value = "Event" }, ArchetypeNodeId = "at0002", Data = tree };
+        var history = new History<ItemStructure> { Name = new DvText { Value = "History" }, ArchetypeNodeId = "at0001", Events = [pointEvent] };
+        version.Data.ShouldBeOfType<Composition>().Content =
+            [new Observation { Name = new DvText { Value = "Observation" }, ArchetypeNodeId = "openEHR-EHR-OBSERVATION.test.v1", Data = history }];
+        return version;
+    }
+
     // The checkpoint is the commit's last write, so failing it fails the commit after every other row was written.
     // The trigger exists only in the test's own database.
     private static Task FailCheckpointWritesAsync(string database) =>
@@ -476,6 +573,8 @@ public sealed class SqlServerCommitTests(SqlServerTestDatabases databases) : ICl
             UNION ALL SELECT 'Contribution', COUNT(*) FROM dbo.Contribution WHERE TenantId = @tenantId
             UNION ALL SELECT 'ObjectVersion', COUNT(*) FROM dbo.ObjectVersion WHERE TenantId = @tenantId
             UNION ALL SELECT 'Node', COUNT(*) FROM dbo.Node WHERE TenantId = @tenantId
+            UNION ALL SELECT 'NumericFact', COUNT(*) FROM dbo.NumericFact WHERE TenantId = @tenantId
+            UNION ALL SELECT 'NumericPath', COUNT(*) FROM dbo.NumericPath WHERE TenantId = @tenantId
             UNION ALL SELECT 'IngestionReceipt', COUNT(*) FROM dbo.IngestionReceipt WHERE TenantId = @tenantId
             UNION ALL SELECT 'IngestionAssociation', COUNT(*) FROM dbo.IngestionAssociation WHERE TenantId = @tenantId
             UNION ALL SELECT 'IngestionCheckpoint', COUNT(*) FROM dbo.IngestionCheckpoint WHERE TenantId = @tenantId;
