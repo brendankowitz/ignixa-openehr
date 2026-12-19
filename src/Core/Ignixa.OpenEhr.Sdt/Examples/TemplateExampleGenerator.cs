@@ -93,9 +93,11 @@ public static class TemplateExampleGenerator
         }
         catch (SdtRefusalException refusal)
         {
-            // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported.
+            // The refusal is about the template, not a field anyone supplied: no field ordinal or key span is reported,
+            // and it is always at the root, since a reading path (an RM path, or a key built from the template's ids)
+            // can quote the template.
             SdtIssue issue = refusal.Issue;
-            return new SdtReadResult(new SdtIssue(issue.Path, issue.Code, issue.Message, issue.Severity, issue.Kind));
+            return new SdtReadResult(new SdtIssue(SdtIssueCodes.RootPath, issue.Code, issue.Message, issue.Severity, issue.Kind));
         }
     }
 

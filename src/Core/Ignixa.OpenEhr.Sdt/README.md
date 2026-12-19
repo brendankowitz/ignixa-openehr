@@ -775,7 +775,9 @@ the deepest template it reads.
 limits, the allocation of minima of one and two million repeats, of 4,000 and 8,000 children under a small work cap,
 and of one 200,000- and 400,000-character value under a 4 KiB encoded cap (each also at its need and one below).
 
-Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids):
+Refusals are at `/` with a fixed message and never quote the template (an aqlPath would quote its node ids). This
+holds for a refusal of the reading pipeline the planned fields go through too: its own path (an RM path, or a key built
+from the web template's ids, which come from the template's terms) is not reported.
 
 | Code | When |
 |---|---|

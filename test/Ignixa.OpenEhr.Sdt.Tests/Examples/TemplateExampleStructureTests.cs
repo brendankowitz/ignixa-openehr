@@ -172,6 +172,27 @@ public class TemplateExampleStructureTests
     }
 
     [Fact]
+    public void GivenARefusalOfTheReadingPipelineBelowAnArchetypeRoot_WhenGenerated_ThenItIsAtTheRootAndQuotesNoTemplateText()
+    {
+        // The entry root has no term, so no planning step fails: reading derives its name and refuses there, at a path that
+        // would name the archetype and its node ids.
+        string entry = Required(Root(
+            "ADMIN_ENTRY",
+            "openEHR-EHR-ADMIN_ENTRY.sentinel_zq9.v1",
+            Single("data", Complex("ITEM_TREE", "at0900", Multiple("items", Item("at0042", Complex("DV_TEXT", string.Empty, lower: 1))), lower: 1), 1, 1),
+            Term("at0900", "SENTINEL-TREE-Q9") + Term("at0042", "SENTINEL-TEXT-Q9")));
+
+        SdtIssue refusal = ExampleHarness.Generate(ExampleOpt.Template(entry)).Refusal();
+
+        refusal.Path.ShouldBe("/");
+        string reported = refusal.ToString();
+        foreach (string sentinel in new[] { "sentinel_zq9", "at0042", "at0900", "at0000", "SENTINEL" })
+        {
+            reported.ShouldNotContain(sentinel, Case.Insensitive);
+        }
+    }
+
+    [Fact]
     public void GivenATemplateWithoutItsSource_WhenGenerated_ThenUnsupportedTemplate()
     {
         var detached = new WebTemplate("t", "en", ["en"], Template(OptFixtures.MinimalObservation).Tree);
