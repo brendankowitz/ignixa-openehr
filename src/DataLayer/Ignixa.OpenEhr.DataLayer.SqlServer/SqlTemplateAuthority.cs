@@ -53,8 +53,12 @@ public sealed partial class SqlTemplateAuthority : IDisposable
             Enlist = false,
         };
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dedicated.CommandTimeout, nameof(connectionString));
-        _commandTimeout = dedicated.CommandTimeout;
+        _ordinaryWriterCommandTimeout = dedicated.CommandTimeout;
         _lease = lease ?? new SqlTemplateLeaseOptions();
+        // Leave a full renewal interval before the local cutoff; the lease timing validation guarantees
+        // a positive whole-second timeout even for the shortest permitted lease.
+        dedicated.CommandTimeout = Math.Min(
+            _ordinaryWriterCommandTimeout, _lease.LifetimeSeconds - _lease.SafetyMarginSeconds - _lease.RenewalIntervalSeconds - 1);
         _dedicatedConnectionString = dedicated.ConnectionString;
     }
 

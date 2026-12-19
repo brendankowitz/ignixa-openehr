@@ -131,6 +131,8 @@ internal sealed class OpenEhrStorageOptionsSetup(IConfiguration configuration) :
             return null;
         }
 
+        // The authority derives a shorter bound from the validated lease intervals on its dedicated session.
+        // Keep the original finite timeout for other SQL users.
         if (commandTimeout == 0)
         {
             failures.Add($"{ConnectionStringKey} must specify a positive Command Timeout for the SQL template authority lease.");

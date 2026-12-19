@@ -3,6 +3,10 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 
+using Ignixa.OpenEhr.Web.Composition;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+
 namespace Ignixa.OpenEhr.Web.Tests;
 
 public sealed class SqlTemplateLeaseOptionsTests
@@ -15,6 +19,7 @@ public sealed class SqlTemplateLeaseOptionsTests
     [InlineData("RenewalIntervalSeconds", "10", "RenewalIntervalSeconds must be less than one third of LifetimeSeconds")]
     [InlineData("SafetyMarginSeconds", "0", "SafetyMarginSeconds must be an integer")]
     [InlineData("SafetyMarginSeconds", "25", "SafetyMarginSeconds must allow at least two renewal intervals")]
+    [InlineData("SafetyMarginSeconds", "20", "SafetyMarginSeconds must allow at least two renewal intervals")]
     public void GivenInvalidLeaseSettings_WhenTheSqlHostBuilds_ThenItRefusesTheSettingWithoutItsValue(
         string option, string value, string error)
     {
@@ -35,6 +40,37 @@ public sealed class SqlTemplateLeaseOptionsTests
 
         failure.ShouldContain("OpenEhr:Storage:SqlServer:ConnectionString must specify a positive Command Timeout");
         failure.ShouldNotContain("private-password");
+    }
+
+    [Theory]
+    [InlineData(null, null, null, 30, 5, 5)]
+    [InlineData("4", "1", "1", 4, 1, 1)]
+    public void GivenValidLeaseIntervals_WhenBindingOptions_ThenTheStoreRetainsItsDefaultCommandTimeout(
+        string? lifetime, string? renewal, string? margin, int expectedLifetime, int expectedRenewal, int expectedMargin)
+    {
+        const string prefix = "OpenEhr:Storage:SqlServer";
+        var values = new Dictionary<string, string?>
+        {
+            ["OpenEhr:Storage:Provider"] = "SqlServer",
+            [$"{prefix}:ConnectionString"] = "Server=unused;Database=openehr;Integrated Security=true",
+        };
+        if (lifetime is not null)
+        {
+            values[$"{prefix}:Lease:LifetimeSeconds"] = lifetime;
+            values[$"{prefix}:Lease:RenewalIntervalSeconds"] = renewal;
+            values[$"{prefix}:Lease:SafetyMarginSeconds"] = margin;
+        }
+
+        using var configuration = new ConfigurationManager();
+        configuration.AddInMemoryCollection(values);
+        var options = new OpenEhrStorageOptions();
+        new OpenEhrStorageOptionsSetup(configuration).Configure(options);
+
+        OpenEhrSqlServerStorageOptions sql = options.SqlServer.ShouldNotBeNull();
+        sql.Lease.LifetimeSeconds.ShouldBe(expectedLifetime);
+        sql.Lease.RenewalIntervalSeconds.ShouldBe(expectedRenewal);
+        sql.Lease.SafetyMarginSeconds.ShouldBe(expectedMargin);
+        new SqlConnectionStringBuilder(sql.ConnectionString).CommandTimeout.ShouldBe(30);
     }
 
     private static WebFactory SqlHost(int commandTimeout = 30) => new WebFactory()

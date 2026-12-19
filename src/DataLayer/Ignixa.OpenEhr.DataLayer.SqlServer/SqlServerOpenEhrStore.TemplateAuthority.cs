@@ -84,8 +84,7 @@ public sealed partial class SqlServerOpenEhrStore
                     OwnerParameter(stable));
                 return await command.ExecuteNonQueryAsync(ct);
             },
-            attempt.Token,
-            reconciling: true);
+            attempt.Token);
     }
 
     /// <summary>Retries at most one exact known-ended reservation; never scans the pending namespace.</summary>
@@ -149,8 +148,7 @@ public sealed partial class SqlServerOpenEhrStore
         SqlTemplateAuthority authority,
         TenantId tenantId,
         Func<SqlTransaction, CancellationToken, Task<T>> work,
-        CancellationToken cancellationToken,
-        bool reconciling = false)
+        CancellationToken cancellationToken)
     {
         TenantId.ThrowIfDefault(tenantId);
         return authority.RunAsync(
@@ -159,14 +157,7 @@ public sealed partial class SqlServerOpenEhrStore
                 // Same transaction ordering as RunInWriteTransactionAsync, without opening or owning a connection.
                 await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                 await TransactionSession.EnableXactAbortAsync(transaction, connection.CommandTimeout, ct);
-                if (reconciling)
-                {
-                    await AcquireReconciliationTenantLockAsync(transaction, tenantId, ct);
-                }
-                else
-                {
-                    await SqlTenantWriteLock.AcquireAsync(transaction, tenantId, ct);
-                }
+                await AcquireLifecycleTenantLockAsync(transaction, tenantId, ct);
 
                 await authority.RequireGenerationAsync(transaction, ct);
                 T result = await work(transaction, ct);
@@ -178,11 +169,10 @@ public sealed partial class SqlServerOpenEhrStore
             cancellationToken);
     }
 
-    private static async Task AcquireReconciliationTenantLockAsync(
+    private static async Task AcquireLifecycleTenantLockAsync(
         SqlTransaction transaction, TenantId tenantId, CancellationToken cancellationToken)
     {
-        // Same lock as all tenant writers. Reconciliation alone yields rather than keeping the owning session
-        // occupied by an unbounded tenant-lock wait while its database lease needs renewal.
+        // Same lock as all tenant writers, but never wait behind one while holding the authority's renewal gate.
         await using SqlCommand command = CreateCommand(
             transaction,
             tenantId,
@@ -196,12 +186,12 @@ public sealed partial class SqlServerOpenEhrStore
         int status = (int)(await command.ExecuteScalarAsync(cancellationToken))!;
         if (status is -1 or -3)
         {
-            throw new TimeoutException("SQL template reconciliation could not acquire the tenant write lock.");
+            throw new TimeoutException("SQL template lifecycle could not acquire the tenant write lock.");
         }
 
         if (status < 0)
         {
-            throw new InvalidOperationException("SQL template reconciliation could not verify the tenant write lock.");
+            throw new InvalidOperationException("SQL template lifecycle could not verify the tenant write lock.");
         }
     }
 }

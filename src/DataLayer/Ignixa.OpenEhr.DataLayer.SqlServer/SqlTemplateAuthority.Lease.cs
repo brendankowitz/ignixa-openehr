@@ -14,7 +14,7 @@ public sealed partial class SqlTemplateAuthority
 {
     private const string OwnerMatches = "LeaseId = 1 AND OwnerId = @owner AND Generation = @generation";
     private readonly Guid _owner = Guid.NewGuid();
-    private readonly int _commandTimeout;
+    private readonly int _ordinaryWriterCommandTimeout;
     private readonly SqlTemplateLeaseOptions _lease;
 
     /// <summary>Renews the durable lease on the original verified session, or permanently fences this holder.</summary>
@@ -204,11 +204,11 @@ public sealed partial class SqlTemplateAuthority
     {
         var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = _commandTimeout;
         command.Parameters.Add(new SqlParameter("@owner", SqlDbType.UniqueIdentifier) { Value = _owner });
         command.Parameters.Add(new SqlParameter("@generation", SqlDbType.BigInt) { Value = _generation });
         command.Parameters.Add(new SqlParameter("@lifetime", SqlDbType.Int) { Value = _lease.LifetimeSeconds });
-        command.Parameters.Add(new SqlParameter("@work", SqlDbType.Int) { Value = _commandTimeout });
+        // Takeover must still allow for ordinary writers, which don't use the authority session's shorter timeout.
+        command.Parameters.Add(new SqlParameter("@work", SqlDbType.Int) { Value = _ordinaryWriterCommandTimeout });
         return command;
     }
 }

@@ -16,6 +16,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
 {
     private static readonly TenantId Tenant = new(1);
     private static readonly TemplateRecord Template = new("test", "<test/>", null, null, DateTimeOffset.UnixEpoch);
+    private const string ExpirySql = "SELECT LeaseExpiresUtc FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;";
 
     [SqlServerFact]
     public async Task GivenTheSessionStillHoldsItsLock_WhenTheDatabaseGenerationChanges_ThenTheTransactionCannotProvision()
@@ -38,6 +39,157 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         (await store.GetAsync(Tenant, Template.TemplateId, default)).ShouldBeNull();
     }
 
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenATenantWriteLockIsBusy_WhenALifecycleWriteRefuses_ThenTheSameAuthorityRenewsPastItsOldCutoff(bool provision)
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(
+            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
+        var store = new SqlServerOpenEhrStore(holder, static () => { });
+        (await holder.TryAcquireAsync(default)).ShouldBeTrue();
+        await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = true }, default);
+        long start = Stopwatch.GetTimestamp();
+        DateTime previousExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+
+        await using var blocker = new SqlConnection(database);
+        await blocker.OpenAsync();
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync();
+        await SqlTenantWriteLock.AcquireAsync(transaction, Tenant, default);
+        using var refusalDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var refusal = await Should.ThrowAsync<TimeoutException>(() => provision
+            ? store.ProvisionAsync(Tenant, "owner", [Template], refusalDeadline.Token)
+            : (Task)store.ProtectAsync(Tenant, "owner", new Dictionary<string, TemplateRevision>(), refusalDeadline.Token));
+        refusal.Message.ShouldBe("SQL template lifecycle could not acquire the tenant write lock.");
+
+        // Keep the synthetic lock held throughout the old local lease window, not just until the calls refuse.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timer = new PeriodicTimer(holder.RenewalInterval);
+        while (Stopwatch.GetElapsedTime(start) <= TimeSpan.FromSeconds(6))
+        {
+            await timer.WaitForNextTickAsync(deadline.Token);
+            await holder.RenewAsync(deadline.Token);
+            holder.IsHeld.ShouldBeTrue();
+            holder.Lost.IsCompleted.ShouldBeFalse();
+        }
+
+        (await TestSql.ScalarAsync<DateTime>(database, ExpirySql)).ShouldBeGreaterThan(previousExpiry);
+        await transaction.RollbackAsync(deadline.Token);
+        (await store.GetAsync(Tenant, Template.TemplateId, deadline.Token)).ShouldBeNull();
+        (await store.ProvisionAsync(Tenant, "owner", [Template], deadline.Token)).Outcomes.ShouldBe([TemplateProvisionOutcome.Added]);
+    }
+
+    [SqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GivenTheDefaultCommandTimeoutExceedsTheLeaseBudget_WhenPersistingTheLease_ThenOnlyTheSessionTimeoutIsCapped(bool renew)
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(
+            database, "fhir-connect:pending:", "fhir-connect", default, new SqlTemplateLeaseOptions(8, 1, 2));
+        (await holder.TryAcquireAsync(default)).ShouldBeTrue();
+
+        if (renew)
+        {
+            DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+            await holder.RenewAsync(default);
+            (await TestSql.ScalarAsync<DateTime>(database, ExpirySql)).ShouldBeGreaterThan(originalExpiry);
+        }
+
+        // Takeover allows a full lease lifetime plus the ordinary writer's unchanged 30-second timeout.
+        (await TestSql.ScalarAsync<int>(
+            database,
+            "SELECT DATEDIFF(second, LeaseExpiresUtc, TakeoverNotBeforeUtc) FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;"))
+            .ShouldBe(38);
+
+        // The dedicated session has a separate bound: the largest whole second strictly below 8 - 2 - 1 is 4.
+        int workCommandTimeout = await holder.RunAsync(
+            static (session, _) =>
+            {
+                using SqlCommand command = session.CreateCommand();
+                return Task.FromResult(command.CommandTimeout);
+            }, default);
+        workCommandTimeout.ShouldBe(4);
+        new SqlConnectionStringBuilder(holder.ConnectionString).CommandTimeout.ShouldBe(30);
+    }
+
+    [SqlServerFact]
+    public async Task GivenOnlyTheDatabaseLeaseExpired_WhenRenewing_ThenItIsNotRevived()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(database, "fhir-connect:pending:", "fhir-connect", default);
+        (await holder.TryAcquireAsync(default)).ShouldBeTrue();
+        await ExpireDatabaseLeaseAsync(database);
+        DateTime expired = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
+        holder.IsHeld.ShouldBeTrue();
+
+        await holder.RenewAsync(default);
+
+        (await TestSql.ScalarAsync<DateTime>(database, ExpirySql)).ShouldBe(expired);
+        holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
+    }
+
+    [SqlServerFact]
+    public async Task GivenOnlyTheDatabaseLeaseExpired_WhenProvisioning_ThenTheGenerationFenceRefusesTheWrite()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(database, "fhir-connect:pending:", "fhir-connect", default);
+        var store = new SqlServerOpenEhrStore(holder, static () => { });
+        (await holder.TryAcquireAsync(default)).ShouldBeTrue();
+        await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = true }, default);
+        await ExpireDatabaseLeaseAsync(database);
+        holder.IsHeld.ShouldBeTrue();
+
+        await Should.ThrowAsync<InvalidOperationException>(() => store.ProvisionAsync(Tenant, "owner", [Template], default));
+
+        holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
+        (await store.GetAsync(Tenant, Template.TemplateId, default)).ShouldBeNull();
+    }
+
+    [SqlServerFact]
+    public async Task GivenTheMonitorFencedTheHolderWhileWorkWasInFlight_WhenTheWorkResumes_ThenItRollsBack()
+    {
+        string database = await StoreSeedRows.DeployAsync(databases);
+        using var holder = new SqlTemplateAuthority(database, "fhir-connect:pending:", "fhir-connect", default);
+        var store = new SqlServerOpenEhrStore(holder, static () => { });
+        (await holder.TryAcquireAsync(default)).ShouldBeTrue();
+        await store.ReconcileTemplateProtectionAsync(new Dictionary<TenantId, bool> { [Tenant] = true }, default);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var blocker = new SqlConnection(database);
+        await blocker.OpenAsync(deadline.Token);
+        await using var transaction = (SqlTransaction)await blocker.BeginTransactionAsync(deadline.Token);
+        await using var command = blocker.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            """
+            DECLARE @count bigint;
+            SELECT @count = COUNT_BIG(*) FROM dbo.TemplateProtection WITH (TABLOCKX, HOLDLOCK);
+            SELECT CONVERT(int, @@SPID);
+            """;
+        int blockingSession = (int)(await command.ExecuteScalarAsync(deadline.Token))!;
+        Task<TemplateProvisionResult> provision = store.ProvisionAsync(Tenant, "owner", [Template], deadline.Token);
+        try
+        {
+            await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
+            await holder.CheckAsync(deadline.Token);
+            holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
+            provision.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+        }
+
+        await Should.ThrowAsync<InvalidOperationException>(() => provision);
+        (await store.GetAsync(Tenant, Template.TemplateId, default)).ShouldBeNull();
+        // The persisted lease did not expire; only the monitor's local fence can explain refusal.
+        (await TestSql.ScalarAsync<int>(
+            database, "SELECT COUNT(*) FROM dbo.TemplateAuthorityLease WHERE LeaseExpiresUtc > SYSUTCDATETIME();"))
+            .ShouldBe(1);
+    }
+
     [SqlServerFact]
     public async Task GivenAnIssuedRenewal_WhenItsConfirmationCrossesTheOldLocalCutoff_ThenItCannotReviveTheHolder()
     {
@@ -47,8 +199,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         (await holder.TryAcquireAsync(default)).ShouldBeTrue();
         long acquired = Stopwatch.GetTimestamp();
-        const string expirySql = "SELECT LeaseExpiresUtc FROM dbo.TemplateAuthorityLease WHERE LeaseId = 1;";
-        DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, expirySql);
+        DateTime originalExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
 
         await using var blocker = new SqlConnection(database);
         await blocker.OpenAsync(deadline.Token);
@@ -60,13 +211,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
 
         await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
         Task renewal = holder.RenewAsync(deadline.Token);
-        while (await TestSql.ScalarAsync<int>(
-            database,
-            "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id = @blocker;",
-            ("@blocker", blockingSession)) == 0)
-        {
-            await Task.Delay(20, deadline.Token);
-        }
+        await WaitForBlockedRequestAsync(database, blockingSession, deadline.Token);
 
         // Let SQL complete successfully, but hold the real publication gate until after the old local cutoff.
         // A SQL lock alone can instead exercise SqlClient's command cancellation, never reaching publication.
@@ -86,7 +231,7 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         {
             await publicationBlocked.Task.WaitAsync(deadline.Token);
             await transaction.RollbackAsync(deadline.Token);
-            while (await TestSql.ScalarAsync<DateTime>(database, expirySql) <= originalExpiry)
+            while (await TestSql.ScalarAsync<DateTime>(database, ExpirySql) <= originalExpiry)
             {
                 await Task.Delay(20, deadline.Token);
             }
@@ -109,9 +254,23 @@ public sealed class SqlTemplateLeaseTests(SqlServerTestDatabases databases) : IC
         // No subsequent lease read is allowed to be what first fences the old holder.
         holder.Lost.IsCompletedSuccessfully.ShouldBeTrue();
         holder.IsHeld.ShouldBeFalse();
-        DateTime confirmedExpiry = await TestSql.ScalarAsync<DateTime>(database, expirySql);
+        DateTime confirmedExpiry = await TestSql.ScalarAsync<DateTime>(database, ExpirySql);
         await holder.RenewAsync(deadline.Token);
         (await holder.TryReleaseDrainedAsync(deadline.Token)).ShouldBeFalse();
-        (await TestSql.ScalarAsync<DateTime>(database, expirySql)).ShouldBe(confirmedExpiry);
+        (await TestSql.ScalarAsync<DateTime>(database, ExpirySql)).ShouldBe(confirmedExpiry);
+    }
+
+    private static Task ExpireDatabaseLeaseAsync(string database) =>
+        TestSql.ExecuteAsync(database, "UPDATE dbo.TemplateAuthorityLease SET LeaseExpiresUtc = DATEADD(second, -1, SYSUTCDATETIME()) WHERE LeaseId = 1;");
+
+    private static async Task WaitForBlockedRequestAsync(string database, int blockingSession, CancellationToken cancellationToken)
+    {
+        while (await TestSql.ScalarAsync<int>(
+            database,
+            "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id = DB_ID() AND blocking_session_id = @blocker;",
+            ("@blocker", blockingSession)) == 0)
+        {
+            await Task.Delay(20, cancellationToken);
+        }
     }
 }
