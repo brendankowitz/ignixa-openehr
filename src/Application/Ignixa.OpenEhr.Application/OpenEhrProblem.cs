@@ -203,31 +203,39 @@ namespace Ignixa.OpenEhr.Application;
 /// <term><c>POST /ehr/{ehr_id}/contribution</c> (no <c>If-Match</c>)</term>
 /// <description>
 /// <see cref="Invalid"/> (planning-time request errors: an empty contribution, an invalid audit, version or contribution
-/// uid, a create or update with no content (a delete's content is ignored, except FOLDER content, which is refused), an EHR_STATUS version without a
-/// <c>subject</c>, a duplicate target, content of the wrong
-/// kind for the operation as the request shows it, a FOLDER included, since a contribution does not carry VERSION&lt;FOLDER&gt;
-/// yet): 400, listing the detected request errors of the audit and the
+/// uid, a create or update with no content (a delete keeps no content; a FOLDER there names the directory as what it
+/// deletes), an EHR_STATUS version without a
+/// <c>subject</c>, a duplicate target, a second FOLDER version (<c>versions: a contribution can change the EHR's directory
+/// only once.</c>, listed once), content of the wrong
+/// kind for the operation as the request shows it): 400, listing the detected request errors of the audit and the
 /// versions first and then any detected content errors. <see cref="Unprocessable"/> (no detected request error, only
-/// content errors: a version's COMPOSITION or EHR_STATUS breaks an RM rule, has no canonical JSON form, is not of a
-/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref; or, checked only when there is none of
+/// content errors: a version's COMPOSITION, EHR_STATUS or FOLDER breaks an RM rule, has no canonical JSON form, is not of a
+/// registered RM type, or an EHR_STATUS has an incomplete subject external_ref, or a FOLDER breaks a directory bound or
+/// rule as on the DIRECTORY writes; or, checked only when there is none of
 /// those, a version's COMPOSITION does not conform to its template, the versions being checked in request order until
 /// a terminal finding (a work-limit finding, the command's finding or template limits; see (b2) above) and each except
 /// an update whose preceding version is numbered <c>int.MaxValue</c>, which can never commit and is answered from the
 /// store instead; each error prefixed with its <c>versions[i]</c>, but a fixed finding at <c>/</c> about the command's
 /// limits): 422, which the Api answers 400 on this route (<c>UnprocessableAsBadRequest</c>, as for <c>POST /ehr</c>).
-/// Only a plan without errors whose COMPOSITIONs conform reaches the store-dependent
+/// <see cref="NotSupported"/> (a FOLDER version, and the storage does not implement <c>IFolderStore</c>): 501, after
+/// planning and before anything is read, with the DIRECTORY routes' text. Only a plan without errors whose COMPOSITIONs
+/// conform reaches the store-dependent
 /// cases, each returned alone:
 /// <see cref="AlreadyExists"/> (the contribution uid is already used): 409. <see cref="EhrNotFound"/>: 404.
 /// <see cref="NotModifiable"/>: 409. Then per version in request order: <see cref="NotFound"/> (a preceding version's
 /// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
-/// content, which for a delete is the implied COMPOSITION, so a delete of an EHR_STATUS or of the directory): 400; <see cref="VersionConflict"/>
+/// content; a delete without content deletes a stored COMPOSITION or the directory, so a delete of an EHR_STATUS is this
+/// mismatch, read as the implied COMPOSITION): 400; <see cref="NotSupported"/> (a delete without content whose stored
+/// object is the directory, and the unit of work does not implement <c>IFolderStore</c>): 501; <see cref="VersionConflict"/>
 /// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
 /// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
 /// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Also
 /// <see cref="Invalid"/> (a version's preceding version is the latest and is the last version number
-/// (<c>int.MaxValue</c>), which no version can follow): 400. Last, the store's atomic checks:
+/// (<c>int.MaxValue</c>), which no version can follow): 400; and <see cref="Invalid"/> (a delete without content found to
+/// change the directory next to another FOLDER version: the one-directory text above): 400. Last, the store's atomic checks:
 /// <see cref="AlreadyExists"/> (the contribution uid, or a created versioned object's uid, is already used, or another EHR
-/// has the subject, or a version's template changed again while the contribution was being committed): 409.
+/// has the subject, or the EHR already has a directory (a FOLDER create; also a deleted directory): "The EHR already has a
+/// directory.", or a version's template changed again while the contribution was being committed): 409.
 /// </description>
 /// </item>
 /// <item>
@@ -666,8 +674,8 @@ public abstract record OpenEhrProblem
     /// <summary>
     /// The server does not support the request: the AQL endpoints answer it when the store executes no AQL at all; the
     /// stored query requests (definition and execution) when the storage does not implement <c>IStoredQueryStore</c>; the
-    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests when the storage
-    /// does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
+    /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests, and a contribution
+    /// with a FOLDER version, when the storage does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
     /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
     /// <c>IEnforcesTemplateRevisions</c>; the physical deletes when the unit of work does not implement <c>IPhysicalDelete</c>
     /// or the tenant has no purge key; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
