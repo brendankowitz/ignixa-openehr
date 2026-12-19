@@ -225,6 +225,47 @@ public class TemplateExampleValueTests
     }
 
     [Fact]
+    public void GivenALocalCodedDefaultOnALaterCode_WhenGenerated_ThenThatCodeIsTakenWithItsOwnLabelAndTerminology()
+    {
+        string terms = Terms + Term("at0010", "Low") + Term("at0011", "High");
+        string item = Item("at0001", CodedTextWithDefault("at0011", "at0010", "at0011"));
+
+        SdtReadResult result = Generate(item, terms);
+
+        Value(result).ShouldBe("""{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"at0011","terminology_id":{"_type":"TERMINOLOGY_ID","value":"local"}},"value":"High"}""");
+    }
+
+    [Fact]
+    public void GivenOrdinalRowsOutOfOrdinalOrder_WhenGenerated_ThenTheFirstRowInTemplateOrderIsTakenAsOneTuple()
+    {
+        string terms = Terms + Term("at0010", "One") + Term("at0011", "Two");
+        string item = Item("at0001", Ordinal([(2, "at0011"), (1, "at0010")]));
+
+        DvOrdinal ordinal = OrdinalOf(Generate(item, terms));
+
+        (ordinal.Value, ordinal.Symbol!.Value, ordinal.Symbol.DefiningCode!.CodeString, ordinal.Symbol.DefiningCode.TerminologyId!.Value).ShouldBe((2, "Two", "at0011", "local"));
+    }
+
+    [Fact]
+    public void GivenAnOrdinalDefaultOnALaterRow_WhenGenerated_ThenThatRowsCompleteTupleIsTaken()
+    {
+        string terms = Terms + Term("at0010", "One") + Term("at0011", "Two") + Term("at0012", "Three");
+        string item = Item("at0001", Ordinal([(1, "at0010"), (2, "at0011"), (3, "at0012")], assumed: (3, "at0012")));
+
+        DvOrdinal ordinal = OrdinalOf(Generate(item, terms));
+
+        (ordinal.Value, ordinal.Symbol!.Value, ordinal.Symbol.DefiningCode!.CodeString, ordinal.Symbol.DefiningCode.TerminologyId!.Value).ShouldBe((3, "Three", "at0012", "local"));
+    }
+
+    [Fact]
+    public void GivenACountDefaultAwayFromZero_WhenGenerated_ThenTheDefaultIsTakenRatherThanTheNearestToZero()
+    {
+        SdtReadResult result = Generate(Item("at0001", ExampleOpt.Value("DV_COUNT", "magnitude", "INTEGER", $"""<item xsi:type="C_INTEGER">{Range("range", "-5", true, "5", true)}<assumed_value>3</assumed_value></item>""")));
+
+        Value(result).ShouldBe("""{"_type":"DV_COUNT","magnitude":3}""");
+    }
+
+    [Fact]
     public void GivenAnExternalCodeListWithoutLabels_WhenGenerated_ThenUnresolvedTermRatherThanAGuessedDisplay()
     {
         SdtReadResult result = Generate(Item("at0001", CodedText("SNOMED-CT", "271649006")));
@@ -283,6 +324,10 @@ public class TemplateExampleValueTests
     /// <summary>The canonical JSON of the first item's value of the content cluster.</summary>
     private static string Value(SdtReadResult result) =>
         Canonical(((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!);
+
+    /// <summary>The first item's value, an ordinal.</summary>
+    private static DvOrdinal OrdinalOf(SdtReadResult result) =>
+        (DvOrdinal)((Element)((ItemTree)((AdminEntry)result.Example().Content![0]).Data!).Items![0]).Value!;
 
     /// <summary>The first item's value, a quantity.</summary>
     private static DvQuantity QuantityOf(SdtReadResult result) =>

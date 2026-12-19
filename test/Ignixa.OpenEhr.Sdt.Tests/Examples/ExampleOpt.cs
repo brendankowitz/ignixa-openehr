@@ -82,8 +82,32 @@ internal static class ExampleOpt
     public static string Row(string units, string magnitude, string precision = "") =>
         $"<list>{magnitude}{precision}<units>{units}</units></list>";
 
+    /// <summary>An ordinal of local codes with the rows given (ordinal, code) and, when given, the assumed row.</summary>
+    public static string Ordinal((int Value, string Code)[] rows, (int Value, string Code)? assumed = null) =>
+        $"""<children xsi:type="C_DV_ORDINAL"><rm_type_name>DV_ORDINAL</rm_type_name>{Occurrences(1, 1)}<node_id />"""
+        + string.Concat(rows.Select(row => $"<list>{OrdinalRow(row)}</list>"))
+        + (assumed is { } preset ? $"<assumed_value>{OrdinalRow(preset)}</assumed_value>" : string.Empty)
+        + "</children>";
+
+    /// <summary>A local coded text listing <paramref name="codes"/>, whose assumed code is <paramref name="assumed"/>.</summary>
+    public static string CodedTextWithDefault(string assumed, params string[] codes) =>
+        Complex(
+            "DV_CODED_TEXT",
+            string.Empty,
+            Single(
+                "defining_code",
+                $"""<children xsi:type="C_CODE_PHRASE"><rm_type_name>CODE_PHRASE</rm_type_name>{Occurrences(1, 1)}<node_id />"""
+                + $"<assumed_value><terminology_id><value>local</value></terminology_id><code_string>{assumed}</code_string></assumed_value>"
+                + $"<terminology_id><value>local</value></terminology_id>{string.Concat(codes.Select(code => $"<code_list>{code}</code_list>"))}</children>",
+                1,
+                1),
+            lower: 1);
+
     /// <summary>A quantity without unit rows: nothing names a unit.</summary>
     public static string UnitlessQuantity() => Complex("DV_QUANTITY", string.Empty, lower: 1);
 
     private static string Flag(bool value) => value ? "true" : "false";
+
+    private static string OrdinalRow((int Value, string Code) row) =>
+        $"<value>{row.Value}</value><symbol><defining_code><terminology_id><value>local</value></terminology_id><code_string>{row.Code}</code_string></defining_code></symbol>";
 }
