@@ -210,14 +210,15 @@ Migration `0005` adds the numeric path facts (`dbo.NumericPath`, `dbo.NumericFac
 
 ## Schema-first upgrade and rollback
 
-Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds stored queries, item tags, template lifecycle state, and the authority lease. Deploy the schema before the new binary serves traffic:
+Migration `0006` (`DomainPorts`) follows `0005` (`NumericPathFacts`) and adds stored queries, item tags, template lifecycle state, and the authority lease. Stop all pre-`0006` writers before deploying the schema, and do not let an older binary write to the upgraded database: it would commit compositions without recording their template references. Deploy the schema before the new binary serves traffic:
 
 - **Auto deployment off (`ApplySchemaOnStartup: false`, the default).** The server never changes the schema. Deploy out of band first, for example from a release step that calls `SchemaDeployer.DeployAsync` with a principal allowed DDL. SQL API traffic is not admitted until authority, protection reconciliation, and FHIR Connect bootstrap succeed. With `ApplySchemaOnStartup: true`, an attempted deployment still succeeds or fails host startup before authority is attempted.
 - **Auto deployment on.** The first new binary to start applies the pending migrations before serving requests.
 - **Older binaries.** An older binary with `ApplySchemaOnStartup: true` refuses to start against a database at a newer schema version, so stop or upgrade such instances before the schema is deployed.
-- **No downgrade.** `SchemaDeployer` never downgrades a database. To roll back, restore the pre-upgrade database and run the old binary against it. An old binary may instead run against the upgraded database only if you have validated that combination yourself and manage the schema externally, with auto deployment off.
+- **No downgrade.** `SchemaDeployer` never downgrades a database. To return to an older binary, restore the pre-upgrade database before restarting it.
 - **Least-privilege runtime principal.** Stored queries need `SELECT` and `INSERT` on `dbo.StoredQuery`; the store never updates or deletes a row. For an object-level role: `GRANT SELECT, INSERT ON OBJECT::dbo.StoredQuery TO [runtime_role];`, replacing `[runtime_role]` with the application's database user or role.
 - **Item tags.** The same migration adds `dbo.ItemTag`; deploy it before enabling the new binary. The runtime role needs `GRANT SELECT, INSERT, DELETE ON OBJECT::dbo.ItemTag TO [runtime_role];` in addition to the existing EHR and version read permissions.
+- **Template lifecycle and commits.** In addition to existing template permissions, the runtime role needs `GRANT UPDATE, DELETE ON OBJECT::dbo.Template TO [runtime_role];` for lifecycle changes and `GRANT SELECT, INSERT ON OBJECT::dbo.CompositionTemplateReference TO [runtime_role];` for reference checks and composition commits.
 
 ## Hosted template protection authority
 
