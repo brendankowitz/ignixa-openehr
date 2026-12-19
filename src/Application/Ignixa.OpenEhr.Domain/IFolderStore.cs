@@ -27,7 +27,11 @@ namespace Ignixa.OpenEhr.Domain;
 /// FOLDER create: an EHR has at most one directory, whatever its versions say, so a FOLDER create in an EHR that already
 /// has one (also one whose latest version is a deletion) is <see cref="CommitResult.DirectoryAlreadyExists"/> and applies
 /// nothing. The link is never removed by a logical delete: the directory's next version (an update after the deletion)
-/// restores the same versioned object. A FOLDER version is checked like any other (the preceding version, the kind, the
+/// restores the same versioned object. A contribution is all or nothing, so one that holds a FOLDER create and any other
+/// version the store refuses (a stale preceding version, a kind mismatch, a taken versioned object uid, or
+/// <see cref="CommitResult.DirectoryAlreadyExists"/> for the FOLDER itself), in either order, leaves no link, no FOLDER
+/// object or version, no other version and no contribution. A FOLDER version is checked like any other (the preceding
+/// version, the kind, the
 /// commit time), and, like a COMPOSITION, requires a modifiable EHR (<see cref="ContributionWrite.RequiresModifiableEhr"/>).
 /// A contribution holds at most one FOLDER version (<see cref="ContributionWrite"/> refuses more on construction). Stored
 /// FOLDER content is read back as a <c>FOLDER</c> (the kind decides the type, as for the other kinds).

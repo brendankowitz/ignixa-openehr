@@ -225,6 +225,132 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, folderUid, CancellationToken.None)).Count.ShouldBe(1);
     }
 
+    // A contribution is all or nothing: a FOLDER create (which sets the EHR's directory link) next to a version the store
+    // refuses leaves no link, no FOLDER object or version, no sibling version and no contribution, whichever of the two
+    // comes first in the contribution.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndAStaleCompositionUpdate_WhenCommitted_ThenVersionConflictAndNothingOfTheContributionIsApplied(bool folderFirst)
+    {
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(2)));
+        var folderUid = Guid.NewGuid();
+        ContributionWrite write = Mixed(
+            ehr.EhrId,
+            folderFirst,
+            TestWrites.CreateFolderVersion(folderUid, TestRm.At(3)),
+            TestWrites.UpdateCompositionVersion(compositionUid, 2, TestRm.At(3), expectedPreceding: TestRm.VersionId(compositionUid, 1)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        CommitResult.VersionConflict conflict = result.ShouldBeOfType<CommitResult.VersionConflict>();
+        conflict.VersionedObjectUid.ShouldBe(compositionUid);
+        conflict.LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 2));
+        await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .Select(v => v.Version).ShouldBe([1, 2]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndAStaleCompositionDelete_WhenCommitted_ThenNotLatestAndNothingOfTheContributionIsApplied(bool folderFirst)
+    {
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        await CommitAsync(stores, Tenant1, TestWrites.UpdateComposition(ehr.EhrId, compositionUid, 2, TestRm.At(2)));
+        var folderUid = Guid.NewGuid();
+        ContributionWrite write = Mixed(
+            ehr.EhrId,
+            folderFirst,
+            TestWrites.CreateFolderVersion(folderUid, TestRm.At(3)),
+            TestWrites.DeleteCompositionVersion(compositionUid, 2, TestRm.At(3), expectedPreceding: TestRm.VersionId(compositionUid, 1)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        CommitResult.NotLatest stale = result.ShouldBeOfType<CommitResult.NotLatest>();
+        stale.VersionedObjectUid.ShouldBe(compositionUid);
+        stale.LatestVersionUid.Value.ShouldBe(VersionText(compositionUid, 2));
+        await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .Select(v => v.Version).ShouldBe([1, 2]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndACompositionUpdateOfTheEhrStatus_WhenCommitted_ThenKindMismatchAndNothingOfTheContributionIsApplied(bool folderFirst)
+    {
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var folderUid = Guid.NewGuid();
+        ContributionWrite write = Mixed(
+            ehr.EhrId,
+            folderFirst,
+            TestWrites.CreateFolderVersion(folderUid, TestRm.At(1)),
+            TestWrites.UpdateCompositionVersion(ehr.StatusUid, 2, TestRm.At(1)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.KindMismatch(ehr.StatusUid));
+        await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, ehr.StatusUid, CancellationToken.None))
+            .ShouldHaveSingleItem().Version.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndACompositionCreateOfAnExistingUid_WhenCommitted_ThenVersionedObjectAlreadyExistsAndNothingOfTheContributionIsApplied(bool folderFirst)
+    {
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        EhrIds ehr = await CreateEhrAsync(stores, Tenant1);
+        var compositionUid = Guid.NewGuid();
+        await CreateCompositionAsync(stores, Tenant1, ehr.EhrId, compositionUid);
+        var folderUid = Guid.NewGuid();
+        ContributionWrite write = Mixed(
+            ehr.EhrId,
+            folderFirst,
+            TestWrites.CreateFolderVersion(folderUid, TestRm.At(2)),
+            TestWrites.CreateCompositionVersion(compositionUid, TestRm.At(2), "again"));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.VersionedObjectAlreadyExists(compositionUid));
+        await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, folderUid, existingDirectory: null);
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, compositionUid, CancellationToken.None))
+            .ShouldHaveSingleItem().Data.ShouldBeOfType<Composition>().Name!.Value.ShouldBe("Test composition");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAnEhrWithADirectory_WhenAFolderCreateAndACompositionCreateAreCommitted_ThenDirectoryAlreadyExistsAndTheCompositionIsNotStored(bool folderFirst)
+    {
+        OpenEhrStoreSet stores = await CreateFolderStoresAsync();
+        (EhrIds ehr, Guid directoryUid) = await CreateDirectoryAsync(stores);
+        var newFolderUid = Guid.NewGuid();
+        var newCompositionUid = Guid.NewGuid();
+        ContributionWrite write = Mixed(
+            ehr.EhrId,
+            folderFirst,
+            TestWrites.CreateFolderVersion(newFolderUid, TestRm.At(2)),
+            TestWrites.CreateCompositionVersion(newCompositionUid, TestRm.At(2)));
+
+        CommitResult result = await stores.UnitOfWork.CommitAsync(Tenant1, write, null, CancellationToken.None);
+
+        result.ShouldBe(new CommitResult.DirectoryAlreadyExists(ehr.EhrId));
+        await AssertContributionRolledBackAsync(stores, ehr.EhrId, write, newFolderUid, existingDirectory: directoryUid);
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehr.EhrId, newCompositionUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehr.EhrId, directoryUid, CancellationToken.None)).Count.ShouldBe(1);
+    }
+
     [Fact]
     public async Task GivenTwoCreatesOfADirectoryStartedTogether_WhenBothComplete_ThenExactlyOneWinsAndTheLinkIsTheWinners()
     {
@@ -431,6 +557,24 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         };
         uid.ShouldBe(folderUid, $"iteration {iteration}");
         latest.Value.ShouldBe(VersionText(folderUid, latestTrunk), $"iteration {iteration}");
+    }
+
+    // The contribution of a FOLDER version and one sibling, the FOLDER first or last (the store must not leave an earlier
+    // write applied, nor let a later one through).
+    private static ContributionWrite Mixed(Guid ehrId, bool folderFirst, VersionWrite folder, VersionWrite sibling)
+    {
+        VersionWrite[] versions = folderFirst ? [folder, sibling] : [sibling, folder];
+        return TestWrites.Contribution(ehrId, TestRm.At(3), versions);
+    }
+
+    // A refused contribution left the directory link as it was, no FOLDER object or version of its FOLDER, and no contribution.
+    private async Task AssertContributionRolledBackAsync(
+        OpenEhrStoreSet stores, Guid ehrId, ContributionWrite write, Guid refusedFolderUid, Guid? existingDirectory)
+    {
+        (await Folders(stores).GetDirectoryUidAsync(Tenant1, ehrId, CancellationToken.None)).ShouldBe(existingDirectory);
+        (await stores.VersionedObjects.GetVersionedObjectAsync(Tenant1, ehrId, refusedFolderUid, CancellationToken.None)).ShouldBeNull();
+        (await stores.VersionedObjects.GetVersionsAsync(Tenant1, ehrId, refusedFolderUid, CancellationToken.None)).ShouldBeEmpty();
+        (await stores.Contributions.ExistsAsync(Tenant1, write.Uid, CancellationToken.None)).ShouldBeFalse();
     }
 
     private static async Task AssertNotAppliedAsync(

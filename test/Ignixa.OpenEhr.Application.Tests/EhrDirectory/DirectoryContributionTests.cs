@@ -466,6 +466,85 @@ public sealed class DirectoryContributionTests
         (await _directory.GetAsync(ehr.EhrId)).Problem.ShouldBe(new OpenEhrProblem.NotFound("The EHR has no directory."));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndACompositionUpdateMadeStaleBeforeTheCommit_WhenCommitted_ThenVersionConflictAndNothingOfTheContributionIsStored(bool folderFirst)
+    {
+        EhrView ehr = await _directory.CreateEhrAsync();
+        VersionView composition = await App.CreateCompositionAsync(Tenant, ehr.EhrId, "Existing");
+        var compositionUid = Guid.Parse(composition.Uid.ObjectIdPart);
+        App.Time.Advance(TimeSpan.FromMinutes(2));
+        DateTimeOffset competingTime = composition.TimeCommitted.AddMinutes(1);
+        ContributionWrite competing = OpenEhrTestWrites.Contribution(
+            ehr.EhrId,
+            competingTime,
+            [OpenEhrTestWrites.UpdateCompositionVersion(compositionUid, 2, competingTime, "Competing", composition.Uid)]);
+        _directory.UnitOfWork.BeforeNextCommit = async () =>
+            (await App.Store.CommitAsync(Tenant, competing, null, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+        var contributionUid = Guid.NewGuid();
+        ContributionVersionInput folder = Version(OpenEhrTestRm.Folder("never"), null, OpenEhrTerms.Creation);
+        ContributionVersionInput update = Version(OpenEhrTestRm.Composition("Never"), composition.Uid, OpenEhrTerms.Modification);
+
+        OpenEhrResult<ContributionView> result = await _directory.CommitContribution.HandleAsync(
+            new CommitContributionCommand(Tenant, ehr.EhrId, folderFirst ? [folder, update] : [update, folder], AuditInput.Empty, contributionUid),
+            CancellationToken.None);
+
+        result.Problem.ShouldBeOfType<OpenEhrProblem.VersionConflict>().LatestVersionUid.Value.ShouldBe(competing.Versions[0].Uid.Value);
+        await AssertNothingOfTheContributionIsStoredAsync(ehr.EhrId, contributionUid);
+        (await App.GetComposition.HandleAsync(new GetCompositionQuery(Tenant, ehr.EhrId, composition.Uid.ObjectIdPart, null), CancellationToken.None))
+            .Value.Uid.Value.ShouldBe(competing.Versions[0].Uid.Value);
+        (await App.Store.GetVersionsAsync(Tenant, ehr.EhrId, compositionUid, CancellationToken.None)).Select(v => v.Version).ShouldBe([1, 2]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GivenAFolderCreateAndACompositionCreateWhileADirectoryIsCreatedBeforeTheCommit_WhenCommitted_ThenAlreadyExistsAndTheCompositionIsNotStored(bool folderFirst)
+    {
+        EhrView ehr = await _directory.CreateEhrAsync();
+        App.Time.Advance(TimeSpan.FromMinutes(1));
+        var competingDirectoryUid = Guid.NewGuid();
+        ContributionWrite competing = OpenEhrTestWrites.CreateFolder(ehr.EhrId, competingDirectoryUid, App.Time.GetUtcNow(), "competing");
+        _directory.UnitOfWork.BeforeNextCommit = async () =>
+            (await App.Store.CommitAsync(Tenant, competing, null, CancellationToken.None)).ShouldBeOfType<CommitResult.Committed>();
+        var contributionUid = Guid.NewGuid();
+        ContributionVersionInput folder = Version(OpenEhrTestRm.Folder("never"), null, OpenEhrTerms.Creation);
+        ContributionVersionInput create = Version(OpenEhrTestRm.Composition("Never"), null, OpenEhrTerms.Creation);
+
+        OpenEhrResult<ContributionView> result = await _directory.CommitContribution.HandleAsync(
+            new CommitContributionCommand(Tenant, ehr.EhrId, folderFirst ? [folder, create] : [create, folder], AuditInput.Empty, contributionUid),
+            CancellationToken.None);
+
+        result.Problem.ShouldBe(new OpenEhrProblem.AlreadyExists("The EHR already has a directory."));
+        ContributionWrite attempted = _directory.UnitOfWork.Commits[^1];
+        attempted.Uid.ShouldBe(contributionUid);
+        (await App.Store.GetDirectoryUidAsync(Tenant, ehr.EhrId, CancellationToken.None)).ShouldBe(competingDirectoryUid);
+        (await App.Store.GetVersionsAsync(Tenant, ehr.EhrId, competingDirectoryUid, CancellationToken.None)).ShouldHaveSingleItem();
+        (await _directory.GetAsync(ehr.EhrId)).Value.Folder.ShouldNotBeNull().Name!.Value.ShouldBe("competing");
+        Guid refusedFolder = attempted.Versions.Single(v => v.Kind == VersionedObjectKind.Folder).VersionedObjectUid;
+        (await App.Store.GetVersionedObjectAsync(Tenant, ehr.EhrId, refusedFolder, CancellationToken.None)).ShouldBeNull();
+        Guid refusedComposition = attempted.Versions.Single(v => v.Kind == VersionedObjectKind.Composition).VersionedObjectUid;
+        (await App.GetComposition.HandleAsync(
+            new GetCompositionQuery(Tenant, ehr.EhrId, refusedComposition.ToString("D"), null), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+        (await App.GetContribution.HandleAsync(new GetContributionQuery(Tenant, ehr.EhrId, contributionUid), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
+    private async Task AssertNothingOfTheContributionIsStoredAsync(Guid ehrId, Guid contributionUid)
+    {
+        ContributionWrite attempted = _directory.UnitOfWork.Commits[^1];
+        attempted.Uid.ShouldBe(contributionUid);
+        (await App.Store.GetDirectoryUidAsync(Tenant, ehrId, CancellationToken.None)).ShouldBeNull();
+        (await _directory.GetAsync(ehrId)).Problem.ShouldBe(new OpenEhrProblem.NotFound("The EHR has no directory."));
+        Guid refusedFolder = attempted.Versions.Single(v => v.Kind == VersionedObjectKind.Folder).VersionedObjectUid;
+        (await App.Store.GetVersionedObjectAsync(Tenant, ehrId, refusedFolder, CancellationToken.None)).ShouldBeNull();
+        (await App.Store.GetVersionsAsync(Tenant, ehrId, refusedFolder, CancellationToken.None)).ShouldBeEmpty();
+        (await App.GetContribution.HandleAsync(new GetContributionQuery(Tenant, ehrId, contributionUid), CancellationToken.None))
+            .Problem.ShouldBeOfType<OpenEhrProblem.NotFound>();
+    }
+
     private static ContributionVersionInput Version(Locatable? data, ObjectVersionId? preceding, string changeType) =>
         new(data, preceding, ApplicationHarness.ChangeType(changeType));
 
