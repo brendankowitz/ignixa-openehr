@@ -6,6 +6,7 @@
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Text.Json;
 using Autofac;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
@@ -424,7 +425,8 @@ public sealed class SqlTemplateAuthorityHostTests : IAsyncLifetime, IDisposable
         using HttpResponseMessage request = await client.GetAsync($"/tenant/4/openehr/v1/ehr?marker={RefusalMarker}");
         request.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         request.Headers.RetryAfter?.Delta.ShouldBe(TimeSpan.FromSeconds(1));
-        (await request.Content.ReadAsStringAsync()).ShouldBe("SQL storage is not ready.");
+        using JsonDocument body = JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("message").GetString().ShouldBe("SQL storage is not ready.");
     }
 
     private static Task WaitForReadyAsync(HttpClient client) => WaitUntilAsync(async () =>
