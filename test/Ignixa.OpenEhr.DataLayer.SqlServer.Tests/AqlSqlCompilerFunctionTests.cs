@@ -296,6 +296,37 @@ public sealed class AqlSqlCompilerFunctionTests
             .Message.ShouldContain("repeated function terms");
     }
 
+    private static string ConcatOfLiterals(int arguments) =>
+        "CONCAT(" + string.Join(", ", Enumerable.Repeat("'x'", arguments)) + ")";
+
+    // The two pins below straddle the budget with one shape that fits and the nearest wider one, so a lower read count
+    // admits the refused side. The chains above stop at the first refused level, where a lower count still refuses it.
+    [Fact]
+    public void GivenSubstringLengthChainedOverAConcat_WhenCompiling_ThenTheRepetitionBudgetAdmitsFiveArgumentsAndRefusesSix()
+    {
+        // Three levels of SUBSTRING('abc', 1, LENGTH(x)) copy the leaf 216 times: 1,960 repeated terms for a CONCAT of
+        // five arguments, 2,175 for six. With five reads of the length rather than six, six arguments would cost 1,284.
+        const string Call = "SUBSTRING('abc', 1, LENGTH({0}))";
+
+        Compile($"SELECT {Chain(Call, ConcatOfLiterals(5), 3)}" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT {Chain(Call, ConcatOfLiterals(6), 3)}" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
+    [Fact]
+    public void GivenPositionTextChainedThroughSubstring_WhenCompiling_ThenTheRepetitionBudgetAdmitsExactlyTheLastFittingShape()
+    {
+        // POSITION returns a number, so the inner POSITION feeds the outer one through a SUBSTRING start, which reads
+        // it five times; the outer POSITION reads that text four times. MOD, CEIL and ABS read their argument three,
+        // three and once. The two shapes differ by one term (MOD's second argument): the CEIL variant spends exactly
+        // 2,048 repeated terms, the MOD variant 2,050. With three reads of a POSITION's text it would cost 1,564.
+        const string Inner = "POSITION('a', SUBSTRING('abc', POSITION('a', 'abc')))";
+
+        Compile($"SELECT CEIL(ABS(CEIL(MOD({Inner}, 1))))" + FromC).Sql.ShouldNotBeNullOrEmpty();
+        Should.Throw<AqlNotSupportedException>(() => Compile($"SELECT CEIL(ABS(MOD(MOD({Inner}, 1), 1)))" + FromC))
+            .Message.ShouldContain("repeated function terms");
+    }
+
     [Theory]
     [InlineData("true", true)]
     [InlineData("false", false)]
