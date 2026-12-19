@@ -3,11 +3,13 @@
 // Licensed under the MIT License. See LICENSE in the repo root for license information.
 // -------------------------------------------------------------------------------------------------
 using Autofac;
+using Ignixa.OpenEhr.Application.Admin;
 using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.FhirIntegration;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
+using Ignixa.OpenEhr.Domain.Purge;
 using Medino;
 
 namespace Ignixa.OpenEhr.Application;
@@ -47,6 +49,12 @@ namespace Ignixa.OpenEhr.Application;
 /// one for plaintext loopback requests, which never use a proxy) and is disposed with the container. One
 /// <see cref="FhirSyncMetrics"/> (the sync job's meter)
 /// is registered unless the host registered its own, and is disposed with the container.
+/// For the physical delete, it registers <see cref="PhysicalDeleteOptions"/> (defaults), <see cref="NoPurgeKeys"/> as the
+/// <see cref="IPurgeKeyProvider"/> (no tenant has a purge key, so every purge is 501 until the host registers its own
+/// provider, such as <see cref="EphemeralPurgeKeyProvider"/> for a development host) and one
+/// <see cref="HmacSourceKeyDigester"/> over the selected provider as the <see cref="ISourceKeyDigester"/>, each unless the
+/// host registered its own; the in-memory data layer builds its store with that digester, so the handlers and the store
+/// digest alike.
 /// </summary>
 public sealed class OpenEhrApplicationModule : Module
 {
@@ -117,5 +125,15 @@ public sealed class OpenEhrApplicationModule : Module
         builder.RegisterType<FhirSyncMetrics>()
             .SingleInstance()
             .IfNotRegistered(typeof(FhirSyncMetrics));
+        builder.RegisterType<PhysicalDeleteOptions>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(PhysicalDeleteOptions));
+        builder.RegisterInstance(NoPurgeKeys.Instance)
+            .As<IPurgeKeyProvider>()
+            .IfNotRegistered(typeof(IPurgeKeyProvider));
+        builder.RegisterType<HmacSourceKeyDigester>()
+            .As<ISourceKeyDigester>()
+            .SingleInstance()
+            .IfNotRegistered(typeof(ISourceKeyDigester));
     }
 }

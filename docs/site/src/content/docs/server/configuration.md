@@ -56,6 +56,8 @@ section is read only when the provider is `SqlServer`.
 
 These settings apply only to `SqlServer`. The host stops admitting requests and starting sync turns when renewal fails or the local lifetime minus the safety margin elapses. After an unclean loss, takeover waits until the database-recorded expiry plus the previous holder's lifetime and connection-string `Command Timeout`. The lease requires a positive `Command Timeout`; omitting it keeps the SQL client default (30 seconds). This timeout applies per SQL command, not to an entire request or sync turn.
 
+Eligible population AQL counts use the numeric path index only when `READ_COMMITTED_SNAPSHOT` is on. Azure SQL Database enables it by default. On SQL Server, stop the service and close other connections to the target database, then run `ALTER DATABASE [YourDatabase] SET READ_COMMITTED_SNAPSHOT ON;` from a connection to `master`. The server does not change this setting: when it is off, population queries use the JSON evaluator.
+
 ## Application
 
 `OpenEhr:Application` configures the Application layer (`OpenEhrApplicationOptions`). Startup fails on an unknown key,

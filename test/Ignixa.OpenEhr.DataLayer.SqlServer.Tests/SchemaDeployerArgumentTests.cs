@@ -12,12 +12,12 @@ public sealed class SchemaDeployerArgumentTests
     [Fact]
     public void GivenEmbeddedMigrations_WhenReadingLatestVersion_ThenItIsTheDomainPortsMigration()
     {
-        SchemaDeployer.LatestVersion.ShouldBe(5);
+        SchemaDeployer.LatestVersion.ShouldBe(6);
     }
 
     [Theory]
     [InlineData(0)]
-    [InlineData(6)]
+    [InlineData(7)]
     public async Task GivenTargetOutsideTheEmbeddedMigrations_WhenDeploying_ThenItThrowsBeforeConnecting(int targetVersion)
     {
         ArgumentOutOfRangeException ex = await Should.ThrowAsync<ArgumentOutOfRangeException>(

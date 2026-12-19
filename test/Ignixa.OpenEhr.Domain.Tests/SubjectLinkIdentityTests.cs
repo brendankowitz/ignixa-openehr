@@ -92,6 +92,26 @@ public sealed class SubjectLinkIdentityTests
         link.ShouldBeNull();
     }
 
+    [Fact]
+    public void GivenAFhirPatientLink_WhenItsSourceIsRead_ThenItIsThePatientResourceOfTheNamespaceEndpoint()
+    {
+        var link = new SubjectLinkIdentity(
+            new SubjectKey("https://fhir.example/r4", "p-1"), SubjectLinkIdentity.FhirPatientScheme, SubjectLinkIdentity.FhirPatientPartyType);
+
+        link.FhirPatientSource.ShouldBe(new Ingestion.SourceResourceKey("https://fhir.example/r4", "Patient", "p-1"));
+        SubjectLinkIdentity.FhirPatientScheme.ShouldBe("fhir");
+        SubjectLinkIdentity.FhirPatientPartyType.ShouldBe("PERSON");
+    }
+
+    [Theory]
+    [InlineData("mrn", "PERSON")]
+    [InlineData("FHIR", "PERSON")]
+    [InlineData("fhir", "ORGANISATION")]
+    public void GivenALinkThatIsNotAFhirPatientLink_WhenItsSourceIsRead_ThenItHasNone(string scheme, string partyType)
+    {
+        new SubjectLinkIdentity(Key, scheme, partyType).FhirPatientSource.ShouldBeNull();
+    }
+
     private static EhrStatus Status(ObjectId id, string? type) =>
         new()
         {

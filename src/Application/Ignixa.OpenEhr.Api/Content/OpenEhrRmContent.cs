@@ -207,6 +207,7 @@ internal static class OpenEhrRmContent
     private static string CanonicalRoot<T>() =>
         typeof(T) == typeof(EhrStatus) ? "ehr_status"
         : typeof(T) == typeof(Composition) ? "composition"
+        : typeof(T) == typeof(Folder) ? "folder"
         : throw new InvalidOperationException($"{typeof(T).Name} is not read from a standalone canonical XML request.");
 
     /// <summary>

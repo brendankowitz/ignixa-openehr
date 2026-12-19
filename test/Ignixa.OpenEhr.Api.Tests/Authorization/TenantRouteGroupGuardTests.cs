@@ -33,13 +33,19 @@ public sealed class TenantRouteGroupGuardTests
     }
 
     [Fact]
-    public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyCompositionDeleteAndStoredQueryPutOptOutOfRepresentation()
+    public async Task GivenSingleTenantMode_WhenTheWebHostMapsItsEndpoints_ThenOnlyBodylessRoutesOptOutOfRepresentation()
     {
         await using OpenEhrFactory factory = EveryGroupMapped("SingleTenant");
         string[] expected =
         [
             "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
             "DELETE /openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}",
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/directory",
+            "DELETE /openehr/v1/ehr/{ehr_id}/directory",
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "DELETE /openehr/v1/ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "DELETE /tenant/{tenantId:openEhrTenantId}/openehr/v1/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
+            "DELETE /openehr/v1/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
             "PUT /tenant/{tenantId:openEhrTenantId}/openehr/v1/definition/query/{name}/{version?}",
             "PUT /openehr/v1/definition/query/{name}/{version?}",
         ];
@@ -95,8 +101,20 @@ public sealed class TenantRouteGroupGuardTests
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/revision_history",
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version",
             "GET /ehr/{ehr_id}/versioned_composition/{versioned_object_uid}/version/{version_uid}",
+            "POST /ehr/{ehr_id}/directory",
+            "PUT /ehr/{ehr_id}/directory",
+            "DELETE /ehr/{ehr_id}/directory",
+            "GET /ehr/{ehr_id}/directory",
+            "GET /ehr/{ehr_id}/directory/{version_uid}",
             "POST /ehr/{ehr_id}/contribution",
             "GET /ehr/{ehr_id}/contribution/{contribution_uid}",
+            "GET /ehr/{ehr_id}/tags",
+            "GET /ehr/{ehr_id}/composition/{uid_based_id}/tags",
+            "PUT /ehr/{ehr_id}/composition/{uid_based_id}/tags",
+            "DELETE /ehr/{ehr_id}/composition/{uid_based_id}/tags/{key}",
+            "GET /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+            "PUT /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags",
+            "DELETE /ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
         ];
 
         (RouteEndpoint[] tenantEndpoints, RouteEndpoint[] unqualifiedEndpoints) = OpenEhrEndpoints(factory);

@@ -48,6 +48,9 @@ public sealed class OpenEhrMediaTypesMetadata
     /// </summary>
     public IReadOnlyList<string> Produces { get; }
 
+    // This write produces a body only when the client asks for the full representation.
+    internal bool AcceptOnlyForReturnRepresentation { get; init; }
+
     /// <summary>
     /// The media types of an endpoint whose success answer has no representation (a <c>DELETE</c>'s 204): it produces
     /// nothing, so <c>Accept</c> is not checked. Its error bodies are JSON, as every error body is.

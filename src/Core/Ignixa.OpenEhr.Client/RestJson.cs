@@ -18,6 +18,9 @@ internal static class RestJson
     public static JsonElement Array(JsonElement element, string what)
         => element.ValueKind == JsonValueKind.Array ? element : throw new JsonException($"Expected {what} to be a JSON array.");
 
+    public static JsonElement Property(JsonElement obj, string name)
+        => obj.TryGetProperty(name, out JsonElement value) ? value : throw new JsonException($"Required property '{name}' is missing.");
+
     public static string RequiredString(JsonElement obj, string name)
         => OptionalString(obj, name) ?? throw new JsonException($"Required property '{name}' is missing.");
 
@@ -30,6 +33,28 @@ internal static class RestJson
 
         return value.ValueKind == JsonValueKind.String ? StringValue(value) : throw new JsonException($"Property '{name}' must be a string.");
     }
+
+    /// <summary>
+    /// A required string property holding an RFC 3339 date-time. The offset is required (<c>Z</c> or <c>±hh:mm</c>): the parser
+    /// would otherwise fill in the machine's own offset, and the instant would depend on where the client runs.
+    /// </summary>
+    public static DateTimeOffset RequiredDateTimeOffset(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Required property '{name}' is missing or not a string.");
+        }
+
+        // Check the string is valid Unicode first, so the date parser never meets a lone surrogate.
+        string text = StringValue(value);
+        return HasExplicitOffset(text) && value.TryGetDateTimeOffset(out DateTimeOffset time)
+            ? time
+            : throw new JsonException($"Property '{name}' must be a date-time with an offset.");
+    }
+
+    // The parser has already limited the rest of the text to a valid date-time, so only the tail needs looking at.
+    private static bool HasExplicitOffset(string text)
+        => text.EndsWith('Z') || text.EndsWith('z') || (text.Length >= 6 && (text[^6] is '+' or '-') && text[^3] == ':');
 
     /// <summary>
     /// The value of a JSON string token. The reader accepts escapes that decode to invalid Unicode (an unpaired surrogate),

@@ -32,6 +32,12 @@ internal sealed class ContributionCommitter
     /// </summary>
     public const string TemplateChangedMessage = "The composition's template changed while it was being committed; retry the request.";
 
+    /// <summary>
+    /// The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for <see cref="CommitResult.SourcePurged"/>: the FHIR
+    /// source (or its Patient) was erased by a physical delete, so the store refuses to ingest it again. It names no source.
+    /// </summary>
+    public const string SourcePurgedMessage = "The FHIR source was physically deleted from this server and is not ingested again.";
+
     /// <summary>The message of the <see cref="OpenEhrProblem.AlreadyExists"/> for <see cref="CommitResult.DirectoryAlreadyExists"/>.</summary>
     public const string DirectoryAlreadyExistsMessage = "The EHR already has a directory.";
 
@@ -156,7 +162,10 @@ internal sealed class ContributionCommitter
     /// either; the composition must then be a create, and the EHR, its status and the composition share one commit time
     /// and the status's audit as the contribution audit. Otherwise the EHR must exist, and the preconditions are checked
     /// as for <see cref="AttemptAsync"/>, whose problems a failing check returns. <paramref name="expectedTemplates"/> are
-    /// stated as for <see cref="AttemptAsync"/> (null, for a write without COMPOSITION content, states none). The store's
+    /// stated as for <see cref="AttemptAsync"/> (null, for a write without COMPOSITION content, states none).
+    /// <paramref name="ingestedSource"/> is the FHIR source a write without <paramref name="ingestion"/> ingests (one without
+    /// a version id), stated as <see cref="ContributionWrite.IngestedSource"/> so a store that keeps tombstones refuses an
+    /// erased one; null with an ingestion write, whose receipt names the source. The store's
     /// answer is returned unmapped
     /// (<see cref="ContributionAttempt"/>): the caller decides what a receipt already committed, an association conflict,
     /// a subject link mismatch, a changed template or a stale version means; <see cref="Map"/> maps the rest.
@@ -174,6 +183,7 @@ internal sealed class ContributionCommitter
         VersionPlan composition,
         IngestionWrite? ingestion,
         IReadOnlyDictionary<string, TemplateRevision>? expectedTemplates,
+        SourceResourceKey? ingestedSource,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(expectedLink);
@@ -193,7 +203,12 @@ internal sealed class ContributionCommitter
             return contribution.Problem;
         }
 
-        ContributionWrite write = contribution.Value with { ExpectedSubject = expectedLink.Key, ExpectedSubjectLink = expectedLink };
+        ContributionWrite write = contribution.Value with
+        {
+            ExpectedSubject = expectedLink.Key,
+            ExpectedSubjectLink = expectedLink,
+            IngestedSource = ingestedSource,
+        };
         if (expectedTemplates is not null)
         {
             write = WithExpectedTemplates(write, expectedTemplates);
@@ -343,6 +358,8 @@ internal sealed class ContributionCommitter
     /// <see cref="CommitResult.TemplateChanged"/> is the writer's to retry (see <see cref="TemplateCheckedCommit"/>); mapped,
     /// it is the answer once the retries are spent: <see cref="OpenEhrProblem.AlreadyExists"/> with
     /// <see cref="TemplateChangedMessage"/>, which does not name the template (the request named it).
+    /// <see cref="CommitResult.SourcePurged"/>, which only an ingestion meets, is terminal: <see cref="OpenEhrProblem.AlreadyExists"/>
+    /// with <see cref="SourcePurgedMessage"/>.
     /// </summary>
     internal static OpenEhrResult<ContributionRecord> Map(CommitResult result) => result switch
     {
@@ -365,6 +382,7 @@ internal sealed class ContributionCommitter
             $"The store reported ingestion receipt '{receipt.Key}' already committed, but no ingestion write was given."),
         CommitResult.ContributionAlreadyExists => new OpenEhrProblem.AlreadyExists(ContributionUidInUse),
         CommitResult.TemplateChanged => new OpenEhrProblem.AlreadyExists(TemplateChangedMessage),
+        CommitResult.SourcePurged => new OpenEhrProblem.AlreadyExists(SourcePurgedMessage),
         _ => throw new InvalidOperationException($"Unhandled commit result '{result.GetType().Name}'."),
     };
 

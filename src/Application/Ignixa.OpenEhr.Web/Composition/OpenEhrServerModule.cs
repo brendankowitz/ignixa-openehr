@@ -111,6 +111,7 @@ internal sealed partial class OpenEhrServerModule(IConfiguration configuration) 
             builder.RegisterType<SqlServerSchemaDeploymentService>().As<IHostedService>().SingleInstance();
         }
 
+        builder.RegisterType<SqlServerRcsiDiagnosticService>().As<IHostedService>().SingleInstance();
         builder.RegisterType<FhirConnectBootstrapService>().AsSelf().SingleInstance();
         builder.RegisterType<FhirSyncHostedService>().AsSelf().SingleInstance();
         builder.RegisterType<SqlAuthorityService>().AsSelf().As<IHostedService>().SingleInstance();

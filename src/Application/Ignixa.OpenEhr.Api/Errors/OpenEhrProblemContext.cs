@@ -20,8 +20,8 @@ public enum OpenEhrProblemContext
     None = 0,
 
     /// <summary>
-    /// A direct update guarded by <c>If-Match</c> (<c>PUT .../composition/{versioned_object_uid}</c>,
-    /// <c>PUT .../ehr_status</c>): a stale precondition is 412 with the latest version as the <c>ETag</c>.
+    /// A change guarded by <c>If-Match</c> (composition and EHR_STATUS updates, directory update or delete):
+    /// a stale precondition is 412 with the latest version as the <c>ETag</c>.
     /// </summary>
     IfMatchUpdate = 1,
 
@@ -37,4 +37,7 @@ public enum OpenEhrProblemContext
     /// content that is not acceptable is 400, with the same message and errors as the 422 elsewhere.
     /// </summary>
     UnprocessableAsBadRequest = 4,
+
+    /// <summary>A DIRECTORY write: a non-modifiable EHR is 409 with directory-specific wording.</summary>
+    DirectoryChange = 8,
 }

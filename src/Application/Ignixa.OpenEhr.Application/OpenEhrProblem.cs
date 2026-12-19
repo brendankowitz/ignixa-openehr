@@ -26,6 +26,7 @@ namespace Ignixa.OpenEhr.Application;
 /// <see cref="AlreadyExists"/>: 409 like the collisions the rows name. The requests that can return
 /// <see cref="NotSupported"/> are the AQL endpoints (ad-hoc and stored), the stored query definition endpoints, the item
 /// tag endpoints, the DIRECTORY endpoints, the template replacement and deletion (<c>ReplaceTemplateCommand</c>, <c>DeleteTemplateCommand</c>), the
+/// physical deletes (<c>PurgeEhrCommand</c>, <c>PurgeCompositionCommand</c>), the
 /// FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload), the FHIR
 /// failed-receipts listing (<c>ListFailedFhirReceiptsQuery</c>) and the FHIR sync job's run
 /// (<c>RunFhirSyncCommand</c>); the last two are not rows here (their outcomes are in the README's FHIR sync sections),
@@ -521,7 +522,15 @@ namespace Ignixa.OpenEhr.Application;
 /// looked up in the requesting Patient's EHR first, and one not found there is the wrong-Patient refusal (422, as the
 /// other subject refusals). Only a contribution found there whose shape cannot be replayed is the 409, a conflict with
 /// what another writer stored, for which there is no server-error problem type; a replayable one whose composition's
-/// FEEDER_AUDIT subject names another Patient is again the 422.
+/// FEEDER_AUDIT subject names another Patient is again the 422. <see cref="AlreadyExists"/> also when a physical delete
+/// erased the FHIR source version, the source, or (for a new EHR) its Patient, so the store refuses it: 409 with
+/// <c>ContributionCommitter.SourcePurgedMessage</c>, "The FHIR source was physically deleted from this server and is not
+/// ingested again.", nothing written and never planned again. <see cref="NotFound"/> when a source without a version id
+/// was committed and its new composition physically deleted before it could be read back: 404 with "The committed
+/// composition was physically deleted before it could be read back." (committing it again would re-create the erased
+/// data). A server fault, with no problem type: when the tenant keeps tombstone digests under a retained key id the purge
+/// key provider no longer has, the store throws <c>PurgeKeyUnavailableException</c>, nothing written (fail closed, even
+/// when the source matches under another key id), which the Api answers 500.
 /// </description>
 /// </item>
 /// <item>
@@ -541,6 +550,19 @@ namespace Ignixa.OpenEhr.Application;
 /// 200 with the counts (<c>FhirConnectBootstrapView</c>), also when the tenant has no bootstrap folder.
 /// <see cref="NotSupported"/> (the FHIR integration does not serve the tenant): 501. <see cref="Invalid"/> (a bootstrap
 /// file or mapping is refused; the engine in place is kept): 400.
+/// </description>
+/// </item>
+/// <item>
+/// <term><c>DELETE /admin/ehr/{ehr_id}</c> (<c>PurgeEhrCommand</c>) and <c>DELETE /admin/ehr/{ehr_id}/composition/{versioned_object_uid}</c>
+/// (<c>PurgeCompositionCommand</c>), admin routes</term>
+/// <description>
+/// 204, also when an earlier physical delete already removed the target (<c>PurgeView.AlreadyPurged</c>).
+/// <see cref="NotSupported"/> (the unit of work is not an <c>IPhysicalDelete</c>, or the tenant has no purge key): 501,
+/// before the request is looked at or anything is read. <see cref="Invalid"/> (a <c>versioned_object_uid</c> that is not a
+/// hyphenated UUID, an actor that is not well formed, an undefined reason; each a fixed sentence): 400.
+/// <see cref="EhrNotFound"/>: 404. <see cref="NotFound"/> (the EHR has no composition with the uid): 404.
+/// <see cref="AlreadyExists"/> (a FHIR ingestion receipt for the target is pending, or the purge exceeds the server's
+/// synchronous bound; nothing changed): 409.
 /// </description>
 /// </item>
 /// </list>
@@ -565,7 +587,9 @@ public abstract record OpenEhrProblem
     /// versioned object exists, the EHR already has a directory, the tenant already has a template with the template id (or one stored compositions use,
     /// which cannot be replaced or deleted), a composition's template changed again while it was being committed, or a
     /// FHIR <c>$commit</c> was invalidated by concurrent commits on every attempt it is allowed or found a committed receipt
-    /// it cannot replay. HTTP 409 on every endpoint.
+    /// it cannot replay, or ingests a FHIR source a physical delete erased (the source, one of its versions, or a new
+    /// EHR's Patient), or a physical delete is refused while a FHIR ingestion receipt for its target is pending or because
+    /// it exceeds the server's synchronous bound. HTTP 409 on every endpoint.
     /// </summary>
     public sealed record AlreadyExists(string Message) : OpenEhrProblem;
 
@@ -645,7 +669,8 @@ public abstract record OpenEhrProblem
     /// item tag requests when the storage does not implement <c>IItemTagStore</c>; the DIRECTORY requests when the storage
     /// does not implement <c>IFolderStore</c> (its versioned object store, and for the writes its unit of work too); the template replacement and deletion
     /// when the template store does not implement <c>ITemplateLifecycle</c> or the unit of work does not declare
-    /// <c>IEnforcesTemplateRevisions</c>; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
+    /// <c>IEnforcesTemplateRevisions</c>; the physical deletes when the unit of work does not implement <c>IPhysicalDelete</c>
+    /// or the tenant has no purge key; and the FHIR Connect operations (<c>$toopenehr</c>, <c>$commit</c>, <c>$tofhir</c> and the reload) when the FHIR
     /// integration does not serve the tenant or the tenant has no FHIR Connect engine; FHIR <c>$commit</c> also when the
     /// storage does not enforce the commit preconditions it relies on (its unit of work does not declare
     /// <c>IEnforcesSubjectLinkIdentity</c>); the FHIR failed-receipts listing when the store does not implement

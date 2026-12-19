@@ -64,6 +64,7 @@ public sealed class SqlServerTemplateMigrationBenchmarkTests(SqlServerTestDataba
         await TestSql.ExecuteAsync(database, "ALTER DATABASE CURRENT SET RECOVERY SIMPLE;");
         await TestSql.ExecuteAsync(
             database, SeedSql, ("@composition", composition), ("@status", status), ("@audit", audit), ("@opt", opt));
+        await SchemaDeployer.DeployAsync(database, 5, CancellationToken.None);
         await TestSql.ExecuteAsync(
             database,
             """
@@ -92,7 +93,7 @@ public sealed class SqlServerTemplateMigrationBenchmarkTests(SqlServerTestDataba
         // Run the unmodified embedded DDL before the ledger insert; sample this transaction's log bytes before commit.
         await ExecuteEmbeddedMigrationAsync(transaction);
 
-        await using var ledger = new SqlCommand("INSERT dbo.SchemaVersion (Version, Name) VALUES (5, N'DomainPorts');", connection, transaction);
+        await using var ledger = new SqlCommand("INSERT dbo.SchemaVersion (Version, Name) VALUES (6, N'DomainPorts');", connection, transaction);
         await ledger.ExecuteNonQueryAsync();
         await using var logUsed = new SqlCommand(
             """
@@ -119,7 +120,7 @@ public sealed class SqlServerTemplateMigrationBenchmarkTests(SqlServerTestDataba
     [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "The command is the fixed embedded DomainPorts migration, not external input.")]
     private static async Task ExecuteEmbeddedMigrationAsync(SqlTransaction transaction)
     {
-        using Stream resource = typeof(SchemaDeployer).Assembly.GetManifestResourceStream("Migrations.0005_DomainPorts.sql")!;
+        using Stream resource = typeof(SchemaDeployer).Assembly.GetManifestResourceStream("Migrations.0006_DomainPorts.sql")!;
         using var script = new StreamReader(resource);
         await using var ddl = new SqlCommand(await script.ReadToEndAsync(), transaction.Connection, transaction) { CommandTimeout = 0 };
         await ddl.ExecuteNonQueryAsync();
