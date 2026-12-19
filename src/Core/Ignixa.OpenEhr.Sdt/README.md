@@ -733,7 +733,10 @@ work and text before the value is built:
 * **Dates and times** (`ExampleTemporals`): `SdtFormatOptions.Clock` in UTC, written to the components the pattern
   allows (required and optional ones; forbidden ones and everything finer left out; no fractional seconds), with `Z`
   where a zone is mandatory or a date time has a time, and moved into the range when the clock lies outside it, an
-  exclusive end stepping one unit of the finest written component inward. Durations are zero of the finest allowed
+  exclusive end stepping one unit of the finest written component inward. A time and its bounds are compared as times
+  of day on one fixed date (bounds normalized to UTC; a bound whose normalization crosses midnight is not compared,
+  as the template validator does not compare it). A step out of the representable range (a time past its day, a date
+  before year 1 or after 9999) is `unsatisfiable-constraint`. Durations are zero of the finest allowed
   component, or the inclusive lower end of a range above zero.
 * **Text**: the first listed value, else the fixed synthetic text `Example text` (an identifier's `example-identifier`)
   only where the constraint's pattern, matched as the template validator matches it, admits it; otherwise

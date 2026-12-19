@@ -46,6 +46,38 @@ public class TemplateExampleValueTests
     }
 
     [Theory]
+    [InlineData("10:00:00", true, null, false, "10:00:00")]
+    [InlineData("10:00:00", false, null, false, "10:00:01")]
+    [InlineData(null, false, "01:00:00", true, "01:00:00")]
+    [InlineData(null, false, "01:00:00", false, "00:59:59")]
+    [InlineData("01:00:00", true, "05:00:00", true, "02:43:17")]
+    public void GivenATimeRange_WhenGenerated_ThenTheClocksTimeOfDayIsComparedWithTheBoundsOnOneBasis(string? lower, bool lowerIncluded, string? upper, bool upperIncluded, string expected)
+    {
+        string item = Item("at0001", Time(null, Range("range", lower, lowerIncluded, upper, upperIncluded)));
+
+        SdtReadResult result = Generate(item);
+
+        Value(result).ShouldBe($$"""{"_type":"DV_TIME","value":"{{expected}}"}""");
+        TemplateValid(result, item);
+    }
+
+    [Fact]
+    public void GivenATimeRangeBelowMidnightExclusive_WhenGenerated_ThenSteppingOutOfTheDayIsUnsatisfiableConstraint()
+    {
+        SdtReadResult result = Generate(Item("at0001", Time(null, Range("range", null, false, "00:00:00", false))));
+
+        result.Refusal().ShouldBe(new SdtIssue("/", "unsatisfiable-constraint", "The template constraint cannot be satisfied.", SdtIssueSeverity.Error));
+    }
+
+    [Fact]
+    public void GivenADateRangeBelowTheFirstRepresentableDay_WhenGenerated_ThenSteppingIsUnsatisfiableConstraintNotAnException()
+    {
+        SdtReadResult result = Generate(Item("at0001", Date(null, Range("range", null, false, "0001-01-01", false))));
+
+        result.Refusal().Code.ShouldBe("unsatisfiable-constraint");
+    }
+
+    [Theory]
     [InlineData("-5", true, "5", true, 0)]
     [InlineData("0", false, "10", false, 1)]
     [InlineData("3", true, null, true, 3)]

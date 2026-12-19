@@ -59,6 +59,14 @@ internal static class ExampleOpt
     public static string DateTime(string? pattern, string range = "") =>
         Value("DV_DATE_TIME", "value", "DATE_TIME", $"""<item xsi:type="C_DATE_TIME">{(pattern is null ? string.Empty : $"<pattern>{pattern}</pattern>")}{range}</item>""");
 
+    /// <summary>A time with an optional pattern and range.</summary>
+    public static string Time(string? pattern, string range = "") =>
+        Value("DV_TIME", "value", "TIME", $"""<item xsi:type="C_TIME">{(pattern is null ? string.Empty : $"<pattern>{pattern}</pattern>")}{range}</item>""");
+
+    /// <summary>A date with an optional pattern and range.</summary>
+    public static string Date(string? pattern, string range = "") =>
+        Value("DV_DATE", "value", "DATE", $"""<item xsi:type="C_DATE">{(pattern is null ? string.Empty : $"<pattern>{pattern}</pattern>")}{range}</item>""");
+
     /// <summary>A text whose value must match <paramref name="pattern"/>.</summary>
     public static string PatternText(string pattern) => Value("DV_TEXT", "value", "STRING", $"""<item xsi:type="C_STRING"><pattern>{pattern}</pattern></item>""");
 
