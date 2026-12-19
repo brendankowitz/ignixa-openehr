@@ -30,6 +30,8 @@ public sealed record OpenEhrSystemInfo
         "/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}",
         "/tenant/{tenantId}/admin/ehr/{ehr_id}",
         "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}",
+        "/tenant/{tenantId}/admin/fhir-connect/$reload",
+        "/tenant/{tenantId}/admin/fhir-sync/failed-receipts",
     ];
 
     private static readonly OpenEhrSystemInfo WithoutQuery = new(["/definition", "/ehr", "/admin", .. ResourceRoutes]);

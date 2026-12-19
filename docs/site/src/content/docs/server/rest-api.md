@@ -125,7 +125,9 @@ type (415), is answered instead, equally for every tenant id.
     "/ehr/{ehr_id}/ehr_status/{uid_based_id}/tags/{key}",
     "/tenant/{tenantId}/admin/definition/template/adl1.4/{template_id}",
     "/tenant/{tenantId}/admin/ehr/{ehr_id}",
-    "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}"
+    "/tenant/{tenantId}/admin/ehr/{ehr_id}/composition/{uid}",
+    "/tenant/{tenantId}/admin/fhir-connect/$reload",
+    "/tenant/{tenantId}/admin/fhir-sync/failed-receipts"
   ],
   "media_types": ["application/json", "application/xml"]
 }
