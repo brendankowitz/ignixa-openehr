@@ -791,9 +791,9 @@ tenant-wide exclusive lock for the transaction (for example `sp_getapplock` on t
 belongs to the port too: in one transaction under that tenant-wide lock it decides every record against the stored
 revisions, inserts the absent templates (with their revision, as an add does) and adds the absent and identical ones to
 the owner's set, never removing an id from it and never claiming a template of another revision. The protection is persistent,
-so the host must reconcile it at start (an obligation of the SQL Server store's owner, not implemented yet): release the
+so the SQL Server host reconciles it after acquiring authority and before starting FHIR Connect: release the
 `fhir-connect` owner (`BootstrapFhirConnectHandler.ProtectionOwner`) of every served tenant without a FHIR integration,
-since no bootstrap runs for it to release it, and, in every tenant, every owner whose name starts with
+since no bootstrap runs for it to release it, and, in every served tenant, every owner whose name starts with
 `BootstrapFhirConnectHandler.PendingOwnerPrefix` (`fhir-connect:pending:`): a reload's pending owner left by a crash
 between its provisioning and its release. Compare with that constant, not a copy of its value.
 
