@@ -4,8 +4,9 @@ description: A typed openEHR REST API 1.1 client over HttpClient.
 ---
 
 `Ignixa.OpenEhr.Client` is a typed client for the openEHR REST API 1.1 over `HttpClient`. It covers system options,
-ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, contributions, item
-tags, ad-hoc AQL and stored queries. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
+ADL 1.4 templates (and tenant-admin template replace and delete), EHR, EHR_STATUS, compositions, the EHR directory,
+contributions, item tags, ad-hoc AQL and stored queries, and the tenant-admin physical delete of an EHR or a
+composition. It exchanges RM types from `Ignixa.OpenEhr.Rm` as canonical JSON, or canonical XML
 on request, through `Ignixa.OpenEhr.Serialization`, uses no reflection and has no other
 package dependencies. The repository's end-to-end tests (`test/Ignixa.OpenEhr.E2ETests`) drive the compose stack
 through it; see [Getting Started](/ignixa-openehr/getting-started/).
@@ -47,11 +48,13 @@ need a store that supports them (see [Stored queries](#stored-queries)). See [RE
 | EHR | `CreateEhrAsync`, `CreateEhrWithIdAsync`, `GetEhrAsync`, `GetEhrBySubjectAsync` |
 | EHR_STATUS | `GetEhrStatusAsync`, `GetEhrStatusByVersionAsync`, `UpdateEhrStatusAsync`, `GetVersionedEhrStatusAsync`, `GetEhrStatusRevisionHistoryAsync`, `GetEhrStatusVersionAsync`, `GetEhrStatusVersionByIdAsync` |
 | Compositions | `CreateCompositionAsync`, `GetCompositionAsync`, `UpdateCompositionAsync`, `DeleteCompositionAsync`, `GetVersionedCompositionAsync`, `GetCompositionRevisionHistoryAsync`, `GetCompositionVersionAsync`, `GetCompositionVersionByIdAsync` |
+| Directory | `CreateDirectoryAsync`, `UpdateDirectoryAsync`, `DeleteDirectoryAsync`, `GetDirectoryAsync`, `GetDirectoryByVersionAsync` |
 | Contributions | `CreateContributionAsync`, `GetContributionAsync` |
 | AQL | `ExecuteAqlAsync` (POST), `ExecuteAqlWithGetAsync` (GET) |
 | Stored queries | `StoreQueryAsync`, `ListStoredQueriesAsync`, `GetStoredQueryAsync`, `ExecuteStoredQueryAsync` (POST), `ExecuteStoredQueryWithGetAsync` (GET) |
 | Item tags | `ListEhrTagsAsync`, and for a composition or an EHR_STATUS `Get...TagsAsync`, `Set...TagsAsync`, `Delete...TagsAsync` |
 | Template administration | `ReplaceTemplateAsync`, `DeleteTemplateAsync` |
+| Physical delete (admin) | `PurgeEhrAsync`, `PurgeCompositionAsync` |
 
 Every method takes a `CancellationToken`. Each call sends exactly one request, with no retries; put resilience in the
 `HttpClient` pipeline.
@@ -135,6 +138,36 @@ A versioned object uid and a version uid address separate tag lists. A server wi
 exceptions. Both answer the template's `OpenEhrTemplateMetadata`. Replacing or deleting a template that stored
 compositions use is a 409; an identical replace is a no-op.
 
+## Directory
+
+An EHR has one versioned directory, a FOLDER tree. `CreateDirectoryAsync` creates it (a second create is a 409, even
+after a deletion), `UpdateDirectoryAsync` commits a new version with `If-Match`, and `DeleteDirectoryAsync` records a
+deletion version. Passing the deletion version's uid (its `ETag`) to `UpdateDirectoryAsync` restores the directory.
+`GetDirectoryAsync(ehrId, path?, versionAtTime?)` reads the latest version, or the one current at a time, and its
+`Value` is null on the 204 the server answers when the selected version is a deletion. `GetDirectoryByVersionAsync`
+reads one exact version; a deleted one is a 404. FOLDERs travel as canonical JSON or, with `Format = Xml`, canonical XML.
+
+```csharp
+OpenEhrWriteResponse<Folder> created = await client.CreateDirectoryAsync(ehrId, root);
+OpenEhrResponse<Folder?> sub = await client.GetDirectoryAsync(ehrId, path: "Encounters/2024");
+OpenEhrWriteResponse<Folder> updated = await client.UpdateDirectoryAsync(ehrId, created.ETag!, root);
+```
+
+The `path` is sent verbatim as one escaped `path` query value and the server owns its grammar and limits; a null or empty
+path selects the root. A stale `If-Match` is a 412 whose `OpenEhrApiException.ETag` is the latest version.
+
+## Physical delete (admin)
+
+`PurgeEhrAsync(ehrId, reason?)` and `PurgeCompositionAsync(ehrId, versionedObjectUid, reason?)` call the Ignixa
+tenant-admin routes `DELETE {root}/tenant/{tenantId}/admin/ehr/{ehr_id}` and `.../composition/{uid}`, which remove the
+data and its version history for good. The `OpenEhrPurgeReason` is `GdprErasure` (the default) or
+`AdministrativeCorrection`, and is always sent. They need an address from `OpenEhrServiceAddress.ForTenant` and an
+administrator of the tenant whose token carries an `oid` or `sub`; 403 covers a caller without either. A composition uid
+must be a canonical UUID, not a version uid. The only success is 204; 404, 409 (a pending ingestion receipt or a purge
+over the synchronous limit) and 501 (no purge key, or a store that cannot physically delete) are `Rejected` exceptions.
+A purge is irreversible, but a repeat of a completed one is also 204, so after a transport failure it is safe to call
+again. There is no bulk method.
+
 ## Addressing
 
 | Factory | Base address |
@@ -154,8 +187,8 @@ are the caller's and are not inspected.
 
 ## Writes, `Prefer` and versions
 
-- Each write except `DeleteCompositionAsync` takes an `OpenEhrReturn`: `Minimal` (the default,
-  `Prefer: return=minimal`), `Representation` or `Identifier`. `DeleteCompositionAsync` takes no preference and sends no
+- Each write except `DeleteCompositionAsync` and `DeleteDirectoryAsync` takes an `OpenEhrReturn`: `Minimal` (the default,
+  `Prefer: return=minimal`), `Representation` or `Identifier`. The two deletes take no preference and send no
   `Prefer` header, because the response to a delete has no body.
 - `ETag` is unwrapped (no `W/` prefix or quotes). For versioned resources it is the version uid to pass as
   `precedingVersionUid` on the next update, which is sent as `If-Match`.
