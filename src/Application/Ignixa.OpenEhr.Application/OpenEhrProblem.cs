@@ -226,7 +226,8 @@ namespace Ignixa.OpenEhr.Application;
 /// object is not in the EHR): 404; <see cref="Invalid"/> (the stored object is of another kind than the version's
 /// content; a delete without content deletes a stored COMPOSITION or the directory, so a delete of an EHR_STATUS is this
 /// mismatch, read as the implied COMPOSITION): 400; <see cref="NotSupported"/> (a delete without content whose stored
-/// object is the directory, and the unit of work does not implement <c>IFolderStore</c>): 501; <see cref="VersionConflict"/>
+/// object is the directory, and the storage (its versioned object store or unit of work) does not implement
+/// <c>IFolderStore</c>): 501; <see cref="VersionConflict"/>
 /// or <see cref="NotLatest"/> (a version's <c>preceding_version_uid</c> is not the latest, checked before any
 /// tombstone): 409, not 412, since the request carries no precondition header; <see cref="Invalid"/> (a delete naming the
 /// latest version, which is already a deletion): 400. These Invalid answers never list content errors. Also

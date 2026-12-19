@@ -493,7 +493,7 @@ streamed bodies (413). Separately, Application enforces `OpenEhr:Application:Dir
 `MaxItemsPerFolder=1000`, `MaxFolders=1000`) and the FOLDER rules (400). A storage provider without the required
 directory capability returns 501 `This server's storage does not support the EHR directory.` The in-memory provider
 supports DIRECTORY; SQL Server needs the atomic directory-link storage support before it can serve these routes.
-A CONTRIBUTION can also create, update or delete the directory (a VERSION<FOLDER>, at most one per contribution)
+A CONTRIBUTION can also create, update or delete the directory (a `VERSION<FOLDER>`, at most one per contribution)
 with the same rules, guardrails and texts as the directory routes, and CONTRIBUTION reads render its FOLDER versions,
 deletions included.
 
@@ -591,8 +591,8 @@ a JSON object with only the spec's attributes, each at most once (`null` is abse
   reader pass counts every root `versions` array (escaped or repeated names included) and stops at the
   first item past the bound, so neither the rest of the body nor any version is read.
 - Each of `versions[]` (UPDATE_VERSION): `preceding_version_uid` (OBJECT_VERSION_ID), `lifecycle_state`
-  (DV_CODED_TEXT), `data` (COMPOSITION, EHR_STATUS or FOLDER with its `_type`; none for a delete, which then deletes a
-  composition, or the directory when its preceding version is the directory's) and `commit_audit`. The
+  (DV_CODED_TEXT), `data` (COMPOSITION, EHR_STATUS or FOLDER with its `_type`; none for a delete (a FOLDER there marks
+  a delete of the directory; without data, the preceding version's stored kind decides)) and `commit_audit`. The
   `commit_audit.change_type` decides the operation (249 create, 250/251/252 update, 523 delete; the Application's
   rules). A `signature` or non-empty `attestations` is 400 (`versions[i].signature is not supported.`): the server does
   not keep them and will not drop them silently. Only on a version whose `_type` is `ORIGINAL_VERSION` (wherever the
@@ -725,20 +725,23 @@ found against the store carry no version label.
    rather than the commit's failure.
 5. **The store**, one error alone and unlabelled, the first that fails: the EHR (404 `The EHR was not found.`), its
    modifiability when a version writes a COMPOSITION or the directory (409; a contribution that only updates the
-   EHR_STATUS is accepted), then each update or delete in version order: a versioned object the EHR does not have (404,
-   e.g. `The EHR has no composition with this uid.`), content of another kind than its preceding version (400
-   `The request is not valid.` with the one error
+   EHR_STATUS is accepted), then each update or delete in version order: a delete without `data` whose preceding
+   version is the directory, on storage without directory support (501
+   `This server's storage does not support the EHR directory.`, since only this read shows its kind), a versioned
+   object the EHR does not have (404, e.g. `The EHR has no composition with this uid.`), content of another kind than
+   its preceding version (400 `The request is not valid.` with the one error
    `The version's content and its preceding version are of different kinds (EHR_STATUS, composition).`), a stale
    preceding version (409 `The preceding version is not the latest version of the versioned object.`, without `ETag`),
-   a delete of a deleted composition (400 `The request is not valid.` with the one error
-   `The composition is already deleted.`), and a preceding version numbered the last a version can have (400
-   `The request is not valid.` with the one error
-   `The preceding version is the last version a versioned object can have; no version can follow it.`). Then the
-   creates, in version order: a FOLDER create in an EHR that already has a directory, a deleted one included (409
+   a delete of a deleted composition or directory (400 `The request is not valid.` with the one error
+   `The composition is already deleted.` or `The directory is already deleted.`), and a preceding version numbered the
+   last a version can have (400 `The request is not valid.` with the one error
+   `The preceding version is the last version a versioned object can have; no version can follow it.`). After these,
+   when a delete without `data` proved to delete the directory and another version also changes it, 400 with
+   `versions: a contribution can change the EHR's directory only once.`. Then the creates, in version order: a FOLDER
+   create in an EHR that already has a directory, a deleted one included (409
    `The EHR already has a directory.`), checked before the reuse of an object uid. The commit repeats these checks
-   atomically, so a concurrent commit to the same
-   versioned object, or a status change that locks the EHR, between the checks and the commit is answered the same way
-   (409), and nothing of the contribution is stored.
+   atomically, so a concurrent commit to the same versioned object, or a status change that locks the EHR, between the
+   checks and the commit is answered the same way (409), and nothing of the contribution is stored.
 
 ## AQL
 

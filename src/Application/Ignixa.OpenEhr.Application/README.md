@@ -374,7 +374,7 @@ paths stay composition-only (FHIR never writes a FOLDER).
 | --- | --- | --- |
 | 249 creation | FOLDER data, no `preceding_version_uid` | Creates the EHR's directory (version 1, server uid) and sets the link atomically with the commit, as `POST /ehr/{ehr_id}/directory` does. |
 | 250, 251, 252 | FOLDER data, `preceding_version_uid` the directory's latest | The next version; after a logical delete it restores the same directory, as `PUT` does. The FOLDER's `uid`, if any, must name the directory. |
-| 523 deleted | no data, `preceding_version_uid` the directory's latest | A logical delete (`FolderDelete` semantics): the link is kept. A delete's kind comes from the **stored** kind of its preceding version, read by the committer: the directory's FOLDER deletes the directory, a COMPOSITION deletes it as before. |
+| 523 deleted | no data, `preceding_version_uid` the directory's latest | A logical delete (`FolderDelete` semantics): the link is kept. A delete's kind comes from the **stored** kind of its preceding version, read by the committer: a delete whose preceding version is the directory's FOLDER deletes the directory, and one whose preceding version is a COMPOSITION deletes that composition, as before. |
 | 523 deleted | FOLDER data | The same delete of the directory; the content is not kept, but it names the kind, so a preceding version of a composition is the kind mismatch below rather than a delete of that composition. |
 
 | Refusal | Problem | HTTP | Text |
@@ -398,12 +398,16 @@ closure is unchanged; FOLDER versions are never ingestion sources, so they add n
 
 **CNF fixture exception M1-F32.** `vendor/openehr-cnf-compositions/contributions/valid/minimal/folder.contribution.modification.json`
 (the NE-023 modification) has `versions[0].commit_audit.change_type.defining_code.code_string` = `"249"` (creation, line 32)
-under the value `"modification"` (expected `"251"`), and `preceding_version_uid.value` `""`. The change type's code decides
-the operation, so by the spec's rules it is a creation; the Api reads the empty value as a present OBJECT_VERSION_ID, so the
-creation names a preceding version and planning refuses it, `Invalid` (400)
+under the value `"modification"` (expected `"251"`); that is the defect. The file alone has an empty
+`preceding_version_uid.value` (`""`), but the CNF flow commits it through the keyword
+`commit CONTRIBUTION - with preceding_version_uid (JSON)`, which injects the creation's real version uid, so the answer
+is the same either way. The change type's code
+decides the operation, so by the spec's rules it is a creation; the Api reads a present `preceding_version_uid` (empty
+or not) as a preceding version, so the creation names one and planning refuses it, `Invalid` (400)
 `versions[0]: A creation (change_type 249) has no preceding_version_uid.`, before the store could answer the directory the
 CNF flow's creation already made (409). It is not worked around. NE-023 therefore resolves to: the creation
-(`folder.contribution.creation.json`) passes; the modification is M1-F32 (`CnfDirectoryContributionTests`). The
+(`folder.contribution.creation.json`) passes; the modification is M1-F32 (`CnfDirectoryContributionTests`, with the file
+as it is and with the creation's version uid injected). The
 conformance report's NE-023 entry and the named exception still describe the old 400 and need updating by their owner.
 
 **For a SQL store (`IFolderStore`).** The kind is persisted as `VersionedObjectKind.Folder` (3). Obligations before the SQL
