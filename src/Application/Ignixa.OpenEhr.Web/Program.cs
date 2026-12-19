@@ -7,6 +7,8 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Ignixa.OpenEhr.Api;
 using Ignixa.OpenEhr.Api.Configuration;
+using Ignixa.OpenEhr.Api.Errors;
+using Ignixa.OpenEhr.Application;
 using Ignixa.OpenEhr.Application.FhirSync;
 using Ignixa.OpenEhr.Web;
 using Ignixa.OpenEhr.Web.Composition;
@@ -93,9 +95,8 @@ if (app.Services.GetService<OpenEhrServerModule.SqlAuthorityService>() is { } sq
             return;
         }
 
-        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-        context.Response.Headers.RetryAfter = "1";
-        await context.Response.WriteAsync("SQL storage is not ready.", context.RequestAborted);
+        await OpenEhrProblemResults.ToResult(
+            new OpenEhrProblem.ServiceUnavailable("SQL storage is not ready."), OpenEhrProblemContext.None).ExecuteAsync(context);
     });
 }
 
