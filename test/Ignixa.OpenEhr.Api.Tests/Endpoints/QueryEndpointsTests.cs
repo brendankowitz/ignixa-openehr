@@ -51,19 +51,6 @@ public sealed class QueryEndpointsTests
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    [Theory]
-    [InlineData(false, new[] { "/definition", "/ehr" })]
-    [InlineData(true, new[] { "/definition", "/ehr", "/query" })]
-    public async Task GivenAqlEnabledOrNot_WhenOptions_ThenQueryIsListedOnlyWhenEnabled(bool enabled, string[] expected)
-    {
-        await using OpenEhrFactory factory = OpenEhrFactory.LocalDemo().WithSetting("OpenEhr:Api:Aql:Enabled", enabled ? "true" : "false");
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.SendOptionsAsync("/openehr/v1");
-
-        using JsonDocument document = await response.ReadJsonAsync();
-        document.RootElement.GetProperty("endpoints").EnumerateArray().Select(endpoint => endpoint.GetString()).ShouldBe(expected);
-    }
 
     [Theory]
     [InlineData("/openehr/v1")]

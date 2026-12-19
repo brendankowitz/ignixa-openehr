@@ -44,7 +44,8 @@ Contract suites: `TemplateLifecycleContractTests` (the port, protection included
 ## C-DOMAIN@3 (EHR directory)
 
 Additive: a store that implements none of it is never given a FOLDER version nor asked for one (the application answers
-every directory request 501 first), so it keeps its behaviour.
+every directory request, and every contribution with a FOLDER version, 501 first; a contribution's delete without data
+reads its preceding version first, and answers 501 if that is a directory), so it keeps its behaviour.
 
 | Member | Contract |
 | --- | --- |

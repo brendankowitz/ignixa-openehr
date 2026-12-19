@@ -91,7 +91,7 @@ public sealed class ContributionEndpointsTests
     [Theory]
     [InlineData("application/json")]
     [InlineData("application/xml")]
-    public async Task GivenAFolderVersion_WhenPosted_ThenItIsRejectedWithoutCommitting(string mediaType)
+    public async Task GivenAFolderVersion_WhenPosted_ThenTheDirectoryIsCreated(string mediaType)
     {
         await using OpenEhrFactory factory = Factory();
         using HttpClient client = factory.CreateClient();
@@ -104,9 +104,36 @@ public sealed class ContributionEndpointsTests
 
         using HttpResponseMessage response = await client.SendAsync(request);
         using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+        using HttpResponseMessage directory = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/directory");
 
-        await ShouldBeInvalidAsync(response, "versions[0]: data must be a COMPOSITION or an EHR_STATUS.");
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using JsonDocument contribution = JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+        JsonElement reference = contribution.RootElement.GetProperty("versions").EnumerateArray().ShouldHaveSingleItem();
+        reference.GetProperty("type").GetString().ShouldBe("FOLDER");
+        string versionUid = reference.GetProperty("id").GetProperty("value").GetString().ShouldNotBeNull();
+        directory.StatusCode.ShouldBe(HttpStatusCode.OK, await directory.Content.ReadAsStringAsync());
+        directory.ETagUid().ShouldBe(versionUid);
+        using JsonDocument folder = JsonDocument.Parse(await directory.Content.ReadAsStringAsync());
+        folder.RootElement.GetProperty("_type").GetString().ShouldBe("FOLDER");
+        folder.RootElement.GetProperty("name").GetProperty("value").GetString().ShouldBe("root");
+    }
+
+    [Fact]
+    public async Task GivenTwoFolderVersions_WhenPosted_Then400AndNothingIsCommitted()
+    {
+        await using OpenEhrFactory factory = Factory();
+        using HttpClient client = factory.CreateClient();
+        string ehrId = await ArrangeEhrAsync(client);
+        string body = Contributions.Body([Contributions.Create(DirectoryFolder), Contributions.Create(DirectoryFolder)], uid: ContributionUid);
+
+        using HttpResponseMessage response = await PostAsync(client, ehrId, body);
+        using HttpResponseMessage read = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/contribution/{ContributionUid}");
+        using HttpResponseMessage directory = await client.SendJsonAsync(HttpMethod.Get, $"{Base}/ehr/{ehrId}/directory");
+
+        await ShouldBeInvalidAsync(response, "versions: a contribution can change the EHR's directory only once.");
         (await read.ShouldBeOpenEhrErrorAsync(404)).ShouldBe("The EHR has no contribution with this uid.");
+        await directory.ShouldBeOpenEhrErrorAsync(404);
     }
 
     [Theory]

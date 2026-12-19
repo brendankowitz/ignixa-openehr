@@ -4,6 +4,7 @@
 // -------------------------------------------------------------------------------------------------
 using Ignixa.OpenEhr.Application.Compositions;
 using Ignixa.OpenEhr.Application.Contributions;
+using Ignixa.OpenEhr.Application.EhrDirectory;
 using Ignixa.OpenEhr.Application.Ehrs;
 using Ignixa.OpenEhr.Application.Queries;
 using Ignixa.OpenEhr.Application.Templates;
@@ -59,7 +60,7 @@ public sealed class ApplicationHarness
         GetVersionedObject = new GetVersionedObjectHandler(Store, Store);
         GetRevisionHistory = new GetRevisionHistoryHandler(Store, Store);
         GetVersion = new GetVersionHandler(Store, Store);
-        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships);
+        CommitContribution = new CommitContributionHandler(Store, Store, Store, UnitOfWork, SystemIds, Options, Time, Templates, CodeMemberships, DirectoryGuardrails);
         GetContribution = new GetContributionHandler(Store, Store);
         UploadTemplate = new UploadTemplateHandler(Store, UnitOfWork, Time, Templates, Options, UploadOptions);
         ListTemplates = new ListTemplatesHandler(Store);
@@ -85,6 +86,9 @@ public sealed class ApplicationHarness
 
     /// <summary>Gets the AQL guardrail options of <see cref="ExecuteAqlQuery"/>: all off.</summary>
     public AqlGuardrailOptions AqlOptions { get; } = new();
+
+    /// <summary>Gets the directory bounds of <see cref="CommitContribution"/>: the defaults.</summary>
+    public DirectoryGuardrailOptions DirectoryGuardrails { get; } = new();
 
     public ConfiguredSystemIdProvider SystemIds { get; }
 
