@@ -298,6 +298,22 @@ public sealed class DirectoryContributionTests
     }
 
     [Fact]
+    public async Task GivenAFolderUpdateWhosePrecedingVersionIsAnotherEhrsDirectory_WhenCommitted_ThenNotFoundAndBothDirectoriesAreKept()
+    {
+        (EhrView ehr, VersionView directory) = await _directory.CreateEhrWithDirectoryAsync();
+        (EhrView other, VersionView otherDirectory) = await _directory.CreateEhrWithDirectoryAsync(DirectoryHarness.Folder("other"));
+        int commits = _directory.UnitOfWork.Commits.Count;
+
+        OpenEhrResult<ContributionView> result = await _directory.CommitAsync(
+            ehr.EhrId, Version(DirectoryHarness.Folder("changed"), otherDirectory.Uid, OpenEhrTerms.Modification));
+
+        result.Problem.ShouldBe(new OpenEhrProblem.NotFound("The EHR has no directory with this uid."));
+        _directory.UnitOfWork.Commits.Count.ShouldBe(commits);
+        (await _directory.GetAsync(ehr.EhrId)).Value.Version.Uid.Value.ShouldBe(directory.Uid.Value);
+        (await _directory.GetAsync(other.EhrId)).Value.Version.Uid.Value.ShouldBe(otherDirectory.Uid.Value);
+    }
+
+    [Fact]
     public async Task GivenTheEhrStatus_WhenAContributionDeletesItOrUpdatesItWithAFolder_ThenTheKindsDifferAndNothingIsStored()
     {
         EhrView ehr = await _directory.CreateEhrAsync();
