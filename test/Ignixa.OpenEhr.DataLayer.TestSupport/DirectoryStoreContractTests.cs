@@ -258,7 +258,7 @@ public abstract class DirectoryStoreContractTests : OpenEhrStoreContractTestBase
         latest.Version.ShouldBe(2);
         latest.IsDeleted.ShouldBeFalse();
         latest.TimeCommitted.ShouldBe(TestRm.At(2));
-        latest.Data.ShouldBeOfType<Composition>().Name!.Value.        ShouldBe("Test composition");
+        latest.Data.ShouldBeOfType<Composition>().Name!.Value.ShouldBe("Test composition");
     }
 
     [Theory]

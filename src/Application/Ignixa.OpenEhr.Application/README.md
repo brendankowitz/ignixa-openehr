@@ -437,8 +437,10 @@ Server store may implement the capability:
 - subscribe to `DirectoryStoreContractTests` (and the port guard), whose races (two creates, two updates, update and
   delete, two deletes, two restores, a write and an EHR_STATUS lock) pin that the per-tenant lock serialises them, and
   whose mixed-contribution cases pin that a FOLDER create beside a version the store refuses (a stale update or delete, a
-  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves no link, FOLDER object, sibling
-  version or contribution (the checks precede the first write, and any throw rolls the transaction back).
+  kind mismatch, a taken uid, or `DirectoryAlreadyExists` itself), in either order, leaves the EHR's link unchanged
+  (absent if it had none, the existing directory's if it had one) and stores none of the attempted FOLDER object or
+  version, the sibling versions or the contribution (the checks precede the first write, and any throw rolls the
+  transaction back).
 
 <a id="admin-physical-delete"></a>
 
