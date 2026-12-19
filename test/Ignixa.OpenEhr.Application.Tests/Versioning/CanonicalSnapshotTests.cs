@@ -134,7 +134,7 @@ public sealed class CanonicalSnapshotTests
     }
 
     [Fact]
-    public void GivenTheWriterStillHoldsTheMemoryItLastGot_WhenTheScratchGrows_ThenTheReplacedArrayIsNoLongerLive()
+    public void GivenTheWriterStillHoldsTheMemoryItLastGot_WhenTheScratchGrows_ThenTheOldArrayIsDeadBeforeAllocation()
     {
         // Utf8JsonWriter keeps the memory it last got until GetMemory returns its replacement, so a growth step must not
         // let that memory keep the old array alive next to the new one: at most one scratch array is live at any time.
@@ -142,13 +142,19 @@ public sealed class CanonicalSnapshotTests
         Memory<byte> held = buffer.GetMemory(1024 * 1024);
         WeakReference replaced = WeakReferenceToScratch(buffer);
         WriteOneByte(buffer, held);
+        bool? oldArrayAliveAtAllocation = null;
+        buffer.AllocateScratch = size =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            oldArrayAliveAtAllocation = replaced.IsAlive;
+            return new byte[size];
+        };
 
         Memory<byte> grown = buffer.GetMemory(2 * 1024 * 1024);
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
 
-        replaced.IsAlive.ShouldBeFalse();
+        oldArrayAliveAtAllocation.ShouldBe(false);
         grown.Length.ShouldBeGreaterThanOrEqualTo(2 * 1024 * 1024);
         GC.KeepAlive(held);
     }

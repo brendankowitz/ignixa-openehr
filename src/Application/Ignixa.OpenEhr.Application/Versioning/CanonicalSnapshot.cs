@@ -181,6 +181,8 @@ internal sealed class CanonicalSnapshot
         /// <summary>Gets the scratch array, for a later pass to reuse.</summary>
         public byte[] Scratch => _scratch;
 
+        internal Func<int, byte[]> AllocateScratch { get; set; } = static size => new byte[size];
+
         public void Advance(int count)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);
@@ -246,7 +248,7 @@ internal sealed class CanonicalSnapshot
                 // Dropped before the larger one is allocated. The memory the caller still holds refers to this writer, not to
                 // the old array, so the two arrays are never both live.
                 _scratch = [];
-                _scratch = new byte[needed];
+                _scratch = AllocateScratch(needed);
             }
 
             _offset = 0;
