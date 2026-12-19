@@ -59,8 +59,15 @@ internal sealed class ExampleTerms(SdtLedger ledger, string language, string def
             throw ExampleIssueCodes.Refuse(ExampleIssueCodes.MissingEvidence);
         }
 
-        return FirstRow(group) ?? Stated(group) ?? throw ExampleIssueCodes.Refuse(SdtIssueCodes.UnresolvedTerm);
+        return Unlisted(group);
     }
+
+    /// <summary>
+    /// The coded value of an openEHR <paramref name="group"/> the template leaves unlisted: the caller's row of the group
+    /// in the composition's language with the ordinally first code, else (setting only) the stated pair <c>238</c> /
+    /// <c>other care</c>. Refuses <c>unresolved-term</c> when neither exists.
+    /// </summary>
+    public ExampleCoded Unlisted(string group) => FirstRow(group) ?? Stated(group) ?? throw ExampleIssueCodes.Refuse(SdtIssueCodes.UnresolvedTerm);
 
     /// <summary>The ordinal input (no suffix) of an ordinal node: its default when listed, else its first row with a display.</summary>
     public (WebTemplateInputValue Item, string Display) Ordinal(WebTemplateNode node)

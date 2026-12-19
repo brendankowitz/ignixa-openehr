@@ -52,6 +52,28 @@ public class TemplateExampleTermTests
     }
 
     [Fact]
+    public void GivenCallerRowsWithASettingRow_WhenAnEventTemplateWithAnUnlistedSettingIsGenerated_ThenTheSettingIsThatRowsCodeAndLabel()
+    {
+        var rows = ExampleHarness.Rows.RemoveAll(row => row.Group == "setting")
+            .Add(new SdtTerminologyRow("setting", "en", "232", "secondary medical care"))
+            .Add(new SdtTerminologyRow("setting", "en", "234", "secondary nursing care"));
+
+        Rm.Composition example = ExampleHarness.Generate(Template(OptFixtures.MinimalObservation), ExampleHarness.Options(rows: rows)).Example();
+
+        Canonical(example.Context!.Setting!).ShouldBe("""{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"232","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"secondary medical care"}""");
+    }
+
+    [Fact]
+    public void GivenCallerRowsWithoutASettingRow_WhenAnEventTemplateWithAnUnlistedSettingIsGenerated_ThenTheStatedPairIsUsed()
+    {
+        var rows = ExampleHarness.Rows.RemoveAll(row => row.Group == "setting");
+
+        Rm.Composition example = ExampleHarness.Generate(Template(OptFixtures.MinimalObservation), ExampleHarness.Options(rows: rows)).Example();
+
+        Canonical(example.Context!.Setting!).ShouldBe("""{"_type":"DV_CODED_TEXT","defining_code":{"_type":"CODE_PHRASE","code_string":"238","terminology_id":{"_type":"TERMINOLOGY_ID","value":"openehr"}},"value":"other care"}""");
+    }
+
+    [Fact]
     public void GivenATemplateInAnotherLanguage_WhenGenerated_ThenTheRootLanguageAndTheDisplaysAreThatLanguages()
     {
         Rm.Composition example = ExampleHarness.Generate(Template("cnf/valid_templates/minimal/minimal_action_2.es.opt")).Example();

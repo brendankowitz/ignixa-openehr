@@ -702,8 +702,8 @@ the source OPT and the RM metadata, not from the visible `min` alone (`ExampleOc
 * The context (`ctx/`) gives the root language (the template's default language, or the first the composition's
   `language` lists), the territory (`US`, or the first listed), a synthetic composer (`Example composer`) and, only
   when an event context, observation or action takes a time, the one frozen instant. Reading then supplies, as for any
-  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time and its
-  default setting, history origins and event times (origin plus the template's minimum offset), action times and an
+  read, the entries' language, `UTF-8` encoding and `PARTY_SELF` subject, the event context's start time (its setting
+  is chosen as below), history origins and event times (origin plus the template's minimum offset), action times and an
   activity's action archetype id. An event composition (`433`) gets its event context.
 
 ### Values
@@ -718,6 +718,10 @@ work and text before the value is built:
   openEHR group the template leaves unlisted (category, setting, ISM current state) takes the caller's rows of that
   group and language in ordinal code order. Code, display and terminology always come from one source; a code without a
   display is `unresolved-term`, and a coded text that lists nothing (an unlisted value set) is `missing-evidence`.
+* **Setting**: a listed setting is a coded value as above. An unlisted one is chosen the same way, from the caller's
+  `setting` rows in the composition's language, ordinally first code, and given to reading as `ctx/setting`, which
+  resolves it through the same rows. The built-in pair `238` / `other care` (Simplified Formats 6.16) is used only when
+  the caller has no `setting` row in that language, or as the display of a listed `238` that has no label or row.
 * **Ordinals**: the first row with a label, its code, label and ordinal together.
 * **Quantities**: the template's assumed quantity when it is legal for a row (its units, a magnitude in the row's
   range, and a precision the row admits on whose grid the magnitude lies); else the first unit row with a
